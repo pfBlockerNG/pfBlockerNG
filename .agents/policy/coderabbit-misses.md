@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `e70c58d30`  www: add a feed of the catalog to a group that the user chooses  (#6524) — not requested (owner); Leveret triaged, Codex clean on b0b708fe1
 - `e1ccf0132`  pfb-dns: a setting that turns Unbound mode's fallback servers off  (#6540) — not requested (owner); Leveret triaged, Codex clean on 0e673399d
 - `f52da1f2c`  dns: EDNS in the answers that pfB-DNS makes itself  (#6557) — not requested (owner); Leveret triaged, Codex clean on f542dd714
 - `61cf18b88`  dnsbl: store the default suffixes only when no TLD list has a selection  (#6537) — not requested; Leveret clean on 6d38cdff7
