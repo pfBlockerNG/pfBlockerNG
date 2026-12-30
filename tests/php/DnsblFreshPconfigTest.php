@@ -176,8 +176,8 @@ final class DnsblFreshPconfigTest extends TestCase
 		[$pconfig, $diagnostics] = $this->runCapturingDiagnostics($mirror, $default_tlds, $stored);
 
 		$this->assertSame([], self::nullDeprecationsOnly($diagnostics));
-		$this->assertSame($default_tlds, $pconfig['tld_allow_gtld'],
-			'an empty stored gTLD list keeps the local-domain-derived display fallback');
+		$this->assertSame([], $pconfig['tld_allow_gtld'],
+			'an empty stored gTLD list is read as it is: pfb_dnsbl_tld_allow_shown() gives the defaults where the lists are shown (issue #6533)');
 		$this->assertSame(['uk', 'de'], $pconfig['tld_allow_cctld']);
 		$this->assertSame([], $pconfig['tld_allow_itld'], 'a missing CSV field remains an empty list');
 		$this->assertSame(['app', 'dev'], $pconfig['tld_allow_bgtld']);

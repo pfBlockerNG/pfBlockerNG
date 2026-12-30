@@ -66,4 +66,50 @@ final class DnsblTldAllowDefaultsTest extends TestCase
 	{
 		$this->assertSame('arpa,lan,com,dev', self::stored(['tld_allow_gtld' => ['com', 'dev'], 'tld_allow_cctld' => ['uk']])['tld_allow_gtld']);
 	}
+
+	private const OPTIONS = [
+		'tld_allow_gtld' => ['arpa' => 'ARPA', 'com' => 'COM', 'net' => 'NET', 'org' => 'ORG', 'edu' => 'EDU', 'dev' => 'DEV'],
+		'tld_allow_cctld' => ['ca' => 'CA', 'co' => 'CO', 'io' => 'IO', 'uk' => 'UK'],
+		'tld_allow_itld' => ['xn--p1ai' => 'RF'],
+		'tld_allow_bgtld' => ['ovh' => 'OVH'],
+	];
+
+	/** @param array<string, string> $stored the lists as they are stored */
+	private static function shown(array $stored): array
+	{
+		return pfb_dnsbl_tld_allow_shown(array_map(static fn(string $csv): array => pfb_csv_list($csv), $stored + array_fill_keys(array_keys(self::OPTIONS), '')), self::OPTIONS, self::DEFAULTS);
+	}
+
+	/** Issue #6533: CA, CO and IO are options of the country code list, so the page shows the stored defaults there, and its next save keeps them. */
+	public function testTheStoredDefaultsAreShownInTheListsThatHaveThemAndASaveOfTheUntouchedPageKeepsThem(): void
+	{
+		$shown = self::shown(self::stored([]));
+
+		$this->assertSame(['arpa', 'com', 'net', 'org', 'edu'], $shown['tld_allow_gtld']);
+		$this->assertSame(['ca', 'co', 'io'], $shown['tld_allow_cctld']);
+		$saved = self::stored($shown);
+		$this->assertSame(['tld_allow_gtld' => 'arpa,lan,com,net,org,edu', 'tld_allow_cctld' => 'ca,co,io', 'tld_allow_itld' => '', 'tld_allow_bgtld' => ''], $saved);
+		$this->assertSame($shown, self::shown($saved), 'and the page shows the same again');
+	}
+
+	public function testNothingStoredShowsTheDefaults(): void
+	{
+		$this->assertSame(['tld_allow_gtld' => ['arpa', 'com', 'net', 'org', 'edu'], 'tld_allow_cctld' => ['ca', 'co', 'io'], 'tld_allow_itld' => [], 'tld_allow_bgtld' => []], self::shown([]));
+	}
+
+	/** Core can store a country alone: the page then shows no default, and its save adds none. */
+	public function testAnEmptyGenericListBesideASelectionShowsNoDefault(): void
+	{
+		$shown = self::shown(['tld_allow_cctld' => 'uk']);
+
+		$this->assertSame(['tld_allow_gtld' => [], 'tld_allow_cctld' => ['uk'], 'tld_allow_itld' => [], 'tld_allow_bgtld' => []], $shown);
+		$this->assertSame('arpa,lan', self::stored($shown)['tld_allow_gtld']);
+	}
+
+	public function testASelectionIsShownWhereItIsStored(): void
+	{
+		$stored = ['tld_allow_gtld' => 'arpa,lan,dev', 'tld_allow_cctld' => 'uk', 'tld_allow_itld' => 'xn--p1ai', 'tld_allow_bgtld' => 'ovh'];
+
+		$this->assertSame(['tld_allow_gtld' => ['arpa', 'dev'], 'tld_allow_cctld' => ['uk'], 'tld_allow_itld' => ['xn--p1ai'], 'tld_allow_bgtld' => ['ovh']], self::shown($stored));
+	}
 }

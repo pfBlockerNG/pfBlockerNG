@@ -82,7 +82,7 @@ $pconfig['pfb_dnsbl_parse_mode']	= PfbConfig::read('dnsbl/pfb_dnsbl_parse_mode')
 $pconfig['pfb_noaaaa']		= PfbConfig::read('dnsbl/pfb_noaaaa');
 $pconfig['tld_allow']		= PfbConfig::read('dnsbl/tld_allow');
 $pconfig['tld_allow_sort']	= PfbConfig::read('dnsbl/tld_allow_sort');
-$pconfig['tld_allow_gtld']	= pfb_csv_list(PfbConfig::read('dnsbl/tld_allow_gtld'), $default_tlds);
+$pconfig['tld_allow_gtld']	= pfb_csv_list(PfbConfig::read('dnsbl/tld_allow_gtld'));
 $pconfig['tld_allow_cctld']	= pfb_csv_list(PfbConfig::read('dnsbl/tld_allow_cctld'));
 $pconfig['tld_allow_itld']	= pfb_csv_list(PfbConfig::read('dnsbl/tld_allow_itld'));
 $pconfig['tld_allow_bgtld']	= pfb_csv_list(PfbConfig::read('dnsbl/tld_allow_bgtld'));
@@ -2762,6 +2762,9 @@ $section->addInput(new Form_Checkbox(
 	'on'
 ))->setHelp(pfb_text_html('dnsbl.tld_allow_sort.help'));
 
+// Issue #6533: each stored suffix in the list that has it as an option
+$pfb_tld_options = array('tld_allow_gtld' => $tld_list['gTLD'], 'tld_allow_cctld' => $tld_list['ccTLD'], 'tld_allow_itld' => $tld_list['iTLD'], 'tld_allow_bgtld' => $tld_list['bgTLD']);
+$pconfig = pfb_dnsbl_tld_allow_shown(array_intersect_key($pconfig, $pfb_tld_options), $pfb_tld_options, $default_tlds) + $pconfig;
 $group = new Form_Group(pfb_text('dnsbl.tld_allow.group', ['number' => 1]));
 foreach (array('gTLD', 'ccTLD', 'iTLD', 'bgTLD') as $key => $tld_type) {
 	if ($key == 2) {
