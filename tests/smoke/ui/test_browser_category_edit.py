@@ -6,6 +6,7 @@ without a browser in :mod:`test_category_edit`, whose helpers seed the box here.
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 import pytest
@@ -39,7 +40,7 @@ expect = sync_api.expect
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from playwright.sync_api import Locator, Page, ViewportSize
+    from playwright.sync_api import Locator, Page, Route, ViewportSize
 
     from .webui import WebUI
 
@@ -200,6 +201,41 @@ def test_only_a_custom_source_offers_no_aaaa(
     finally:
         _del_rowid(vm, CFG_DNSBL, rowid)
         _drop_feeds(vm, "dnsbl", "smkv4only", "smkpattern")
+
+
+def test_a_found_feed_starts_with_its_action(browser_page: Page, webui: WebUI) -> None:
+    """Issue #6558: a DNSBL feed added with the search field starts with the action that the server gives it.
+
+    The shipped catalog has no DNSBL list to allow, so the server's own answer is changed to one.
+
+    Given: the editor of a new DNSBL group, and a feed of the catalog that the server says to deny
+    When:  the feed is added as it is, and another once the answer says to allow it
+    Then:  the first row says Deny and the second Permit
+    """
+    page = browser_page
+    served: dict[str, str] = {}
+
+    def allow_adguard(route: Route) -> None:
+        response = route.fetch()
+        found = response.json()
+        for item in found:
+            if item["name"] in ("OISD", "AdGuard_DNS_Filter"):
+                served[item["name"]] = item["action"]
+            if item["name"] == "AdGuard_DNS_Filter":
+                item["action"] = "Permit"
+        route.fulfill(response=response, json=found)
+
+    page.route(re.compile(r"[?&]term="), allow_adguard)
+    _open(page, webui, f"{CATEGORY_PAGE}?type=dnsbl&rowid=9999")
+    rows = page.locator("#pfb_entries > tbody > tr")
+    before = rows.count()
+    for n, (term, action) in enumerate([("OISD", "Deny"), ("AdGuard_DNS_Filter", "Permit")]):
+        page.locator("#addentry").click()
+        page.locator("#addentry").press_sequentially(term)
+        page.locator(".ui-autocomplete .ui-menu-item", has_text=term).first.click()
+        expect(rows).to_have_count(before + n + 1, timeout=JS_TIMEOUT_MS)
+        expect(rows.last.locator("[name^=action-]")).to_have_value(action)
+    assert served == {"OISD": "Deny", "AdGuard_DNS_Filter": "Deny"}, "what the server itself said"
 
 
 def test_enter_in_the_search_field_does_not_save(browser_page: Page, webui: WebUI) -> None:

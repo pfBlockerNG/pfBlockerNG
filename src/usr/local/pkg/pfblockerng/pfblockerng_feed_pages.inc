@@ -421,9 +421,10 @@ function pfb_category_providers(string $language = 'EN', string $files = __DIR__
 /**
  * What the group editor offers for $term, the best first: the type's stored feeds, then the catalog's others, then countries, AS numbers and
  * categories, but no feed that the catalog calls discontinued. Each has the entry's `value`, `<kind>|<ref>`, the `name` it gets, and a `label`
- * that says what it is; a stored feed also `noaaaa`, whether it can have the action No AAAA.
+ * that says what it is; a feed also has the `action` that it starts with in a DNSBL group, and a stored one `noaaaa`, whether it can have
+ * the action No AAAA.
  *
- * @return list<array{value: string, name: string, label: string, noaaaa?: bool}>
+ * @return list<array{value: string, name: string, label: string, action?: string, noaaaa?: bool}>
  */
 function pfb_group_entry_search(string $gtype, string $term): array {
 	$term = trim($term);
@@ -436,14 +437,14 @@ function pfb_group_entry_search(string $gtype, string $term): array {
 		if (is_array($feed) && is_string($feed['id'] ?? NULL) && is_string($feed['name'] ?? NULL)) {
 			$stored[$feed['id']] = TRUE;
 			if (!isset($discontinued[$feed['id']]) && $has($feed['name'], isset($feed['text']) ? '' : (string) (pfb_feed_now($feed, $catalog)['url'] ?? ''))) {
-				$found[] = ['value' => "feed|{$feed['id']}", 'name' => $feed['name'], 'noaaaa' => pfb_feed_takes_no_aaaa($feed),
+				$found[] = ['value' => "feed|{$feed['id']}", 'name' => $feed['name'], 'action' => (($offers[$feed['id']] ?? $offers[$feed['catalog_feed'] ?? ''] ?? [])['permit'] ?? FALSE) ? 'Permit' : 'Deny', 'noaaaa' => pfb_feed_takes_no_aaaa($feed),
 					'label' => isset($feed['text']) ? pfb_text('group.entry.source', ['name' => $feed['name']]) : pfb_text('group.entry.feed', ['name' => $feed['name']])];
 			}
 		}
 	}
 	foreach (array_diff_key($offers, $stored) as $id => $feed) {
 		if ($has($feed['header'], $feed['feed'] ?? '', $feed['url'])) {
-			$found[] = ['value' => "feed|{$id}", 'name' => $feed['header'], 'label' => pfb_text('group.entry.catalog', ['name' => $feed['header']])];
+			$found[] = ['value' => "feed|{$id}", 'name' => $feed['header'], 'action' => $feed['permit'] ? 'Permit' : 'Deny', 'label' => pfb_text('group.entry.catalog', ['name' => $feed['header']])];
 		}
 	}
 	if ($gtype === 'dnsbl') {
