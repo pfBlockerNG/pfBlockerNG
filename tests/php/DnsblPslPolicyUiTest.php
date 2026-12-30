@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/PageStatementLoader.php';
+
 /** Step3 UI contract: PSL policy controls use the gateway and exact operator language. */
 final class DnsblPslPolicyUiTest extends TestCase
 {
 	private static function source(): string
 	{
-		$source = file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php');
+		$source = pfb_test_with_texts((string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php'));
 		if ($source === FALSE) {
 			throw new RuntimeException('failed to read DNSBL page');
 		}
@@ -22,7 +24,6 @@ final class DnsblPslPolicyUiTest extends TestCase
 		foreach ([
 			'Wildcard Blocking',
 			'Allow Only Selected Domain Suffixes',
-			'IANA root TLDs',
 			'Recognize Shared-Hosting Suffixes (PSL PRIVATE)',
 			'Allow Shared-Hosting Suffixes (PSL PRIVATE)',
 			'registrable',
@@ -32,6 +33,8 @@ final class DnsblPslPolicyUiTest extends TestCase
 		] as $term) {
 			$this->assertStringContainsString($term, $source, "UI/help must contain '{$term}'");
 		}
+		$this->assertStringContainsString("pfb_text_html('dnsbl.tld_allow.note.root_zone', [], [", $source);
+		$this->assertStringContainsString('IANA root TLDs', pfb_text('dnsbl.tld_allow.note.root_zone', ['link' => '']));
 	}
 
 	public function testPslControlsUseRegisteredGatewayKeysAndScopedVisibility(): void

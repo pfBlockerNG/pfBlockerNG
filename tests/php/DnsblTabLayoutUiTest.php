@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/PageStatementLoader.php';
+
 /**
  * DNSBL tab: Webserver is the second section, Matching refinements live in
  * the DNSBL section, the decision cache too, Exception Alias qualified, Bypass
@@ -13,7 +15,7 @@ final class DnsblTabLayoutUiTest extends TestCase
 {
 	private static function source(): string
 	{
-		$source = file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php');
+		$source = pfb_test_with_texts((string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php'));
 		if ($source === FALSE) {
 			throw new RuntimeException('failed to read DNSBL page');
 		}
@@ -88,10 +90,10 @@ final class DnsblTabLayoutUiTest extends TestCase
 	public function testRedirectExceptionAliasIsQualified(): void
 	{
 		$source = self::source();
-		$this->assertStringContainsString("gettext('DNS Redirect Exception Alias')", $source);
-		$this->assertStringContainsString("gettext('DoT/DoQ Exception Alias')", $source);
+		$this->assertStringContainsString("'dnsbl_redir_exclude',\n\t'DNS Redirect Exception Alias'", $source);
+		$this->assertStringContainsString("\t'DoT/DoQ Exception Alias',", $source);
 		$this->assertDoesNotMatchRegularExpression(
-			"/dnsbl_redir_exclude',\s*\n\s*gettext\('Exception Alias'\)/",
+			"/dnsbl_redir_exclude',\s*\n\s*'Exception Alias'/",
 			$source
 		);
 	}
@@ -109,15 +111,16 @@ final class DnsblTabLayoutUiTest extends TestCase
 	public function testExpandAllToggleSitsOnTheDnsblSectionTitle(): void
 	{
 		$source = self::source();
-		$this->assertStringContainsString('<button type="button" id="pfb_expand_all" class="btn btn-xs btn-default pull-right">Expand all</button>', $source);
+		$this->assertStringContainsString('<button type="button" id="pfb_expand_all" class="btn btn-xs btn-default pull-right"></button>', $source);
 		$this->assertStringNotContainsString('<a href="#" id="pfb_expand_all"', $source);
 		$this->assertStringContainsString("$('#pfb_dnsbl').closest('.panel')", $source);
 		$this->assertStringContainsString('collapses().collapse(', $source);
 		$this->assertStringContainsString("$('form .panel-body.collapse')", $source);
 		$this->assertStringNotContainsString("$('form .panel-collapse')", $source);
 		$this->assertStringContainsString('e.preventDefault()', $source);
-		$this->assertStringContainsString('Expand all', $source);
-		$this->assertStringContainsString('Collapse all', $source);
+		$this->assertStringContainsString("const expand = <?=json_encode('Expand all'", $source);
+		$this->assertStringContainsString("const collapse = <?=json_encode('Collapse all'", $source);
+		$this->assertStringContainsString('$btn.text(anyClosed() ? expand : collapse)', $source);
 	}
 
 	public function testPslAllowPrivateSitsInPublicSuffixHandling(): void

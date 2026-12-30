@@ -18,7 +18,7 @@ final class DnsblPrecedenceHelpTest extends TestCase
 		if ($source === FALSE) {
 			throw new RuntimeException('failed to read ' . $name);
 		}
-		return $source;
+		return pfb_test_with_texts($source);
 	}
 
 	public function testTheDnsblPageListsTheLevelsStrongestFirst(): void
@@ -44,18 +44,15 @@ final class DnsblPrecedenceHelpTest extends TestCase
 	public function testEachSettingSaysAFeedDoesNotOpenItsNames(): void
 	{
 		$source = self::page('pfblockerng_dnsbl.php');
-		foreach ([
-			"An allow of a feed does not open a name blocked here; a <strong>Custom Source</strong> set to <strong>Permit</strong> does.",
-			'This will block all TLDs that are not specifically selected. An allow of a feed does not open them; a <strong>Custom Source</strong> set to <strong>Permit</strong> does. ',
-		] as $text) {
-			$this->assertStringContainsString($text, $source);
-		}
+		$this->assertStringContainsString('An allow of a feed does not open a name blocked here; a <strong>Custom Source</strong> set to <strong>Permit</strong> does.', $source);
+		$this->assertStringContainsString("pfb_text_html('dnsbl.tld_allow.help', ", $source);
+		$this->assertStringContainsString('This will block all TLDs that are not specifically selected. An allow of a feed does not open them; a <strong>Custom Source</strong> set to <strong>Permit</strong> does.', pfb_text_html('dnsbl.tld_allow.help', ['count' => '1']));
 	}
 
 	/** Issue #6096: the same holds between the Group Policies of a client and Baseline. */
 	public function testTheGroupPoliciesPageSaysThatTheStrongestRuleDecides(): void
 	{
-		$source = pfb_test_with_texts(self::page('pfblockerng_group_policies.php'));
+		$source = self::page('pfblockerng_group_policies.php');
 		$last = -1;
 		foreach (['<li>What you permit or block yourself: ', '<li>What your settings block: ', '<li>Feeds and <strong>TOP1M</strong>.</li>',
 			'Between rules of the same strength, the first policy of the client decides.', 'Your own blocks win over <strong>SafeSearch</strong> in any policy.'] as $text) {
@@ -70,12 +67,9 @@ final class DnsblPrecedenceHelpTest extends TestCase
 	public function testTheGroupsOfAPolicySayThatBaselineUsesThemToo(): void
 	{
 		$source = self::page('pfblockerng_group_policies.php');
-		$this->assertStringContainsString("pfb_text_html('policy.groups.help')", $source);
-		$this->assertStringContainsString("pfb_text_html('policy.groups.help.policies_alone')", $source);
-		$this->assertStringContainsString('Baseline uses a new group too, so what a group blocks or permits applies to other clients too.', pfb_text_html('policy.groups.help'));
-		$this->assertStringContainsString('clear it in <strong>Baseline</strong> before you enable it.', pfb_text_html('policy.groups.help.policies_alone'));
-		$this->assertStringContainsString("pfb_text_html('policy.enabled.help')", $source);
-		$this->assertSame('After the policies of a client comes <strong>Baseline</strong>: the DNSBL settings and the DNSBL groups for every client.', pfb_text_html('policy.enabled.help'));
+		$this->assertStringContainsString('Baseline uses a new group too, so what a group blocks or permits applies to other clients too.', $source);
+		$this->assertStringContainsString('clear it in <strong>Baseline</strong> before you enable it.', $source);
+		$this->assertStringContainsString('After the policies of a client comes <strong>Baseline</strong>: the DNSBL settings and the DNSBL groups for every client.', $source);
 	}
 
 	/** Issue #6300: these pages are for users without Group Policies too, for whom there is no Baseline. */

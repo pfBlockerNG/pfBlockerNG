@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/PageStatementLoader.php';
+
 /**
  * Enable DNSBL infoblock: v4 evaluation order from evaluate_domain().
  *
@@ -14,7 +16,7 @@ final class DnsblEvalOrderHelpTest extends TestCase
 {
 	private static function source(): string
 	{
-		$source = file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php');
+		$source = pfb_test_with_texts((string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php'));
 		if ($source === FALSE) {
 			throw new RuntimeException('failed to read DNSBL page');
 		}
@@ -53,11 +55,11 @@ final class DnsblEvalOrderHelpTest extends TestCase
 	{
 		$source = self::source();
 		$help = self::pfbDnsblHelp($source);
-		$this->assertStringContainsString('{$dnsbl_text}', $help);
+		$this->assertStringContainsString('. $dnsbl_text', $help);
 		$this->assertStringNotContainsString(
 			'class="infoblock"',
 			$help,
-			'Enable DNSBL setHelp must not stack a second infoblock beside {$dnsbl_text}'
+			'Enable DNSBL setHelp must not stack a second infoblock beside $dnsbl_text'
 		);
 		$this->assertStringContainsString('id="dnsbl_eval_order"', $source);
 	}

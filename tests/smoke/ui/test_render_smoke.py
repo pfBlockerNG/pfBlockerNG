@@ -537,6 +537,11 @@ _REFUSED_SAVES: tuple[tuple[str, dict[str, str], str], ...] = (
         {"top1mCount": "0"},
         "must be a whole number from 1 to 1000000.",
     ),
+    (
+        "/pfblockerng/pfblockerng_dnsbl.php",
+        {"pfb_py_cache_max": "5"},
+        "must be a whole number between 1000 and 5000000.",
+    ),
 )
 
 
