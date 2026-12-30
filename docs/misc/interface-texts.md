@@ -82,9 +82,11 @@ driver resolves it.
 4. Leave out what is not translated yet: it is shown in English.
 5. Keep `**` and backticks in pairs, and use neither in a label or another text whose English has none.
 6. A bold name of a page, field or button that is still shown in English stays in English, so that it matches the screen.
-7. Save the file as UTF-8 without a byte order mark.
+7. Save the file as UTF-8 without a byte order mark. Keep the keys in the order and with the indentation of `en.json`.
 8. To see the result, copy the file to `/usr/local/pkg/pfblockerng/i18n/` on a pfSense test system, choose the language in
    **System > General Setup** and open **Firewall > pfBlockerNG > IP**.
 9. Open a pull request against `devel`. The test refuses a file name with other characters than letters and `_`, a key that
    `en.json` does not have or that stands twice, other placeholders, a `|` that the English does not have, the usual HTML tags and
-   entities, and markup that does not end or stands in a label. The file needs no other test.
+   entities, markup that does not end or stands in a label, and keys in another order or with another indentation. The live
+   browser test `tests/smoke/ui/test_browser_languages.py` opens the pages in every language of the folder: it fails on a page
+   without translated texts and on a button, label or heading that no longer fits. The file needs no other test.
