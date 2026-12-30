@@ -1086,10 +1086,11 @@ function pfb_shared_feeds_stored(string $projection, int $what): array {
  * entry whose feed is left out.
  *
  * @param callable(): array<string, array{string, string}> $interfaces realif => its IPv4 and IPv6 address
+ * @param bool $asked whether it is Core that is asked about a save: an entry on No AAAA that cannot have it then stays, for Core to refuse
  * @return array{feeds: array<int, array<string, mixed>>, groups: array<int, array<string, mixed>>} keyed by the place in the stored section,
  *   and so are a group's `entries`
  */
-function pfb_core_shared_feeds(string $projection, callable $interfaces): array {
+function pfb_core_shared_feeds(string $projection, callable $interfaces, bool $asked = FALSE): array {
 	$gtype = substr($projection, 6);
 	$feeds = $names = $groups = $taken = $entries = [];
 	foreach (pfb_shared_feeds_stored($projection, 1) as $stored) {
@@ -1125,6 +1126,7 @@ function pfb_core_shared_feeds(string $projection, callable $interfaces): array 
 		foreach (is_array($stored['item'] ?? NULL) ? $stored['item'] : [] as $i => $item) {
 			$entry = pfb_shared_entry_native($item, $gtype);
 			$shows = $names[$entry['ref']] ?? $entry['name'] ?? $entry['ref'];
+			$noaaaa = $asked ? [$entry['ref'] => TRUE] : $noaaaa;
 			if (pfb_shared_entry_faults($entry, $gtype, '', $names, $noaaaa) === [] && !in_array($entry['ref'], array_column($group['entries'], 'ref'), TRUE) && !isset($shown[$shows])) {
 				$group['entries'][$i] = $entry;
 				$shown[$shows] = TRUE;

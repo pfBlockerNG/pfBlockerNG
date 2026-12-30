@@ -246,7 +246,7 @@ function pfb_feeds_faults(string $gtype, array $feeds, array $groups, array $mor
 	foreach ($paths as $path => $value) {
 		config_set_path("{$path}/config", $value);
 	}
-	$native = pfb_core_shared_feeds("feeds/{$gtype}", 'pfb_core_interface_addresses');
+	$native = pfb_core_shared_feeds("feeds/{$gtype}", 'pfb_core_interface_addresses', TRUE);
 	foreach ($was as $path => $value) {
 		if ($value === NULL) {
 			config_del_path($path);

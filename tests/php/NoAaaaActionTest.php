@@ -136,6 +136,22 @@ final class NoAaaaActionTest extends TestCase
 			pfb_feeds_faults('dnsbl', pfb_shared_feeds_stored('feeds/dnsbl', 0), pfb_shared_feeds_stored('feeds/dnsbl', 1)));
 	}
 
+	/** What is stored leaves such an entry out: a page that is about to store one has Core refuse it, or it would be saved and do nothing. */
+	public function testCoreIsAskedAboutAnActionThatTheEntryCannotHave(): void
+	{
+		self::store([self::NAMES => 'NoAAAA', self::REGEX => 'NoAAAA', self::LIST => 'NoAAAA']);
+		$groups = pfb_shared_feeds_stored('feeds/dnsbl', 1);
+		$groups[0]['item'][] = ['kind' => 'category', 'state' => 'Disabled', 'action' => 'NoAAAA', 'provider' => 'ut1', 'category' => 'adult'];
+		$asked = NULL;
+		$GLOBALS['pfb_test_core_call'] = static function (string $method, ?array $params) use (&$asked): array {
+			$asked = $params;
+			return ['status' => 200, 'body' => [], 'error' => NULL];
+		};
+		pfb_feeds_faults('dnsbl', pfb_shared_feeds_stored('feeds/dnsbl', 0), $groups);
+		$this->assertSame([self::NAMES => 'noaaaa', self::REGEX => 'noaaaa', self::LIST => 'noaaaa', 'ut1/adult' => 'noaaaa'],
+			array_column($asked['changes']['feeds/dnsbl']['groups'][0]['entries'], 'action', 'ref'));
+	}
+
 	/** A policy of a development build: its own list is gone, and what it said of No AAAA besides that stays. */
 	#[TestWith(['on', 'fallthrough'])]
 	#[TestWith(['off', 'off'])]
