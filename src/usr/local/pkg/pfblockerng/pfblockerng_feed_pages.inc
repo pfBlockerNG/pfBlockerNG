@@ -502,7 +502,7 @@ const PFB_CRON_HOURS = ['01hour' => 1, '02hours' => 2, '03hours' => 3, '04hours'
 function pfb_catalog_feed_frequency(string $stated, string $cron): string {
 	preg_match('/^P(T?)(\d+)([MHDW])$/D', $stated, $part);
 	$hours = (int) ($part[2] ?? 0) * match (($part[1] ?? '') . ($part[3] ?? '')) { 'TM' => 1 / 60, 'TH' => 1, 'D' => 24, 'W' => 168, 'M' => 720, default => 0 };
-	$lower = array_filter(PFB_CRON_HOURS, static fn(int $every): bool => $every <= $hours && $every > (PFB_CRON_HOURS[$cron] ?? 0));
+	$lower = array_filter(PFB_CRON_HOURS, static fn(int $every): bool => $every <= $hours && $every > (PFB_CRON_HOURS[$cron] ?? INF));
 	return array_key_last($lower) ?? $cron;
 }
 
@@ -648,13 +648,16 @@ function pfb_group_prefill(string $gtype, string $action, string $what, array $g
 	$category = in_array($category, $in, TRUE) ? $category : $in[0] ?? '';
 	$name = pfb_category_group_name($category);
 	$at = $into === '' ? FALSE : array_search($into ?? $name, $names, TRUE);
+	if ($into === NULL && $at !== FALSE && isset(PFB_CATEGORY_ACTIONS[$category]) && str_starts_with((string) ($groups[$at]['action'] ?? ''), 'Permit_')) {
+		$at = FALSE;	// or its rules let in what the feed lists
+	}
 	$group = $at !== FALSE ? $groups[$at] : ['aliasname' => pfb_feed_free_name($name, $names), 'description' => pfb_catalog_categories($gtype)[$category]['description'] ?? '',
 		'action' => $gtype === 'dnsbl' ? 'unbound' : PFB_CATEGORY_ACTIONS[$category] ?? 'Disabled', 'logging' => 'default'];
 	$rows = [];
 	if (!in_array($what, array_map('pfb_entry_ref', is_array($group['item'] ?? NULL) ? $group['item'] : []), TRUE)) {	// off, when it first needs a key or a credential set
 		$stored = array_column(array_filter(pfb_shared_feeds_stored("feeds/{$gtype}", 0), 'is_array'), NULL, 'id');
 		$usable = pfb_feed_use_errors(pfb_feed_now($stored[$what] ?? pfb_feed_of_catalog($feed, '', []), pfb_catalog_feeds($gtype))) === [];
-		$rows = [['value' => "feed|{$what}", 'state' => $usable ? 'Enabled' : 'Disabled'] + PFB_ENTRY_ROW];
+		$rows = [['value' => "feed|{$what}", 'state' => $usable ? 'Enabled' : 'Disabled', 'action' => $feed['permit'] ? 'Permit' : 'Deny'] + PFB_ENTRY_ROW];
 	}
 	return [$at === FALSE ? count($groups) : $at, $group, $rows];
 }
@@ -672,9 +675,11 @@ function pfb_group_add_to_html(string $gtype, string $id, string $category, arra
 	$html = '';
 	foreach ($choices as $into => $text) {	// links, so what the menu shows is always the group that is open
 		$url = '/pfblockerng/pfblockerng_category_edit.php?' . http_build_query(['type' => $gtype, 'act' => 'add', 'atype' => $id, 'category' => $category, 'into' => $into]);
-		$html .= '<li' . ((string) $into === $open ? ' class="active"' : '') . '><a href="' . htmlspecialchars($url) . '"' . ((string) $into === $open ? ' aria-current="true"' : '') . '>' . htmlspecialchars($text) . '</a></li>';
+		[$class, $current] = (string) $into === $open ? [' class="active"', ' aria-current="true"'] : ['', ''];
+		$html .= "<li{$class}><a href=\"" . htmlspecialchars($url) . "\"{$current}>" . htmlspecialchars($text) . '</a></li>';
 	}
-	return '<div id="pfb_add_to">' . pfb_text_html('group.add_to.label', ['name' => $feed['header']]) . ' <span class="btn-group"><button type="button" class="btn btn-default dropdown-toggle" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">'
+	return '<div id="pfb_add_to"><span id="pfb_add_to_label">' . pfb_text_html('group.add_to.label', ['name' => $feed['header']])
+		. '</span> <span class="btn-group"><button type="button" id="pfb_add_to_open" aria-labelledby="pfb_add_to_label pfb_add_to_open" class="btn btn-default dropdown-toggle" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">'
 		. htmlspecialchars($choices[$open]) . " <span class=\"caret\"></span></button><ul class=\"dropdown-menu\">{$html}</ul></span></div>";
 }
 
@@ -805,7 +810,7 @@ function pfb_catalog_categories(string $gtype): array {
 
 /**
  * The feeds and alternates that the catalog offers for $gtype, in its order (issue #6106): each with the facts of its feed, with `alternative`,
- * whether it is an alternate, and with `register`, the page where the user gets the account that it needs, or ''.
+ * whether it is an alternate, with `permit`, whether it lists what to allow, and with `register`, the page where the user gets the account that it needs, or ''.
  *
  * @return list<array<string, mixed>>
  */
@@ -816,7 +821,7 @@ function pfb_catalog_offers(string $gtype): array {
 		foreach ($group['feeds'] ?? [] as $feed) {
 			foreach (($feed['status'] ?? '') === 'discontinued' ? [] : [$feed, ...array_values($feed['alternate'] ?? [])] as $n => $one) {
 				if (($one['status'] ?? '') !== 'discontinued') {
-					$offers[] = ['alternative' => $n > 0, 'register' => $catalog['credentials'][$one['credential'] ?? '']['register'] ?? $one['register'] ?? '']
+					$offers[] = ['alternative' => $n > 0, 'permit' => ($group['action'] ?? '') === 'permit', 'register' => $catalog['credentials'][$one['credential'] ?? '']['register'] ?? $one['register'] ?? '']
 						+ $one + array_intersect_key($feed, array_flip(PFB_FEED_FACTS));
 				}
 			}

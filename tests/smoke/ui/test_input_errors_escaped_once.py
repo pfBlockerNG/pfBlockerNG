@@ -1,8 +1,8 @@
 """Tier-A render check: an input error is escaped once (issue #6385).
 
 pfSense's ``print_input_errors()`` escapes each error itself. A page that escapes the error first shows ``&amp;`` and
-``&gt;`` to the user as text. The link ``act=addgroup`` of the group editor names a group that the feeds catalog does
-not have, so the page shows an error that holds the name as it was sent, without a save.
+``&gt;`` to the user as text. The link ``act=addgroup`` of the group editor opens it for an address to allow, and for
+nothing else, so any other name gives an error that holds it as it was sent, without a save.
 """
 
 from __future__ import annotations

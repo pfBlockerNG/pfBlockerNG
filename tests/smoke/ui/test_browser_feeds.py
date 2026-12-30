@@ -256,7 +256,7 @@ def test_a_feed_is_added_to_the_group_that_the_user_chooses(
 
     Given: a stored group whose name is not that of a category
     When:  the user adds a feed of the category Attackers, chooses that group, and then a new one
-    Then:  the page shows each group as soon as it is chosen, with the feed as its last entry; nothing is saved
+    Then:  the page shows each group as soon as it is chosen, with the feed among its entries
     """
     page = browser_page
     rowid = _free_rowid(smoke_vm, CFG_IPV4)
