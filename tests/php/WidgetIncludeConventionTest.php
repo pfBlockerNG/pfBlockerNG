@@ -34,7 +34,7 @@ final class WidgetIncludeConventionTest extends TestCase
 		if (!preg_match('/<\?php\n(.*?)\nfunction pfb_widget_post_allowed/s', $src, $m)) {
 			$this->fail('could not locate the variable-assignment prologue before pfb_widget_post_allowed()');
 		}
-		eval($m[1]);
+		eval(str_replace('__DIR__', var_export(dirname(self::WIDGET_INC), TRUE), $m[1]));
 
 		$this->assertTrue(isset($pfblockerng_allow_multiple_widget_copies), '$pfblockerng_allow_multiple_widget_copies must be defined');
 		$this->assertFalse($pfblockerng_allow_multiple_widget_copies, 'the widget is a singleton (fixed POST action URL, one config block) -- must be FALSE');
@@ -42,6 +42,7 @@ final class WidgetIncludeConventionTest extends TestCase
 		// Control: the pre-existing sibling convention variables must still be
 		// defined too (this fix must not disturb them).
 		$this->assertTrue(isset($pfblockerng_title), '$pfblockerng_title must still be defined');
+		$this->assertSame('<span title="Open &quot;Reports&quot; &gt; &quot;Unified&quot;">pfBlockerNG</span>', $pfblockerng_title);
 		$this->assertTrue(isset($pfblockerng_title_link), '$pfblockerng_title_link must still be defined');
 	}
 }

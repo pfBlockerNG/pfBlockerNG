@@ -130,7 +130,8 @@ final class InterfaceTextsTest extends TestCase
 	{
 		$found = [];
 		foreach (self::CONVERTED as $page) {
-			$source = (string) file_get_contents(self::SRC . '/usr/local/www/' . ($page === 'widget' ? 'widgets/widgets/pfblockerng.widget.php' : "pfblockerng/pfblockerng_{$page}.php"));
+			$files = $page === 'widget' ? ['widgets/widgets/pfblockerng.widget.php', 'widgets/include/widget-pfblockerng.inc', 'widgets/javascript/pfblockerng.js'] : ["pfblockerng/pfblockerng_{$page}.php"];
+			$source = implode("\n?>", array_map(static fn(string $file): string => (string) file_get_contents(self::SRC . "/usr/local/www/{$file}"), $files));
 			$source = implode('', array_map(static fn(PhpToken $token): string => $token->is([T_COMMENT, T_DOC_COMMENT]) ? '' : $token->text, PhpToken::tokenize($source)));
 			preg_match_all('/gettext\((?!\'Firewall\'\)).*|new Form(?:_Section)?\(\'.*|(?<![=?-])>\s*(?!(?:André Brait|GitHub|Mastodon|Reddit)<)[A-Z][a-z]+.*/', $source, $matches);
 			$script = implode('', array_column(array_filter(token_get_all($source), static fn(array|string $token): bool => is_array($token) && $token[0] === T_INLINE_HTML), 1));

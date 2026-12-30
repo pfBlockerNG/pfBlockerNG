@@ -618,8 +618,9 @@ function pfBlockerNG_get_header($mode='') {
 
 	// Collect Last packet clear timestamps
 	if ($pfb['enable'] === PfbToggle::On) {
-		$ip_last_clear		= htmlspecialchars((string) ($resolver_stats['lastClear']['ip'] ?? '') ?: pfb_text('widget.unknown'));
-		$dnsbl_last_clear	= htmlspecialchars((string) ($resolver_stats['lastClear']['dnsbl'] ?? '') ?: pfb_text('widget.unknown'));
+		// Core's own word before the first clear is 'Unknown'
+		[$ip_last_clear, $dnsbl_last_clear] = array_map(static fn(mixed $time): string => in_array($time, array(NULL, '', 'Unknown'), TRUE) ? pfb_text('widget.unknown') : (string) $time,
+			array($resolver_stats['lastClear']['ip'] ?? NULL, $resolver_stats['lastClear']['dnsbl'] ?? NULL));
 	}
 
 	// issue #3588: the pfB-DNS status row exists only while pfB-DNS is on
@@ -1003,3 +1004,12 @@ if (isset($_GET['pfb_widget_not_saved'])) {
 		</div>
 	</div>
 </form>
+
+<script>
+var pfBlockerNG_clearTexts = <?=json_encode(array(
+	'title'		=> pfb_text('widget.clear_dialog.title'),
+	'help'		=> '<div><p>' . pfb_text_html('widget.clear_dialog.help') . '</p><p><span class="text-danger">' . pfb_text_html('common.warning') . '</span> '
+		. pfb_text_html('widget.clear_dialog.help.ip') . '</p></div>',
+	'all'		=> pfb_text('widget.clear_dialog.all'),
+	'cancel'	=> pfb_text('common.cancel')), JSON_HEX_TAG | JSON_HEX_AMP)?>;
+</script>

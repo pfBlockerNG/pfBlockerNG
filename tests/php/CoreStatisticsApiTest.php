@@ -192,6 +192,16 @@ PHP;
 		$this->assertMatchesRegularExpression('/DNSBL_Ads/', $run['stdout']);
 	}
 
+	public function testTheClearStampIsEscapedOnceOnThePageAndPlainInTheRefresh(): void
+	{
+		$answers = ['GetResolverStats' => ['lastClear' => ['ip' => 'a & b', 'dnsbl' => 'c & d']] + self::resolverStats()];
+
+		$page = $this->runWidget([], [], $answers)['stdout'];
+		$this->assertStringContainsString("\nLast clear: a &amp; b\"", $page);
+		$this->assertStringContainsString("\nLast clear: c &amp; d\"", $page);
+		$this->assertStringContainsString('_BR_Last clear: a & b||title', $this->runWidget(['getNewWidget' => '1'], [], $answers)['stdout']);
+	}
+
 	/**
 	 * Scenario: the widget tells a Core outage apart from a missing database.
 	 * Given a Core that does not answer GetDNSBLStats,

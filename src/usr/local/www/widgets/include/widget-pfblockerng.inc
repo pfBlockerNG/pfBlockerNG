@@ -20,8 +20,10 @@
  * limitations under the License.
  */
 
+require_once(dirname(__DIR__, 3) . '/pkg/pfblockerng/pfblockerng_extra.inc');
+
 //set variables for custom title and link
-$pfblockerng_title = '<span title="Open &quot;Reports&quot; &gt; &quot;Unified&quot;">pfBlockerNG</span>';
+$pfblockerng_title = '<span title="' . pfb_text_html('widget.open.unified') . '">pfBlockerNG</span>';
 $pfblockerng_title_link = 'pfblockerng/pfblockerng_alerts.php?view=unified';
 // issue #1777: pfSense dashboard widget-include convention (same family as
 // $widgetname/$pfblockerng_title above); the widget is a singleton (fixed POST

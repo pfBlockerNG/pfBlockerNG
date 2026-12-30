@@ -134,7 +134,7 @@ PHP;
 			. "\$GLOBALS['pfb_test_pf_rules'] = [['tracker' => '100', 'packets' => 77]];";
 		$result = $this->runWidget(['getNewWidget' => '1'], [], FALSE, $setup);
 		$this->assertSame(0, $result['status'], $result['stderr']);
-		$this->assertStringContainsString('Deny||Number of BLOCK & REJECT packet(s) blocked: 77_BR_', $result['stdout']);
+		$this->assertMatchesRegularExpression('/^Deny\|\|Number of BLOCK & REJECT packet\(s\) blocked: 77_BR_.*\|\|title$/m', $result['stdout']);
 	}
 
 	/**
