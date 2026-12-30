@@ -51,12 +51,16 @@ func TestAnEDNSQueryOnAnEncryptedTransportGetsAPaddedReply(t *testing.T) {
 					t.Fatalf("%s, %s, client %s: reply %+v; want the answer, or REFUSED for %s", name, asked, source, reply, clientRefused)
 				}
 				if name == "UDP" || name == "TCP" || asked == "no EDNS" {
-					want := len(wire)
+					want, records := len(wire), 0
 					if asked != "no EDNS" {
-						want -= 6
+						want, records = want-6, 1 // a query with an OPT record gets one back, without padding (RFC 6891, section 6.1.1)
 					}
-					if source == clientAllowed && len(got) != want || source == clientRefused && len(reply.Additionals) != 0 {
-						t.Errorf("%s, %s, client %s: the reply is %d bytes, %+v; want it unpadded", name, asked, source, len(got), reply)
+					if source == clientAllowed && len(got) != want || len(reply.Additionals) != records {
+						t.Errorf("%s, %s, client %s: the reply is %d bytes, %+v; want it unpadded, with %d OPT records", name, asked, source, len(got), reply, records)
+						continue
+					}
+					if records == 1 && len(reply.Additionals[0].Body.(*dnsmessage.OPTResource).Options) != 0 {
+						t.Errorf("%s, %s, client %s: the reply has the options %+v; want none", name, asked, source, reply.Additionals[0].Body)
 					}
 					continue
 				}

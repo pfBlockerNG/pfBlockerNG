@@ -2,6 +2,7 @@ package dns
 
 import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/dnswire"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/local"
 
@@ -318,8 +319,19 @@ const (
 	ownLocal = "local_record"
 )
 
-// own is what pfB-DNS answers itself, and by what; nil when it asks the decider.
+// own is what pfB-DNS answers itself, and by what; nil when it asks the decider. A query that the forwarder and Unbound refuse, such as
+// one with an unknown EDNS version, is theirs to refuse for these names too (#6538).
 func (g *gateway) own(local netip.Addr, plain, udp bool, wire []byte) (reply []byte, by string) {
+	if reply, by = g.ownAnswer(local, plain, udp, wire); reply == nil {
+		return nil, ""
+	}
+	if _, refusal, err := dnswire.ParseQuery(wire); refusal != 0 || err != nil {
+		return nil, ""
+	}
+	return forward.WithOPT(wire, reply), by
+}
+
+func (g *gateway) ownAnswer(local netip.Addr, plain, udp bool, wire []byte) (reply []byte, by string) {
 	if g.ddr != nil {
 		designated := local
 		if !plain {

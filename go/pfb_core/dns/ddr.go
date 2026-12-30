@@ -7,6 +7,9 @@ import (
 	"sync/atomic"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
 )
 
 // issue #3583: with --ddr the gateway answers every query at or under resolver.arpa. itself (RFC 9462), after the ACL and
@@ -18,8 +21,6 @@ const (
 	ddrTTL        = 300
 	ddrZone       = "resolver.arpa."
 	ddrDesignated = "_dns.resolver.arpa."
-	ddrUDPFloor   = 512  // what a UDP reply may carry without EDNS (RFC 1035 4.2.1), and the least with it
-	ddrUDPCeiling = 1232 // advertised in the OPT of every reply with one, and the most a UDP reply carries
 	ddrDoHPort    = 443
 	ddrDoQPort    = 853
 )
@@ -137,7 +138,6 @@ func (d *ddr) answer(wire []byte, local netip.Addr, udp bool) []byte {
 	if _, err := p.Question(); err != dnsmessage.ErrSectionDone {
 		return nil
 	}
-	size, edns := clientOPT(&p)
 
 	msg := replyTo(h, q)
 	switch {
@@ -155,7 +155,7 @@ func (d *ddr) answer(wire []byte, local netip.Addr, udp bool) []byte {
 	if len(msg.Answers) == 0 {
 		msg.Authorities = []dnsmessage.Resource{soaRecord(ddrZoneName)}
 	}
-	return packReply(wire, msg, size, edns, udp)
+	return packReply(wire, msg, udp)
 }
 
 // replyTo is the reply to the query behind h and q that this gateway makes itself (DDR and the DNS name): authoritative,
@@ -170,50 +170,18 @@ func replyTo(h dnsmessage.Header, q dnsmessage.Question) dnsmessage.Message {
 	}
 }
 
-// packReply is msg on the wire, with the OPT record the query's EDNS earned. size and edns are clientOPT's; a UDP reply over
-// what the client can take (at least 512 bytes, at most 1232) is the empty answer with TC set. A message that cannot be packed
-// is SERVFAIL.
-func packReply(wire []byte, msg dnsmessage.Message, size uint16, edns, udp bool) []byte {
-	var opt []dnsmessage.Resource
-	if edns {
-		var oh dnsmessage.ResourceHeader
-		_ = oh.SetEDNS0(ddrUDPCeiling, dnsmessage.RCodeSuccess, false)
-		opt = []dnsmessage.Resource{{Header: oh, Body: &dnsmessage.OPTResource{}}}
-		msg.Additionals = append(msg.Additionals, opt...)
-	}
+// packReply is msg on the wire, with the OPT record that the query's EDNS earns; a UDP reply over what the client can take is the empty
+// answer with TC set. A message that cannot be packed is SERVFAIL.
+func packReply(wire []byte, msg dnsmessage.Message, udp bool) []byte {
 	out, err := msg.Pack()
 	if err != nil {
 		return buildServfail(wire)
 	}
-	limit := ddrUDPFloor
-	if edns {
-		limit = min(max(int(size), ddrUDPFloor), ddrUDPCeiling)
-	}
-	if udp && len(out) > limit {
-		msg.Answers, msg.Authorities, msg.Additionals, msg.Truncated = nil, nil, opt, true
-		out, _ = msg.Pack()
+	out = forward.WithOPT(wire, out)
+	if udp {
+		return decider.FitUDP(wire, out)
 	}
 	return out
-}
-
-// clientOPT is the UDP payload size the query's OPT record advertises; ok is false when it has none, or when what follows
-// the question does not parse (the query then gets the answer a client without EDNS gets).
-func clientOPT(p *dnsmessage.Parser) (size uint16, ok bool) {
-	if p.SkipAllAnswers() != nil || p.SkipAllAuthorities() != nil {
-		return 0, false
-	}
-	for {
-		h, err := p.AdditionalHeader()
-		if err != nil {
-			return 0, false
-		}
-		if h.Type == dnsmessage.TypeOPT {
-			return uint16(h.Class), true
-		}
-		if p.SkipAdditional() != nil {
-			return 0, false
-		}
-	}
 }
 
 // asciiEqualFold compares a with lower, which is lower case: DNS folds ASCII only, which strings.EqualFold does not.

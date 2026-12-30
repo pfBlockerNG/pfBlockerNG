@@ -191,11 +191,10 @@ func (n *nameAnswers) answer(wire []byte, local netip.Addr, udp bool) []byte {
 	if _, err := p.Question(); err != dnsmessage.ErrSectionDone {
 		return nil
 	}
-	size, edns := clientOPT(&p)
 	msg := replyTo(h, q)
 	if !ip.IsValid() {
 		msg.Authorities = []dnsmessage.Resource{soaRecord(q.Name)}
-		return packReply(wire, msg, size, edns, udp)
+		return packReply(wire, msg, udp)
 	}
 
 	rr := dnsmessage.Resource{Header: dnsmessage.ResourceHeader{Name: q.Name, Class: dnsmessage.ClassINET, TTL: nameTTL}}
@@ -205,5 +204,5 @@ func (n *nameAnswers) answer(wire []byte, local netip.Addr, udp bool) []byte {
 		rr.Body = &dnsmessage.AAAAResource{AAAA: ip.As16()}
 	}
 	msg.Answers = []dnsmessage.Resource{rr}
-	return packReply(wire, msg, size, edns, udp)
+	return packReply(wire, msg, udp)
 }
