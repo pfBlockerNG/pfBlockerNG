@@ -49,8 +49,8 @@ def test_keys_added_at_the_same_place_merge_sorted(tmp_path: Path) -> None:
 
 
 def test_each_side_keeps_its_change_and_its_removal(tmp_path: Path) -> None:
-    """A text changed on one side, a key removed on the other, and the same key added on both with one text."""
-    base = {"a": "A", "b": "B", "c": "C"}
+    """A text changed on one side, a key removed on the other or on both, and a key added on both with one text."""
+    base = {"a": "A", "b": "B", "c": "C", "gone": "G"}
     ours = {"a": "A2", "b": "B", "c": "C", "n": "N"}
     theirs = {"a": "A", "c": "C", "n": "N"}
 
@@ -127,7 +127,7 @@ def repo(tmp_path: Path) -> Path:
 
 
 def test_a_rebase_in_a_clone_that_ran_the_setup_merges_a_translation_by_key(repo: Path) -> None:
-    assert _git(repo, "rebase", "devel").returncode != 0, (
+    assert "CONFLICT (content)" in _git(repo, "rebase", "devel").stdout, (
         "the line merge must conflict here, or this test proves nothing"
     )
     _git(repo, "rebase", "--abort")
