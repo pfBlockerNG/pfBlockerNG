@@ -80,6 +80,42 @@ final class ReportsSmallDefectsTest extends TestCase
 		$this->assertSame([2 => [84 => '0']], $scope['filterfieldsarray']);
 	}
 
+	/** Issue #6452: the filter button of a statistics row whose value is 0 filters for it. */
+	public function testTheFilterButtonOfARowWithTheValueZeroIsAFilter(): void
+	{
+		$_POST = array_fill_keys(array_map(static fn(string $field): string => "filterlogentries_{$field}", ['iprule', 'ipint', 'ipproto', 'ipsrcip', 'ipdstip', 'ipsrcport',
+			'ipdstport', 'ipgeoip', 'ipalias', 'ipfeed', 'ipdsthostname', 'ipsrchostname', 'ipasn', 'ipdate']), '') + ['filterlogentries_submit_ipasn' => '0'];
+
+		$scope = pfb_test_page_eval(pfb_test_page_region(self::PAGE, '$filter_type = array();', '// Clear Filter Alerts'),
+			['pfb' => [], 'filterfieldsarray' => [[], [], []]]);
+
+		$this->assertTrue($scope['pfb']['filterlogentries'] ?? NULL);
+		$this->assertSame([0 => [18 => '0']], $scope['filterfieldsarray']);
+	}
+
+	/** Issue #6452: the automatic refresh gives the filter back to the page, and a filter for 0 comes back as it was. */
+	public function testAFilterForZeroComesBackFromTheRefresh(): void
+	{
+		$_REQUEST = ['refresh' => urlencode('{"2":{"84":"0","85":"a.example"}}')];
+		try {
+			$scope = pfb_test_page_eval(pfb_test_page_region(self::PAGE, "// Re-enable any Alert 'filter settings' on page refresh", "\t\t\$pfb['filterlogentries']\t= TRUE;") . '}',
+				['pfb' => [], 'filterfieldsarray' => [[], [], []]]);
+		} finally {
+			$_REQUEST = [];
+		}
+
+		$this->assertSame([84 => '0', 85 => 'a.example'], $scope['filterfieldsarray'][2]);
+	}
+
+	/** Issue #6440: the page gives its disabled groups to the panels, and the panels give them to each table. */
+	public function testThePanelsOfThePageGetTheDisabledGroups(): void
+	{
+		$panels = pfb_stats_panels(['dnsblgptotal' => self::GROUPS], ['dnsblgptotal' => ['Ads' => 0]], [], 'max', [], [], ['Ads' => TRUE]);
+
+		$this->assertStringContainsString('>Ads&emsp;(Disabled)</td>', $panels[0]['html']);
+		$this->assertStringContainsString('$alert_stats[\'distinct\'][$alert_view] ?? [], $disabled_groups ?? [])', pfb_test_page_source(self::PAGE));
+	}
+
 	/** Issue #6452: every panel of the DNS Reply statistics can be hidden, Top Reply GeoIP too. */
 	public function testEveryPanelOfTheDnsReplyStatisticsCanBeHidden(): void
 	{
@@ -102,5 +138,6 @@ final class ReportsSmallDefectsTest extends TestCase
 		$this->assertSame('alert', $view(['save' => 'Save', 'pageview' => ['x']]));
 		$this->assertSame('alert', $view(['save' => 'Save']));
 		$this->assertStringContainsString("pfb_text('common.save'),\n", pfb_test_page_region(self::PAGE, '$btn_save = new Form_Button(', "'fa-solid fa-save'"));
+		$this->assertStringContainsString("\$form->addGlobal(new Form_Input('pageview', 'pageview', 'hidden', \$alert_view));", pfb_test_page_source(self::PAGE));
 	}
 }

@@ -205,6 +205,7 @@ test('opening a dialog stops the automatic refresh that the browser has schedule
 test('the description of a whitelisted IP address is a Whitelist description', () => {
 	const page = loadPage();
 	assert.equal(page.describe('ip').opts.title, 'Whitelist description:');
+	assert.equal(pageTexts(SOURCE).describe.ip.prompt, 'Please enter Whitelist description');
 	assert.equal(page.describe('exempt').opts.title, 'Exempt description:');
 	assert.equal(page.describe('customlist').opts.title, 'Block description:');
 });

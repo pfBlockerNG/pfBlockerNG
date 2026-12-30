@@ -614,7 +614,7 @@ if (isset($_POST) && !empty($_POST)) {
 			}
 
 			foreach ($ftypes as $submit_type => $final_type) {
-				if (isset($_POST['filterlogentries_submit_' . $submit_type]) && !empty($_POST['filterlogentries_submit_' . $submit_type])) {
+				if (isset($_POST['filterlogentries_submit_' . $submit_type]) && $_POST['filterlogentries_submit_' . $submit_type] !== '') {	// 0 is a value
 					$final_type = $ftypes[$submit_type];
 
 					// Split SRC/DST In/Outbound field into two filter fields (IP/GeoIP)
@@ -636,7 +636,8 @@ if (isset($_POST) && !empty($_POST)) {
 						$_POST['filterlogentries_ipgeoip']		= pfb_filter($data[1], PFB_FILTER_HTML, 'alerts filter');
 					}
 					else {
-						$_POST['filterlogentries_' . $final_type] = pfb_filter($_POST['filterlogentries_submit_' . $submit_type], PFB_FILTER_HTML, 'alerts filter');
+						$row_value = $_POST['filterlogentries_submit_' . $submit_type];
+						$_POST['filterlogentries_' . $final_type] = $row_value === '0' ? '0' : pfb_filter($row_value, PFB_FILTER_HTML, 'alerts filter');
 					}
 
 					// Apply POST setting
@@ -4697,7 +4698,7 @@ $stats = pfb_stats_definitions($alert_view, $stats_range);
 $stats_payload = $stats_progressive ? NULL : [
 	'total' => $alert_stats['count'][$alert_view] ?? NULL,
 	'timeline' => $stats_timeline,
-	'panels' => pfb_stats_panels($stats, $alert_stats[$alert_view], $stat_hidden, $pfbmaxtable, $local_hosts, [], $disabled_groups ?? []),
+	'panels' => pfb_stats_panels($stats, $alert_stats[$alert_view], $stat_hidden, $pfbmaxtable, $local_hosts),
 ];
 $stats_title = match ($alert_view) {
 	'dnsbl_stat'		=> pfb_text_html('reports.stats.title.dnsbl'),
