@@ -78,7 +78,7 @@ def test_a_catalog_that_both_sides_add_merges_by_key(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "ours",
-    ['{\n\t"a": "A",\n\t"a": "A"\n}\n', '{\n\t"a": null\n}\n', '[\n\t"a"\n]\n', "{\n"],
+    ['{\n\t"a": "A",\n\t"a": "A"\n}\n', '{\n\t"a": "A",\n\t"n": null\n}\n', '[\n\t"a"\n]\n', "{\n"],
     ids=["a key twice", "a value that is no text", "no object", "no JSON"],
 )
 def test_a_side_that_is_no_catalog_gets_the_line_merge(tmp_path: Path, ours: str) -> None:
