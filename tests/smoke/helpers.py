@@ -7015,10 +7015,16 @@ def pin_client_route6(client_vm: SmokeVM, dst: str, via: str, *, timeout: float 
     carry an IPv6 default route too, so such a probe may otherwise leave through QEMU user
     networking instead of pfSense. The route's ``src`` fixes which LAN address pfSense sees. Undo
     with :func:`unpin_client_route6`.
+
+    Linux skips a route whose gateway's neighbor entry is FAILED and takes the default route, with any
+    source. ``via`` is FAILED when civm asked for it while a test had replaced pfSense's LAN address, and
+    nothing resets that when the address is back. So the entry is dropped here: the next packet asks for
+    ``via`` again (#6429).
     """
     nic, src = _client_lan_nic_ipv6(client_vm, via, timeout=timeout)
     res = client_vm.ssh(
-        "ip", "-6", "route", "replace", f"{dst}/128", "via", via, "dev", nic, "src", src, timeout=timeout
+        f"ip -6 neigh flush to {via} dev {nic} && ip -6 route replace {dst}/128 via {via} dev {nic} src {src}",
+        timeout=timeout,
     )
     if res.returncode != 0:
         raise RuntimeError(f"pinning {dst} via {via} dev {nic} src {src} failed: rc={res.returncode} {res.stderr!r}")
