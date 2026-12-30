@@ -1371,6 +1371,27 @@ final class FeedPagesTest extends TestCase
 		$this->assertSame(['default' => 'Default'] + pfb_dnsbl_mechanism_labels(), pfb_group_choices('dnsbl', [])['logging']);
 	}
 
+	/**
+	 * Issue #6385: pfSense escapes each input error itself, so a page gives it plain text. The user reads `>`, `&` and an apostrophe as
+	 * they are, not as `&gt;`, `&amp;` and `&#039;`.
+	 */
+	public function testAnInputErrorShowsItsCharactersAsTheyAre(): void
+	{
+		$errors = static fn(string $name, array $get, array $post = []): string => (string) self::page($name, $get, $post)->querySelector('.input-errors')?->textContent;
+		self::store([pfb_feed_of_catalog(pfb_catalog_feeds('ipv4')[self::KEYED], 'EveryDay', [])], ['First' => [self::use(self::KEYED)]]);
+		$shown = ['the feed editor' => $errors('feed_edit', ['type' => 'ipv4', 'id' => self::KEYED],
+				['save' => '1', 'type' => 'ipv4', 'id' => self::KEYED] + self::post(['name' => 'Keyed', 'url' => 'https://keyed.example/{token}', 'credential' => 'paid'])),
+			'a link of the group editor' => $errors('category_edit', ['type' => 'ipv4', 'act' => 'addgroup', 'atype' => 'Go&ne']),
+			'a refused save of the group editor' => $errors('category_edit', ['type' => 'ipv4', 'rowid' => '0'], self::form('ipv4', 0, ['aliasname' => 'pfB_Europe_v4', 'save' => '1']))];
+
+		$this->answers['AcceptFeedCatalog'] = ['status' => 409, 'body' => ['error' => ['code' => 'conflict', 'message' => 'the catalog <v3> waits now']], 'error' => NULL];
+		$shown['the Feeds page'] = $errors('feeds', ['type' => 'ipv4'], ['accept_catalog' => 'v2']);
+
+		$want = ['the feed editor' => 'Add it under Feeds > Credentials', 'a link of the group editor' => 'has no Go&ne any more',
+			'a refused save of the group editor' => 'Keyed: The credential set paid does not exist on this firewall. Add it under Feeds > Credentials', 'the Feeds page' => 'conflict: the catalog <v3> waits now'];
+		$this->assertSame($want, array_combine(array_keys($shown), array_map(static fn(string $text, string $part): string => str_contains($text, $part) ? $part : $text, $shown, $want)));
+	}
+
 	/** Issue #5692: a link of a page drawn from another catalog says that its feed is gone, and its form replaces no group. */
 	#[TestWith(['add', self::OPEN, TRUE])]
 	#[TestWith(['addgroup', 'G', TRUE])]

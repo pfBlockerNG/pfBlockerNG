@@ -56,17 +56,17 @@ if ($_POST) {
 			header("Location: /pfblockerng/pfblockerng_feeds.php?type={$gtype}");
 			exit;
 		}
-		$input_errors[] = htmlspecialchars($catalog_error);
+		$input_errors[] = $catalog_error;
 	}
 	elseif (is_string($_POST['delete'] ?? NULL)) {
-		$input_errors = array_map('htmlspecialchars', pfb_feed_delete($gtype, $_POST['delete']));
+		$input_errors = pfb_feed_delete($gtype, $_POST['delete']);
 		if (!$input_errors) {
 			header("Location: /pfblockerng/pfblockerng_feeds.php?type={$gtype}&deleted=1");
 			exit;
 		}
 	}
 	elseif (isset($_POST['save'])) {
-		$input_errors = array_map('htmlspecialchars', pfb_feeds_group_names_save($_POST, $gtype, $type_data));
+		$input_errors = pfb_feeds_group_names_save($_POST, $gtype, $type_data);
 		if (!$input_errors) {
 			header("Location: /pfblockerng/pfblockerng_feeds.php?type={$gtype}");
 			exit;

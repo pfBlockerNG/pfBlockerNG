@@ -45,6 +45,16 @@ final class PfbDnsRowLiveCheckTest extends TestCase
 		$this->assertSame([], $this->calls, 'Core was asked about a row the save refuses');
 	}
 
+	/** Issue #6385: the reasons are plain text, which pfSense escapes on a refused save; the result shown in the row escapes them once. */
+	public function testARefusedRowShowsItsValuesEscapedOnce(): void
+	{
+		$check = pfb_dns_custom_row_check(['transport' => 'dot', 'host' => 'a&b', 'address' => '<1>']);
+
+		$this->assertSame(['IP Address "<1>" is not one IPv4 or IPv6 address.', 'Hostname "a&b" is not a DNS hostname.'], $check['errors']);
+		$this->assertSame('<p class="text-danger">IP Address &quot;&lt;1&gt;&quot; is not one IPv4 or IPv6 address.</p><p class="text-danger">Hostname &quot;a&amp;b&quot; is not a DNS hostname.</p>',
+			$check['html']);
+	}
+
 	public function testAnEncryptedRowIsCheckedByCoreForThatRowAloneAndShowsTheStatusTable(): void
 	{
 		$check = pfb_dns_custom_row_check(['transport' => 'dot', 'host' => ' dns.example ', 'address' => '192.0.2.1']);

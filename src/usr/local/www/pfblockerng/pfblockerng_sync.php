@@ -355,7 +355,7 @@ foreach ($rowdata as $r_id => $row) {
 		'varsyncusername-' . $r_id,
 		NULL,
 		'text',
-		htmlspecialchars($row['varsyncusername']),
+		$row['varsyncusername'],
 		[ 'placeholder' => pfb_text('sync.target.username.placeholder') ]
 	))->setHelp(($numrows == $rowcounter) ? pfb_text_html('sync.target.username') : NULL)
 	  ->setWidth(2);

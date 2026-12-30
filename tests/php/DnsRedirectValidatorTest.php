@@ -281,21 +281,21 @@ final class DnsRedirectValidatorTest extends TestCase
 	public static function refusals(): array
 	{
 		return [
-			'interface' => ['<b>', '', 'DNS Redirect: Invalid interface selection: &lt;b&gt;'],
-			'name'      => ['lan', '<b>', 'DNS Redirect: Invalid exception alias name: &lt;b&gt;'],
+			'interface' => ['<b>', '', 'DNS Redirect: Invalid interface selection: <b>'],
+			'name'      => ['lan', '<b>', 'DNS Redirect: Invalid exception alias name: <b>'],
 			'managed'   => ['lan', 'pfB_Mine', 'DNS Redirect: Exception alias must not be a pfBlockerNG-managed (pfB_*) alias: pfB_Mine'],
 			'missing'   => ['lan', 'Gone', 'DNS Redirect: Exception alias does not exist: Gone (create it under Firewall > Aliases first)'],
 			'type'      => ['lan', 'Ports', 'DNS Redirect: Exception alias must be an address alias usable in firewall rules (port aliases are not allowed): Ports'],
 		];
 	}
 
-	/** Issue #6367: a refusal is a text of the interface, and what was posted is escaped in it. pfSense escapes the whole refusal once more, so no other character of it is. */
+	/** Issues #6367 and #6385: a refusal is a plain text of the interface, with what was posted as it is. pfSense escapes the refusal when it prints it. */
 	#[\PHPUnit\Framework\Attributes\DataProvider('refusals')]
 	public function testARefusalIsATextOfTheInterface(string $interface, string $alias, string $refusal): void
 	{
 		$this->seedAliases(['Ports'], 'port');
 		$errors = pfb_validate_dns_redirect_post([$interface], $this->validIfaceList, $alias);
 		$this->assertSame([$refusal], $errors);
-		$this->assertSame([pfb_text('dnsbl.exception_alias.error.' . $this->dataName(), ['feature' => 'DNS Redirect', 'value' => $alias ?: $interface])], array_map('htmlspecialchars_decode', $errors));
+		$this->assertSame([pfb_text('dnsbl.exception_alias.error.' . $this->dataName(), ['feature' => 'DNS Redirect', 'value' => $alias ?: $interface])], $errors);
 	}
 }

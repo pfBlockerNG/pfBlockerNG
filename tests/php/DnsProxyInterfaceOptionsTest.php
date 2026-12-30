@@ -292,7 +292,7 @@ final class DnsProxyInterfaceOptionsTest extends TestCase
 		foreach (['pfb_dns_interface' => 'DNS', 'pfb_dns_dot_interface' => 'DoT', 'pfb_dns_doh_interface' => 'DoH', 'pfb_dns_doq_interface' => 'DoQ'] as $list => $label) {
 			$errors = self::validate([$list => array_merge($post[$list], [$stranger])] + $post, $options, $certs);
 
-			$this->assertSame(["{$label}: Invalid interface selection: " . htmlspecialchars($stranger, ENT_QUOTES)], $errors, $list);
+			$this->assertSame(["{$label}: Invalid interface selection: {$stranger}"], $errors, $list);
 		}
 	}
 }

@@ -299,6 +299,16 @@ final class SyncPageTargetPasswordTest extends TestCase
 		$this->assertStringNotContainsString('secret-', $html);
 	}
 
+	/** Issue #6385: pfSense escapes each attribute of a field itself, so a refused user name comes back as it was typed. */
+	public function testARefusedUserNameComesBackAsItWasTyped(): void
+	{
+		$html = $this->page(['varsynconchanges' => 'auto', 'varsynctimeout' => '300', 'syncscope' => 'all']
+			+ self::form([['varsyncusername' => 'a&b'] + array_diff_key(self::BLANK_A, ['varsyncdestinenable' => '']), self::B]));
+
+		$this->assertContains('The username contains invalid characters.', self::errors($html));
+		$this->assertSame('a&b', self::fields($html)['varsyncusername-0']);
+	}
+
 	/**
 	 * Given  two stored targets
 	 * When   a save changes the mode, the timeout, the scope and a password, and the other target is unticked and has an invalid user name

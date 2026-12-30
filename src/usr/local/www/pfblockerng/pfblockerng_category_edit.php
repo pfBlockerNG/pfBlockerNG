@@ -46,7 +46,7 @@ if ($_POST && isset($_POST['save'])) {
 		header('Location: ' . pfb_group_url($gtype, $saved['rowid']) . '&saved=1');
 		exit;
 	}
-	$input_errors = array_map('htmlspecialchars', $saved['errors']);
+	$input_errors = $saved['errors'];
 }
 
 $groups = pfb_shared_feeds_stored("feeds/{$gtype}", 1);
@@ -62,7 +62,7 @@ if ($input_errors) {	// the form as it was posted
 } elseif (in_array($text('act'), array('add', 'addgroup'), TRUE)) {
 	$prefill = pfb_group_prefill($gtype, $text('act'), $text('atype'), $groups);
 	if ($prefill === NULL) {	// the Feeds page may have been drawn from another catalog than the one in use now
-		$input_errors[] = pfb_text_html('group.error.catalog', array('name' => $text('atype')));
+		$input_errors[] = pfb_text('group.error.catalog', array('name' => $text('atype')));
 		[$rowid, $stored, $rows] = array(count($groups), array(), array());
 	} else {
 		[$rowid, $stored, $added] = $prefill;
