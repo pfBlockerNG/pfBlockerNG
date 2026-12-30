@@ -182,7 +182,7 @@ def test_only_a_custom_source_offers_no_aaaa(
         _post_form(webui, _dnsbl_payload(rowid, "smknoaaaa", sort="no-sort"))
 
         _open(page, webui, f"{CATEGORY_PAGE}?type=dnsbl&rowid={rowid}")
-        rows = page.locator("#pfb_entries > tbody > tr")
+        rows = page.locator("#pfb_entries tr.pfb-entry")
         for count, name in enumerate(("smkv4only", "smkpattern"), start=1):
             page.locator("#addentry").click()
             page.locator("#addentry").press_sequentially(name)
