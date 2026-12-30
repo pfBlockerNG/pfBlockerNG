@@ -351,7 +351,7 @@ pfSense-upgrade -uf exit: 1'
       log()  { printf "==> %s\n" "$*"; }
       die()  { printf "ERROR: %s\n" "$*" >&2; exit 1; }
       eval "$(sed -n "/^# pfb_wait_pkg_metadata BEGIN/,/^# pfb_wait_pkg_metadata END/p" "$1")"
-      METADATA_INTERVAL=1
+      METADATA_INTERVAL=600 # the whole 600 s fallback in one sleep: two probes, not 601
       sleep() { :; }
       ssh_guest() { printf "gone\r\n"; }
       pfb_wait_pkg_metadata not-a-number
@@ -396,20 +396,20 @@ pfSense-upgrade -uf exit: 1'
   }
 
   It 'falls back to the documented 600s cap when the timeout is unusable'
-    # Pins the fallback VALUE, not just that something bounded happens: with the
-    # 5s interval fallback, a 600s cap is 121 probes. A fallback of 0 would be 1.
-    When call run_wait_counted not-a-number
+    # Pins the fallback VALUE, not just that something bounded happens: the message
+    # names the cap, and with a 60s interval the wait keeps to it in 11 probes.
+    When call run_wait_counted not-a-number 60
     The status should be failure
-    The stderr should include 'did not settle'
-    The contents of file "$COUNT" should equal '121'
+    The stderr should include 'did not settle within 600s'
+    The contents of file "$COUNT" should equal '11'
     The stdout should include 'waiting for the pfSense package metadata refresh'
   End
 
   It 'falls back when the metadata timeout exceeds shell integer range'
-    When call run_wait_counted 99999999999999999999999999
+    When call run_wait_counted 99999999999999999999999999 60
     The status should be failure
-    The stderr should include 'did not settle'
-    The contents of file "$COUNT" should equal '121'
+    The stderr should include 'did not settle within 600s'
+    The contents of file "$COUNT" should equal '11'
     The stdout should include 'waiting for the pfSense package metadata refresh'
   End
 
@@ -458,7 +458,7 @@ pfSense-upgrade -uf exit: 1'
   It 'stays bounded when the timeout is not a number'
     When call run_wait_bad_timeout
     The status should be failure
-    The stderr should include 'did not settle'
+    The stderr should include 'did not settle within 600s'
     The stdout should include 'waiting for the pfSense package metadata refresh'
   End
 
@@ -495,7 +495,8 @@ pfSense-upgrade -uf exit: 1'
       REMOTE_DIR=/tmp
       sleep() { :; }
       ssh_guest() {
-        _n=$(cat "$COUNT"); _n=$((_n + 1)); printf "%s\n" "$_n" > "$COUNT"
+        # Builtins only: 121 probes must fit the cap on a busy machine.
+        IFS= read -r _n < "$COUNT"; _n=$((_n + 1)); printf "%s\n" "$_n" > "$COUNT"
         return 1
       }
       pfb_wait_pkg_metadata() { printf "metadata-waited\n"; }
