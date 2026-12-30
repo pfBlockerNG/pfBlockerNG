@@ -284,6 +284,7 @@ def test_dnsbl_lock_unlock_lifecycle_via_alerts(
         assert 840 <= left <= 900, f"the 15-minute unlock of {domain} ends in {left} s"
         panel = _unlocked_panel_html(webui.get(ALERTS_PAGE).text)
         assert "python (until " in panel, f"the Unlocked panel does not say until when {domain} is unlocked: {panel!r}"
+        assert "Baseline" not in panel, f"without Group Policies the panel must not name Baseline (#6531): {panel!r}"
         unlocked = helpers.dns_probe_until(vm, domain, _not_blocked, timeout=60.0)
         assert _not_blocked(unlocked), f"unlocked {domain} still null-blocked via the alerts handler: {unlocked}"
 
