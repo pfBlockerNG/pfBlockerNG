@@ -197,13 +197,10 @@ _rl_legs() {
         # BASE_REF is origin/devel (the merge-base branch); allow override.
         _l_base="${PFB_BASE_REF:-origin/devel}"
         # The base is read only to list the changed files: when PFB_IMPACTED_CHANGED_FILES (the
-        # seam of impacted-tests.sh) gives them, nothing is fetched. Depth 200 only when the
-        # checkout is already shallow, because on a full clone it would truncate the history (#6455).
-        if [ -z "${PFB_IMPACTED_CHANGED_FILES+x}" ]; then
-            _l_depth=''
-            [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" != true ] || _l_depth='--depth=200'
-            git fetch --no-tags ${_l_depth:+"$_l_depth"} origin "${_l_base#origin/}:refs/remotes/${_l_base}" 2>/dev/null || true
-        fi
+        # seam of impacted-tests.sh) gives them, nothing is fetched. No --depth: it truncates
+        # the history of the checkout it runs in to that depth (#6455).
+        [ -n "${PFB_IMPACTED_CHANGED_FILES+x}" ] \
+            || git fetch --no-tags origin "${_l_base#origin/}:refs/remotes/${_l_base}" 2>/dev/null || true
         K="$(sh "${_RL_DIR}/impacted-tests.sh" "$_l_base" "$_l_test_dir" 2>/dev/null || true)"
         if [ -n "$K" ]; then
             printf 'impacted: auto-derived -k from changed %s modules: %s\n' "$_l_label" "$K" >&2

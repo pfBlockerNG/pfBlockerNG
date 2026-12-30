@@ -240,9 +240,9 @@ Describe 'resolve-legs.sh legs — -k derivation'
 End
 
 Describe 'resolve-legs.sh legs — the fetch of the base branch (issue #6455)'
-    # Impacted scope fetches the base branch to diff against it. A depth limit on that fetch suits
-    # only a checkout that is shallow already: on a full clone it cuts the history of the whole
-    # repository, and every checkout and worktree that shares it then answers history questions wrong.
+    # Impacted scope fetches the base branch to diff against it. A depth limit on that fetch cuts
+    # the history of the whole repository down to that depth, and every checkout and worktree that
+    # shares it then answers history questions wrong.
 
     setup() {
         scrub_git_env
@@ -298,15 +298,16 @@ Describe 'resolve-legs.sh legs — the fetch of the base branch (issue #6455)'
         The result of function clone_is_shallow should equal 'false'
     End
 
-    It 'still limits the depth in a checkout that is already shallow'
-        clone_behind_remote --depth 1
+    It 'cuts no history from a checkout that is shallow already'
+        # A clone under repair, or one with a depth-limited fetch of another branch, counts as
+        # shallow while it holds more of the base branch than any depth limit would leave.
+        clone_behind_remote --depth 203
         When call legs_in_clone
         The status should be success
         The output should include '"pfsense_version":"2.8"'
         The error should include 'scope=impacted'
         The result of function clone_base_tip should equal "$REMOTE_TIP"
-        The result of function clone_is_shallow should equal 'true'
-        The result of function clone_base_commits should equal 200
+        The result of function clone_base_commits should equal 204
     End
 
     It 'fetches nothing when the changed files are given, as the tests of this script give them'
