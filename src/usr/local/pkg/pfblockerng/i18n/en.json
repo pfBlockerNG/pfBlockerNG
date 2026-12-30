@@ -1675,7 +1675,7 @@
 	"group.error.no_aaaa_source": "Only a Custom Source of the type Domains or TLDs can have the action No AAAA.",
 	"group.error.no_country_data": "There is no GeoIP data yet, so {country} cannot be used. Download it with Run Now on the Update page first.",
 	"group.error.permit_protocol": "The Actions Permit Inbound and Permit Both need a protocol other than \"Any\" in the Advanced Inbound Firewall Rule Settings.",
-	"group.error.permit_target": "The Actions Permit Inbound and Permit Both need a port or a destination in the Advanced Inbound Firewall Rule Settings.",
+	"group.error.permit_target": "The Actions Permit Inbound and Permit Both need a port, or a destination without Invert, in the Advanced Inbound Firewall Rule Settings.",
 	"group.error.protocol.in": "The Protocol in the Advanced Inbound Firewall Rule Settings cannot be \"Any\" when a custom port or address is used.",
 	"group.error.protocol.out": "The Protocol in the Advanced Outbound Firewall Rule Settings cannot be \"Any\" when a custom port or address is used.",
 	"group.help.alias": "All entries that are on are combined into the IP alias of this group.",

@@ -1675,7 +1675,7 @@
 	"group.error.no_aaaa_source": "Seule une source personnalisée de type « Domaines » ou « TLD » peut avoir l'action « Sans AAAA ».",
 	"group.error.no_country_data": "Impossible d'utiliser {country} sans les données GeoIP. Téléchargez-les d'abord avec « Exécuter maintenant » sur la page « Mise à jour ».",
 	"group.error.permit_protocol": "Les actions Autoriser en entrée et Autoriser dans les deux sens nécessitent un protocole autre que « Tous » dans les paramètres avancés des règles de pare-feu entrantes.",
-	"group.error.permit_target": "Les actions Autoriser en entrée et Autoriser dans les deux sens nécessitent un port ou une destination dans les paramètres avancés des règles de pare-feu entrantes.",
+	"group.error.permit_target": "Les actions Autoriser en entrée et Autoriser dans les deux sens nécessitent un port, ou une destination sans l'option Inverser, dans les paramètres avancés des règles de pare-feu entrantes.",
 	"group.error.protocol.in": "Dans les paramètres avancés des règles de pare-feu entrantes, le protocole ne peut pas être « Tous » si vous utilisez un port ou une adresse personnalisés.",
 	"group.error.protocol.out": "Dans les paramètres avancés des règles de pare-feu sortantes, le protocole ne peut pas être « Tous » si vous utilisez un port ou une adresse personnalisés.",
 	"group.help.alias": "Tous les éléments actifs sont réunis dans l'alias IP de ce groupe.",

@@ -3691,7 +3691,9 @@ function pfb_permit_inbound_errors(string $action, array $group): array {
 	$used = static fn(string $kind): bool => pfb_dnsbl_toggle_enabled($group["auto{$kind}_in"] ?? '') && ($group["alias{$kind}_in"] ?? '') !== '';
 	// Issue #6547: pfSense writes a port only for the protocols that are keys of this list. A missing protocol has its own text above.
 	$ported = $any || array_key_exists($group['autoproto_in'], get_ipprotocols('portsonly'));
-	if (!($used('ports') && $ported) && !$used('addr')) {
+	// Issue #6588: an inverted destination is every address of a family the alias has no entry of, so it is no destination here
+	$destination = $used('addr') && !pfb_dnsbl_toggle_enabled($group['autonot_in'] ?? '');
+	if (!($used('ports') && $ported) && !$destination) {
 		$open[] = pfb_text('group.error.permit_target');
 	}
 	return $open === [] ? [] : [...$open, pfb_text('rules.permit_wan.error.impact')];

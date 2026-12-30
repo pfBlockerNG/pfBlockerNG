@@ -31,6 +31,10 @@ final class PermitInboundCheckTest extends TestCase
 			'ICMP with a port alias: pfSense writes no port for it' => ['icmp', $port, TRUE],
 			'ICMP with a destination alias' => ['icmp', $host, FALSE],
 			'ICMP with both' => ['icmp', $port + $host, FALSE],
+			// Issue #6588: "not in the alias" is every address of a family the alias has no entry of, and every address when it is empty
+			'TCP with an inverted destination alias' => ['tcp', $host + ['autonot_in' => 'on'], TRUE],
+			'TCP with a port alias and an inverted destination alias' => ['tcp', $port + $host + ['autonot_in' => 'on'], FALSE],
+			'TCP with a destination alias, Invert stored and its box off' => ['tcp', $host + ['autonot_in' => ''], FALSE],
 		];
 	}
 
