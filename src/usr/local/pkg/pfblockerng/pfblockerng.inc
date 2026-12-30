@@ -5729,7 +5729,7 @@ function pfb_dns_custom_row_errors(array $row): array {
  * issue #4410: DNS General's check of one custom server row as it is typed (transport, host, address): the save's reasons when it
  * would refuse the row, without asking Core; otherwise Core's server check of that row alone, Normal ones included, bounded as on
  * DNS > Status, in its table (pfb_dns_server_check()), or why Core refused the row, which marks it in error. The HTML is the row's
- * inline result, escaped here. ok is FALSE when Core did not answer: nothing was checked, so the page keeps the row's previous result.
+ * inline result, escaped here. ok is FALSE when Core did not answer or answered with an error: nothing was checked, so the page keeps the row's previous result.
  *
  * @param array<string, mixed> $post
  * @return array{ok: bool, errors: list<string>, html: string}
@@ -14822,13 +14822,19 @@ function pfb_dns_server_check_style(): string {
 }
 
 /**
- * The server check's answer for a pfb_core_call() reply of CheckUpstreamServers (issue #4410): its table, or why there is none. A
+ * The server check's answer for a pfb_core_call() reply of CheckUpstreamServers (issue #4410): its table, or why there is none, with
+ * Core's reason when Core answered with an error (issue #6424). A
  * custom server row's ($row) speaks of its one server and carries no page id, since a page has several rows.
  *
  * @param array{status: int, body: mixed, error: ?string} $reply
  */
 function pfb_dns_server_check(array $reply, bool $row = FALSE): string {
 	$servers = $reply['status'] === 200 ? ($reply['body']['servers'] ?? NULL) : NULL;
+	if ($reply['error'] === NULL && $reply['status'] !== 200) {	// Core answered, with an error
+		$why = (string) pfb_core_failure_text($reply);
+		return $row ? '<div class="alert alert-warning">' . pfb_text_html('dns.check.row.error', ['reason' => $why]) . '</div>'
+		    : '<div class="alert alert-warning" id="pfb-dns-servercheck-unavailable">' . pfb_text_html('dns.check.error', ['reason' => $why]) . '</div>';
+	}
 	if (!is_array($servers)) {
 		return $row ? '<div class="alert alert-warning">' . pfb_text_html('dns.check.row.unavailable') . '</div>'
 		    : '<div class="alert alert-warning" id="pfb-dns-servercheck-unavailable">' . pfb_text_html('dns.check.unavailable') . '</div>';

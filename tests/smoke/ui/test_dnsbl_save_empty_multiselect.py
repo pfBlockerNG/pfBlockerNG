@@ -84,7 +84,7 @@ def test_dnsbl_save_nested_multiselect_values_are_input_errors(smoke_vm: SmokeVM
         )
         assert response.status_code == 200, f"invalid POST must re-render, not redirect: {response.status_code}"
         errors = input_errors_block(response.text) or ""
-        for field in ("safesearch_doh_list", "tld_allow_gtld"):
+        for field in ("DoH/DoT/DoQ Blocking List", "List of Generic Top-Level-Domains (gTLD)"):
             assert f"the {field} selection is invalid" in errors, (
                 f"nested {field} must be refused with an input error: {response.text[-4000:]}"
             )

@@ -410,7 +410,7 @@ $options_safesearch_doh_list	= [
 					'doh-jp.blahdns.com' => 'BlahDNS DoH Japan [doh-jp.blahdns.com]',
 					'doh-de.blahdns.com' => 'BlahDNS DoH Germany [doh-de.blahdns.com]',
 					'dot-fi.blahdns.com' => 'BlahDNS DoT Finland [dot-fi.blahdns.com]',
-					'dot-jp.blahdns.com' => 'BlahDNS DoT Japan [dot-fi.blahdns.com]',
+					'dot-jp.blahdns.com' => 'BlahDNS DoT Japan [dot-jp.blahdns.com]',
 					'dot-de.blahdns.com' => 'BlahDNS DoT Germany [dot-de.blahdns.com]',
 					'fi.doh.dns.snopyta.org' => 'Snopyta [fi.doh.dns.snopyta.org]',
 					'dns-doh.dnsforfamily.com' => 'DNS for Family DoH [dns-doh.dnsforfamily.com]',
@@ -484,8 +484,8 @@ $options_safesearch_doh_list	= [
 					'dot.nl.ahadns.net' => 'AhaDNS Blitz Netherlands DoT [dot.nl.ahadns.net]',
 					'doh.in.ahadns.net' => 'AhaDNS Blitz India DoH [doh.in.ahadns.net]',
 					'dot.in.ahadns.net' => 'AhaDNS Blitz India DoT [dot.in.ahadns.net]',
-					'doh.la.ahadns.net' => 'AhaDNS Blitz Las Angeles DoH [doh.la.ahadns.net]',
-					'dot.la.ahadns.net' => 'AhaDNS Blitz Las Angeles DoT [dot.la.ahadns.net]',
+					'doh.la.ahadns.net' => 'AhaDNS Blitz Los Angeles DoH [doh.la.ahadns.net]',
+					'dot.la.ahadns.net' => 'AhaDNS Blitz Los Angeles DoT [dot.la.ahadns.net]',
 					'doh.ny.ahadns.net' => 'AhaDNS Blitz New York DoH [doh.ny.ahadns.net]',
 					'dot.ny.ahadns.net' => 'AhaDNS Blitz New York DoT [dot.ny.ahadns.net]',
 					'doh.pl.ahadns.net' => 'AhaDNS Blitz Poland DoH [doh.pl.ahadns.net]',
@@ -530,7 +530,7 @@ $tld_list = array();
 
 $tld_list['gTLD'] = array(
 'abogado' => '(es) ABOGADO',
-'abudhabi' => '(asia) SABUDHABI',
+'abudhabi' => '(asia) ABUDHABI',
 'academy' => 'ACADEMY',
 'accountant' => 'ACCOUNTANT',
 'accountants' => 'ACCOUNTANTS',
@@ -1174,7 +1174,7 @@ $tld_list['gTLD'] = array(
 );
 
 $tld_list['ccTLD'] = array(
-'ac' => 'AC (Ascention Island)',
+'ac' => 'AC (Ascension Island)',
 'ad' => 'AD (Andorra)',
 'ae' => 'AE (United Arab Emirates)',
 'af' => 'AF (Afghanistan)',
@@ -2130,11 +2130,19 @@ if ($_POST) {
 						'tld_allow_bgtld'	=> ''
 						);
 
+		// A refused selection names the control by its label on the page
+		$select_labels = array(	'top1m_inclusion'	=> pfb_text('dnsbl.top1m_inclusion.label'),
+						'tld_allow_gtld'	=> pfb_text('dnsbl.tld_allow.gtld'),
+						'tld_allow_cctld'	=> pfb_text('dnsbl.tld_allow.cctld'),
+						'tld_allow_itld'	=> pfb_text('dnsbl.tld_allow.itld'),
+						'tld_allow_bgtld'	=> pfb_text('dnsbl.tld_allow.bgtld')
+						);
+
 		foreach ($select_options as $s_option => $s_default) {
 			// issue #3947: a crafted nested value, anywhere in the list, is not an option key (array_key_exists() throws on it)
 			$unknown_entry = FALSE;
 			if (is_array($_POST[$s_option] ?? NULL) && array_filter($_POST[$s_option], 'is_array')) {
-				$input_errors[] = pfb_text('dnsbl.error.selection', ['field' => $s_option]);
+				$input_errors[] = pfb_text('dnsbl.error.selection', ['field' => $select_labels[$s_option]]);
 				$refused_select[] = $s_option;
 				$_POST[$s_option] = $s_default;
 			}
@@ -2153,7 +2161,7 @@ if ($_POST) {
 			}
 			// An unknown entry (e.g. a value posted from a stale form) refuses the save, never a silent reset.
 			if ($unknown_entry) {
-				$input_errors[] = pfb_text('dnsbl.error.selection', ['field' => $s_option]);
+				$input_errors[] = pfb_text('dnsbl.error.selection', ['field' => $select_labels[$s_option]]);
 				$refused_select[] = $s_option;
 			}
 		}
@@ -2193,6 +2201,9 @@ if ($_POST) {
 				'pfb_noaaaa_list'	=> 'domain',
 				'tld_wildcard_exclusion'		=> 'hostname' ) as $custom_type => $custom_format) {
 
+				// An error names the list by its label on the page
+				$custom_label = $custom_type == 'pfb_noaaaa_list' ? pfb_text('dnsbl.noaaaa_list.label') : pfb_text('dnsbl.tld_exclusions.label');
+
 				if (!empty($_POST[$custom_type])) {
 					// issue #1723: the ingestion prologue already normalized CRLF/CR to LF,
 					// so per-line validation now splits on "\n" (the pre-#1723 "\r\n" split
@@ -2211,7 +2222,7 @@ if ($_POST) {
 								case 'hostname':
 									$value[0] = trim($value[0], '.');
 									if (empty(pfb_filter($value[0], PFB_FILTER_HOSTNAME, 'dnsbl'))) {
-										$input_errors[] = pfb_text('dnsbl.error.hostname', ['field' => $custom_type, 'line' => $line]);
+										$input_errors[] = pfb_text('dnsbl.error.hostname', ['field' => $custom_label, 'line' => $line]);
 									}
 									break;
 								case 'domain':
@@ -2220,7 +2231,7 @@ if ($_POST) {
 									// here would validate an invalid '..host' row as a legal one.
 									$value[0] = rtrim($value[0], '.');
 									if (empty(pfb_filter($value[0], PFB_FILTER_DOMAIN, 'dnsbl'))) {
-										$input_errors[] = pfb_text('dnsbl.error.domain', ['field' => $custom_type, 'line' => $line]);
+										$input_errors[] = pfb_text('dnsbl.error.domain', ['field' => $custom_label, 'line' => $line]);
 									}
 									break;
 								default:
@@ -2252,7 +2263,7 @@ if ($_POST) {
 		// issue #3947: a crafted nested value, anywhere in the list, is not an option key (array_key_exists() throws on it)
 		$doh_list_unknown = FALSE;
 		if (is_array($_POST['safesearch_doh_list'] ?? '') && array_filter($_POST['safesearch_doh_list'], 'is_array')) {
-			$input_errors[] = pfb_text('dnsbl.error.selection', ['field' => 'safesearch_doh_list']);
+			$input_errors[] = pfb_text('dnsbl.error.selection', ['field' => pfb_text('dnsbl.doh_list.label')]);
 			$refused_select[] = 'safesearch_doh_list';
 			$_POST['safesearch_doh_list'] = '';
 		}
@@ -2270,7 +2281,7 @@ if ($_POST) {
 			$_POST['safesearch_doh_list'] = '';
 		}
 		if ($doh_list_unknown) {
-			$input_errors[] = pfb_text('dnsbl.error.selection', ['field' => 'safesearch_doh_list']);
+			$input_errors[] = pfb_text('dnsbl.error.selection', ['field' => pfb_text('dnsbl.doh_list.label')]);
 			$refused_select[] = 'safesearch_doh_list';
 		}
 

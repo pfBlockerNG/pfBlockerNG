@@ -78,6 +78,14 @@ final class DnsblRegexDescriptionLintTest extends TestCase
 		);
 	}
 
+	/** Issue #6423: the limit counts characters, not bytes: eight "é" are eight characters and sixteen bytes. */
+	public function testADescriptionIsMeasuredInCharacters(): void
+	{
+		$this->assertSame([], self::warnings("^ads\\.example\\.com$ # éééééééé\n"));
+		$this->assertSame(['description is 16 characters; keep it to 15 or fewer — the Alerts tab shows it'],
+			array_column(self::warnings("^ads\\.example\\.com$ # " . str_repeat('é', 16) . "\n"), 'message'));
+	}
+
 	public function testALineWithNoDescriptionIsNotFlagged(): void
 	{
 		$this->assertSame(

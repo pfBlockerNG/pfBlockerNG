@@ -139,7 +139,7 @@ final class DnsblSelectOptionDefaultsTest extends TestCase
 			$label = json_encode($value);
 
 			$this->assertSame([], $result['diagnostics'], $label);
-			$this->assertSame(['DNSBL: the top1m_inclusion selection is invalid!'], $result['input_errors'], $label);
+			$this->assertSame(['DNSBL: the TLD Inclusion selection is invalid!'], $result['input_errors'], $label);
 			$this->assertSame(['top1m_inclusion'], $result['refused_select'], "{$label}: the refused field re-renders its stored value");
 		}
 	}
@@ -170,7 +170,7 @@ final class DnsblSelectOptionDefaultsTest extends TestCase
 			$valid = $other === 'top1m_inclusion' ? ['net'] : ['uk'];
 			$scope = self::validateSelects(['save' => '1', $field => $posted, $other => $valid], $restore, $stored);
 
-			$this->assertSame(["DNSBL: the {$field} selection is invalid!"], $scope['input_errors'], $field);
+			$this->assertSame(['DNSBL: the ' . self::LABELS[$field] . ' selection is invalid!'], $scope['input_errors'], $field);
 			$this->assertSame($stored[$field], $scope['pconfig'][$field], "{$field}: the refused field must re-render its stored value");
 			$this->assertSame($valid, $scope['pconfig'][$other], "{$field}: a field that was not refused keeps what was posted");
 		}
@@ -201,7 +201,7 @@ final class DnsblSelectOptionDefaultsTest extends TestCase
 			$result = self::validateSelects(['save' => '1', $field => $value]);
 			$label = $field . ' ' . json_encode($value);
 			$this->assertSame([], $result['diagnostics'], $label);
-			$this->assertSame(["DNSBL: the {$field} selection is invalid!"], $result['input_errors'], $label);
+			$this->assertSame(['DNSBL: the ' . self::LABELS[$field] . ' selection is invalid!'], $result['input_errors'], $label);
 			$this->assertSame([$field], $result['refused_select'], "{$label}: the refused field re-renders its stored value");
 		}
 
@@ -244,7 +244,7 @@ final class DnsblSelectOptionDefaultsTest extends TestCase
 			$this->assertSame([], $result['input_errors'], "{$field}: its own TLD {$own} is accepted");
 
 			$result = self::validateSelects(['save' => '1', $field => [$own, $foreign]], '', [], $options);
-			$this->assertSame(["DNSBL: the {$field} selection is invalid!"], $result['input_errors'], "{$field}: {$foreign}, from another list, is refused");
+			$this->assertSame(['DNSBL: the ' . self::LABELS[$field] . ' selection is invalid!'], $result['input_errors'], "{$field}: {$foreign}, from another list, is refused");
 		}
 	}
 
@@ -260,7 +260,7 @@ final class DnsblSelectOptionDefaultsTest extends TestCase
 				$result = self::validateSelects(['save' => '1', $field => $value]);
 
 				$this->assertSame([], $result['diagnostics'], $field);
-				$this->assertSame(["DNSBL: the {$field} selection is invalid!"], $result['input_errors'], $field);
+				$this->assertSame(['DNSBL: the ' . self::LABELS[$field] . ' selection is invalid!'], $result['input_errors'], $field);
 				$this->assertSame($default, $result['post'][$field], $field);
 			}
 		}
@@ -310,13 +310,18 @@ final class DnsblSelectOptionDefaultsTest extends TestCase
 		foreach ([['dns.google', ['x']], ['bogus', ['x']]] as $value) {
 			$result = self::validateDohSelects(['save' => '1', 'safesearch_doh' => 'Enable', 'safesearch_doh_list' => $value]);
 			$this->assertSame([], $result['diagnostics']);
-			$this->assertSame(['DNSBL: the safesearch_doh_list selection is invalid!', self::DOH_NEEDS_A_LIST], $result['input_errors']);
+			$this->assertSame([self::DOH_LIST_INVALID, self::DOH_NEEDS_A_LIST], $result['input_errors']);
 			$this->assertSame('', $result['post']['safesearch_doh_list']);
 		}
 	}
 
 	private const DOH_NEEDS_A_LIST = 'Warning: With DoH/DoT/DoQ Blocking enabled, you must select at least one List';
-	private const DOH_LIST_INVALID = 'DNSBL: the safesearch_doh_list selection is invalid!';
+	private const DOH_LIST_INVALID = 'DNSBL: the DoH/DoT/DoQ Blocking List selection is invalid!';
+
+	/** Issue #6446: a refused selection names the control by its label on the page, not by its field. */
+	private const LABELS = ['top1m_inclusion' => 'TLD Inclusion', 'tld_allow_gtld' => 'List of Generic Top-Level-Domains (gTLD)',
+		'tld_allow_cctld' => 'List of Country code Top-Level-Domains (ccTLD)', 'tld_allow_itld' => 'List of Internationalized (IDN) Top-Level-Domains (iTLD)',
+		'tld_allow_bgtld' => 'List of Branded Generic Top-Level-Domains (bgTLD)'];
 	private const DOH_UNKNOWN_ENTRY = 'Warning: With DoH/DoT/DoQ Blocking enabled, the List held an unknown entry; select at least one valid List';
 
 	/**
