@@ -71,7 +71,7 @@ final class AlertsSettingsSavePostTest extends TestCase
 	private function fullPost(array $overrides): array
 	{
 		return $overrides + array_fill_keys(self::KEYS, '25') + [
-			'save' => 'Save alert', 'pfbpageload' => 'unified', 'pfbmaxtable' => '1000',
+			'save' => 'Save', 'pageview' => 'alert', 'pfbpageload' => 'unified', 'pfbmaxtable' => '1000',
 			'pfbextdns' => '8.8.8.8', 'pfbchartcnt' => '24', 'pfbchartstyle' => 'twotone',
 		];
 	}

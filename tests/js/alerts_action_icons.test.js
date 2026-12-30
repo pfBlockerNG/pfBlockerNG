@@ -72,6 +72,7 @@ function loadPage(domains = false) {
 	const context = vm.createContext({
 		$,
 		domain: {}, table: {}, ip: {},
+		window: { stop() {} },	// a dialog stops the scheduled refresh (issue #6452)
 		events: { push: (fn) => ready.push(fn) },
 		document: { querySelectorAll: () => [], addEventListener: () => {} },
 		confirm: () => true,

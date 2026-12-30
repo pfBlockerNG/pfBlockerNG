@@ -128,8 +128,8 @@ final class AlertsTldExclusionSuffixTest extends TestCase
 			$this->assertSame(1, $run['writes']);
 			$this->assertTrue($run['changed']);
 			$this->assertSame(['x.example.com', 'cdn.example.net # CNAME for (x.example.com)'], $run['stored']);
-			$this->assertStringContainsString('cdn.example.net', $run['message']);
-			$this->assertStringContainsString('to the TLD Exclusion customlist.', $run['message']);
+			// Issue #6441: the names are between brackets, with no empty entry after the last one
+			$this->assertStringStartsWith('Added Domain|CNAME(s) [ x.example.com | cdn.example.net ] to the TLD Exclusion customlist.', $run['message']);
 		}
 	}
 

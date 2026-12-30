@@ -65,7 +65,7 @@
 		const count = data.length;
 		if (count && count < 24) {
 			for (let i = 24 - count; i > 0; i--) {
-				data.push({edate: 'Placeholder ' + i, ecount: 0, series: 0});
+				data.push({edate: '\u200b'.repeat(i), ecount: 0, series: 0}); // a name of its own that prints nothing
 			}
 		}
 		const chart = nv.models.discreteBarChart()
@@ -261,7 +261,11 @@
 				!(response.headers.get('Content-Type') || '').includes('application/json')) {
 				throw new Error('session');
 			}
-			if (!response.ok) { throw new Error('request'); }
+			if (!response.ok) {
+				let reason = '';
+				try { reason = String(JSON.parse(text).error.message || ''); } catch (ignore) { reason = ''; }
+				throw Object.assign(new Error('request'), {reason: reason});
+			}
 			const data = JSON.parse(text);
 			if (!Array.isArray(data.panels) || !Array.isArray(data.timeline) ||
 				!(data.total === null || Number.isInteger(data.total))) { throw new Error('response'); }
@@ -270,7 +274,7 @@
 			if (current !== generation || error.name === 'AbortError') { return; }
 			loading.setAttribute('aria-busy', 'false');
 			status.textContent = error.message === 'session' ?
-				texts.expired : texts.failed;
+				texts.expired : texts.failed + (error.reason ? ' ' + error.reason : '');
 			retry.hidden = false;
 		} finally {
 			if (current === generation) { request = null; }

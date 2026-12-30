@@ -292,7 +292,7 @@ if (!$stats_data && isset($_REQUEST)) {
 			foreach ($refresharr as $id => $row) {
 				foreach ($row as $key => $type) {
 					if (is_int($key)) {
-						$filterfieldsarray[$id][$key] = pfb_filter($type, PFB_FILTER_HTML, 'alerts filter');
+						$filterfieldsarray[$id][$key] = $type === '0' ? '0' : pfb_filter($type, PFB_FILTER_HTML, 'alerts filter');
 					}
 				}
 			}
@@ -432,6 +432,7 @@ $options_pfbdnsblreplystat = [	'replychart'    => pfb_text('reports.panel.reply_
 				'replyorec'	=> pfb_text('reports.panel.reply_original_record'),
 				'replyrec'	=> pfb_text('reports.panel.reply_record'),
 				'replyttl'	=> pfb_text('reports.hide.ttl'),
+				'replygeoip'	=> pfb_text('reports.panel.reply_geoip'),
 				'replydomain'	=> pfb_text('reports.panel.reply_domain'),
 				'replytld'	=> pfb_text('reports.panel.reply_tld'),
 				'replytld2'	=> pfb_text('reports.panel.reply_tld_2'),
@@ -561,8 +562,9 @@ if (isset($_POST) && !empty($_POST)) {
 			unset($pfb['aglobal']['hostlookup']);
 		}
 
-		$pageview = htmlspecialchars(trim(strrchr($_POST['save'], ' ')));
-		if (!in_array($pageview, array('', 'dnsbl_stat', 'dnsbl_reply_stat', 'ip_block_stat', 'ip_permit_stat', 'ip_match_stat', 'reply', 'unified', 'alert'))) {
+		// The view to come back to
+		$pageview = $_POST['pageview'] ?? NULL;
+		if (!in_array($pageview, array('dnsbl_stat', 'dnsbl_reply_stat', 'ip_block_stat', 'ip_permit_stat', 'ip_match_stat', 'reply', 'unified', 'alert'), TRUE)) {
 			$pageview = 'alert';
 		}
 
@@ -574,7 +576,7 @@ if (isset($_POST) && !empty($_POST)) {
 
 	$filter_type = array();
 	foreach ($_POST as $key => $post) {
-		if (!empty($post) && strpos($key, 'filterlogentries_') !== FALSE) {
+		if (!in_array($post, array('', NULL, array()), TRUE) && strpos($key, 'filterlogentries_') !== FALSE) {	// 0 is a value
 			$f_type = substr(substr($key, strrpos($key, '_') + 1), 0, 2);
 			if ($f_type != 'cl' && $f_type != 'su') {
 				$filter_type[$f_type] = '';
@@ -612,7 +614,7 @@ if (isset($_POST) && !empty($_POST)) {
 			}
 
 			foreach ($ftypes as $submit_type => $final_type) {
-				if (isset($_POST['filterlogentries_submit_' . $submit_type]) && !empty($_POST['filterlogentries_submit_' . $submit_type])) {
+				if (isset($_POST['filterlogentries_submit_' . $submit_type]) && $_POST['filterlogentries_submit_' . $submit_type] !== '') {	// 0 is a value
 					$final_type = $ftypes[$submit_type];
 
 					// Split SRC/DST In/Outbound field into two filter fields (IP/GeoIP)
@@ -634,7 +636,8 @@ if (isset($_POST) && !empty($_POST)) {
 						$_POST['filterlogentries_ipgeoip']		= pfb_filter($data[1], PFB_FILTER_HTML, 'alerts filter');
 					}
 					else {
-						$_POST['filterlogentries_' . $final_type] = pfb_filter($_POST['filterlogentries_submit_' . $submit_type], PFB_FILTER_HTML, 'alerts filter');
+						$row_value = $_POST['filterlogentries_submit_' . $submit_type];
+						$_POST['filterlogentries_' . $final_type] = $row_value === '0' ? '0' : pfb_filter($row_value, PFB_FILTER_HTML, 'alerts filter');
 					}
 
 					// Apply POST setting
@@ -701,30 +704,31 @@ if (isset($_POST) && !empty($_POST)) {
 			}
 
 			foreach ($f_arr as $key => $atype) {
-				$atype = pfb_filter($_POST['filterlogentries_' . "{$atype}"], PFB_FILTER_HTML, 'alerts filter');
+				$atype = $_POST['filterlogentries_' . "{$atype}"];
+				$atype = $atype === '0' ? '0' : pfb_filter($atype, PFB_FILTER_HTML, 'alerts filter');	// pfb_filter() takes 0 for no value
 				if ($key == 6) {
 					$atype = strtolower("{$atype}");
 				}
 
 				switch ($ftype) {
 					case 'ip':
-						$filterfieldsarray[0][$key] = $atype ?: NULL;
+						$filterfieldsarray[0][$key] = pfb_is_empty($atype) ? NULL : $atype;
 						break;
 					case 'dn':
 					case 'py':
-						$filterfieldsarray[1][$key] = $atype ?: NULL;
+						$filterfieldsarray[1][$key] = pfb_is_empty($atype) ? NULL : $atype;
 						break;
 					case 're':
-						$filterfieldsarray[2][$key] = $atype ?: NULL;
+						$filterfieldsarray[2][$key] = pfb_is_empty($atype) ? NULL : $atype;
 						break;
 				}
 			}
 		}
 
 		// Remove blank entries in Filter Fields Array
-		$filterfieldsarray[0]	= array_filter($filterfieldsarray[0]);
-		$filterfieldsarray[1]	= array_filter($filterfieldsarray[1]);
-		$filterfieldsarray[2]	= array_filter($filterfieldsarray[2]);
+		foreach (array(0, 1, 2) as $f_list) {
+			$filterfieldsarray[$f_list] = array_filter($filterfieldsarray[$f_list], static fn($f_field): bool => !pfb_is_empty($f_field));
+		}
 		$filterfieldsarray	= array_filter($filterfieldsarray);
 	}
 
@@ -1041,7 +1045,7 @@ if (isset($_POST) && !empty($_POST)) {
 
 		// Save Domain/CNAME(s) to the TLD Exclusion customlist
 		else {
-			$excluded	= "{$domain} | ";
+			$excluded	= array($domain);
 			$exclude_lines	= array(!empty($descr) ? "{$domain} # {$descr}" : "{$domain}");
 			$ex_refused	= array();
 			$ex_unchecked	= array();
@@ -1083,13 +1087,13 @@ if (isset($_POST) && !empty($_POST)) {
 					continue;
 				}
 
-				$excluded	.= "{$cname} | ";
+				$excluded[]	= $cname;
 				$exclude_lines[] = "{$cname} # CNAME for ({$domain})";
 			}
 			$exclude_string = implode("\r\n", $exclude_lines);
 
 			if (count($exclude_lines) > 1) {
-				$savemsg = pfb_text('reports.exclusion.added.names', ['names' => $excluded]);
+				$savemsg = pfb_text('reports.exclusion.added.names', ['names' => implode(' | ', $excluded)]);
 			}
 			else {
 				$savemsg = pfb_text('reports.exclusion.added', ['domain' => $domain]);
@@ -1754,8 +1758,7 @@ if ($alert_summary) {
 				if (!empty($res['groupname'])) {
 					if ($res['entries'] == 'disabled') {
 						$res['entries']		= 0;
-						$disabled_groups[$res['groupname']] = TRUE;
-						$res['groupname']	= "{$res['groupname']}&emsp;(" . pfb_text('common.disabled') . ")";
+						$disabled_groups[$res['groupname']] = TRUE;	// the panel adds the note: the name is the filter of the row
 					}
 
 					$alert_stats[$alert_view]['dnsblgptotal'][$res['groupname']] = pfb_filter($res['entries'], PFB_FILTER_NUM, 'alerts widget stat', '0');
@@ -1786,9 +1789,6 @@ if ($alert_summary) {
 				if (empty($group)) {
 					continue;
 				}
-				if (isset($disabled_groups[$group])) {
-					$group = "{$group}&emsp;(" . pfb_text('common.disabled') . ")";
-				}
 				$group_blocks[$group] = ($group_blocks[$group] ?? 0) + $count;
 			}
 			arsort($group_blocks, SORT_NUMERIC);
@@ -1802,7 +1802,7 @@ if ($stats_data) {
 		'total' => $alert_stats['count'][$alert_view] ?? NULL,
 		'timeline' => $stats_timeline,
 		'panels' => pfb_stats_panels(pfb_stats_definitions($alert_view, $stats_range), $alert_stats[$alert_view],
-			$stat_hidden, $pfbmaxtable, $local_hosts, $alert_stats['distinct'][$alert_view] ?? []),
+			$stat_hidden, $pfbmaxtable, $local_hosts, $alert_stats['distinct'][$alert_view] ?? [], $disabled_groups ?? []),
 	];
 	echo json_encode($stats_payload, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE);
 	exit;
@@ -3376,6 +3376,7 @@ if ($alert_summary && strpos($alert_view, 'ip_') !== FALSE) {
 
 $section = new Form_Section(pfb_text('reports.settings.title'), 'alertsettings', COLLAPSIBLE|SEC_CLOSED);
 $form->add($section);
+$form->addGlobal(new Form_Input('pageview', 'pageview', 'hidden', $alert_view));	// the view that a save comes back to
 
 // Build 'Alert Settings' group section
 $group = new Form_Group(pfb_text('reports.settings.group'));
@@ -3445,7 +3446,7 @@ $group->add(new Form_Checkbox(
 if (!$pfb['filterlogentries']) {
 	$btn_save = new Form_Button(
 		'save',
-		pfb_text('common.save') . ' ' . $alert_view,
+		pfb_text('common.save'),
 		null,
 		'fa-solid fa-save'
 	);
@@ -4842,6 +4843,7 @@ var texts = <?=json_encode([
 	'describe'	=> [
 		'question'	=> pfb_text('reports.dialog.describe'),
 		'dnsbl'		=> ['title' => pfb_text('reports.dialog.describe.whitelist.title'), 'prompt' => pfb_text('reports.dialog.describe.whitelist.prompt')],
+		'ip'		=> ['title' => pfb_text('reports.dialog.describe.whitelist.title'), 'prompt' => pfb_text('reports.dialog.describe.whitelist.prompt')],
 		'exempt'	=> ['title' => pfb_text('reports.dialog.describe.exempt.title'), 'prompt' => pfb_text('reports.dialog.describe.exempt.prompt')],
 		'block'		=> ['title' => pfb_text('reports.dialog.describe.block.title'), 'prompt' => pfb_text('reports.dialog.describe.block.prompt')],
 	],
@@ -4921,7 +4923,7 @@ function select_source(mode, field, choices) {
 
 function add_description(mode) {
 
-	var say = mode == 'dnsbl' || mode == 'exempt' ? texts.describe[mode] : texts.describe.block;
+	var say = mode == 'dnsbl' || mode == 'ip' || mode == 'exempt' ? texts.describe[mode] : texts.describe.block;
 	var finish = function() {
 		if (mode == 'dnsbl') {
 			dnsbl_whitelist();
@@ -5053,6 +5055,7 @@ events.push(function() {
 	$('[id^=DNSBLWT]').click(function(event) {
 		if (confirm(event.target.title)) {
 			$('meta[http-equiv=refresh]').remove();
+			window.stop(); // the browser keeps a reload it already scheduled when its tag is removed
 			var arr = pfb_alerts_id_operands(this.id);
 
 			var DNSBLWT_Type = arr[1];	// add/delete/exclude
@@ -5142,6 +5145,7 @@ events.push(function() {
 	$('[id^=PFBIPSUP]').click(function(event) {
 		if (confirm(event.target.title)) {
 			$('meta[http-equiv=refresh]').remove();
+			window.stop(); // the browser keeps a reload it already scheduled when its tag is removed
 			var arr = pfb_alerts_id_operands(this.id);
 			$('#ip').val(arr[2]);
 			$('#table').val(arr[3]);
@@ -5177,6 +5181,7 @@ events.push(function() {
 	$('[id^=PFBIPWHITE]').click(function(event) {
 		if (confirm(event.target.title)) {
 			$('meta[http-equiv=refresh]').remove();
+			window.stop(); // the browser keeps a reload it already scheduled when its tag is removed
 			var arr = pfb_alerts_id_operands(this.id);
 			$('#ip').val(arr[1]);
 

@@ -289,7 +289,8 @@ function pfb_stats_pie(array $summary, int $topcount, string $stat_type): ?array
 }
 
 // $distinct: how many distinct values a table cut to fewer rows held (pfb_dns_stats() 'distinct'); NULL when whole.
-function pfb_stats_panel(string $stat_type, array $stype, array $summary, $pfbmaxtable, array $local_hosts, ?int $distinct = NULL): array {
+// $disabled: the DNSBL groups that are disabled, as keys; the panels of the groups say so beside the name.
+function pfb_stats_panel(string $stat_type, array $stype, array $summary, $pfbmaxtable, array $local_hosts, ?int $distinct = NULL, array $disabled = []): array {
 	$kept = count($summary);
 	$topcount = max($kept, $distinct ?? 0);
 	$height = $topcount > 0 ? 390 : 30;
@@ -332,8 +333,12 @@ function pfb_stats_panel(string $stat_type, array $stype, array $summary, $pfbma
 						$table_entries = 0;
 						foreach ($summary as $data => $data_count) {
 
+							if ($stat_type == 'ipasn' && $data == 'null') {
+								continue;	// never listed, so it takes no row of the limit
+							}
+
 							if ($pfbmaxtable != 'max') {
-								if ($table_entries > $pfbmaxtable) {
+								if ($table_entries >= $pfbmaxtable) {
 									$max_table_entries = TRUE;
 									break;
 								}
@@ -363,9 +368,7 @@ function pfb_stats_panel(string $stat_type, array $stype, array $summary, $pfbma
 								}
 							}
 							elseif ($stat_type == 'ipasn') {
-								if ($data == 'null') {
-									continue;
-								} elseif ($data != 'Unknown' && !ctype_digit($data)) { 
+								if ($data != 'Unknown' && !ctype_digit($data)) { 
 									if (strpos($data, '| ') !== FALSE) {
 										$ex		= explode('| ', $data, 3);
 										$filter_value	= $ex[1];
@@ -457,6 +460,10 @@ function pfb_stats_panel(string $stat_type, array $stype, array $summary, $pfbma
 								$data_disp = $data;	// literal, trusted
 							}
 
+							if (($stat_type == 'dnsblgptotal' || $stat_type == 'dnsblgpblock') && isset($disabled[$data])) {
+								$hostname = '&emsp;(' . pfb_text_html('common.disabled') . ')';
+							}
+
 							if (pfb_is_empty($data) || $data === '0') {
 								$data = 'Unknown';
 								$data_disp = $data;	// literal, trusted
@@ -514,7 +521,7 @@ function pfb_stats_panel(string $stat_type, array $stype, array $summary, $pfbma
 	return ['id' => $stat_type, 'html' => (string) ob_get_clean(), 'pie' => $pie];
 }
 
-function pfb_stats_panels(array $definitions, array $summaries, array $hidden, $pfbmaxtable, array $local_hosts, array $distinct = []): array {
+function pfb_stats_panels(array $definitions, array $summaries, array $hidden, $pfbmaxtable, array $local_hosts, array $distinct = [], array $disabled = []): array {
 	global $pfb;
 	$panels = [];
 	foreach ($definitions as $id => $definition) {
@@ -524,7 +531,7 @@ function pfb_stats_panels(array $definitions, array $summaries, array $hidden, $
 		if (in_array($id, ['dnsblchart', 'replychart', 'ipchart'], TRUE)) {
 			$panels[] = ['id' => $id, 'html' => '<div id="chart" class="d3-chart" style="overflow: hidden;"></div>', 'pie' => NULL];
 		} else {
-			$panels[] = pfb_stats_panel($id, $definition, $summaries[$id] ?? [], $pfbmaxtable, $local_hosts, $distinct[$id] ?? NULL);
+			$panels[] = pfb_stats_panel($id, $definition, $summaries[$id] ?? [], $pfbmaxtable, $local_hosts, $distinct[$id] ?? NULL, $disabled);
 		}
 	}
 	return $panels;

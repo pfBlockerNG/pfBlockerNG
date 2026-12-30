@@ -6,7 +6,7 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * DNS Reply / DNSBL Stats keep at most 10002 values per table: the largest "Max table entries" choice (10,000) shows
- * 10,001 rows and needs one more to show that the table was cut. Every row is still counted, and the kept values are
+ * 10,000 rows and needs one more to show that the table was cut. Every row is still counted, and the kept values are
  * the ones the table would list first.
  */
 final class DnsStatsBucketCeilingTest extends TestCase

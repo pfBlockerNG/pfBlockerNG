@@ -48,6 +48,7 @@ function loadPage(texts = pageTexts(SOURCE)) {
 	const dialogs = [];
 	const submits = [];
 	const selectWhitelist = [];
+	const stops = [];
 	let handler;
 
 	function $(selector) {
@@ -72,6 +73,7 @@ function loadPage(texts = pageTexts(SOURCE)) {
 	// In a browser `domain` and `table` resolve to the form inputs of the same id (truthy elements).
 	const context = vm.createContext({
 		$, domain: {}, table: {},
+		window: { stop: () => stops.push(true) },
 		confirm: () => true,
 		prompt: () => '',
 		texts,
@@ -85,6 +87,11 @@ function loadPage(texts = pageTexts(SOURCE)) {
 	return {
 		submits,
 		selectWhitelist,
+		stops,
+		describe(mode) {
+			vm.runInContext('add_description(' + JSON.stringify(mode) + ')', context);
+			return newest();
+		},
 		click(id) {
 			handler.call({ id }, { target: { title: 'confirm text' } });
 			return newest();
@@ -180,4 +187,25 @@ test('a dialog keeps every button when a language has the same word for two of t
 
 	assert.deepEqual(page.labels(page.click(ADD_ICON)), ['1. Wildcard Whitelist', '1. Wildcard Whitelist', 'Cancel']);
 	assert.deepEqual(page.labels(page.press('1. Wildcard Whitelist')), ['Yes', 'Cancel', 'Cancel']);
+});
+
+// Issue #6452: the browser keeps a reload that it has scheduled when its tag is removed; only window.stop() cancels it.
+test('opening a dialog stops the automatic refresh that the browser has scheduled', () => {
+	const page = loadPage();
+	page.click(TLD_ICON);
+	assert.equal(page.stops.length, 1);
+
+	const removals = SOURCE.split("$('meta[http-equiv=refresh]').remove();").length - 1;
+	const stopped = SOURCE.split(/\$\('meta\[http-equiv=refresh\]'\)\.remove\(\);\n\s*window\.stop\(\);/).length - 1;
+	assert.ok(removals >= 4, 'the dialogs remove the refresh tag');
+	assert.equal(stopped, removals, 'each place that removes the refresh tag stops the scheduled reload');
+});
+
+// Issue #6441: an IP address added to a Permit alias is whitelisted, not blocked.
+test('the description of a whitelisted IP address is a Whitelist description', () => {
+	const page = loadPage();
+	assert.equal(page.describe('ip').opts.title, 'Whitelist description:');
+	assert.equal(pageTexts(SOURCE).describe.ip.prompt, 'Please enter Whitelist description');
+	assert.equal(page.describe('exempt').opts.title, 'Exempt description:');
+	assert.equal(page.describe('customlist').opts.title, 'Block description:');
 });

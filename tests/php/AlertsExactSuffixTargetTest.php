@@ -291,7 +291,7 @@ final class AlertsExactSuffixTargetTest extends TestCase
 		$named = $exclude ? ['x.example.com'] : ($wildcard ? ['.x.example.com'] : ['x.example.com', 'www.x.example.com']);
 		$this->assertSame(array_merge($named, ['xn--bcher-kva.example # CNAME for (x.example.com)',
 			'cdn.example.net # CNAME for (x.example.com)']), $run['stored']);
-		$this->assertStringContainsString($exclude ? '| xn--bcher-kva.example | cdn.example.net |' : '| xn--bcher-kva.example | cdn.example.net ]',
+		$this->assertStringContainsString('| xn--bcher-kva.example | cdn.example.net ]',
 			$run['message']);
 		$not = $exclude ? 'Not excluded' : 'Not whitelisted';
 		$this->assertStringContainsString("{$not}, not a usable name: [ a\\046b.example | b\\255cher.example ].", $run['message']);

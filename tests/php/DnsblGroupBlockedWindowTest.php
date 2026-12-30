@@ -81,12 +81,12 @@ final class DnsblGroupBlockedWindowTest extends TestCase
 	{
 		$stats = $this->collect(self::SINCE, []);
 		$this->assertSame(
-			['GroupOff&emsp;(Disabled)' => 5, 'GroupTld' => 4, 'Comma,Group' => 3, 'GroupNew' => 2, 'GroupDeleted' => 1],
+			['GroupOff' => 5, 'GroupTld' => 4, 'Comma,Group' => 3, 'GroupNew' => 2, 'GroupDeleted' => 1],
 			$stats['dnsbl_stat']['dnsblgpblock'],
 			'GroupOld (old blocks only) and GroupAlertOnly (alerts only) must be absent; the 3 alerts of GroupNew are not blocks; a group with no entry in SQLite still counts; rows without a group do not'
 		);
 		$this->assertSame(
-			['GroupNew' => 20, 'GroupOld' => 10, 'GroupOff&emsp;(Disabled)' => 0],
+			['GroupNew' => 20, 'GroupOld' => 10, 'GroupOff' => 0],
 			$stats['dnsbl_stat']['dnsblgptotal'],
 			'list sizes are not time based'
 		);
@@ -102,17 +102,17 @@ final class DnsblGroupBlockedWindowTest extends TestCase
 	{
 		$stats = $this->collect(NULL, []);
 		$this->assertSame(
-			['GroupOld' => 500, 'GroupNew' => 40, 'GroupOff&emsp;(Disabled)' => 9],
+			['GroupOld' => 500, 'GroupNew' => 40, 'GroupOff' => 9],
 			$stats['dnsbl_stat']['dnsblgpblock']
 		);
-		$this->assertSame(['GroupNew' => 20, 'GroupOld' => 10, 'GroupOff&emsp;(Disabled)' => 0], $stats['dnsbl_stat']['dnsblgptotal']);
+		$this->assertSame(['GroupNew' => 20, 'GroupOld' => 10, 'GroupOff' => 0], $stats['dnsbl_stat']['dnsblgptotal']);
 	}
 
 	public function testAHiddenGroupPanelIsNotScannedForTheWindow(): void
 	{
 		$stats = $this->collect(self::SINCE, ['dnsblgpblock']);
 		$this->assertSame(
-			['GroupOld' => 500, 'GroupNew' => 40, 'GroupOff&emsp;(Disabled)' => 9],
+			['GroupOld' => 500, 'GroupNew' => 40, 'GroupOff' => 9],
 			$stats['dnsbl_stat']['dnsblgpblock'],
 			'a hidden panel is never rendered and must not make the collector scan the log for it'
 		);
@@ -122,7 +122,7 @@ final class DnsblGroupBlockedWindowTest extends TestCase
 	{
 		$stats = $this->collect(self::SINCE, self::LOG_STATS);
 		$this->assertSame(
-			['GroupOff&emsp;(Disabled)' => 5, 'GroupTld' => 4, 'Comma,Group' => 3, 'GroupNew' => 2, 'GroupDeleted' => 1],
+			['GroupOff' => 5, 'GroupTld' => 4, 'Comma,Group' => 3, 'GroupNew' => 2, 'GroupDeleted' => 1],
 			$stats['dnsbl_stat']['dnsblgpblock']
 		);
 		$this->assertArrayNotHasKey('count', $stats, 'every log category is hidden: the total stays uncomputed (null), as before');
