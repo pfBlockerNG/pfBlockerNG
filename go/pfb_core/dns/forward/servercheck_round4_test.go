@@ -14,6 +14,7 @@ import (
 // Scenario (#4414 round 4): an Encrypted (Auto) server that answers over DoT alone works, and its reason stays empty: the
 // transports tried before DoT are no reason once one answered.
 func TestAWorkingAddressCarriesNoReasonFromTheTransportsThatFailedBefore(t *testing.T) {
+	t.Parallel() // it waits out a transport that never answers
 	answers := &plainServer{}
 	answers.answer(aRecord("192.0.2.35", 60))
 	cert, pool := certFor(t, []string{"dns.test"})

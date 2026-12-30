@@ -11,12 +11,19 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 )
 
-// checkOne is the check of s alone, at the bootstrap boot (none: nil), trusting pool.
+// checkOne is the check of s alone, at the bootstrap boot (none: nil), trusting pool. Its one limit is the hang guard, so that no
+// expected answer depends on how fast the host is (#6512).
 func checkOne(t *testing.T, s Server, boot []netip.AddrPort, conf *tls.Config) ServerCheck {
+	t.Helper()
+	return checkOneFor(t, watchdog, s, boot, conf)
+}
+
+// checkOneFor is for the servers that never answer: the check ends at the limit.
+func checkOneFor(t *testing.T, limit time.Duration, s Server, boot []netip.AddrPort, conf *tls.Config) ServerCheck {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), watchdog)
 	defer cancel()
-	got := CheckServers(ctx, []Server{s}, boot, conf, time.Second)
+	got := CheckServers(ctx, []Server{s}, boot, conf, limit)
 	if len(got) != 1 {
 		t.Fatalf("%d results for one server", len(got))
 	}
@@ -56,7 +63,7 @@ func TestTheCheckAsksAVerifiedQueryAndSaysPerAddressWhetherItWorks(t *testing.T)
 	})
 
 	t.Run("a forced transport the server does not speak", func(t *testing.T) {
-		c := checkOne(t, Server{Transport: DoQ, Addr: dot, Host: "dns.test"}, nil, trusted)
+		c := checkOneFor(t, time.Second, Server{Transport: DoQ, Addr: dot, Host: "dns.test"}, nil, trusted)
 		if len(c.Addresses) != 1 || c.Addresses[0].Works || !strings.HasPrefix(c.Addresses[0].Reason, "doq: ") {
 			t.Errorf("%+v; want DoQ not working, with its reason", c)
 		}
@@ -91,7 +98,7 @@ func TestTheCheckAsksAVerifiedQueryAndSaysPerAddressWhetherItWorks(t *testing.T)
 	})
 
 	t.Run("Auto that reaches nothing gives each transport's reason on a line of its own", func(t *testing.T) {
-		c := checkOne(t, Server{Transport: Auto, Addr: netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), dotOnly(t, cert)), Host: "other.test"}, nil, trusted)
+		c := checkOneFor(t, time.Second, Server{Transport: Auto, Addr: netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), dotOnly(t, cert)), Host: "other.test"}, nil, trusted)
 		if len(c.Addresses) != 1 || c.Addresses[0].Works || len(strings.Split(c.Addresses[0].Reason, "\n")) != 4 {
 			t.Errorf("%+v; want four lines, one per transport", c)
 		}
