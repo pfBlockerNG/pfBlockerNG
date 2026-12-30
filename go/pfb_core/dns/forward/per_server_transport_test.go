@@ -6,7 +6,6 @@ import (
 	"net/netip"
 	"slices"
 	"testing"
-	"time"
 )
 
 // Scenario (#4410): each server row has its own transport. Encrypted (Auto) asks DoQ, DoH over HTTP/3, DoH over HTTP/2, then DoT;
@@ -49,6 +48,7 @@ func TestEncryptedDoHSticksToTheHTTPVersionThatAnswered(t *testing.T) {
 // Scenario (#4410): the check asks a server only over that server's own transports: an Encrypted (DoQ) server does not work
 // through a DoT listener at its address, while an Encrypted (DoT) one does.
 func TestTheCertificateCheckUsesTheServersOwnTransports(t *testing.T) {
+	t.Parallel() // it waits out a transport that never answers
 	cert, pool := certFor(t, []string{"dns.test"})
 	answers := &plainServer{}
 	answers.answer(aRecord("192.0.2.35", 60))
@@ -56,7 +56,7 @@ func TestTheCertificateCheckUsesTheServersOwnTransports(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), watchdog)
 	defer cancel()
 	got := CheckServers(ctx, []Server{{Transport: "doq", Addr: at, Host: "dns.test"}, {Transport: "dot", Addr: at, Host: "dns.test"}},
-		nil, &tls.Config{RootCAs: pool}, time.Second)
+		nil, &tls.Config{RootCAs: pool}, watchdog)
 	if len(got) != 2 {
 		t.Fatalf("%d results for two servers", len(got))
 	}
