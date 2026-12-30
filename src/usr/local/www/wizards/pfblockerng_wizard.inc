@@ -245,8 +245,8 @@ function step4_submitphpaction() {
 	// The return value is FALSE both for "nothing to restore" and for an abandoned restore: a snapshot or our block that
 	// survived the call says the Resolver is still moved, and the sweep would delete what the next attempt needs. A stored
 	// marker that is no snapshot (recovery required, no ownership) is kept the same way: it is the only record of what the
-	// Resolver was, and the sweep would erase it. All of it is read from config.xml under the lock: this request's copy can
-	// predate a takeover, and a config.xml that cannot be read to check counts as still moved. issue #3558: the lock is kept
+	// Resolver was, and the sweep would erase it. All of it is read again under the lock: this request's copy can
+	// predate a takeover, and a configuration that cannot be read to check counts as still moved. issue #3558: the lock is kept
 	// through the reset's write, so a pfB-DNS enable another save makes meanwhile waits for it instead of being overwritten.
 	$restored = pfb_dns_proxy_resolver(FALSE);
 	$lock = pfb_dns_config_lock();
@@ -390,16 +390,18 @@ ZXRnYXRlLmNvbQ0K
 	config_del_path('pfblockerng_wizard');
 
 	try {
-		if (pfb_dns_config_write_failed(write_config('pfBlockerNG: Default Wizard configuration saved'))) {
-			$input_errors[] = gettext('pfBlockerNG: the configuration could not be written, so pfBlockerNG was not reset. Click Finish again in a moment.');
-			if ($restored) {
-				services_unbound_configure(FALSE);	// pfB-DNS no longer serves port 53
-			}
-			$stepid = 3;
-			return;
-		}
+		$refused = pfb_dns_config_write_failed(write_config('pfBlockerNG: Default Wizard configuration saved'));
 	} finally {
 		unlock($lock);
+	}
+	if ($refused) {
+		$input_errors[] = gettext('pfBlockerNG: the configuration could not be written, so pfBlockerNG was not reset. Click Finish again in a moment.');
+		if ($restored) {
+			services_unbound_configure(FALSE);	// pfB-DNS no longer serves port 53
+			$input_errors[] = gettext('pfB-DNS was stopped, and DNS names are not filtered now. To keep the current settings instead, run an Update.');
+		}
+		$stepid = 3;
+		return;
 	}
 	pfb_clear_contents();
 	pfb_global();

@@ -21244,8 +21244,8 @@ function pfb_dns_proxy_refuse(string $why): bool {
 
 /**
  * Keep what this process sets in its own copy of the configuration until write_config() stores it. Before pfSense 26.10 that is how
- * every process works. Since 26.10 a value that is set is live for every process at once, and no read takes it back (issue #5148),
- * unless the process asks for this. Call it before the first set. It is never undone: that would make what is set and not written live.
+ * every process works. Since 26.10 a value that is set is live for every process at once, and reading again does not take it back
+ * (issue #5148), unless the process asks for this. Call it before the first set. It is never undone: that would make what is set and not written live.
  *
  * The answer is config_read_file()'s $use_cache for a read of what is stored now: config_read_file(FALSE, pfb_config_own_copy()).
  * Before 26.10 that is a read of config.xml, as the cache may be older. On 26.10 the cache is what every process reads: a read of
@@ -21300,11 +21300,11 @@ function pfb_dns_config_lock() {
 }
 
 /**
- * Read config.xml afresh under the config lock and let go. The ownership checks (pfb_dns_proxy_owns_resolver(),
+ * Read what is stored again (pfb_config_own_copy()) under the config lock and let go. The ownership checks (pfb_dns_proxy_owns_resolver(),
  * pfb_dns_proxy_recovery_required()) answer from this process's copy, which can predate a takeover another apply made: a
  * caller about to destroy what a moved Resolver depends on (the proxy, its rc script, the snapshot) asks this first.
  *
- * @return bool TRUE iff this process's copy is config.xml as of the lock; FALSE when the lock stayed taken or the read failed
+ * @return bool TRUE iff this process's copy is what was stored as of the lock; FALSE when the lock stayed taken or the read failed
  *         (the copy is untouched and says nothing about the Resolver: the caller treats it as still moved)
  */
 function pfb_dns_config_refresh(): bool {

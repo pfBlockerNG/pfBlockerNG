@@ -365,7 +365,7 @@ def test_identical_retry_is_a_noop(box: _Box) -> None:
 
 
 def test_refused_payload_stores_nothing_and_applies_nothing(box: _Box) -> None:
-    """A payload that fails validation leaves the stored policy byte-identical and applies nothing."""
+    """A payload that fails validation leaves the stored policy the same and applies nothing."""
     vm = box.vm
     payload = _changed_payload(box)
     rows = payload["installedpackages"]["pfblockernglistsv4"]["config"]

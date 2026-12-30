@@ -113,9 +113,9 @@ def test_real_legacy_receive_transfers_eight_shared_fields_and_keeps_seven_local
     port = int(port_text) if port_text else (443 if webgui_protocol == "https" else 80)
     user, password = admin_credentials
     # These are sender-process-only changes. The real endpoint reads the receiver's stored configuration: since
-    # pfSense 26.10 (#5148) every process reads a value as soon as it is set, unless its setter keeps its own copy.
+    # pfSense 26.10 (#5148) every process reads a value as soon as it is set, unless its setter keeps its own copy,
+    # which the prelude's pfb_global() asks for.
     php = (
-        "if (function_exists('config_provider_force_local')) { config_provider_force_local(TRUE); }\n"
         f"PfbConfig::writeSectionRawSystem('{SHARED_ROOT}/config/0', {_php_value(SHARED)});\n"
         f"PfbConfig::writeSectionRawSystem('{LOCAL_ROOT}/config/0', array('pfb_dns' => '"
         + ("" if toggle else "on")
