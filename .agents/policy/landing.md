@@ -16,8 +16,8 @@ See [`workflow.md`](workflow.md), [`waits.md`](waits.md), and [`review-bots.md`]
   a finished review of the PR by CodeRabbit or Leveret. A moved `devel` holds nothing up,
   except as in "Rebase only when needed".
 - **Two signed linear paths.** GitHub-hosted landing uses an explicit squash and produces
-  one GitHub-verified commit. Maintainer-local landing rebases the reviewed signed branch
-  onto live `devel` and fast-forwards those exact signed commits.
+  one GitHub-verified commit. Maintainer-local landing fast-forwards live `devel`
+  to the exact reviewed signed commits.
 - **GitHub merge methods.** Merge commits and server-side rebase merges stay disabled;
   server-side rebase recreates signed PR commits as unsigned objects.
 - **Local fast-forward is not a bypass.** It requires the same PR, findings, exact-head
@@ -44,7 +44,7 @@ See [`workflow.md`](workflow.md), [`waits.md`](waits.md), and [`review-bots.md`]
 - **Identify the PR:** given PR number, else current branch's open PR (number, head ref, base ref, state, draft flag, mergeability, URL). None → stop and ask. Resolve `OWNER/REPO` once.
 - **Scope check:** flow is for code-bearing PRs. Dev-only classes (documentation, ADR text, skills, agent config) land straight on `devel` with no PR — say so and stop.
 - **Transport check (once):** confirm GitHub CLI present and authenticated. Absent → use client's GitHub MCP tools with wakeup-paced bounded checks ([`waits.md`](waits.md) §4 "Managed environments"); neither transport → stop and report.
-- **Refusal cases (re-checked immediately before landing):** never land a PR that is not OPEN, is draft (ask user to mark ready), or is CONFLICTING (conflict resolution is separate work). Mergeability UNKNOWN means GitHub still computing — re-read after few seconds.
+- **Refusal cases (re-checked immediately before landing):** never land a PR that is not OPEN, is draft (ask user to mark ready), or is CONFLICTING (beyond what "Rebase only when needed" allows). Mergeability UNKNOWN means GitHub still computing — re-read after few seconds.
 
 ## Review step
 
@@ -166,7 +166,7 @@ Proceed to landing ONLY when review step finished cleanly:
 
 Base advances out of band (parallel agents). After `git fetch origin`, rebase before landing only when the
 PR conflicts, or when `devel` has since changed a file that the PR changes too, which this lists:
-`git diff --name-only HEAD...origin/devel | grep -Fxf <(git diff --name-only origin/devel...HEAD)`.
+`git diff --no-renames --name-only HEAD...origin/devel | grep -Fxf <(git diff --no-renames --name-only origin/devel...HEAD)`.
 Otherwise go on with the CI wait. In dedicated worktree:
 
 - Rebase head branch onto **current** remote base tip.
@@ -186,19 +186,18 @@ Poll until every **required** check complete, excluding only the advisory contex
 
 ### Land and clean up
 
-- Bind `reviewed_sha=$(git rev-parse HEAD)` and
-  `reviewed_base=$(git rev-parse origin/devel)`. PR head fence:
+- Bind `reviewed_sha=$(git rev-parse HEAD)`. PR head fence:
   `git fetch origin "pull/N/head"`; set `remote_pr_head="$(git rev-parse FETCH_HEAD)"` and
   `local_head="$(git rev-parse HEAD)"`; run `test "$remote_pr_head" = "$reviewed_sha"` and
   `test "$local_head" = "$reviewed_sha"`. Before either path run `git fetch origin`,
-  run the fence, repeat the check of "Rebase only when needed", and re-run the catch-all
+  run the fence, repeat the check of "Rebase only when needed" (a hit: go back there), and re-run the catch-all
   sweep here — its gate-time run predates the CI wait. Mismatch must stop and
   restart affected review plus exact-head CI.
 - **GitHub-hosted path:** the usual one; `devel` may have moved. Run
   `gh pr merge N --squash --match-head-commit "$reviewed_sha" --subject "<scope>: <summary>" --body "<body>"`.
   Other methods stay disabled. PR's state must read `MERGED`.
   Run `git fetch origin` after that verification and require the exact landed squash commit OID to be GitHub-signed.
-- **Maintainer-local path:** a fast-forward, so require `origin/devel == reviewed_base`; if it moved, use
+- **Maintainer-local path:** only while `git merge-base --is-ancestor origin/devel HEAD` succeeds; else use
   the GitHub-hosted path. Immediately before push, run the PR head fence, verify every commit, then
   `git push origin HEAD:devel` without force. After push, fetch `origin`, run the PR head fence again,
   then run `git merge-base --is-ancestor "$reviewed_sha" origin/devel`. A non-descendant `origin/devel` stops for investigation; a descendant proves `reviewed_sha` landed.
