@@ -2458,8 +2458,8 @@ if (!function_exists('print_callout')) {
 	function print_callout($msg, $class = 'info', $heading = '') { print("<div class=\"callout\">{$msg}</div>"); }
 }
 if (!function_exists('print_input_errors')) {
-	/** pfSense's guiconfig.inc prints each error as it is: the page escapes it. */
-	function print_input_errors($input_errors) { print('<div class="input-errors"><ul><li>' . implode('</li><li>', $input_errors) . '</li></ul></div>'); }
+	/** pfSense's guiconfig.inc escapes each error itself: the page gives it plain text. */
+	function print_input_errors($input_errors) { print('<div class="input-errors"><ul><li>' . implode('</li><li>', array_map('htmlspecialchars', $input_errors)) . '</li></ul></div>'); }
 }
 
 // Stand-ins for the functions of pfSense that expand a firewall alias.

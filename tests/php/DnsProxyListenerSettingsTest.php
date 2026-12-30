@@ -129,7 +129,7 @@ final class DnsProxyListenerSettingsTest extends TestCase
 			'shell metacharacter'     => [['lo0;rm'], 'lo0;rm'],
 			'wrong case'              => [['LAN'], 'LAN'],
 			'one bad among good ones' => [['lan', 'opt99'], 'opt99'],
-			'markup'                  => [['<b>lan</b>'], '&lt;b&gt;lan&lt;/b&gt;'],
+			'markup'                  => [['<b>lan</b>'], '<b>lan</b>'],
 		];
 	}
 
@@ -143,7 +143,7 @@ final class DnsProxyListenerSettingsTest extends TestCase
 
 			$this->assertCount(1, $errors, "{$label}: " . json_encode($errors));
 			$this->assertStringStartsWith("{$label}: Invalid interface selection: ", $errors[0]);
-			$this->assertStringContainsString($named, $errors[0], 'the error names the offending value, escaped');
+			$this->assertStringContainsString($named, $errors[0], 'the error names the offending value as it is: pfSense escapes the error');
 		}
 	}
 
@@ -226,13 +226,13 @@ final class DnsProxyListenerSettingsTest extends TestCase
 		$this->assertStringContainsString('trusted', strtolower($errors[0]));
 	}
 
-	public function testTheOffendingTrustedEntryIsEscapedInTheError(): void
+	/** Issue #6385: pfSense escapes the error when it prints it, so the entry is in it as it was posted. */
+	public function testTheOffendingTrustedEntryIsInTheErrorAsItWasPosted(): void
 	{
 		$errors = $this->errors(['pfb_dns_doh_trusted' => '<script>alert(1)</script>']);
 
 		$this->assertCount(1, $errors);
-		$this->assertStringNotContainsString('<script>', $errors[0]);
-		$this->assertStringContainsString('&lt;script&gt;', $errors[0]);
+		$this->assertStringContainsString('<script>alert(1)</script>', $errors[0]);
 	}
 
 	public function testControlAndFormatCharactersAreStrippedAtIngestionAndWhatRemainsIsStillValidated(): void

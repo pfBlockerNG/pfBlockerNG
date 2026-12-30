@@ -31,7 +31,7 @@ pfb_global();
 // up to the DNSBL groups, whose entries they are (issue #6102).
 $input_errors = array();
 if ($_POST && isset($_POST['save'])) {
-	$input_errors = array_map('htmlspecialchars', pfb_category_settings_save($_POST));
+	$input_errors = pfb_category_settings_save($_POST);
 	if (!$input_errors) {
 		header('Location: /pfblockerng/pfblockerng_blacklist.php?saved=1');
 		exit;

@@ -80,7 +80,7 @@ $shortcut_section = 'pfblockerng';
 include_once('head.inc');
 
 if ($input_errors) {
-	print_input_errors(array_map('htmlspecialchars', $input_errors));
+	print_input_errors($input_errors);
 }
 pfb_policy_display_tabs('policies');
 if (is_string($_GET['savemsg'] ?? NULL) && !$input_errors) {

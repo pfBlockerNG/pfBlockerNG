@@ -2211,7 +2211,7 @@ if ($_POST) {
 								case 'hostname':
 									$value[0] = trim($value[0], '.');
 									if (empty(pfb_filter($value[0], PFB_FILTER_HOSTNAME, 'dnsbl'))) {
-										$input_errors[] = pfb_text_html('dnsbl.error.hostname', ['field' => $custom_type, 'line' => $line]);
+										$input_errors[] = pfb_text('dnsbl.error.hostname', ['field' => $custom_type, 'line' => $line]);
 									}
 									break;
 								case 'domain':
@@ -2220,7 +2220,7 @@ if ($_POST) {
 									// here would validate an invalid '..host' row as a legal one.
 									$value[0] = rtrim($value[0], '.');
 									if (empty(pfb_filter($value[0], PFB_FILTER_DOMAIN, 'dnsbl'))) {
-										$input_errors[] = pfb_text_html('dnsbl.error.domain', ['field' => $custom_type, 'line' => $line]);
+										$input_errors[] = pfb_text('dnsbl.error.domain', ['field' => $custom_type, 'line' => $line]);
 									}
 									break;
 								default:

@@ -1296,7 +1296,7 @@ function pfb_managed_obj_rows(string $section, string $marker): array {
 // Shared interface-allowlist + exception-alias validation for the DNSBL settings POST
 // forms — DNS Redirect and DoT/DoQ Block apply identical rules, differing only in the
 // $label prefix on each error message.
-// Returns an array of validation error messages, as HTML (empty = all inputs valid).
+// Returns an array of validation error messages, as plain text: print_input_errors() escapes them (empty = all inputs valid).
 function pfb_validate_redirect_exclude_alias(
 	string $label,
 	array $posted_ifaces,
@@ -1306,18 +1306,18 @@ function pfb_validate_redirect_exclude_alias(
 	$errors = [];
 	foreach ($posted_ifaces as $iface) {
 		if (!in_array($iface, $valid_iface_list, TRUE)) {
-			$errors[] = pfb_text_html('dnsbl.exception_alias.error.interface', ['feature' => $label, 'value' => (string) $iface]);
+			$errors[] = pfb_text('dnsbl.exception_alias.error.interface', ['feature' => $label, 'value' => (string) $iface]);
 		}
 	}
 	if ($posted_alias !== '') {
 		if (!is_validaliasname($posted_alias)) {
-			$errors[] = pfb_text_html('dnsbl.exception_alias.error.name', ['feature' => $label, 'value' => $posted_alias]);
+			$errors[] = pfb_text('dnsbl.exception_alias.error.name', ['feature' => $label, 'value' => $posted_alias]);
 		} elseif (str_starts_with($posted_alias, PFB_MANAGED_FILTER_PFX)) {
-			$errors[] = pfb_text_html('dnsbl.exception_alias.error.managed', ['feature' => $label, 'value' => $posted_alias]);
+			$errors[] = pfb_text('dnsbl.exception_alias.error.managed', ['feature' => $label, 'value' => $posted_alias]);
 		} elseif (pfb_alias_type($posted_alias) === NULL) {
-			$errors[] = pfb_text('dnsbl.exception_alias.error.missing', ['feature' => $label, 'value' => $posted_alias]);	// print_input_errors() escapes it
+			$errors[] = pfb_text('dnsbl.exception_alias.error.missing', ['feature' => $label, 'value' => $posted_alias]);
 		} elseif (!pfb_exclude_alias_exists($posted_alias)) {
-			$errors[] = pfb_text_html('dnsbl.exception_alias.error.type', ['feature' => $label, 'value' => $posted_alias]);
+			$errors[] = pfb_text('dnsbl.exception_alias.error.type', ['feature' => $label, 'value' => $posted_alias]);
 		}
 	}
 	return $errors;
@@ -1360,7 +1360,7 @@ function pfb_validate_dot_block_post(
 ): array {
 	$errors = pfb_validate_redirect_exclude_alias(pfb_text('dnsbl.dot_block.label'), $posted_ifaces, $valid_iface_list, $posted_alias);
 	if (!in_array($posted_action, ['block', 'reject'], TRUE)) {
-		$errors[] = pfb_text_html('dnsbl.dot_block_action.error', ['value' => $posted_action]);
+		$errors[] = pfb_text('dnsbl.dot_block_action.error', ['value' => $posted_action]);
 	}
 	return $errors;
 }
@@ -5698,7 +5698,7 @@ function pfb_dns_custom_rows_post(array $post): array {
 }
 
 /**
- * issue #4410: why the save refuses one custom server row, each reason a sentence with the row's values escaped: a transport from the
+ * issue #4410: why the save refuses one custom server row, each reason a sentence in plain text: a transport from the
  * list; an IP Address that is one IPv4 or IPv6 address, with no zone, and that a Normal row has; a Hostname that is a DNS hostname,
  * never an IP address, with Encrypted (Auto) or (DoH) optionally with DoH's port (host:port).
  *
@@ -5711,7 +5711,7 @@ function pfb_dns_custom_row_errors(array $row): array {
 		$errors[] = pfb_text('dns.server.error.transport');
 	}
 	if ($row['address'] !== '' && (!is_ipaddr($row['address']) || str_contains($row['address'], '%'))) {	// Core forwards to no zone
-		$errors[] = pfb_text('dns.server.error.address', ['address' => htmlspecialchars($row['address'])]);
+		$errors[] = pfb_text('dns.server.error.address', ['address' => $row['address']]);
 	} elseif ($row['address'] === '' && $row['transport'] === 'normal') {
 		$errors[] = pfb_text('dns.server.error.address_required');
 	}
@@ -5719,8 +5719,8 @@ function pfb_dns_custom_row_errors(array $row): array {
 	[$name, $port] = explode(':', $row['host'], 2) + [1 => NULL];
 	if ($row['host'] !== '' && !(is_hostname($name) && str_contains($name, '.') && !is_ipaddr($name)
 	    && ($port === NULL || ($doh && pfb_dns_proxy_listener_port($port) !== NULL)))) {
-		$errors[] = $doh ? pfb_text('dns.server.error.host_port', ['host' => htmlspecialchars($row['host'])])
-		    : pfb_text('dns.server.error.host', ['host' => htmlspecialchars($row['host'])]);
+		$errors[] = $doh ? pfb_text('dns.server.error.host_port', ['host' => $row['host']])
+		    : pfb_text('dns.server.error.host', ['host' => $row['host']]);
 	}
 	return $errors;
 }
@@ -5743,7 +5743,7 @@ function pfb_dns_custom_row_check(array $post): array {
 	$errors = pfb_dns_custom_row_errors($row);
 	if ($errors !== []) {
 		return ['ok' => TRUE, 'errors' => $errors, 'html' => implode('', array_map(static fn(string $e): string => '<p class="text-danger">'
-		    . htmlspecialchars($e, ENT_QUOTES, 'UTF-8', FALSE) . '</p>', $errors))];	// the values are escaped already
+		    . htmlspecialchars($e) . '</p>', $errors))];
 	}
 	$reply = pfb_core_call('CheckUpstreamServers', ['row' => ['transport' => $row['transport'], 'host' => $row['host'],
 	    'address' => $row['address']]], NULL, 15);
@@ -5751,8 +5751,8 @@ function pfb_dns_custom_row_check(array $post): array {
 		$why = implode(': ', array_filter(array_merge([(string) ($reply['body']['error']['message'] ?? '')],
 		    array_map(static fn(mixed $f): string => (string) (is_array($f) ? ($f['message'] ?? '') : ''), (array) ($reply['body']['error']['fieldErrors'] ?? []))),
 		    static fn(string $s): bool => $s !== ''));
-		$why = pfb_text_html('dns.server.error.core', ['reason' => $why]);
-		return ['ok' => TRUE, 'errors' => [$why], 'html' => "<p class=\"text-danger\">{$why}</p>"];
+		$why = pfb_text('dns.server.error.core', ['reason' => $why]);
+		return ['ok' => TRUE, 'errors' => [$why], 'html' => '<p class="text-danger">' . htmlspecialchars($why) . '</p>'];
 	}
 	return ['ok' => $reply['status'] === 200 && is_array($reply['body']['servers'] ?? NULL), 'errors' => [], 'html' => pfb_dns_server_check($reply, TRUE)];
 }
@@ -7716,7 +7716,7 @@ function pfb_validate_dns_proxy_listeners_post(array $post, array $valid_iface_l
 		}
 		foreach ($interfaces as $interface) {
 			if (!is_string($interface) || !in_array($interface, $valid_iface_list, TRUE)) {
-				$errors[] = pfb_text('dns.interface.error.selection', ['service' => $label, 'interface' => htmlspecialchars(is_string($interface) ? $interface : '', ENT_QUOTES)]);
+				$errors[] = pfb_text('dns.interface.error.selection', ['service' => $label, 'interface' => is_string($interface) ? $interface : '']);
 			}
 		}
 	}
@@ -7743,7 +7743,7 @@ function pfb_validate_dns_proxy_listeners_post(array $post, array $valid_iface_l
 		$offered = pfb_dns_proxy_ddr_doh_443_options(array_values(array_filter((array) ($post['pfb_dns_doh_interface'] ?? []), 'is_string')));
 		foreach ($doh_443 as $token) {
 			if (!is_string($token) || !array_key_exists($token, $offered)) {
-				$errors[] = pfb_text('dns.ddr_doh_443.error', ['selection' => htmlspecialchars(is_string($token) ? $token : '', ENT_QUOTES)]);
+				$errors[] = pfb_text('dns.ddr_doh_443.error', ['selection' => is_string($token) ? $token : '']);
 			}
 		}
 	}
@@ -7751,7 +7751,7 @@ function pfb_validate_dns_proxy_listeners_post(array $post, array $valid_iface_l
 	$trusted = $post['pfb_dns_doh_trusted'] ?? '';
 	$bad = is_string($trusted) ? array_filter(pfb_dns_proxy_tokens($trusted), static fn (string $entry): bool => !pfb_dns_proxy_trusted_entry($entry)) : ['(not text)'];
 	if ($bad !== []) {
-		$errors[] = pfb_text('dns.doh_trusted.error', ['entries' => htmlspecialchars(implode(' ', $bad), ENT_QUOTES)]);
+		$errors[] = pfb_text('dns.doh_trusted.error', ['entries' => implode(' ', $bad)]);
 	}
 	return $errors;
 }

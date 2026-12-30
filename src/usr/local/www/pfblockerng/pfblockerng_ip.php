@@ -147,7 +147,7 @@ if ($_POST) {
 		$pfb_multiselect_fields = array('inbound_interface', 'outbound_interface', 'pfb_agg_types');
 		foreach (array_keys($_POST) as $pfb_post_field) {
 			if (!is_scalar($_POST[$pfb_post_field]) && !in_array($pfb_post_field, $pfb_multiselect_fields, TRUE)) {
-				$input_errors[] = pfb_text('common.error.invalid_field', ['field' => htmlspecialchars($pfb_post_field)]);
+				$input_errors[] = pfb_text('common.error.invalid_field', ['field' => $pfb_post_field]);
 				$_POST[$pfb_post_field] = '';
 			}
 		}

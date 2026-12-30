@@ -96,6 +96,12 @@ final class IpArrayFieldIngressGuardTest extends TestCase
 		$this->assertNotEmpty($inputErrors, 'an array-valued field must raise an input error');
 	}
 
+	/** Issue #6385: pfSense escapes the error when it prints it, so the error names the field as it was posted. */
+	public function testTheErrorNamesTheFieldAsItWasPosted(): void
+	{
+		$this->assertSame(['Invalid value submitted for field: a&b'], pfb_ip_oracle_sanitize_prologue(['a&b' => ['x']])[1]);
+	}
+
 	public function testScalarFieldsStillSanitizeIdenticallyBeforeAndAfterTheGuard(): void
 	{
 		[$result, $diagnostics] = $this->runCapturing(static fn () => pfb_ip_oracle_sanitize_prologue([

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/PfbDnsUpstreamPanelsTest.php';
@@ -45,6 +46,22 @@ final class PfbDnsRowLiveCheckTest extends TestCase
 		$this->assertSame([], $this->calls, 'Core was asked about a row the save refuses');
 	}
 
+	/**
+	 * Issue #6385: the reasons are plain text, which pfSense escapes on a refused save; the result shown in the row escapes them once,
+	 * also a value that already reads as an entity.
+	 */
+	#[TestWith(['dot', 'Hostname "a&amp;b" is not a DNS hostname.'])]
+	#[TestWith(['doh', 'Hostname "a&amp;b" is not a DNS hostname, optionally with :port.'])]
+	public function testARefusedRowShowsItsValuesEscapedOnce(string $transport, string $host): void
+	{
+		$check = pfb_dns_custom_row_check(['transport' => $transport, 'host' => 'a&amp;b', 'address' => '<1>']);
+
+		$this->assertSame(['IP Address "<1>" is not one IPv4 or IPv6 address.', $host], $check['errors']);
+		$this->assertSame('<p class="text-danger">IP Address &quot;&lt;1&gt;&quot; is not one IPv4 or IPv6 address.</p><p class="text-danger">'
+			. htmlspecialchars($host) . '</p>', $check['html']);
+		$this->assertStringContainsString('a&amp;amp;b', $check['html']);
+	}
+
 	public function testAnEncryptedRowIsCheckedByCoreForThatRowAloneAndShowsTheStatusTable(): void
 	{
 		$check = pfb_dns_custom_row_check(['transport' => 'dot', 'host' => ' dns.example ', 'address' => '192.0.2.1']);
@@ -80,7 +97,7 @@ final class PfbDnsRowLiveCheckTest extends TestCase
 
 		$check = pfb_dns_custom_row_check(['transport' => 'dot', 'host' => 'dns.example', 'address' => '']);
 
-		$this->assertSame(['This server is not valid: the row cannot be checked: must be a &lt;DNS&gt; hostname'], $check['errors']);
+		$this->assertSame(['This server is not valid: the row cannot be checked: must be a <DNS> hostname'], $check['errors']);
 		$this->assertStringContainsString('This server is not valid: the row cannot be checked: must be a &lt;DNS&gt; hostname', $check['html']);
 		$this->assertStringNotContainsString('did not answer', $check['html']);
 	}
