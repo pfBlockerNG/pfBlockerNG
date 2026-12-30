@@ -170,15 +170,23 @@ func TestThePlatformDocumentIsTheFileTheFlagNames(t *testing.T) {
 	upstream := fakeResolver(t)
 	ports := distinctPorts(t, 3)
 	storeOwnPlatform(t, state, ports[0], upstream)
-	storeOwnPlatform(t, run, ports[1], upstream)
+	document := filepath.Join(run, "generation.json")
+	place := func(port int) { // as the platform does: written beside it, then renamed over it
+		t.Helper()
+		storeOwnPlatform(t, run, port, upstream)
+		if err := os.Rename(filepath.Join(run, "dns_platform.json"), document); err != nil {
+			t.Fatal(err)
+		}
+	}
+	place(ports[1])
 	h := &dnsHost{dir: dir, addr: loopbackAddr(ports[1]),
-		runningCore: startCore(t, dir, append(dnsPaths(t, dir), "--dns-platform-file", filepath.Join(run, "dns_platform.json"))...)}
+		runningCore: startCore(t, dir, append(dnsPaths(t, dir), "--dns-platform-file", document)...)}
 	waitFor(t, h.ready)
 	if got := lastListener(t, h.runningCore); got != h.addr || !h.forwarded("free.example") {
 		t.Fatalf("pfB-DNS serves on %s, want %s, the port the flag's file names", got, h.addr)
 	}
 
-	storeOwnPlatform(t, run, ports[2], upstream)
+	place(ports[2])
 	wantJSON(t, h.post("PlatformChanged", `{}`), 200, `{}`)
 	h.addr = loopbackAddr(ports[2])
 	waitFor(t, func() bool { return lastListener(t, h.runningCore) == h.addr })
