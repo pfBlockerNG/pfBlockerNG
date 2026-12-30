@@ -19409,7 +19409,9 @@ function pfb_install_step_mark(): void {
 
 /** A package or pfSense upgrade leaves the same settings as a revert, and its own install step follows. pgrep answers 1 when it finds nothing. */
 function pfb_install_step_expected(): bool {
-	exec("/bin/pgrep -x 'pkg(-static)?' 2>/dev/null", $pids, $status);
+	global $pfb;
+	$parent = isset($pfb['pkg_parent']) ? "-P {$pfb['pkg_parent']} " : '';	// TEST SEAM: a unit test sees only the pkg that it starts
+	exec("/bin/pgrep {$parent}-x 'pkg(-static)?' 2>/dev/null", $pids, $status);
 	return $status !== 1 || pfb_resync_at_boot();
 }
 

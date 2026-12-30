@@ -30,6 +30,7 @@ final class ConfigRevertUpgradeTest extends TestCase
 			$GLOBALS['pfb'][$key] = rtrim("{$this->dir}/{$name}", '/');
 		}
 		$GLOBALS['pfb']['runlog'] = '';
+		$GLOBALS['pfb']['pkg_parent'] = getmypid();	// issue #6414: a pkg that another process on this machine runs is not this test's
 		$GLOBALS['pfb_test_mwexec'] = $GLOBALS['pfb_test_install_package_xml_calls'] = [];
 		$this->box('4.0.0', '4.1.0');
 	}
@@ -103,24 +104,32 @@ final class ConfigRevertUpgradeTest extends TestCase
 		return ['pkg' => ['pkg'], 'pkg-static' => ['pkg-static']];
 	}
 
-	/** Mid-upgrade, the files are of the new version and the configuration is of the old one: pkg runs the install step itself. */
+	/**
+	 * Mid-upgrade, the files are of the new version and the configuration is of the old one: pkg runs the install step itself. A shell starts
+	 * the pkg here, so that it is not this test's own: only the search of every process, as on a firewall, finds it.
+	 */
 	#[DataProvider('pkgNames')]
 	public function testTheUpgradeWaitsForTheNextReadWhilePkgRuns(string $name): void
 	{
 		$this->assertTrue(copy('/bin/sleep', "{$this->dir}/{$name}") && chmod("{$this->dir}/{$name}", 0700));
-		$pkg = proc_open(["{$this->dir}/{$name}", '30'], [], $pipes);
-		$this->assertIsResource($pkg);
+		$shell = proc_open(['/bin/sh', '-c', '"$0" 30; :', "{$this->dir}/{$name}"], [2 => ['file', '/dev/null', 'w']], $pipes);	// no "Killed"
+		$this->assertIsResource($shell);
+		$parent = proc_get_status($shell)['pid'];
 		try {
-			for ($i = 0; $i < 100 && trim((string) @file_get_contents('/proc/' . proc_get_status($pkg)['pid'] . '/comm')) !== $name; $i++) {
+			for ($i = 0; $i < 1000 && exec("/bin/pgrep -P {$parent} -x {$name}") === ''; $i++) {
 				usleep(10000);
 			}
-			$this->assertSame($name, trim((string) @file_get_contents('/proc/' . proc_get_status($pkg)['pid'] . '/comm')), 'before-state: it runs');
+			$this->assertNotSame('', exec("/bin/pgrep -P {$parent} -x {$name}"), 'before-state: it runs');
+			$this->assertCount(1, $this->started(), 'the other tests do not see it (issue #6414)');
+			unset($GLOBALS['pfb']['pkg_parent']);
 			$this->assertSame([], $this->started(), 'nothing that could take the feed-pass lock from the Update after the upgrade');
 			$this->assertFalse(pfb_config_revert_upgrade());
 			$this->assertSame([], $GLOBALS['pfb_test_install_package_xml_calls']);
 		} finally {
-			proc_terminate($pkg, SIGKILL);
-			proc_close($pkg);
+			$GLOBALS['pfb']['pkg_parent'] = getmypid();
+			exec("/usr/bin/pkill -KILL -P {$parent}");
+			proc_terminate($shell, SIGKILL);
+			proc_close($shell);
 		}
 		$this->assertTrue(pfb_config_revert_upgrade(), 'the one that a read after the end of pkg starts');
 	}
@@ -133,7 +142,7 @@ final class ConfigRevertUpgradeTest extends TestCase
 		$boot = proc_open(['/bin/sh', $script], [], $pipes);
 		$this->assertIsResource($boot);
 		try {
-			for ($i = 0; $i < 100 && !pfb_resync_at_boot(); $i++) {
+			for ($i = 0; $i < 1000 && !pfb_resync_at_boot(); $i++) {
 				usleep(10000);
 			}
 			$this->assertTrue(pfb_resync_at_boot(), 'before-state: the box boots');
