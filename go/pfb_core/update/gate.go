@@ -222,9 +222,7 @@ func (g *Gate) Start(req Request, commit func() (map[string]int64, error)) error
 	started := false
 	defer func() { // also after a panic, which would refuse each Update after it
 		if !started {
-			if lease != nil {
-				lease.Close()
-			}
+			lease.Close()
 			g.admit.Unlock()
 		}
 	}()
@@ -293,9 +291,7 @@ func (g *Gate) execute(ctx context.Context, cancel context.CancelFunc, lease *Ad
 	if p, ok := err.(contain.Panic); ok {
 		fmt.Fprintf(log, "The Update failed: %v\n", p)
 	}
-	if lease != nil {
-		lease.Close()
-	}
+	lease.Close()
 	finished := time.Now().Unix()
 	cancel()
 	_ = log.Close()

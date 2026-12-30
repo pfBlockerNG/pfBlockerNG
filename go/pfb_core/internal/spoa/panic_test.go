@@ -62,3 +62,11 @@ func TestAConnectionThatPanicsIsClosedAlone(t *testing.T) {
 		t.Errorf("the next connection gets %v, %v; want the agent's hello", f.Type, err)
 	}
 }
+
+// Scenario (#4986): a handler that panics is an error that names the place.
+func TestAHandlerThatPanicsNamesItsPlace(t *testing.T) {
+	s := &Server{cfg: ServerConfig{Handler: func(context.Context, []Message) ([]Action, bool, error) { panic("boom") }}}
+	if _, _, err := s.safeHandle(t.Context(), nil); err == nil || !strings.Contains(err.Error(), "panic_test.go") {
+		t.Errorf("safeHandle = %v, want the panic's place", err)
+	}
+}

@@ -27,6 +27,7 @@ const (
 // names are the host names of addresses, looked up in the background; the writer's alone.
 type names struct {
 	lookup  func(context.Context, string) ([]string, error)
+	logf    func(string, ...any)
 	kept    map[netip.Addr]keptName
 	waiting map[netip.Addr][]arrival // the events of each address that is looked up
 	events  int                      // how many those are
@@ -45,8 +46,8 @@ type found struct {
 	ttl  time.Duration
 }
 
-func newNames(lookup func(context.Context, string) ([]string, error)) names {
-	return names{lookup: lookup, kept: map[netip.Addr]keptName{}, waiting: map[netip.Addr][]arrival{}, answers: make(chan found, maxLookups)}
+func newNames(lookup func(context.Context, string) ([]string, error), logf func(string, ...any)) names {
+	return names{lookup: lookup, logf: logf, kept: map[netip.Addr]keptName{}, waiting: map[netip.Addr][]arrival{}, answers: make(chan found, maxLookups)}
 }
 
 // name is addr's name at now. Without one yet it is looked up, and a waits for its answer (false).
@@ -63,7 +64,7 @@ func (n *names) name(ctx context.Context, addr netip.Addr, a arrival, now time.T
 	if !asked {
 		go func() {
 			f := found{addr, unknown, failedTTL}
-			_ = contain.Err(func() error { f = n.find(ctx, addr); return nil })
+			contain.Do(n.logf, "a host name's lookup", func() { f = n.find(ctx, addr) })
 			n.answers <- f
 		}()
 	}

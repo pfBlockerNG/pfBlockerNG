@@ -79,11 +79,14 @@ func (l *ledger) start(ctx context.Context) {
 	go func() {
 		defer l.timer.Done()
 		for retry := undoRetryMin; ; retry = min(2*retry, undoRetryMax) {
-			held, err := l.read()
-			if err == nil {
+			err := contain.Err(func() error {
+				held, err := l.read()
 				for _, a := range held {
 					l.arm(a)
 				}
+				return err
+			})
+			if err == nil {
 				return
 			}
 			l.logf("the temporary actions cannot be read, read again in %v: %v", retry, err)

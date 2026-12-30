@@ -3,17 +3,22 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/crowdsec"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/scheduler"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
 )
 
 // These are the parts of Core beside pfB-DNS (issue #4986): a panic in one ends neither Core's process nor the part.
@@ -104,11 +109,8 @@ func TestAnIPUnlockThatPanicsFailsAndTheNextIsCarriedOut(t *testing.T) {
 	unlock := func(end time.Duration) ipUnlockRequest {
 		return ipUnlockRequest{Unlocks: fromTables(now.Add(end), "pfB_Abuse_v4")}
 	}
-	if _, err := h.set(unlock(time.Hour)); err == nil {
-		t.Error("the unlock that panicked = nil, want an error")
-	}
-	if _, err := h.set(ipUnlockRequest{}); err != nil {
-		t.Errorf("the Set after it = %v", err)
+	if _, err := h.set(unlock(time.Hour)); err == nil || strings.Contains(err.Error(), "goroutine") {
+		t.Errorf("the unlock that panicked = %v, want an error without the stack", err)
 	}
 	if _, err := h.set(unlock(2 * time.Hour)); err != nil || !slices.Contains(tables.did(), "punch pfB_Abuse_v4 192.0.2.1") {
 		t.Errorf("the next unlock = %v, and the Outpost ran %q", err, tables.did())
@@ -132,6 +134,139 @@ func TestATemporaryActionWhoseUndoPanicsIsUndoneAgain(t *testing.T) {
 	}
 }
 
+func TestTheTemporaryActionsAreReadAgainAfterAPanic(t *testing.T) {
+	rec := &logRecorder{}
+	read := make(chan struct{})
+	l := newLedger(nil, nil, nil, rec.logf) // no store: the read panics
+	l.after = func(time.Duration) <-chan time.Time { read <- struct{}{}; return nil }
+	l.start(t.Context())
+	select {
+	case <-read:
+	case <-time.After(watchdog):
+		t.Fatal("STUCK: the read that panicked is not tried again")
+	}
+	l.close()
+	if !strings.Contains(strings.Join(rec.lines, "\n"), "cannot be read") {
+		t.Errorf("logged %q, want the failed read", rec.lines)
+	}
+}
+
+func TestALanesProgramRunsAfterCoresHalfPanicked(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "out")
+	l := &lane{name: "counters", path: laneProgram(t, t.TempDir(), "prog", `echo run >> `+out), logf: (&logRecorder{}).logf, own: func([]string) { panic("boom") }}
+	l.start()
+	within(t, "the lane to be reaped", idle(l))
+	if got := readFile(t, out); got != "run\n" {
+		t.Errorf("the program recorded %q, want its run", got)
+	}
+}
+
+// pendingBackend holds a change that waits for an apply, and panics at a read while bad.
+type pendingBackend struct {
+	csBackend
+	bad atomic.Bool
+}
+
+func (b *pendingBackend) Read(ctx context.Context) (settings.Stored, error) {
+	if b.bad.Load() {
+		panic("boom")
+	}
+	stored, err := b.csBackend.Read(ctx)
+	stored.PendingToken, stored.PendingApply = json.RawMessage(`"new"`), true
+	return stored, err
+}
+
+func updatesOver(t *testing.T, logf func(string, ...any)) (*pendingBackend, *fakeUpdate, *scheduler.Scheduler, *update.Gate, string) {
+	stateDir := scratchDir(t)
+	b := &pendingBackend{csBackend: csBackend{values: map[string]map[string]any{}}}
+	st, err := settings.Load(b, settings.Production())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Reload(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f := newFakeUpdate(t)
+	sched, gate := newUpdates(f.path, "", "", stateDir, nil, st, newLaneSettings(st, t.Logf), logf, nil)
+	t.Cleanup(gate.Stop)
+	return b, f, sched, gate, stateDir
+}
+
+func ended(t *testing.T, gate *update.Gate) {
+	t.Helper()
+	waitFor(t, func() bool {
+		v, err := gate.View(0, 0)
+		return err == nil && !v.Running && v.Update != nil
+	})
+}
+
+func TestAnUpdateWhoseStartPanicsSaysSoInCoresLog(t *testing.T) {
+	rec := &logRecorder{}
+	b, _, sched, _, _ := updatesOver(t, rec.logf)
+	b.bad.Store(true)
+	if err := sched.Start("manual", "both", "none"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		rec.mu.Lock()
+		defer rec.mu.Unlock()
+		return strings.Contains(strings.Join(rec.lines, "\n"), "panic: boom")
+	})
+}
+
+func TestAnUpdateWhoseRecordingPanicsIsRecordedLater(t *testing.T) {
+	step := panicsOnce(func() {})
+	panicked := make(chan struct{}, 8)
+	_, f, sched, _, stateDir := updatesOver(t, func(format string, _ ...any) {
+		if strings.Contains(format, "not recorded") {
+			panicked <- struct{}{}
+			step()
+		}
+	})
+	if err := sched.Start("manual", "both", "none"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return f.runs() == 1 })
+	state := filepath.Join(stateDir, "schedule_state.json") // a folder that cannot be replaced: the result is not recorded
+	if err := errors.Join(os.RemoveAll(state), os.MkdirAll(filepath.Join(state, "x"), 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	f.release()
+	select {
+	case <-panicked:
+	case <-time.After(watchdog):
+		t.Fatal("STUCK: the recording did not fail, so this test checks nothing")
+	}
+	if err := os.RemoveAll(state); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return sched.Recover() == nil })
+	waitFor(t, func() bool { return sched.Start("manual", "both", "none") == nil })
+}
+
+func TestARefusedApplyWhoseSettingsPanicLeavesCoreRunning(t *testing.T) {
+	delay := retryApplyDelay
+	t.Cleanup(func() { retryApplyDelay = delay })
+	retryApplyDelay = time.Second
+	rec := &logRecorder{}
+	b, f, sched, gate, _ := updatesOver(t, rec.logf)
+	if err := sched.Start("manual", "both", "none"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return f.runs() == 1 })
+	if err := sched.ApplyDue(); err != nil {
+		t.Fatal(err)
+	}
+	b.bad.Store(true)
+	f.release()
+	ended(t, gate)
+	waitFor(t, func() bool {
+		rec.mu.Lock()
+		defer rec.mu.Unlock()
+		return strings.Contains(strings.Join(rec.lines, "\n"), "the scheduler failed at a step")
+	})
+}
+
 func TestTheFeedCatalogGoesOnAfterAPanic(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	rec := &logRecorder{}
@@ -145,6 +280,12 @@ func TestTheFeedCatalogGoesOnAfterAPanic(t *testing.T) {
 	}
 	cancel()
 	<-done
+
+	ctx, cancel = context.WithCancel(t.Context())
+	defer cancel()
+	checks := &logRecorder{}
+	go followFeeds(ctx, nil, laneSettingsOver(t, metricsOn, checks.logf), nil, 0, time.Millisecond)
+	waitFor(t, func() bool { return checks.count() >= 2 }) // the check of each hour
 }
 
 func TestTheSPOAListsThatPanicLeaveCoreRunning(t *testing.T) {

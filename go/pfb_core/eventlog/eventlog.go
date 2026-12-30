@@ -97,7 +97,7 @@ type dnsRow struct {
 func Start(ctx context.Context, c Config) *Log {
 	l := &Log{Config: c, security: slog.New(c.Security), named: make(chan struct{}), kick: make(chan struct{}, 1),
 		country: answers{db: geoip.Database{Path: c.CountryDB}, ask: (*geoip.Database).Country},
-		asn:     answers{db: geoip.Database{Path: c.ASNDB}, ask: (*geoip.Database).ASN}, names: newNames(c.LookupAddr),
+		asn:     answers{db: geoip.Database{Path: c.ASNDB}, ask: (*geoip.Database).ASN}, names: newNames(c.LookupAddr, c.Logf),
 		out: map[string]*strings.Builder{}, failing: map[string]string{}}
 	l.ctx, l.cancel = context.WithCancel(ctx)
 	l.known.Store(&platform.Firewall{})
@@ -172,15 +172,12 @@ func (l *Log) write() {
 	defer l.country.close()
 	defer l.asn.close()
 	for ended := false; !ended; {
-		stopping := l.ctx.Err() != nil
-		if !contain.Do(l.Logf, "the event log", func() { ended = l.step() }) {
-			clear(l.out) // what panicked once would again
-			ended = stopping
-		}
+		contain.Do(l.Logf, "the event log", func() { ended = l.step() })
+		contain.Do(l.Logf, "the event log", l.flush) // also the rows made before a panic: the next repeat counts for one
 	}
 }
 
-// step writes what came since the step before, and reports whether that was the last.
+// step makes the rows of what came since the step before, and reports whether that was the last.
 func (l *Log) step() (last bool) {
 	select {
 	case <-l.ctx.Done():
@@ -202,7 +199,6 @@ func (l *Log) step() (last bool) {
 	case <-l.kick:
 		l.take()
 	}
-	l.flush()
 	return last
 }
 
@@ -337,6 +333,7 @@ func (l *Log) flush() {
 	l.files.Lock()
 	defer l.files.Unlock()
 	for log, lines := range l.out {
+		delete(l.out, log)
 		f, err := os.OpenFile(filepath.Join(l.LogDir, log), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 		if err == nil {
 			_, err = f.WriteString(lines.String())
@@ -347,7 +344,6 @@ func (l *Log) flush() {
 			l.gone.Store(true)
 		}
 	}
-	clear(l.out)
 }
 
 // noDatabase is a lookup's error but for a database that is not there: the user set none up.

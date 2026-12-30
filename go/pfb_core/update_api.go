@@ -71,6 +71,9 @@ func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.L
 		NoticeApply: applyDue(stateDir, st, false)})
 	command := &update.Command{Path: path, Loop: loop}
 	gate = update.New(logPath, nil, func(req update.Request, res update.Result, err error) {
+		if p, ok := err.(contain.Panic); ok { // the Update log, which has it too, is the next Update's soon
+			logf("the %s Update failed: %v", req.Trigger, p)
+		}
 		contain.Do(logf, "the scheduler", func() { sched.Done(req, res, err) })
 	})
 	gate.Admit = command.Admit
