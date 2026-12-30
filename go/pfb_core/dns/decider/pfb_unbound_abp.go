@@ -49,9 +49,10 @@ const (
 const DNSBL_LABEL_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789-_"
 
 // ruleSignature is Python's (key_or_pattern, tuple(sorted DNS options)). Go cannot compare a tuple holding a slice, so
-// dnsOpts is the option names joined by ",": only "important" and the "<subdomains>" marker can occur in it, so the join
-// is injective. A regex key is written "/pattern/" and a '.domain^' rule carries the marker, so a regex, an anchor and a
-// '.domain^' never share a signature (issues #4284, #4286); reconcile() also matches on the rule's kind.
+// dnsOpts is the option names joined by ",": only "important" and the "<subdomains>" and "<exact>" markers can occur in
+// it, so the join is injective. A regex key is written "/pattern/", and a '.domain^' or '@@|domain^|' rule carries its
+// marker, so none of these shares a signature with another or with an anchor (issues #4284, #4286, #6586); reconcile()
+// also matches on the rule's kind.
 type ruleSignature struct {
 	keyOrPattern string
 	dnsOpts      string
@@ -291,18 +292,26 @@ func parseAbp(line, provenance, feed, group, log string, tally rejectTally) *rul
 		}
 	}
 
-	isAllow := strings.HasPrefix(s, "@@||")
+	isAllow := strings.HasPrefix(s, "@@|")
+	isExact := isAllow && !strings.HasPrefix(s, "@@||") // issue #6586: '@@|domain^|' allows domain alone
 	// issue #4284: AdGuard's '.domain^' blocks the subdomains of domain, never domain itself.
 	isSubdomains := dnsblSubdomainMaskRE.MatchString(s)
 	isBlock := strings.HasPrefix(s, "||") || isSubdomains
 	if isAllow || isBlock {
 		rest := s[2:]
-		if isAllow {
+		if isExact {
+			rest = s[3:]
+		} else if isAllow {
 			rest = s[4:]
 		} else if isSubdomains {
 			rest = s[1:]
 		}
 		anchor, optsStr, _ := strings.Cut(rest, "$")
+		// issue #6586: a '|' at the end stands for the end of the name, where '||domain^' ends anyway.
+		anchor, ended := strings.CutSuffix(anchor, "|")
+		if isExact && !ended {
+			return nil // the start of a URL ('@@|data:text^'): a skip like the other non-DNS exceptions (issue #4470)
+		}
 		host, tail, _ := strings.Cut(anchor, "^")
 		if strings.Contains(host, "/") || strings.Contains(host, "*") || strings.Contains(tail, "/") || strings.Trim(tail, "^") != "" {
 			return nil
@@ -333,6 +342,8 @@ func parseAbp(line, provenance, feed, group, log string, tally rejectTally) *rul
 		if isSubdomains {
 			// A marker no option token can spell keeps '.domain^' apart from '||domain^' and from a '/domain/' regex.
 			dnsOpts = append([]string{"<subdomains>"}, dnsOpts...)
+		} else if isExact {
+			dnsOpts = append([]string{"<exact>"}, dnsOpts...) // apart from '@@||domain^' likewise
 		}
 		return &rule{
 			kind:           kind,
@@ -345,7 +356,7 @@ func parseAbp(line, provenance, feed, group, log string, tally rejectTally) *rul
 			group:          group,
 			log:            log,
 			signature:      ruleSignature{dom, strings.Join(dnsOpts, ",")},
-			wildcard:       true, // ||domain^ / @@||domain^ cover the domain + subdomains
+			wildcard:       !isExact, // ||domain^ / @@||domain^ cover the domain + subdomains
 			subdomainsOnly: isSubdomains,
 		}
 	}

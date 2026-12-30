@@ -1183,6 +1183,11 @@ func TestAbpOracleLines(t *testing.T) {
 		tally := rejectTally{}
 		got := parseAbp(in, RULE_PROV_FEED, "F", "G", "1", tally)
 		switch {
+		case strings.TrimFunc(in, pysem.IsSpace) == "||a.example^|":
+			// issue #6586: Python skipped a rule with an end anchor; it is the rule without the anchor.
+			if got == nil || got.keyOrPattern != "a.example" || got.kind != DNSBL_KIND_BLOCK || !got.wildcard {
+				t.Errorf("parseAbp(%s) = %+v, want the rule of ||a.example^", pysem.Repr(in), got)
+			}
 		case (got != nil) != (row.Rule != nil):
 			bad("parseAbp", got, row.Rule)
 		case got != nil:
