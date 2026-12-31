@@ -313,6 +313,11 @@ func TestSimulateTrafficNamesWhatTurnsAnAddressAround(t *testing.T) {
 	if got := at("203.0.113.72"); got != "" {
 		t.Errorf("DNSBLIP has it too: %s", got)
 	}
+	conf["policy/dnsbl"]["dnsblIpAction"] = "Permit_Outbound"
+	r.configure(conf)
+	if got, want := at("203.0.113.72"), "ip remove_entry 203.0.113.64/28 list=Mine group=Mine for="; got != want {
+		t.Errorf("DNSBLIP does not deny:\n got %s\nwant %s", got, want)
+	}
 	r.crowdSec.answers = &fakeBouncer{}
 	if got := at("198.51.100.9"); got != "" {
 		t.Errorf("banned by CrowdSec too: %s", got)
