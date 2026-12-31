@@ -50,7 +50,7 @@ final class DnsblPageNamesAndHelpTest extends TestCase
 	#[TestWith(['rules.advanced.address.help', 'Enter the name of a pfSense address alias. Do not enter an address directly.', NULL])]
 	#[TestWith(['reputation.help.example', 'has six entries in one range. With a limit of five,', 'x.x.x.5'])]
 	#[TestWith(['feed.skip_cert.set', 'An HTTPS download with a set needs a valid server certificate.', NULL])]
-	#[TestWith(['policy.tld_wildcard.help', 'An entry such as `ads.example.com` blocks only that name.', 'every subdomain'])]
+	#[TestWith(['policy.tld_wildcard.help.detail', 'An entry such as `ads.example.com` blocks only that name.', 'every subdomain'])]
 	#[TestWith(['crowdsec.appsec_failure_action.help', 'when AppSec returns an error or does not answer', NULL])]
 	#[TestWith(['dnsbl.note.false_positives', "To debug issues with 'False Positives', the following tools can be used:", 'tools below'])]
 	public function testTheHelpSaysWhatTheCodeDoes(string $key, string $says, ?string $said): void
