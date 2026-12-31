@@ -529,7 +529,7 @@ function pfb_row_icon(string $icon = '', string $title = '', string $does = '', 
 /** The Delete of row $i of a form whose rows pfSense's own script adds and removes, level with the fields of the row. $title is HTML already. */
 function pfb_row_delete(int $i, string $title): Form_StaticText
 {
-	return new Form_StaticText(NULL, pfb_row_icon('fa-trash-can no-confirm', $title, "type=\"button\" id=\"deleterow{$i}\" name=\"deleterow{$i}\"", '2px 0'));
+	return new Form_StaticText(NULL, pfb_row_icon('fa-trash-can no-confirm', $title, "type=\"button\" id=\"deleterow{$i}\" name=\"deleterow{$i}\"", '-3px 0'));
 }
 
 /** Shared CSS for pfb_form_subhdr(); callers wrap it in a page <style> block. */
