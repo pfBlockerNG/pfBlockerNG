@@ -1176,7 +1176,9 @@ def test_arrange_baseline_takes_core_sync_off_a_first_and_checks_both_nodes_befo
     first_snapshot = next(i for i, line in enumerate(log) if "cp -p" in line)
     assert log.index("A:dnsbl") < first_snapshot and log.index("B:dnsbl") < first_snapshot
     last_reload = max(i for i, line in enumerate(log) if line.endswith(":reload"))
-    assert last_reload < log.index("A->B:copy") < first_snapshot, (
+    copies = [i for i, line in enumerate(log) if line == "A->B:copy"]
+    assert copies[0] < log.index("B:reload"), f"B must hold A's policy before it makes its first rules: {log}"
+    assert last_reload < copies[-1] < first_snapshot, (
         f"B must hold A's policy once both passes are done and before the baseline is snapshotted: {log}"
     )
     assert baseline.digests == {"primary": "digest-A", "secondary": "digest-B"} and baseline.marker == "/mark"
