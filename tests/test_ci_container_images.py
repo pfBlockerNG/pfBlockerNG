@@ -58,6 +58,7 @@ BARE: dict[JobKey, str] = {
     ("context-budget.yml", "context-budget"): _STOCK,
     ("govulncheck.yml", "release-4-0"): _STOCK,
     ("image-refresh.yml", "plan"): _STOCK,
+    ("missing-translations.yml", "report"): _STOCK,
     ("nightly-failure-alert.yml", "alert"): _SHELL_ONLY,
     ("nightly-failure-alert.yml", "recovery"): _SHELL_ONLY,
     ("nightly.yml", "cleanup-nightly-oci"): _STOCK,

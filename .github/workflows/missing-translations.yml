@@ -1,0 +1,100 @@
+name: Missing translations
+
+# Issue #6689: a pull request needs only the English text of a key, and a page shows the English text of a key that has no translation.
+# This job keeps one open issue for each language file with such keys, and closes it when the file has them all. It opens no pull request.
+
+on:
+  # Weekly, Monday 08:00 UTC.
+  schedule:
+    - cron: "0 8 * * 1"
+
+  workflow_dispatch:
+
+permissions:
+  packages: read
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  report:
+    name: Report the missing translations
+    runs-on: ubuntu-latest
+    permissions:
+      packages: read
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Ensure the tracking label exists
+        run: |
+          gh label create "translation" \
+            --color "0e8a16" \
+            --description "Texts of the interface that a language does not have yet" \
+            --repo "$REPO" 2>/dev/null || true
+
+      - name: Open, update or close the issue of each language
+        run: |
+          set -euo pipefail
+          DIR=src/usr/local/pkg/pfblockerng/i18n
+          LIMIT=200
+          BODY=$(mktemp)
+          for FILE in "$DIR"/*.json; do
+            LANGUAGE=$(basename "$FILE" .json)
+            [ "$LANGUAGE" != en ] || continue
+            # The page treats an empty text like one that is not there.
+            MISSING=$(jq -r --slurpfile own "$FILE" \
+              'to_entries[] | select(($own[0][.key] // "") == "") | "\(.key): \(.value)"' "$DIR/en.json")
+            COUNT=$(printf '%s' "$MISSING" | grep -c '' || true)
+
+            TITLE="[translations] ${LANGUAGE}: texts without a translation"
+            MATCH=$(gh issue list --repo "$REPO" --state open \
+              --label "translation" --limit 500 --json number,title,state \
+              | jq -r --arg t "$TITLE" \
+                  '[.[] | select(.title == $t)] | sort_by(.number)
+                   | .[0].number // empty')
+
+            if [ "$COUNT" -eq 0 ]; then
+              if [ -n "$MATCH" ]; then
+                echo "[close] ${LANGUAGE}: every text has a translation, closing #${MATCH}"
+                gh issue close "$MATCH" --repo "$REPO" --reason completed \
+                  --comment "Every text of the interface has a translation in \`${LANGUAGE}.json\` now."
+              else
+                echo "[noop] ${LANGUAGE}: every text has a translation"
+              fi
+              continue
+            fi
+
+            {
+              # shellcheck disable=SC2016  # the backticks are Markdown
+              printf 'Texts that `%s/%s.json` does not have: **%s**. The pages show them in English.\n\n' "$DIR" "$LANGUAGE" "$COUNT"
+              printf 'Each line is a key and its English text:\n\n```text\n'
+              printf '%s\n' "$MISSING" | sed -n "1,${LIMIT}p" # head would break the pipe of a long list
+              printf '```\n\n'
+              [ "$COUNT" -le "$LIMIT" ] || printf 'The list shows the first %s.\n\n' "$LIMIT"
+              # shellcheck disable=SC2016
+              printf 'How to translate: [`docs/misc/interface-texts.md`](https://github.com/%s/blob/devel/docs/misc/interface-texts.md) and the glossary beside it.\n\n' "$REPO"
+              printf '_The missing-translations workflow keeps this list current once a week, and closes this issue when nothing is missing._\n'
+            } > "$BODY"
+
+            if [ -n "$MATCH" ]; then
+              echo "[update] ${LANGUAGE}: ${COUNT} missing, updating #${MATCH}"
+              gh issue edit "$MATCH" --repo "$REPO" --body-file "$BODY"
+            else
+              echo "[create] ${LANGUAGE}: ${COUNT} missing, opening an issue"
+              gh issue create \
+                --repo "$REPO" \
+                --title "$TITLE" \
+                --body-file "$BODY" \
+                --label "translation" \
+                --type Task
+            fi
+          done

@@ -25,6 +25,7 @@ def _option_values(command: str, option: str) -> list[str]:
 
 def test_automated_issue_creators_set_type_and_only_additive_labels() -> None:
     expected = {
+        "missing-translations.yml": [("translation", "Task")],
         "nightly-failure-alert.yml": [("nightly-red", "Bug")],
         "top1m-healthcheck.yml": [("top1m-provider", "Bug")],
         # version-tracker.yml creates NO issues anymore — the matrix auto-PR is

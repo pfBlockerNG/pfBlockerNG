@@ -82,6 +82,8 @@ refused, the next Update or Sync corrects it)? The answer goes before the verdic
   CI-runner `dpkg-divert` of `/usr/bin/unzip` stays until the owner expands scope (#3203).
 - No Python ON appliance: package run none (#4322). Use PHP, pfb-core, or POSIX sh,
   strict ash/dash. A user's `.py` hook runs through its own `#!` interpreter.
+- Every user-visible text is a key with an English text in `i18n/en.json`, never a literal in PHP or JS
+  (CI refuses it); other languages are optional in a PR (`docs/misc/interface-texts.md`).
 - Every registered config field go through `PfbConfig` — never direct `config_*_path`.
 - No orphaned waits: harness-tracked work get no timer; every untracked wait has hard
   cap + deadline and die with its task.
@@ -130,6 +132,7 @@ At session start read `.agents/context/repository-intelligence.md`. Which naviga
 | Core feed download (`go/pfb_core/feedfetch`) | architecture-notes "Change detection / content hashing" (ADR-42) |
 | IP alias tables / reload path | architecture-notes ADR-40; scheduling/cron → ADR-43; Uber aliases → ADR-11 |
 | `www/` UI | architecture-notes "Web UI test tiers" + `lang-php.md`; Alerts/Reports pages → `docs/misc/alerts-reports-pipeline.md` |
+| any text a person sees (page, script, input error), translations | `docs/misc/interface-texts.md` |
 | PSL / TLD Allow / TOP1M refresh | `docs/misc/<public-suffix-list\|tld-lists\|top1m-providers>.md` |
 | docs-only change; min-CE version bump | `git.md` dev-only classes; `docs/misc/version-bump-runbook.md` (stubs: `scripts/update-pfsense-stubs.py`) |
 

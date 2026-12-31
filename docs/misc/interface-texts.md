@@ -1,7 +1,13 @@
 # Interface texts and translations
 
-The texts of pfBlockerNG's pages move into one JSON file per language (issue #2767), so that other interfaces and translators can use
-them. The pages are converted one after the other: a page that still calls `gettext()` for its texts is not converted yet.
+Scope: the texts a person sees, their language files, and what checks them. Load when: a change adds or changes such a text, or translates one.
+
+The texts of pfBlockerNG's pages, its dashboard widget and its setup wizard are in one JSON file per language (issue #2767), so that other
+interfaces and translators can use them.
+
+**The rule for every pull request** (issue #6689): each text that a person can see has a key, and each key has an English text. Tests refuse
+anything else. Translations are welcome in the same pull request, but not required: a page shows the English text of a key that has no
+translation, and a weekly job lists such keys in an issue for each language.
 
 - `src/usr/local/pkg/pfblockerng/i18n/<locale>.json` maps each key to its text. `en.json` is the English that every other language falls
   back to.
@@ -60,11 +66,55 @@ text is shown itself.
    lists and line breaks.
 4. Use the key as a string literal in the call, so that the test finds it.
 5. Leave in PHP what is no wording but a value, such as the suffix `auto rule` that pfBlockerNG puts on its rules.
-6. When a page has all its texts in `en.json`, add it to `CONVERTED` in `tests/php/InterfaceTextsTest.php`. The test then refuses the usual
-   texts written in that page. It does not see the functions the page calls.
+6. Add the translations if you can. When you change what an English text says, change its translations too, or remove the key from those
+   files: no check can see that a translation says something else than the English.
 
 `tests/php/InterfaceTextsTest.php` refuses a key without an English text, a key that no code uses, a call without a value its text takes,
 an unsorted `en.json`, and in any language file a key that stands twice, the usual HTML tags and entities, and markup that does not end.
+`tests/php/InterfaceLiteralsTest.php` refuses a text that is written in the code.
+
+## What the check for texts in the code sees
+
+It reads every PHP, JavaScript and HTML file below `src/`, except the libraries of others, so a new file is checked from its first commit.
+It refuses:
+
+- in every file, also single words: text between HTML tags, the attributes `title`, `placeholder`, `label` and `aria-label`, titles,
+  labels, choices and help of the form classes, message boxes, input errors, page titles, and `gettext()`,
+- in the pages, and in each function of a shared file that calls `pfb_text()` or `pfb_text_html()`: also a sentence anywhere else, which
+  is two words of which the first has a capital, or three words,
+- in scripts: a sentence.
+
+An exception stands in the test, by file and text:
+
+- `NOT_CONVERTED` holds the texts that a person sees and that have no key yet, each with its issue. Do not add to it to get a pull request
+  through: give the text a key.
+- `NOT_SHOWN` holds what only looks like a text of a page, such as an entry of the configuration history, each with the reason.
+
+The test refuses an exception that is no longer needed.
+
+It does **not** see everything. When each text of the language files was put back into the code, one at a time, the check found four of
+five, and nearly all that it missed were single words. A reviewer has to look for:
+
+- a single word that a script writes or that a function returns, such as `'Save'`: the same words are also stored values,
+- a sentence in a function of a shared file that uses no text of the language files yet,
+- a reason of Core without a code: it stays in English (above),
+- a sentence that a background job stores for the Sync page: `tests/php/SyncStoredTextsTest.php` covers the known ones (above),
+- the texts of the feeds catalog, which its own repository checks,
+- texts in XML files: the menu entry and the service of pfSense's package file, which are names.
+
+Logs, notices, the configuration history and the output of commands stay in English on purpose.
+
+## Texts without a translation
+
+The workflow [`missing-translations.yml`](../../.github/workflows/missing-translations.yml) runs every Monday and can be started by hand. For
+each language file it compares the keys with `en.json`. While some have no translation it keeps one open issue for the language, with the
+label `translation` and the list of the keys and their English texts, and it closes the issue when the file has them all. It opens no pull
+request. To see the list at once:
+
+```sh
+cd src/usr/local/pkg/pfblockerng/i18n
+jq -r --slurpfile own fr.json 'to_entries[] | select(($own[0][.key] // "") == "") | "\(.key): \(.value)"' en.json
+```
 
 ## Merge two branches
 
