@@ -139,6 +139,8 @@ final class InvertedAliasFamilyTest extends TestCase
 		file_put_contents($this->log, '');
 		$this->build('Permit_Outbound', '_v4', 'None', 'on');
 		$this->assertSame('', (string) file_get_contents($this->log), 'no inbound rule, no line for its alias');
+		$this->build('Permit_Inbound', '_v4', '', '', 'None', 'on');
+		$this->assertSame('', (string) file_get_contents($this->log), 'no outbound rule, no line for its alias');
 	}
 
 	/** What an alias holds refuses no save: the check of the rule settings is that of issue #6549. */

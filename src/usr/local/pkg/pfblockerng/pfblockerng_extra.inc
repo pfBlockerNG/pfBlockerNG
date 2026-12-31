@@ -3734,7 +3734,7 @@ function pfb_alias_families(string $alias): ?array {
  *
  * @param array<string, mixed> $group
  * @param list<string> $families
- * @return list<array{level: string, dir: string, text: string}> the box ('danger' for a Permit that is open now, else 'warning'), the side ('in', 'out'), the plain text
+ * @return list<array{level: string, dir: string, text: string}> the box ('danger' for a Permit that is open now, 'info' for a rule without effect beside one that works, else 'warning'), the side ('in', 'out'), the plain text
  */
 function pfb_custom_alias_warnings(string $action, array $group, array $families): array {
 	[$kind, $side] = explode('_', $action, 2) + ['', ''];
