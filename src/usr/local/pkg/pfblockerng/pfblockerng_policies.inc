@@ -735,9 +735,10 @@ function pfb_policy_display_tabs(string $active): void {
  * name. Without one, the row lacks the action and keeps the gap, so that each action has the same place in every row.
  */
 function pfb_policy_row_icon(string $icon = '', string $title = '', string $does = ''): string {
-	$size = 'style="width:30px;height:30px;margin:0;padding:0;font-size:18px;font-weight:900;line-height:28px"';
+	// the font weight that the solid icons need, and margins that leave the row as high as its text
+	$size = 'style="display:inline-block;width:30px;height:30px;margin:-5px 0;padding:0;font-size:18px;font-weight:900;line-height:28px;text-decoration:none;vertical-align:middle"';
 	if ($title === '') {
-		return "<span class=\"btn\" {$size} aria-hidden=\"true\"></span>";
+		return "<span {$size} aria-hidden=\"true\"></span>";
 	}
 	$tag = str_starts_with($does, 'href=') ? 'a' : 'button type="submit"';
 	return "<{$tag} {$does} class=\"btn btn-link fa-solid {$icon}\" {$size} title=\"{$title}\" aria-label=\"{$title}\"></" . strtok($tag, ' ') . '>';
