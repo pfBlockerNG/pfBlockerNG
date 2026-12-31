@@ -236,13 +236,15 @@ def test_the_entries_of_a_group_fit_a_phone(
         _post_form(webui, payload(rowid, "smkphone", sort="no-sort"))
         page.set_viewport_size(PHONE)
         _open(page, webui, f"{CATEGORY_PAGE}?type={gtype}&rowid={rowid}")
+        # pfSense puts an empty row in an empty table, and there is nothing to move in it
+        expect(page.locator("#pfb_entries .pfb-reorder-ctl")).to_have_count(0)
         page.evaluate(
             """values => values.forEach(value => pfb_group_entry_add(document, {
                 value: value, name: value.split('|')[1], action: '',
                 label: 'Predefined feed, added with this group'}))""",
             entries + (["country|NL"] if gtype == "ipv4" else []),
         )
-        page.evaluate("() => pfb_reorder_init('#pfb_entries > tbody', 'tr', null, false, {})")
+        page.evaluate("() => pfb_reorder_init('#pfb_entries > tbody', '.pfb-entry', null, false, {})")
         _shot(page, screenshot_dir, f"group_editor_phone_{gtype}")
         rows = page.locator("#pfb_entries tr.pfb-entry")
         expect(rows).to_have_count(3 if gtype == "ipv4" else 2)
