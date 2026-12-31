@@ -286,6 +286,29 @@ def test_the_description_of_a_category_opens_from_its_info_button(
     expect(category.locator("tbody")).to_be_hidden()
 
 
+@pytest.mark.parametrize("width", [1280, 390])
+def test_the_tables_of_all_categories_have_the_same_columns(
+    browser_page: Page, webui: WebUI, screenshot_dir: Path, width: int
+) -> None:
+    """Issue #6676: a column starts at the same place in every category, whatever the feeds of the category are."""
+    page = browser_page
+    page.set_viewport_size({"width": width, "height": 900})
+    _open(page, webui, f"{FEEDS_BASE}?type=ipv4")
+    columns = page.locator("#pfb_catalog").evaluate(
+        """catalog => [...catalog.querySelectorAll('details')].map(category => {
+            category.open = true;
+            return [...category.querySelectorAll('th')].map(th => th.offsetLeft);
+        })"""
+    )
+    _shot(page, screenshot_dir, f"feeds_category_columns_{width}")
+    assert len(columns) > 1 and len(columns[0]) == 9
+    assert all(one == columns[0] for one in columns), columns
+    cut = page.locator("#pfb_catalog :is(th, td)").evaluate_all(
+        "cells => cells.filter(cell => cell.scrollWidth > cell.clientWidth).map(cell => cell.textContent.trim())"
+    )
+    assert cut == [], "these texts run into the next column"
+
+
 def test_open_fails_on_a_full_page_whose_jquery_never_loads(browser_page: Page, webui: WebUI) -> None:
     """issue #3867: the shared document-ready wait is strict, so a full page that lost jQuery fails loudly."""
     page = browser_page
