@@ -94,6 +94,23 @@ func errorReply(query *dnswire.Message, rcode int) []byte {
 	return wire
 }
 
+// The extended DNS errors of a blocked name (RFC 8914 4).
+const (
+	edeForged  = 4  // the block gave an address: "when an answer is still provided"
+	edeBlocked = 15 // it gave none: "on a blocklist due to an internal security policy imposed by the operator"
+)
+
+// explained is a reply built here with the extended DNS error why, for a client with EDNS. The reply ends with an OPT record without
+// options then. The error has no text, which would tell the client's software about the lists and policies. A block's reply stays below the
+// 512 bytes that every UDP client takes.
+func explained(query *dnswire.Message, wire []byte, why uint16) []byte {
+	if why == 0 || wire == nil || optOf(query) == nil {
+		return wire
+	}
+	wire[len(wire)-1] = 6
+	return append(wire, 0, 15, 0, 2, byte(why>>8), byte(why))
+}
+
 // rendered is the module's replacement message, addressed to this client, with its rcode, and whether it was replaced
 // by a bare SERVFAIL. AD is not kept: the data is no longer the one Unbound validated. Over `limit` bytes (a UDP
 // client's) it becomes the question alone with TC set, so the client asks again over TCP; that keeps the module rcode,
@@ -284,7 +301,7 @@ func (f *Frontend) Resolve(wire []byte, clientIP string, fwd forward, transport,
 		state = f.chaseCname(query, qstate, fwd)
 	}
 	if state != MODULE_FINISHED {
-		qstate.returnMsg, qstate.returnRcode, relay = nil, RCODE_SERVFAIL, nil
+		qstate.returnMsg, qstate.returnRcode, qstate.why, relay = nil, RCODE_SERVFAIL, 0, nil
 	}
 	var limit *int
 	if transport == "UDP" {
@@ -407,8 +424,8 @@ func (f *Frontend) send(query *dnswire.Message, qstate *moduleQstate, relay []by
 	if relay != nil {
 		return relay, nil
 	}
-	if wire != nil {
-		return wire, nil
+	if wire == nil {
+		wire = errorReply(query, rcode)
 	}
-	return errorReply(query, rcode), nil
+	return explained(query, wire, qstate.why), nil
 }

@@ -301,6 +301,7 @@ type moduleQstate struct {
 	pfbListenerInterface string
 	returnMsg            *dnsMsg
 	returnRcode          int
+	why                  uint16 // the extended DNS error of the reply, 0 for none
 	extState             [moduleCount]int
 	noCacheStore         int
 	clientIP             string

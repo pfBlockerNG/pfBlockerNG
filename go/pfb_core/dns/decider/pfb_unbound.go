@@ -1279,7 +1279,8 @@ func (m *pfbUnbound) act(q *layerQuery, v verdict) (answered bool) {
 	switch {
 	case v.action == actionNoAAAA:
 		q.answer(noData(newDNSMessage(qstate.qinfo.qnameStr, RR_TYPE_A, RR_CLASS_IN, PKT_QR|PKT_RA), q.name))
-	case v.safe.a == "nxdomain":
+	case v.safe.a == "nxdomain": // a server for DNS over HTTPS that the user blocks
+		qstate.why = edeBlocked
 		q.refuse()
 
 	// Every CNAME redirect row is deferred to the post-resolution MODDONE pass: Unbound will not chase a CNAME handed to it
@@ -1459,6 +1460,7 @@ func (m *pfbUnbound) block(q *layerQuery, dnsbl *dnsblDecision) {
 	// of this module, so repeat queries would skip operate() and the feed-attributed logger, and a name removed
 	// from a list would keep blocking until the TTL.
 	qstate.noCacheStore = 1
+	qstate.why = edeBlocked
 	// issue #31: NXDOMAIN block shape ("3" logged / "4" silent): a bare NXDOMAIN rcode with NO answer records; still attributed and
 	// logged (get_details_dnsbl drops the row for log type 4).
 	if dnsbl.nxdomain {
@@ -1475,6 +1477,8 @@ func (m *pfbUnbound) block(q *layerQuery, dnsbl *dnsblDecision) {
 		}
 		if len(msg.answer) == 0 {
 			noData(msg, q.name)
+		} else {
+			qstate.why = edeForged
 		}
 		if q.answer(msg); qstate.extState[q.id] == MODULE_ERROR {
 			return
