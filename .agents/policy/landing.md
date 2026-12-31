@@ -194,7 +194,8 @@ Poll until every **required** check complete, excluding only the advisory contex
 - **Set the PR title to `<scope>: <summary> (#issue)`** and put `Fixes #N` in the PR body. The title
   becomes the commit's title (a repository setting); the queue ignores `--subject` and `--body`.
 - **Add to the queue:** `gh pr merge N --squash --match-head-commit "$reviewed_sha"`. The command returns
-  before the PR lands. A PR whose checks still run enters the queue by itself once they pass.
+  before the PR lands. With a check still running or a review thread still open it reports success too, but
+  the PR only waits: it enters the queue by itself once that is done, so look at `isInMergeQueue`.
   `gh` needs the repository setting "Allow auto-merge" for this (cli/cli#13398).
 - **Wait for the state `MERGED`** as for any PR event ([`waits.md`](waits.md)). A PR that was
   queued, is no longer, and is still `OPEN` was removed: a check failed or timed out on the merged result,
