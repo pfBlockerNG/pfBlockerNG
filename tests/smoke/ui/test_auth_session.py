@@ -21,9 +21,14 @@ so a green proves the session is what makes the page reachable.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import pytest
 
 from .webui import SESSION_COOKIE, WebUI, looks_like_login_page
+
+if TYPE_CHECKING:
+    from ..conftest import SmokeVM
 
 pytestmark = pytest.mark.ui_render
 
@@ -83,3 +88,26 @@ def test_unauthenticated_get_shows_login_form(webui: WebUI) -> None:
     assert not any(marker in body for marker in PFB_PAGE_MARKERS), (
         f"unauthenticated GET {PFB_PAGE} leaked page content (markers {PFB_PAGE_MARKERS!r}) without a session"
     )
+
+
+def test_no_request_without_a_login_reads_an_alias_table(
+    webui: WebUI, deployed_vm: SmokeVM, webgui_protocol: str
+) -> None:
+    """The page that pfSense asks at the refresh of an alias gives nobody the table (#6645).
+
+    Given the file of an alias table on the firewall,
+    When a client without a session, or a process on the firewall itself, asks for it by name,
+    Then the answer is 200 with an empty body.
+    """
+    page = "/pfblockerng/pfblockerng.php?pfb=pfB_NoLogin_v4"
+    table = "/var/db/aliastables/pfB_NoLogin_v4.txt"
+    deployed_vm.ssh("/usr/bin/install", "-m", "644", "/etc/hosts", table)
+    try:
+        resp = webui.get_unauthenticated(page)
+        assert (resp.status_code, resp.text) == (200, "")
+        local = deployed_vm.ssh(
+            "/usr/local/bin/curl", "-sk", "-w", "[%{http_code}]", f"{webgui_protocol}://127.0.0.1{page}"
+        )
+        assert local.stdout == "[200]", local.stdout
+    finally:
+        deployed_vm.ssh("/bin/rm", "-f", table)
