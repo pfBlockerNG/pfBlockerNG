@@ -1097,7 +1097,7 @@ function pfb_simulator_html(array $sim): string {
 
 	$solutions = '';
 	foreach ($sim['solutions'] as $solution) {
-		$solutions .= '<li>' . $h($solution['text']) . ' <a href="' . $h($solution['url']) . '">' . $h($solution['page']) . '</a>'
+		$solutions .= '<li>' . $h($solution['text']) . ' ' . pfb_text_html('diagnostics.simulator.solution.open', [], ['link' => '<a href="' . $h($solution['url']) . '">' . $h($solution['page']) . '</a>'])
 		    . ($solution['guardrails'] === [] ? '' : $list($solution['guardrails'])) . "</li>\n";
 	}
 
