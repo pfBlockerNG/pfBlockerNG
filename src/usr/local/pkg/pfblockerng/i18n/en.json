@@ -2988,7 +2988,7 @@
 	"rules.custom_alias.warning.inverted_deny": "The alias \"{alias}\" in {field} has no {family} address. With Invert, the Deny rule applies to every {family} address. To leave out certain {family} addresses, use an alias that contains them. If you clear Invert, the {family} rule has no effect.",
 	"rules.custom_alias.warning.inverted_match": "The alias \"{alias}\" in {field} has no {family} address. With Invert, the Match rule applies to every {family} address. To leave out certain {family} addresses, use an alias that contains them. If you clear Invert, the {family} rule has no effect.",
 	"rules.custom_alias.warning.inverted_permit": "The alias \"{alias}\" in {field} has no {family} address. With Invert, the Permit rule applies to every {family} address. To leave out certain {family} addresses, use an alias that contains them. If you clear Invert, the {family} rule has no effect.",
-	"rules.custom_alias.warning.never_matches": "The alias \"{alias}\" in {field} has no {family} address, so the {family} rule has no effect. If you need this rule, add {family} addresses to the alias or choose another alias.",
+	"rules.custom_alias.warning.never_matches": "The alias \"{alias}\" in {field} has no {family} address, so the {family} rule has no effect.",
 	"rules.custom_alias.warning.show_field": "Show {field}",
 	"rules.custom_alias.warning.standing": "Invert is on for {field}, with the alias \"{alias}\". The {family} rule applies to every {family} address that is not in the alias. If the alias has no {family} address, now or later, the rule applies to every {family} address. The other conditions of the rule still apply.",
 	"rules.guidelines": "Guidelines:",
