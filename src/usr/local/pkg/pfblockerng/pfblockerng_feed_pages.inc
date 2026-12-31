@@ -306,7 +306,8 @@ function pfb_feeds_write(string $gtype, array $feeds, array $groups, string $don
 
 /**
  * Save the posted feed editor. `id` names a stored feed; without one it is a new feed of the kind `new`, which joins the groups named in
- * `groups`: in a DNSBL group with the action that all its entries have, if it can have that, else on Deny. With `variant`, it becomes the user's own version of the feed `id`, which the groups in `groups` use from then on instead.
+ * `groups`: in a DNSBL group with the action that all its entries have, if it can have that, else on Deny.
+ * With `variant`, it becomes the user's own version of the feed `id`, which the groups in `groups` use from then on instead.
  *
  * @param array<mixed> $post
  * @return array{errors: list<string>, id: string, feed: array<string, mixed>} plain texts; the feed as posted, for the page to show again
