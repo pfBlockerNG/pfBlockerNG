@@ -773,6 +773,32 @@ final class GroupPolicyPagesTest extends TestCase
 			. '<li>The DNSBL group &quot;Ads&quot; does not exist or is disabled.</li></ul></div>', $this->listed());
 	}
 
+	/** Issue #6680: a row's actions are icons without words, each with its tooltip and accessible name; one that a row lacks leaves a gap. */
+	public function testARowsActionsAreIconsInTheSamePlaces(): void
+	{
+		$this->dnsblGroups(['Ads' => 'unbound']);
+		$this->group('Kids');
+		$this->policy('First');
+		$this->policy('Second');
+		$page = new DOMDocument();
+		$page->loadHTML('<?xml encoding="UTF-8">' . $this->listed(), LIBXML_NOERROR);
+		$rows = [];
+		foreach ((new DOMXPath($page))->query('//table[@id="policies"]/tbody/tr/td[last()]') as $cell) {
+			$this->assertSame('', trim($cell->textContent));
+			$row = [];
+			foreach ((new DOMXPath($page))->query('.//a|.//button|.//span', $cell) as $action) {
+				$this->assertSame($action->getAttribute('title'), $action->getAttribute('aria-label'));
+				$row[] = $action->getAttribute('title');
+			}
+			$rows[] = $row;
+		}
+		$this->assertSame([
+			['', 'Move First down', 'Edit First', 'Delete First'],
+			['Move Second up', '', 'Edit Second', 'Delete Second'],
+			['', '', 'Edit Baseline', ''],
+		], $rows);
+	}
+
 	public function testANameInARowsButtonsOrInTheAnswerCannotBreakOut(): void
 	{
 		$buttons = pfb_policy_row_buttons('/p.php', 'user', 'users', 'A&B "<i>', 'A&B "<i>');
