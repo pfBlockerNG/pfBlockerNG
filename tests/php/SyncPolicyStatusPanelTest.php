@@ -219,6 +219,11 @@ final class SyncPolicyStatusPanelTest extends TestCase
 		$cell     = $this->cell($this->receiverPanel(self::accepting(), NULL, self::findings($inverted, 'MaxMind: license key missing')), 'findings');
 		$this->assertStringContainsString("<li>{$mark}The IPv4 group G has Invert Source enabled. Its Permit Inbound rule applies to every address that is not in the group. ", $cell);
 		$this->assertSame(1, substr_count($cell, 'text-danger'));
+
+		$unwritten = pfb_sync_effective_findings(['rules_unwritten' => ['inbound']])[0];	// issue #6657: a Deny that was not written leaves traffic open
+		$cell      = $this->cell($this->receiverPanel(self::accepting(), NULL, self::findings($unwritten, 'MaxMind: license key missing')), 'findings');
+		$this->assertStringContainsString("<li>{$mark}" . htmlspecialchars($unwritten, ENT_QUOTES) . '</li>', $cell);
+		$this->assertSame(1, substr_count($cell, 'text-danger'));
 	}
 
 	/** @return array{time:?int,findings:list<string>} */

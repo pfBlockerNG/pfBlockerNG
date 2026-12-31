@@ -143,9 +143,11 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 				'Inbound permit is open and in effect (no protocol, or no port and no destination; fix it on the sender): IPv4 group G',
 				'Inverted list is in effect (Invert Source is on: the inbound Match rule matches every address not in the group; fix it on the sender): IPv4 group G',
 				'ASN: IPinfo token missing']],
-			'no interface'   => [['rules_unwritten' => ['inbound', 'outbound']], [
-				'No firewall rule was written: no interface is selected under Inbound Firewall Rules on the IP tab of this node',
-				'No firewall rule was written: no interface is selected under Outbound Firewall Rules on the IP tab of this node']],
+			'no interface'   => [['rules_unwritten' => ['outbound'], 'asn_token_missing' => 'IPinfo'], [
+				'Firewall rules were not updated, inbound or outbound (no interface is selected under Outbound Firewall Rules; fix it on the IP tab of this node)',
+				'ASN: IPinfo token missing']],
+			'no interfaces'  => [['rules_unwritten' => ['inbound', 'outbound']], [
+				'Firewall rules were not updated, inbound or outbound (no interface is selected under Inbound and Outbound Firewall Rules; fix it on the IP tab of this node)']],
 			'nothing'        => [[], []],
 			'all falsy'      => [['maxmind_missing' => [], 'asn_token_missing' => '', 'top1m_token_missing' => FALSE, 'reserved_headers' => [], 'blacklist_missing' => []], []],
 		];

@@ -382,6 +382,7 @@ enum PfbForceDownload: string
 const PFB_SYNC_OPEN_PERMIT = 'Inbound permit is open and in effect (no protocol, or no port and no destination; fix it on the sender): ';
 // issue #6646: the same for a group whose list is inverted, which the editor refuses too
 const PFB_SYNC_INVERTED_LIST = 'Inverted list is in effect (';
+const PFB_SYNC_RULES_UNWRITTEN = 'Firewall rules were not updated, inbound or outbound (';
 
 /**
  * Whether Core refused an Update because one runs. It also refuses one while it finishes work of its own, with another code (issue #6328).
@@ -20898,9 +20899,9 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 	);
 }
 
-/** Whether the finding $line is about a rule in effect: the panel marks these lines and lists them first (issues #6595, #6646). */
+/** Whether the finding $line is about a rule in effect, or about rules that were not written: the panel marks these lines and lists them first (issues #6595, #6646, #6657). */
 function pfb_sync_finding_warns(string $line): bool {
-	return str_starts_with($line, PFB_SYNC_OPEN_PERMIT) || str_starts_with($line, PFB_SYNC_INVERTED_LIST);
+	return str_starts_with($line, PFB_SYNC_OPEN_PERMIT) || str_starts_with($line, PFB_SYNC_INVERTED_LIST) || str_starts_with($line, PFB_SYNC_RULES_UNWRITTEN);
 }
 
 /*
@@ -20929,8 +20930,9 @@ function pfb_sync_effective_findings(array $facts): array {
 	foreach (($facts['blacklist_missing'] ?? array()) as $xml) {
 		$findings[] = "Blacklist {$xml}: username or password missing";
 	}
-	foreach (($facts['rules_unwritten'] ?? array()) as $side) {
-		$findings[] = 'No firewall rule was written: no interface is selected under ' . ucfirst($side) . ' Firewall Rules on the IP tab of this node';
+	if (!empty($facts['rules_unwritten'])) {
+		$findings[] = PFB_SYNC_RULES_UNWRITTEN . 'no interface is selected under ' . implode(' and ', array_map('ucfirst', $facts['rules_unwritten']))
+			. ' Firewall Rules; fix it on the IP tab of this node)';
 	}
 	foreach (($facts['open_permits'] ?? array()) as $entry) {
 		$findings[] = PFB_SYNC_OPEN_PERMIT . $entry;
@@ -20943,7 +20945,7 @@ function pfb_sync_effective_findings(array $facts): array {
 	}
 	$findings = array_values(array_unique($findings));
 	sort($findings, SORT_STRING);
-	// a rule in effect comes before what is missing
+	// what the firewall does now comes before what is missing
 	return array_merge(...array_map(static fn (bool $warns): array => array_values(array_filter($findings,
 		static fn (string $line): bool => pfb_sync_finding_warns($line) === $warns)), array(TRUE, FALSE)));
 }
