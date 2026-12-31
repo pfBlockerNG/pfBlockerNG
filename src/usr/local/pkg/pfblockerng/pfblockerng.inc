@@ -20515,14 +20515,22 @@ function pfblockerng_sync_dnsblip_mismatch(string $scope, mixed $synconchanges, 
  * @param array<array-key, mixed> $xml
  * @return array{mixed, string} the reply and '', or NULL and the error of the last attempt
  */
-function pfb_sync_xmlrpc_request(mixed $syncip, mixed $port, mixed $username, mixed $password, mixed $scheme, string $method, array $xml, int $seconds): array {
+function pfb_sync_xmlrpc_request(mixed $syncip, mixed $port, mixed $username, #[\SensitiveParameter] mixed $password, mixed $scheme, string $method, array $xml, int $seconds): array {
 	if ((string) $scheme === '') {
 		$scheme = $port == '443' || config_get_path('system/webgui/protocol') == 'https' ? 'https' : 'http';
 	}
 	$logurl = "{$scheme}://{$syncip}:{$port}/xmlrpc.php";	// the caller has put an IPv6 literal in brackets
-	$client = XML_RPC2_Client::create("{$scheme}://" . rawurlencode((string) $username) . ':' . rawurlencode((string) $password) . "@{$syncip}:{$port}/xmlrpc.php",
-		array('prefix' => 'pfsense.', 'sslverify' => FALSE, 'connectionTimeout' => $seconds * 1000));
-	for ($attempt = 1; $attempt <= 4; $attempt++) {
+	// Issue #6665: pfSense's is_port() takes a service name and '000443', which PHP's parse_url() refuses. The client's exception then has the
+	// whole URL in its message, password included: the text here has none, and the send goes on with the next target.
+	$client = NULL;
+	$error  = '';
+	try {
+		$client = XML_RPC2_Client::create("{$scheme}://" . rawurlencode((string) $username) . ':' . rawurlencode((string) $password) . "@{$syncip}:{$port}/xmlrpc.php",
+			array('prefix' => 'pfsense.', 'sslverify' => FALSE, 'connectionTimeout' => $seconds * 1000));
+	} catch (Exception $e) {
+		$error = "The XMLRPC target {$logurl} is not a valid address.";
+	}
+	for ($attempt = 1; $client !== NULL && $attempt <= 4; $attempt++) {
 		$error  = '';
 		$resp   = NULL;
 		$denied = FALSE;
@@ -20565,7 +20573,7 @@ function pfb_sync_xmlrpc_request(mixed $syncip, mixed $port, mixed $username, mi
 }
 
 /* Do the actual XMLRPC sync */
-function pfblockerng_do_xmlrpc_sync($sync_to_ip, $port, $protocol, $username, $password, $synctimeout, &$error = NULL) {
+function pfblockerng_do_xmlrpc_sync($sync_to_ip, $port, $protocol, $username, #[\SensitiveParameter] $password, $synctimeout, &$error = NULL) {
 	global $g;
 	$success = TRUE;
 

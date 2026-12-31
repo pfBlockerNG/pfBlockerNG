@@ -186,6 +186,13 @@ final class InterfaceLiteralsTest extends TestCase
 		$this->assertSame([[2, 'Not Found']], InterfaceLiterals::inPhp($shared, FALSE));
 	}
 
+	/** Issue #6665: an attribute of a parameter does not make the function reach into the next one that uses the language files. */
+	public function testAFunctionWithAnAttributeOfAParameterEndsAtItsOwnEnd(): void
+	{
+		$shared = "<?php\nfunction a(#[\\SensitiveParameter] \$x) { return 'The list is empty.'; }\nfunction b() { return pfb_text('x.y'); }\n";
+		$this->assertSame([], InterfaceLiterals::inPhp($shared, FALSE));
+	}
+
 	public function testASentenceInAScriptIsFound(): void
 	{
 		$source = "// The list is empty.\nconst rows = document.querySelectorAll('#rows tr td');\nstatus.textContent = 'Please wait';\n/* it is\n * empty */\nshow(`the \${name} was not saved`);\nbox.innerHTML = `\n\t<p>The list is empty.</p>\n`;\nfetch(url, {headers: {Accept: '*/*'}}).catch(() => showError('No answer came')); /* The end */\nthrow new Error('The list is empty.');\n";

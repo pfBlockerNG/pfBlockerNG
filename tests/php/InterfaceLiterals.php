@@ -132,7 +132,7 @@ final class InterfaceLiterals
 		for ($open = 0; isset($tokens[++$i]); ) {
 			$uses = $uses || $tokens[$i]->is(['pfb_text', 'pfb_text_html']);
 			$sign = self::sign($tokens[$i]);
-			$open += match ($sign) { '{', 'value' => 1, '}' => -1, default => 0 };
+			$open += match ($sign) { '{', 'value' => $tokens[$i]->is(T_ATTRIBUTE) ? 0 : 1, '}' => -1, default => 0 };	// an attribute ends with ], not with }
 			if ($open === 0 && ($sign === '}' || $sign === ';')) {
 				break;
 			}
