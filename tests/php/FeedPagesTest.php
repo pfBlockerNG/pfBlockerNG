@@ -540,7 +540,7 @@ final class FeedPagesTest extends TestCase
 	public function testTheSearchFindsEverythingThatAGroupCanHave(): void
 	{
 		self::store([self::own(), self::typed(), self::own(['id' => self::OPEN, 'name' => 'Opened'])]);
-		$this->answers['GetGeoISOs'] = ['status' => 200, 'body' => ['isos' => 'DE [ Germany ],DE_rep [ Germany ],FR [ France ],Africa [Continent]'], 'error' => NULL];
+		$this->answers['GetGeoISOs'] = ['status' => 200, 'body' => ['isos' => 'DE [ Germany ],DE_rep [ Germany ],FR [ France ],BQ [ Bonaire, Saint Eustatius and Saba ],Africa [Continent],Proxy_and_Satellite [GeoIP]'], 'error' => NULL];
 		$this->answers['SearchASN'] = ['status' => 200, 'body' => ['asns' => ['AS64500 [ Example Net ]', 'nonsense']], 'error' => NULL];
 		$values = static fn(string $term, string $gtype = 'ipv4'): array => array_column(pfb_group_entry_search($gtype, $term), 'label', 'value');
 		$this->assertSame(['feed|' . self::OWN => 'Feed: Mine'], array_slice($values('mine.ex'), 0, 1));
@@ -553,6 +553,11 @@ final class FeedPagesTest extends TestCase
 		$shown = static fn(string $term): array => array_intersect_key(pfb_group_entry_search('ipv4', $term)[0], ['kind' => 0, 'ref' => 0]);
 		$this->assertSame([['kind' => 'Country', 'ref' => 'Germany (DE)'], ['kind' => 'AS number', 'ref' => 'AS64500 Example Net']], [$shown('germ'), $shown('example net')],
 			'what the new row shows as its kind, and what as its own');
+		$first = static fn(string $term): array => array_slice($values($term), 0, 1);
+		$this->assertSame(['country|DE_rep'], array_keys($first('de_REP')), 'a country is found by its code too');
+		$this->assertSame(['country|BQ' => 'Country: Bonaire, Saint Eustatius and Saba (BQ)'], $first('bonaire'), 'a comma does not end a name');
+		$this->assertSame([['country|Africa' => 'Continent (Africa)'], ['kind' => 'Continent', 'ref' => '']], [$first('africa'), $shown('africa')], 'a continent is no country');
+		$this->assertSame([['country|Proxy_and_Satellite' => 'GeoIP (Proxy_and_Satellite)'], ['kind' => 'GeoIP', 'ref' => '']], [$first('satellite'), $shown('satellite')]);
 		$this->calls = [];
 		$this->assertCount(5, $values(''), 'feeds only, without a term');
 		$this->assertSame([], $this->calls);
@@ -665,8 +670,20 @@ final class FeedPagesTest extends TestCase
 		$this->assertSame(['Country', 'Netherlands (NL)'], $cells('country|NL', 'NL', ['NL' => 'Netherlands']));
 		$this->assertSame(['Country', 'NL'], $cells('country|NL', 'Dutch', []), 'without the country database, its code');
 		$this->assertSame(['Country', ''], $cells('country|NL', 'NL', []), 'and nothing twice');
+		$this->assertSame(['Continent', ''], $cells('country|Africa', 'Africa', ['Africa' => 'Continent']), 'a continent is no country');
+		$this->assertSame(['Continent', 'Africa'], $cells('country|Africa', 'South', ['Africa' => 'Continent']));
+		$this->assertSame(['GeoIP', ''], $cells('country|Proxy_and_Satellite', 'Proxy_and_Satellite', ['Proxy_and_Satellite' => 'GeoIP']));
 		$this->assertSame(['AS number', 'AS64500'], $cells('asn|AS64500', 'Net', []));
 		$this->assertSame(['AS number', ''], $cells('asn|AS64500', 'AS64500', []));
+	}
+
+	/** The save refuses `Réseaux`, so the help does not call every letter right. */
+	public function testTheHelpOfTheNameSaysWhichLetters(): void
+	{
+		foreach (['en' => 'Letters without accents,', 'fr' => 'lettres sans accent,', 'pt_BR' => 'letras sem acento,'] as $language => $words) {
+			$texts = json_decode((string) file_get_contents(__DIR__ . "/../../src/usr/local/pkg/pfblockerng/i18n/{$language}.json"), TRUE);
+			$this->assertStringContainsStringIgnoringCase($words, $texts['group.name.help']);
+		}
 	}
 
 	public function testTheRowsOfADnsblGroup(): void

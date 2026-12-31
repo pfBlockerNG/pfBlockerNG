@@ -431,6 +431,20 @@ function pfb_geoip_countries(): array {
 }
 
 /**
+ * What an entry of the country database is, and its name with its code. Core's list has the continents and Proxy_and_Satellite too, with
+ * `Continent` and `GeoIP` in the place of a name.
+ *
+ * @return array{0: string, 1: string} the name is '' for what has only its code
+ */
+function pfb_geoip_shown(string $code, string $name): array {
+	return match ($name) {
+		'Continent' => [pfb_text('group.kind.continent'), ''],
+		'GeoIP'     => ['GeoIP', ''],
+		default     => [pfb_text('group.kind.country'), "{$name} ({$code})"],
+	};
+}
+
+/**
  * What the group editor offers for $term, the best first: the type's stored feeds, then the catalog's others, then countries, AS numbers and
  * categories, but no feed that the catalog calls discontinued. Each has the entry's `value`, `<kind>|<ref>`, the `name` it gets, and a `label`
  * that says what it is; a feed also has the `action` that it starts with in a DNSBL group, and a stored one `noaaaa`, whether it can have
@@ -473,8 +487,9 @@ function pfb_group_entry_search(string $gtype, string $term): array {
 	} elseif ($term !== '') {
 		foreach (pfb_geoip_countries() as $code => $name) {
 			if ($has($code, $name)) {
-				$found[] = ['value' => "country|{$code}", 'name' => $code, 'label' => pfb_text('group.entry.country', ['name' => $name, 'code' => $code]),
-					'kind' => pfb_text('group.kind.country'), 'ref' => "{$name} ({$code})"];
+				[$kind, $ref] = pfb_geoip_shown($code, $name);
+				$found[] = ['value' => "country|{$code}", 'name' => $code, 'kind' => $kind, 'ref' => $ref,
+					'label' => $ref === '' ? "{$kind} ({$code})" : pfb_text('group.entry.country', ['name' => $name, 'code' => $code])];
 			}
 		}
 		foreach (mb_strlen($term) > 2 ? pfb_asn_search($term) : [] as $asn) {
@@ -730,11 +745,14 @@ function pfb_group_row_html(string $gtype, string $n, array $row, array $with, b
 	};
 	$feed = $with['feeds'][$ref] ?? NULL;
 	$name = pfb_group_entry_name($row, $with);
-	$which = $kind === 'country' && isset($with['countries'][$ref]) ? "{$with['countries'][$ref]} ({$ref})" : (in_array($kind, ['country', 'asn'], TRUE) && $ref !== $name ? $ref : '');
+	[$country, $which] = $kind === 'country' && isset($with['countries'][$ref]) ? pfb_geoip_shown($ref, $with['countries'][$ref]) : [pfb_text('group.kind.country'), ''];
+	if ($which === '' && in_array($kind, ['country', 'asn'], TRUE) && $ref !== $name) {
+		$which = $ref;
+	}
 	$what = match (TRUE) {
 		$row['value'] === ''                    => '',
 		$kind === 'new'                         => pfb_text_html('group.kind.new', ['text' => (string) base64_decode($ref)]),
-		$kind === 'country'                     => pfb_text_html('group.kind.country'),
+		$kind === 'country'                     => htmlspecialchars($country),
 		$kind === 'asn'                         => pfb_text_html('group.kind.asn'),
 		$kind === 'category'                    => pfb_text_html('group.kind.category', ['provider' => (string) ($with['providers'][strtok($ref, '/')]['title'] ?? strtok($ref, '/'))])
 			. (in_array(strtok($ref, '/'), pfb_category_providers_on(PfbConfig::readSection('installedpackages/pfblockerngblacklist')), TRUE) ? ''
