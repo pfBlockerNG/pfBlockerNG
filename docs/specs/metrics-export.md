@@ -37,7 +37,7 @@ node_exporter package serves. pfBlockerNG opens no listener of its own.
 
 - New registered field `gen/pfb_metrics_export`: toggle, default off, `sync => 'local'`
   (each HA node runs its own exporter), with a `no_grandfather` reason.
-- The General tab gets a **Metrics export** checkbox. Its help text says the option
+- The General tab gets a **Metrics Export** checkbox. Its help text says the option
   publishes Prometheus metrics through the node_exporter package's textfile collector.
 - When `pfSense-pkg-node_exporter` is not installed:
   - The checkbox is rendered disabled, unless the option is already stored `on`: then it
@@ -55,7 +55,7 @@ node_exporter package serves. pfBlockerNG opens no listener of its own.
 
 ### DNS client labels (issue #3757)
 
-`gen/pfb_metrics_client_ip` is one local `PfbToggle`, default off, beside Metrics export on General.
+`gen/pfb_metrics_client_ip` is one local `PfbToggle`, default off, beside Metrics Export on General.
 Receiving labels do not depend on it. Enabling client labels exposes identities to configured scrapers and increases
 series counts, especially with changing IPv6 privacy addresses. Logs keep their existing client fields and retention.
 
@@ -278,7 +278,7 @@ leaves behind.
 
 ## Acceptance criteria
 
-1. With **Metrics export** on, `pfblockerng.prom` appears within one minute and the
+1. With **Metrics Export** on, `pfblockerng.prom` appears within one minute and the
    Prometheus Python client's text parser accepts it (checked in the smoke suite).
 2. With the option off, the sentinel is absent and `pfblockerng.prom` does not exist.
    Toggling on and then off returns the box to that state.

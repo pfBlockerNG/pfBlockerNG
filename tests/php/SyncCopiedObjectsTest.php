@@ -922,7 +922,7 @@ final class SyncCopiedObjectsTest extends TestCase
 		}
 	}
 
-	/** Issue #3694: a listener VIP row as the Resolver addresses setting creates it. */
+	/** Issue #3694: a listener VIP row as the Resolver Addresses setting creates it. */
 	private static function listenVip(string $address, string $uniqid): array
 	{
 		return ['mode' => 'ipalias', 'interface' => 'lo0', 'type' => 'single', 'subnet' => $address,

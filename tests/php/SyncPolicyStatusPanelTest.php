@@ -224,7 +224,7 @@ final class SyncPolicyStatusPanelTest extends TestCase
 		return $m[2];
 	}
 
-	/** @return list<list<string>> value cells (Target, Time, Payload digest, Result) of each attempt row */
+	/** @return list<list<string>> value cells (Target, Time, Payload Digest, Result) of each attempt row */
 	private function senderRows(string $html): array
 	{
 		preg_match_all('#<tr><td>(.*?)</td><td>(.*?)</td><td>(.*?)</td><td>(.*?)</td></tr>#s', $html, $m, PREG_SET_ORDER);
@@ -716,8 +716,8 @@ final class SyncPolicyStatusPanelTest extends TestCase
 	{
 		$html = $this->receiverPanel(self::receive());
 
-		$this->assertStringStartsWith('<div class="panel panel-default" id="pfb-sync-receiver"><div class="panel-heading"><h2 class="panel-title">Receiver: last policy receive</h2></div><div class="panel-body"><table class="table table-condensed">', $html);
-		$labels = ['receive' => 'Last receive', 'incoming' => 'Incoming digest', 'accepted' => 'Accepted digest', 'ignored' => 'Ignored paths', 'apply' => 'Apply', 'drift' => 'Drift', 'findings' => 'Effective policy', 'copied' => 'Copied pfB objects'];
+		$this->assertStringStartsWith('<div class="panel panel-default" id="pfb-sync-receiver"><div class="panel-heading"><h2 class="panel-title">Receiver: Last Policy Receive</h2></div><div class="panel-body"><table class="table table-condensed">', $html);
+		$labels = ['receive' => 'Last Receive', 'incoming' => 'Incoming Digest', 'accepted' => 'Accepted Digest', 'ignored' => 'Ignored Paths', 'apply' => 'Apply', 'drift' => 'Drift', 'findings' => 'Effective Policy', 'copied' => 'Copied pfB Objects'];
 		$this->assertSame(8, preg_match_all('#<tr id="pfb-sync-receiver-([a-z]+)"><th>(.*?)</th>#', $html));
 		foreach ($labels as $key => $label) {
 			$this->assertStringContainsString('<tr id="pfb-sync-receiver-' . $key . '"><th>' . $label . '</th><td>', $html);
@@ -1013,8 +1013,8 @@ final class SyncPolicyStatusPanelTest extends TestCase
 			['target' => 'pfSense HA sync', 'time' => self::T0 + 3, 'outcome' => 'handed'],
 		]]);
 
-		$this->assertStringStartsWith('<div class="panel panel-default" id="pfb-sync-sender"><div class="panel-heading"><h2 class="panel-title">Sender: last sync attempts</h2></div>', $html);
-		$this->assertStringContainsString('<th>Target</th><th>Time</th><th>Payload digest</th><th>Result</th>', $html);
+		$this->assertStringStartsWith('<div class="panel panel-default" id="pfb-sync-sender"><div class="panel-heading"><h2 class="panel-title">Sender: Last Sync Attempts</h2></div>', $html);
+		$this->assertStringContainsString('<th>Target</th><th>Time</th><th>Payload Digest</th><th>Result</th>', $html);
 		$this->assertSame([
 			['192.0.2.10:443', '2023-11-14 22:13:20', $digest, 'sent, acceptance unconfirmed'],
 			['192.0.2.11:443', '2023-11-14 22:13:21', $digest, 'failed: timed out'],

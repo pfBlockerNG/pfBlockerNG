@@ -78,7 +78,7 @@ final class DnsblMechanismSurfaceTest extends TestCase
 	{
 		$GLOBALS['pfb'] = ['dnsbl_global_mode' => PfbDnsblGlobalMode::Override, 'dnsbl_block_response' => 'nodata', 'dnsbl_block_log' => FALSE];
 		$notice = pfb_dnsbl_override_notice();
-		$this->assertStringContainsString('for every group <strong>Block Response</strong> is <strong>NODATA</strong> and <strong>Log blocks</strong> is <strong>Off</strong>', $notice);
+		$this->assertStringContainsString('for every group <strong>Block Response</strong> is <strong>NODATA</strong> and <strong>Log Blocks</strong> is <strong>Off</strong>', $notice);
 		$this->assertStringContainsString('<a href="/pfblockerng/pfblockerng_dnsbl.php">DNSBL</a>', $notice);
 		$GLOBALS['pfb']['dnsbl_block_log'] = TRUE;
 		$this->assertStringContainsString('is <strong>On</strong>', pfb_dnsbl_override_notice());

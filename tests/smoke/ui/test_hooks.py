@@ -586,7 +586,7 @@ def test_a_starlark_hook_stores_its_credential_sets_and_the_set_is_in_use(
     _credential_set(vm, True)
     try:
         assert not _hooks_node_exists(vm), "hooks node present before the flow seeded anything"
-        assert 'name="hook_credentials-0[]"' in webui.get(HOOKS_PAGE).text, "the Credential sets column is not offered"
+        assert 'name="hook_credentials-0[]"' in webui.get(HOOKS_PAGE).text, "the Credential Sets column is not offered"
 
         resp = webui.post(
             HOOKS_PAGE,

@@ -1,6 +1,6 @@
-"""Tier-A ``ui_render`` coverage for issue #3693: DNS General warns of DNS lists Resolver addresses leaves alone.
+"""Tier-A ``ui_render`` coverage for issue #3693: DNS General warns of DNS lists Resolver Addresses leaves alone.
 
-With Resolver addresses on, a DHCPv4/DHCPv6/RA DNS-server list that names a server the administrator chose (neither
+With Resolver Addresses on, a DHCPv4/DHCPv6/RA DNS-server list that names a server the administrator chose (neither
 the interface's own address nor one pfBlockerNG added) gets no Resolver VIP. The page then names the list and the
 servers it holds, so the administrator can add the VIP by hand.
 """
@@ -31,7 +31,7 @@ VIP_UNIQID = "pfbsmoke3693"
 VIP_ADDRESS = "192.0.2.99"  # RFC 5737 TEST-NET-1: never a real address on the box
 FOREIGN_SERVER = "192.0.2.53"
 WARNING = re.compile(
-    r"Resolver addresses: the (?P<type>\S+) DNS servers of (?P<interface>[^<]+?) include (?P<servers>[^<]+?), "
+    r"Resolver Addresses: the (?P<type>\S+) DNS servers of (?P<interface>[^<]+?) include (?P<servers>[^<]+?), "
     r"which pfBlockerNG did not add, so the Resolver VIP (?P<vip>\S+) is not added there\. "
     r"Add (?P=vip) to that list by hand if clients should use it\."
 )
@@ -62,7 +62,7 @@ def _put(vm: SmokeVM, path: str, value: Any) -> None:
 
 @pytest.fixture
 def resolver_addresses_on(smoke_vm: SmokeVM) -> Iterator[None]:
-    """Resolver addresses on with one VIP of the box's own making and one DHCPv4 scope with an empty server list.
+    """Resolver Addresses on with one VIP of the box's own making and one DHCPv4 scope with an empty server list.
 
     Afterwards every node the test touched is put back exactly as it was found.
     """
@@ -97,7 +97,7 @@ def _render(smoke_vm: SmokeVM, webui: WebUI) -> str:
     guard.snapshot()
     response = webui.get(DNS_GENERAL_PAGE)
     rendered = evaluate_render(
-        DNS_GENERAL_PAGE, response.status_code, response.text, ("DNS Reply Logging", "Resolver addresses")
+        DNS_GENERAL_PAGE, response.status_code, response.text, ("DNS Reply Logging", "Resolver Addresses")
     )
     assert rendered.ok, f"DNS General GET: {rendered.detail}"
     guard.assert_no_growth()
@@ -114,7 +114,7 @@ def test_dns_general_warns_of_a_dhcp_list_that_names_a_server_of_the_administrat
 ) -> None:
     """The warning names the interface, the list type, the foreign server and the VIP to add by hand.
 
-    Given: Resolver addresses on with a VIP, and a DHCPv4 scope whose DNS-server list is empty
+    Given: Resolver Addresses on with a VIP, and a DHCPv4 scope whose DNS-server list is empty
     When:  the scope's list comes to name a server that is not the interface's own address
     Then:  DNS General warns of that scope, and only then
     """

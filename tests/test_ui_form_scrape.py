@@ -125,7 +125,7 @@ def test_disabled_select_is_skipped() -> None:
 def test_multiple_select_with_nothing_selected_contributes_nothing() -> None:
     """A ``<select multiple>`` with no option selected sends NOTHING, as a browser does -- never its first option.
 
-    issue #3895: the one DNS General form carries the empty "Advertise DoH on port 443" list; sending its first option
+    issue #3895: the one DNS General form carries the empty "Advertise DoH on Port 443" list; sending its first option
     (the LAN) told DDR to advertise DoH on 443 at the LAN address.
     """
     html = (

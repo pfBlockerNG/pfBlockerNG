@@ -290,7 +290,7 @@ def test_widget_header_sort_keeps_ip_aliases_before_dnsbl_groups(
     browser_page: Page,
     webui: WebUI,
 ) -> None:
-    """With Combined sort (IP/DNSBL) off, a column-header click keeps every IP alias ahead of
+    """With Combined Sort (IP/DNSBL) off, a column-header click keeps every IP alias ahead of
     every DNSBL group (issue #3600); each group is still ordered by the clicked column.
 
     The standalone widget GET carries no dashboard scripts, so the test loads the box's own

@@ -307,7 +307,7 @@ def test_abp_inject_snippet_emits_custom_list() -> None:
 
 
 def test_inject_snippet_selects_the_pre_script() -> None:
-    """pre_script -> the feed row's Pre-process Script, which Core runs over the download."""
+    """pre_script -> the feed row's Pre-Process Script, which Core runs over the download."""
     spec = h.DnsblCase(
         aliasname="smokepre",
         feed_url="/var/db/pfblockerng/smokepre.txt",

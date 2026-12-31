@@ -220,20 +220,20 @@ def deployed_vm(smoke_vm: SmokeVM) -> SmokeVM:
 # (or config/0 is populated), so a UI test that GETs general.php on a fresh box lands
 # on the WIZARD, not General settings (pfb_wizard_suppress_autolaunch). The readiness
 # probe accepts the wizard's 200, so it passes uninformed. Every wizard step renders
-# the Skip button + the "Do not show this again" checkbox (pfb_wizard_disable) and
+# the Skip button + the "Do Not Show This Again" checkbox (pfb_wizard_disable) and
 # runs pfb_wizard_skip_check() on submit; the bare path renders the first step.
 WIZARD_FORM_PATH = "/wizard.php?xml=pfblockerng_wizard.xml"
 
 
 def _dismiss_pfblockerng_wizard(client: WebUI) -> None:
-    """POST the wizard's Skip + "Do not show this again" once so it stops shadowing general.php.
+    """POST the wizard's Skip + "Do Not Show This Again" once so it stops shadowing general.php.
 
     Since issue #1651 the ?wizard=disable GET on general.php is STATE-FREE: csrf-magic
     validates POSTs only, so the old state-changing GET was CSRF-forgeable, and the
     persist now happens solely in the wizard's csrf-magic-validated POST
     (pfb_wizard_skip_check -> pfb_wizard_persist_disable). Drive that real flow -- GET
     the wizard form, re-POST it with the Skip button + the ticked checkbox, exactly
-    what an admin clicking Skip + "Do not show this again" submits. The handler
+    what an admin clicking Skip + "Do Not Show This Again" submits. The handler
     persists `pfb_wizard_skip='on'` and redirects to general.php?wizard=skip (followed
     -> 200), so general.php is deterministic for the whole session. Raises on a
     non-200 so a failed dismiss surfaces precisely here rather than as a confusing

@@ -6,7 +6,7 @@ use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The Software page's "New version check" checkbox has to POST a token its own save path
+ * The Software page's "New Version Check" checkbox has to POST a token its own save path
  * accepts (issue #2367), and that save path has to be the one the page actually runs
  * (issue #2525).
  *

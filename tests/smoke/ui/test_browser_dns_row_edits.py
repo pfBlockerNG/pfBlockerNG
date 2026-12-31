@@ -1,7 +1,7 @@
 """PR #4414 (CodeRabbit), in a browser: DNS General's live row check and DNS > Status's refresh.
 
 A Normal row with a description and no IP Address says it needs one; an edit makes the check under way stale at once,
-so its answer never lands beside the edited row; DNS > Status's 30 s refresh keeps the focus on Clear cache.
+so its answer never lands beside the edited row; DNS > Status's 30 s refresh keeps the focus on Clear Cache.
 """
 
 from __future__ import annotations
@@ -82,7 +82,7 @@ def test_a_check_answering_while_the_next_edit_waits_never_shows_beside_it(
 
 
 def test_dns_status_keeps_the_focus_on_clear_cache_through_its_refresh(browser_page: Page, webui: WebUI) -> None:
-    """Given DNS > Status with the focus on Clear cache, when the 30 s refresh answers, then the focus stays there."""
+    """Given DNS > Status with the focus on Clear Cache, when the 30 s refresh answers, then the focus stays there."""
     page = browser_page
 
     def renewed(route: Route) -> None:

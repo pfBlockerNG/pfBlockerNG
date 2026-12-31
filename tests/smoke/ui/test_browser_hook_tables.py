@@ -121,7 +121,7 @@ def test_each_row_has_a_pencil_action_that_loads_the_script(
     pencil.click()
     page.wait_for_load_state("networkidle", timeout=JS_TIMEOUT_MS * 3)
 
-    # The "Now editing" line names the loaded script once the pencil has done its job.
+    # The "Now Editing" line names the loaded script once the pencil has done its job.
     expect(page.locator("form")).to_contain_text(probe_hook, timeout=JS_TIMEOUT_MS)
     assert page.locator("#pfb_eh_cur_script").input_value() == probe_hook, (
         "the pencil must load the row's script into the editor"

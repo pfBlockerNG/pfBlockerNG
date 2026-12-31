@@ -6,7 +6,7 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * issue #2851 — the General tab gains an Advanced Settings section carrying exactly ONE
- * new control, "Database download timeout" (pfb_reentry_timeout), wired end to end:
+ * new control, "Database Download Timeout" (pfb_reentry_timeout), wired end to end:
  *   - rendered from the EFFECTIVE stored value (a hostile stored value must not render
  *     as a number the runtime never uses);
  *   - canonicalized on save through the same resolver both language seams read with, so
@@ -56,7 +56,7 @@ final class GeneralAdvancedTimeoutUiTest extends TestCase
 			'the General tab must carry a collapsible Advanced Settings section (the house shape, cf. ip_advanced)');
 
 		$field = strpos($source, "'pfb_reentry_timeout',\n\tpfb_text('general.reentry_timeout.label'),\n\t'number',");
-		$this->assertNotFalse($field, 'the "Database download timeout" number input must exist');
+		$this->assertNotFalse($field, 'the "Database Download Timeout" number input must exist');
 		$this->assertGreaterThan($advanced, $field, 'the field must live inside the Advanced Settings section');
 
 		$support = strpos($source, "new Form_Section(pfb_text('general.section.support'))");

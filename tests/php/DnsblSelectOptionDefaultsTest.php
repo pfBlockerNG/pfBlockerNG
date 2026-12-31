@@ -320,7 +320,7 @@ final class DnsblSelectOptionDefaultsTest extends TestCase
 
 	/** Issue #6446: a refused selection names the control by its label on the page, not by its field. */
 	private const LABELS = ['top1m_inclusion' => 'TLD Inclusion', 'tld_allow_gtld' => 'List of Generic Top-Level-Domains (gTLD)',
-		'tld_allow_cctld' => 'List of Country code Top-Level-Domains (ccTLD)', 'tld_allow_itld' => 'List of Internationalized (IDN) Top-Level-Domains (iTLD)',
+		'tld_allow_cctld' => 'List of Country Code Top-Level-Domains (ccTLD)', 'tld_allow_itld' => 'List of Internationalized (IDN) Top-Level-Domains (iTLD)',
 		'tld_allow_bgtld' => 'List of Branded Generic Top-Level-Domains (bgTLD)'];
 	private const DOH_UNKNOWN_ENTRY = 'Warning: With DoH/DoT/DoQ Blocking enabled, the List held an unknown entry; select at least one valid List';
 

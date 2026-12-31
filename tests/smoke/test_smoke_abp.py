@@ -414,8 +414,8 @@ def test_a_group_policys_regexes_are_in_the_first_updates_count(
 def test_abp_re2_refused_regex_dropped(deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
     """A feed's regex RE2 does not compile is dropped at load with the length cap OFF (#4322).
 
-    The decider serves every pattern RE2 compiles, independent of the opt-in "Limit regex length
-    to 200 characters" setting: a lookahead (``(?=x)evil``, which RE2 refuses) is never compiled
+    The decider serves every pattern RE2 compiles, independent of the opt-in "Limit Regex Length
+    to 200 Characters" setting: a lookahead (``(?=x)evil``, which RE2 refuses) is never compiled
     into the regexDB, while ``ads[0-9]+`` and the nested quantifier ``(a+)+evil`` (linear-time in
     RE2, refused only by the retired Python gate) are served. The count alone (``n == 2``) can't
     tell WHICH patterns survived, so a DNS probe per served pattern (each null-blocked) closes

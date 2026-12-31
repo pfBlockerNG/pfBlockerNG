@@ -73,13 +73,13 @@ def _selected_value(select_block: str) -> str | None:
 
 @pytest.mark.ui_render
 def test_the_dnsbl_page_offers_the_three_answers_and_a_log_switch(webui: WebUI) -> None:
-    """**Block Response** offers the three answers alone, and **Log blocks** is a checkbox (issue #6583)."""
+    """**Block Response** offers the three answers alone, and **Log Blocks** is a checkbox (issue #6583)."""
     resp = webui.get(DNSBL_PAGE)
     result = evaluate_render(DNSBL_PAGE, resp.status_code, resp.text, ("Clients That Bypass DNSBL",))
     assert result.ok, f"Tier-A render oracle failed for the DNSBL page: {result.detail}"
     assert _option_labels(_select_block(resp.text, "block_response")) == _RESPONSES
     box = re.search(r'<input\b[^>]*\bname="block_log"[^>]*>', resp.text)
-    assert box is not None and 'type="checkbox"' in box.group(0), "Log blocks must be a checkbox"
+    assert box is not None and 'type="checkbox"' in box.group(0), "Log Blocks must be a checkbox"
 
 
 @pytest.mark.ui_render
@@ -278,7 +278,7 @@ def test_category_edit_names_no_vip_response(webui: WebUI) -> None:
 def test_wizard_dnsbl_step_names_no_vip(webui: WebUI) -> None:
     """issue #4053: the setup wizard's DNSBL step no longer mentions the WebServer/VIP response."""
     resp = webui.get(_WIZARD_DNSBL_STEP)
-    result = evaluate_render(_WIZARD_DNSBL_STEP, resp.status_code, resp.text, ("DNSBL settings",))
+    result = evaluate_render(_WIZARD_DNSBL_STEP, resp.status_code, resp.text, ("DNSBL Settings",))
     assert result.ok, f"wizard DNSBL-step render oracle failed: {result.detail}"
     assert "WebServer/VIP" not in resp.text, "the wizard DNSBL step still names the WebServer/VIP response"
 
@@ -344,7 +344,7 @@ def test_the_groups_page_names_what_default_is_now(webui: WebUI, smoke_vm: helpe
             assert not looks_like_login_page(resp.text), "category GET returned the login form (session lost)"
             responses = _option_labels(_select_block(resp.text, "block_response-0"))
             assert responses == {"default": "Default (NODATA)", **_RESPONSES}
-            for field, label in (("block_response", "Block Response"), ("block_log", "Log blocks")):
+            for field, label in (("block_response", "Block Response"), ("block_log", "Log Blocks")):
                 assert f'aria-label="{label}: pfb4053label"' in _select_block(resp.text, f"{field}-0")
             assert _option_labels(_select_block(resp.text, "block_log-0")) == {
                 "default": "Default (Off)",

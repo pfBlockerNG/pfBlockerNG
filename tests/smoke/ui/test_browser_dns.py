@@ -8,16 +8,16 @@ holds the pfB-DNS settings since issue #3771, and measures the live DOM, not the
 * saving with a DNS interface list empty shows the input error and leaves config.xml alone, saving
   Localhost with DoT on and a certificate persists them, and stored virtual IP and gone-interface
   tokens render selected and survive a save that leaves the lists alone;
-* the pfB-DNS settings and DNS General's reply logging and Resolver addresses are one form with one "Save DNS settings"
+* the pfB-DNS settings and DNS General's reply logging and Resolver Addresses are one form with one "Save DNS Settings"
   button: one click stores a changed field of each part, and an invalid value in one part saves neither;
 * the retired ``pfblockerng_dns.php`` address ends on DNS General with the pfB-DNS enable visible;
-* DNS General's Resolver addresses save off with no listener VIP;
-* DDR's checkbox resolves by ``DDR`` and its interfaces multi-select by ``Advertise DoH on port 443``;
+* DNS General's Resolver Addresses save off with no listener VIP;
+* DDR's checkbox resolves by ``DDR`` and its interfaces multi-select by ``Advertise DoH on Port 443``;
   the select offers the configured DoH interfaces without Localhost;
 * the status panel is a collapsible section per transport holding a table of Interface | Address | State rows, each
   state an icon with a hover title and a screen-reader text, and an off transport's table is empty; on a phone the
   tables scroll inside their sections.
-* a Normal custom server row hides its Hostname: on load, when its transport changes, and on a row "Add server"
+* a Normal custom server row hides its Hostname: on load, when its transport changes, and on a row "Add Server"
   adds; a typed row gets its live check inline after the debounce, and a stale reply never replaces a newer one
   (issue #4410);
 * the DNS top tab opens DNS General from the package General page and from the keyboard;
@@ -84,7 +84,7 @@ DNS_SAVED_KEYS = (
     "pfb_dns_ddr_doh_443_interfaces",
 )
 REPLY_CFG = "installedpackages/pfblockerngdnsblsettings/config/0/pfb_py_reply"
-# What a whole-form save rewrites and a test must put back: pfB-DNS keys, reply logging, Resolver addresses.
+# What a whole-form save rewrites and a test must put back: pfB-DNS keys, reply logging, Resolver Addresses.
 SAVE_RESTORED = [*(helpers.dns_config_path(key) for key in DNS_SAVED_KEYS), REPLY_CFG, *RESOLVER_ADDRESS_KEYS]
 INTERFACE_LABELS = ("DNS Interface(s)", "DoT Interface(s)", "DoH Interface(s)", "DoQ Interface(s)")
 
@@ -119,7 +119,7 @@ def test_interface_listbox_selection_works_through_its_name(browser_page: Page, 
 
 
 def _save(page: Page) -> None:
-    """Click Save DNS settings (button ``save``) and wait for the page the POST answers with."""
+    """Click Save DNS Settings (button ``save``) and wait for the page the POST answers with."""
     with page.expect_navigation(wait_until="networkidle", timeout=JS_TIMEOUT_MS * 3):
         page.locator('button[type="submit"][name="save"]').click()
 
@@ -184,7 +184,7 @@ def test_saving_localhost_with_dot_on_and_a_certificate_persists_them(
 DDR_SECTION = "Discovery of Designated Resolvers (DDR)"
 DDR_TOGGLES = (("DDR", "pfb_dns_ddr"),)
 # issue #3694: one multi-select replaced the two per-family DoH-on-443 checkboxes
-DOH_443_LABEL = "Advertise DoH on port 443"
+DOH_443_LABEL = "Advertise DoH on Port 443"
 DOH_443_CFG = helpers.dns_config_path("pfb_dns_ddr_doh_443_interfaces")
 DOH_INTERFACE_CFG = helpers.dns_config_path("pfb_dns_doh_interface")
 
@@ -200,7 +200,7 @@ def test_dns_general_holds_the_pfb_dns_enable_and_reply_logging_in_one_form_with
     expected = [
         *PFB_DNS_SECTIONS,
         "DNS Reply Logging",
-        "Resolver addresses",
+        "Resolver Addresses",
         "Zero Trust (pfB-ZTA)",
         "Advanced Settings",
     ]
@@ -221,11 +221,11 @@ def test_dns_general_holds_the_pfb_dns_enable_and_reply_logging_in_one_form_with
     assert form.locator('input[name="pfb_py_reply"]').count() == 1, "reply logging is not in the form"
     assert form.locator('button[type="submit"]').count() == 1, "the form has more than one submit button"
     label = form.locator('button[type="submit"][name="save"]').inner_text().strip()
-    assert label == "Save DNS settings", f"the save button reads {label!r}"
+    assert label == "Save DNS Settings", f"the save button reads {label!r}"
     assert page.locator('button[name="save_pfb_dns"]').count() == 0, "the retired pfB-DNS save button is on the page"
 
 
-# The Resolver addresses controls on DNS General, as stored after a save with the option off and both VIPs at none.
+# The Resolver Addresses controls on DNS General, as stored after a save with the option off and both VIPs at none.
 RESOLVER_SAVED = {
     "pfb_dns_listen_vip": "",
     "pfb_dns_listen_vip4": "",
@@ -235,7 +235,7 @@ RESOLVER_SAVED = {
 
 
 def _listener_vip_rows(vm: helpers.SmokeVM) -> int:
-    """How many virtual IP rows carry a Resolver addresses marker (``pfB_DNS_LISTEN_VIP_v4`` or ``_v6``)."""
+    """How many virtual IP rows carry a Resolver Addresses marker (``pfB_DNS_LISTEN_VIP_v4`` or ``_v6``)."""
     snippet = (
         "$n = 0;\n"
         "foreach (config_get_path('virtualip/vip', array()) as $v) {\n"
@@ -252,7 +252,7 @@ def _listener_vip_rows(vm: helpers.SmokeVM) -> int:
 def test_resolver_addresses_off_saves_with_no_listener_vip(
     browser_page: Page, webui: WebUI, smoke_vm: helpers.SmokeVM
 ) -> None:
-    """DNS General: Resolver addresses off, both VIP selects at none and Automatic VIP interface Localhost, then Save.
+    """DNS General: Resolver Addresses off, both VIP selects at none and Automatic VIP Interface Localhost, then Save.
 
     The stored option stays off and the save creates no listener VIP. "Create VIP automatically" is never selected:
     on the shared box it would create a live VIP.
@@ -327,7 +327,7 @@ def test_doh_on_port_443_select_offers_the_doh_interfaces_without_localhost_and_
 def test_saving_ddr_and_a_doh_on_port_443_choice_persists_both(
     browser_page: Page, webui: WebUI, smoke_vm: helpers.SmokeVM, screenshot_dir: Path
 ) -> None:
-    """issues #3583, #3694: saving DDR and a choice under "Advertise DoH on port 443" stores both.
+    """issues #3583, #3694: saving DDR and a choice under "Advertise DoH on Port 443" stores both.
 
     DDR needs a DNS Name (issue #3694): the test types one into the DNS Name input and expects it stored.
 
@@ -736,7 +736,7 @@ def test_the_retired_pfb_dns_address_ends_on_dns_general_with_the_pfb_dns_enable
 def test_clicking_save_dns_settings_stores_the_changed_pfb_dns_field_and_the_changed_reply_logging(
     browser_page: Page, webui: WebUI, smoke_vm: helpers.SmokeVM
 ) -> None:
-    """Given both parts stored, When the DoT port and the reply logging are changed and Save DNS settings is clicked,
+    """Given both parts stored, When the DoT port and the reply logging are changed and Save DNS Settings is clicked,
     Then the DoT port and the reply logging are both stored: one form, one save.
     """
     page = browser_page
@@ -748,7 +748,7 @@ def test_clicking_save_dns_settings_stores_the_changed_pfb_dns_field_and_the_cha
         page.locator('input[name="pfb_dns_dot_port"]').fill("8853")
         page.locator('input[name="pfb_py_reply"]').set_checked(False)
         label = page.locator('button[type="submit"][name="save"]').inner_text().strip()
-        assert label == "Save DNS settings", f"the save button reads {label!r}"
+        assert label == "Save DNS Settings", f"the save button reads {label!r}"
 
         _save(page)
 
@@ -763,7 +763,7 @@ def test_an_invalid_pfb_dns_value_beside_a_changed_reply_logging_saves_neither_a
     browser_page: Page, webui: WebUI, smoke_vm: helpers.SmokeVM
 ) -> None:
     """Given both parts stored, When no DNS interface is selected and the reply logging is unticked and Save DNS
-    settings is clicked, Then one input-errors box shows, neither stored key changes and both fields keep the posted
+    Settings is clicked, Then one input-errors box shows, neither stored key changes and both fields keep the posted
     values.
     """
     page = browser_page
@@ -816,7 +816,7 @@ def test_a_normal_custom_server_row_shows_a_dash_for_its_hostname_and_each_row_f
     """issue #4410: a Normal row is an IP Address alone, so its Hostname is a muted dash in the same slot.
 
     Given a stored Normal row and a stored Encrypted (DoT) row
-    When  DNS General loads, each row's transport changes to the other kind, and "Add server" adds a row
+    When  DNS General loads, each row's transport changes to the other kind, and "Add Server" adds a row
     Then  the Normal row shows a dash for its Hostname and the encrypted one the field, each time, the columns aligned;
           the placeholders follow each row's transport; no saved row is checked on load; every control is labelled;
           the added row carries no check result and no error of the row it was cloned from. One screenshot is an
@@ -964,11 +964,11 @@ def test_dns_status_loads_the_server_check_after_the_page_and_check_again_asks_a
     When  DNS > Status renders
     Then  its panels are in order (pfB-DNS status, upstream servers, the check), and the check is asked by AJAX
           afterwards: its answer fills the panel, with the time it was checked at
-    When  Check again is clicked and the check is held
+    When  Check Again is clicked and the check is held
     Then  the button is disabled and the previous answer stays, dimmed
     When  the held check fails
     Then  a warning shows above the kept answer, and the button works again
-    When  Check again is clicked once more
+    When  Check Again is clicked once more
     Then  the new answer replaces the panel's
     """
     page = browser_page

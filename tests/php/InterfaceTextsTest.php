@@ -156,7 +156,7 @@ final class InterfaceTextsTest extends TestCase
 
 		$include = pfb_test_page_statement('src/usr/local/www/wizards/pfblockerng_wizard.inc', "/^\\\$pkg\\['step'\\] = /m");
 		$steps = pfb_test_page_eval($include, ['pkg' => json_decode((string) json_encode($xml), TRUE)])['pkg']['step'];
-		$this->assertSame(['pfBlockerNG Setup', 'pfBlockerNG Components', 'IP settings', 'DNSBL settings', 'pfBlockerNG Finalize'], array_column($steps, 'title'));
+		$this->assertSame(['pfBlockerNG Setup', 'pfBlockerNG Components', 'IP Settings', 'DNSBL Settings', 'pfBlockerNG Finalize'], array_column($steps, 'title'));
 		$labels = [];
 		foreach ($steps as $step) {
 			$this->assertNotSame('', $step['description']);
@@ -169,7 +169,7 @@ final class InterfaceTextsTest extends TestCase
 				}
 			}
 		}
-		$again = 'Do not show this again';
+		$again = 'Do Not Show This Again';
 		$this->assertSame([$again, $again, 'Select Inbound Firewall Interface', 'Select Outbound Firewall Interface', $again, 'DNSBL Configuration', 'DNSBL Whitelist', $again, $again], $labels);
 	}
 
@@ -210,6 +210,23 @@ final class InterfaceTextsTest extends TestCase
 	{
 		$retired = '/no-AAAA|No AAAA Domains|Only Selected Domain Suffixes|TLD Allow list|max\/dMax|Bypass all|\b[pd]MAX\b|DNSBL[ -]IP\b|\bDNSBLIP\b|Source Definitions|Header\/Label|Private-Address|Download Failure Threshold|Force parse|Re-Lock|Custom Sources?(?! Address)|customlist/';
 		$this->assertSame([], preg_grep($retired, self::english()));
+	}
+
+	/** Issue #6719: labels, headings and columns are in title case, as far as their keys say what they are. */
+	public function testAnEnglishLabelIsInTitleCase(): void
+	{
+		$names = 'ccblack|ccwhite|dMax|pMax|pfB|px';
+		$small = 'a|an|and|as|at|by|for|from|in|of|on|or|over|per|the|to|via|with';
+		$labels = array_filter(
+			self::english(),
+			static fn (string $key): bool => preg_match('/\.(?:label|section|(?:section|column|col)\.\w+)$/D', $key) === 1 && !str_contains($key, '.help.'),
+			ARRAY_FILTER_USE_KEY
+		);
+		$this->assertGreaterThan(400, count($labels));
+		// a remark in brackets, such as (optional), is no part of the title
+		$words = preg_replace('/\{\w+\}|\([^)]*\)/', '', $labels);
+		$this->assertSame([], preg_grep("/(?<![\\w'])(?!(?:{$names}|{$small})\\b)[a-z]|^(?:{$small})\\b|\\b(?:{$small}):?\\s*$/", $words));
+		$this->assertSame([], preg_grep('/\s(?:' . ucwords($small, '|') . ')\s+\S/', $words), 'a small word inside a label is small');
 	}
 
 	public function testEveryLanguageFileFitsTheEnglishAndThePages(): void

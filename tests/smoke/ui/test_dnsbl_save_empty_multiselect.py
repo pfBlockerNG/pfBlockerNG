@@ -53,7 +53,7 @@ def test_dnsbl_save_without_doh_list_logs_no_php_diagnostic(smoke_vm: SmokeVM, w
         response = webui.post(DNSBL_PAGE, {"pfb_py_cache_max": "not-a-number"}, allow_redirects=False)
         assert response.status_code == 200, f"invalid POST must re-render, not redirect: {response.status_code}"
         errors = input_errors_block(response.text)
-        assert errors and "Decision cache max entries" in errors, (
+        assert errors and "Decision Cache Max Entries" in errors, (
             f"POST must reach the save validator: {response.text[-4000:]}"
         )
         guard.assert_no_growth()

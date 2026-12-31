@@ -15,7 +15,7 @@ use PHPUnit\Framework\TestCase;
 final class MetricsExportToggleTest extends TestCase
 {
 	private const PATH      = 'installedpackages/pfblockerng/config/0/pfb_metrics_export';
-	private const PKG_ERROR = 'Metrics export requires the node_exporter package.';
+	private const PKG_ERROR = 'Metrics Export requires the node_exporter package.';
 
 	protected function setUp(): void
 	{

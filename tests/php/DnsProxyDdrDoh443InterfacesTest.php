@@ -7,7 +7,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Issue #3694 -- "Advertise DoH on port 443" is one multi-select (`dns/pfb_dns_ddr_doh_443_interfaces`) instead of two per-family
+ * Issue #3694 -- "Advertise DoH on Port 443" is one multi-select (`dns/pfb_dns_ddr_doh_443_interfaces`) instead of two per-family
  * checkboxes. On the addresses of a selected entry DDR advertises DoH without a `port` (the gateway's --ddr-doh-443 ADDR), while pfB-DNS
  * keeps listening on its configured DoH port there; every other address advertises the configured port. An automatically created
  * Resolver VIP serves DoH on 443 itself (--doh-listen-443), so it advertises 443 without being selected, and is never offered.
@@ -98,7 +98,7 @@ final class DnsProxyDdrDoh443InterfacesTest extends TestCase
 
 	/**
 	 * Resolver VIPs, one per family: 'auto' is the one the package created (marked row, published address), anything else the id of a VIP
-	 * the operator chose. The Resolver addresses option is on.
+	 * the operator chose. The Resolver Addresses option is on.
 	 *
 	 * @param array<int,array{string,string}> $byFamily family => [selection, address]
 	 */
@@ -236,7 +236,7 @@ final class DnsProxyDdrDoh443InterfacesTest extends TestCase
 	public function testAChosenVipIsAnAcceptedEntry(): void
 	{
 		$post = $this->post([self::FIELD => ['lan', '_vipuser4']]);
-		$this->assertSame(["Advertise DoH on port 443: Invalid selection: _vipuser4"], $this->errors($post), 'before: no such VIP is chosen');
+		$this->assertSame(["Advertise DoH on Port 443: Invalid selection: _vipuser4"], $this->errors($post), 'before: no such VIP is chosen');
 
 		$this->vips([4 => ['_vipuser4', self::USER4]]);
 
@@ -247,7 +247,7 @@ final class DnsProxyDdrDoh443InterfacesTest extends TestCase
 	/** @return array<string,array{array<int,mixed>,list<string>}> posted entries, the errors */
 	public static function refusedSelections(): array
 	{
-		$invalid = static fn (string $token): string => "Advertise DoH on port 443: Invalid selection: {$token}";
+		$invalid = static fn (string $token): string => "Advertise DoH on Port 443: Invalid selection: {$token}";
 		return [
 			'Localhost' => [['lo0'], [$invalid('lo0')]],
 			'an interface the DoH list does not name' => [['em9'], [$invalid('em9')]],
@@ -297,7 +297,7 @@ final class DnsProxyDdrDoh443InterfacesTest extends TestCase
 		$this->assertSame([], $this->errors($this->post(['pfb_dns_doh_interface' => ['lan', 'opt1'], self::FIELD => ['opt1']])), 'before: opt1 is on the posted list');
 
 		$this->assertSame(
-			['Advertise DoH on port 443: Invalid selection: opt1'],
+			['Advertise DoH on Port 443: Invalid selection: opt1'],
 			$this->errors($this->post(['pfb_dns_doh_interface' => ['lan'], self::FIELD => ['opt1']]))
 		);
 	}

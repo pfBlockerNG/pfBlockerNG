@@ -211,7 +211,7 @@ final class DnsblCoreUnlocksTest extends TestCase
 		$this->assertSame([$lock, ['domain' => 'b.example', 'type' => 'DNSBL', 'expires' => 1900000300]], $calls[2][1]['unlocks']);
 	}
 
-	/** issue #1508: a posted Unlock duration is one of the presets, otherwise the 5-minute default. */
+	/** issue #1508: a posted Unlock Duration is one of the presets, otherwise the 5-minute default. */
 	public function testTheUnlockDurationIsAPresetOrTheDefault(): void
 	{
 		foreach ([60, 300, 900, 3600, 86400] as $seconds) {

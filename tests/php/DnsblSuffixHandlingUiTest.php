@@ -24,9 +24,9 @@ final class DnsblSuffixHandlingUiTest extends TestCase
 	{
 		$source = self::source();
 		$this->assertMatchesRegularExpression(
-			"/new Form_Section\(\s*'Public-suffix handling'\s*,\s*'dnsbl_suffix'\s*,\s*COLLAPSIBLE\s*\|\s*SEC_CLOSED\s*\)/",
+			"/new Form_Section\(\s*'Public-Suffix Handling'\s*,\s*'dnsbl_suffix'\s*,\s*COLLAPSIBLE\s*\|\s*SEC_CLOSED\s*\)/",
 			$source,
-			'Public-suffix handling must be its own collapsed Form_Section with id dnsbl_suffix'
+			'Public-Suffix Handling must be its own collapsed Form_Section with id dnsbl_suffix'
 		);
 		// The suffix panel itself is never .hide()d — that would bury the
 		// #2371 feed-policy selects behind tld_allow / Wildcard Blocking.
@@ -100,22 +100,22 @@ final class DnsblSuffixHandlingUiTest extends TestCase
 	public function testFeedPolicySelectsLiveInSuffixSectionAndStayUngated(): void
 	{
 		$source = self::source();
-		$suffixPos = strpos($source, "new Form_Section('Public-suffix handling'");
-		$privatePos = strpos($source, "'Feed entries at shared-hosting suffixes (PSL PRIVATE)'");
-		$icannPos = strpos($source, "'Feed entries at public suffixes (ICANN)'");
+		$suffixPos = strpos($source, "new Form_Section('Public-Suffix Handling'");
+		$privatePos = strpos($source, "'Feed Entries at Shared-Hosting Suffixes (PSL PRIVATE)'");
+		$icannPos = strpos($source, "'Feed Entries at Public Suffixes (ICANN)'");
 		$responsePos = strpos($source, "'Block Response'");
 		$wildcardPos = strpos($source, "'Wildcard Blocking'");
 
-		$this->assertNotFalse($suffixPos, 'Public-suffix handling section missing');
+		$this->assertNotFalse($suffixPos, 'Public-Suffix Handling section missing');
 		$this->assertNotFalse($privatePos, 'PSL PRIVATE feed-policy label missing');
 		$this->assertNotFalse($icannPos, 'ICANN feed-policy label missing');
 		$this->assertNotFalse($responsePos, 'Block Response missing');
 		$this->assertNotFalse($wildcardPos, 'Wildcard Blocking missing');
 
 		$this->assertLessThan($responsePos, $wildcardPos, 'Wildcard Blocking stays in section 1 before Block Response');
-		$this->assertLessThan($suffixPos, $responsePos, 'section 1 (Block Response) closes before Public-suffix handling');
-		$this->assertLessThan($privatePos, $suffixPos, 'PSL PRIVATE feed-policy select must be added inside Public-suffix handling');
-		$this->assertLessThan($icannPos, $suffixPos, 'ICANN feed-policy select must be added inside Public-suffix handling');
+		$this->assertLessThan($suffixPos, $responsePos, 'section 1 (Block Response) closes before Public-Suffix Handling');
+		$this->assertLessThan($privatePos, $suffixPos, 'PSL PRIVATE feed-policy select must be added inside Public-Suffix Handling');
+		$this->assertLessThan($icannPos, $suffixPos, 'ICANN feed-policy select must be added inside Public-Suffix Handling');
 
 		// issue #2371: moving the selects into a section is fine; hide-gating them is not.
 		$this->assertStringContainsString('issue #2371:', $source);

@@ -579,7 +579,7 @@ final class SoftwareUpdateCheckTest extends TestCase
 	}
 
 	/**
-	 * Given the same disabled setting but a MANUAL "Check now" (force=true),
+	 * Given the same disabled setting but a MANUAL "Check Now" (force=true),
 	 * When the check runs,
 	 * Then the cache IS refreshed (the explicit one-off check always runs) but NO notice fires
 	 * (notifications still require the setting enabled). Pairs with the background no-op above

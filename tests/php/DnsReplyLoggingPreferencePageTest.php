@@ -10,7 +10,7 @@ require_once __DIR__ . '/PageStatementLoader.php';
  * issue #3515 -- DNS Reply Logging is ONE preference (dnsbl/pfb_py_reply, unchanged path and default) that both DNS modes
  * read: the DNSBL module's ini (python_reply) and, with DNSBL off, the pfB-DNS proxy's --reply-log. Its control therefore
  * lives on DNS General, which is reachable in either mode, and no longer on either mode-specific page. The pfB-DNS settings share that
- * page's one form (issue #3856: one form, one Save DNS settings button), so the contract is also that one save writes the preference with them.
+ * page's one form (issue #3856: one form, one Save DNS Settings button), so the contract is also that one save writes the preference with them.
  *
  * The pages are scripts that render on include, so the contract is pinned in their source (like DnsProxySettingsSaveTest):
  *   - DNS General renders the checkbox from the stored preference and saves it through the gateway, in the same
@@ -54,16 +54,16 @@ final class DnsReplyLoggingPreferencePageTest extends TestCase
 	public function testTheDnsGeneralPageHoldsTheOnlyReplyLoggingCheckboxInItsOneFormAndItsOneSaveReadsAndWritesThePreferenceInTheOneWrite(): void
 	{
 		$page = self::page('pfblockerng_dns_general.php');
-		$form = self::offsetOf("~\\\$form = new Form\\(\\s*'Save DNS settings'\\s*\\)~", $page);
+		$form = self::offsetOf("~\\\$form = new Form\\(\\s*'Save DNS Settings'\\s*\\)~", $page);
 		$saveGate = self::offsetOf("~if \\(\\\$_POST && isset\\(\\\$_POST\\['save'\\]\\)\\)~", $page);
 		$title = self::offsetOf('~\\$pgtitle = ~', $page);
 		$replySection = self::offsetOf("~new Form_Section\\(\\s*'DNS Reply Logging'\\s*\\)~", $page);
-		$addressesSection = self::offsetOf("~new Form_Section\\(\\s*'Resolver addresses'\\s*\\)~", $page);
-		$this->assertNotNull($form, 'the page has the one form, with the one Save DNS settings button');
+		$addressesSection = self::offsetOf("~new Form_Section\\(\\s*'Resolver Addresses'\\s*\\)~", $page);
+		$this->assertNotNull($form, 'the page has the one form, with the one Save DNS Settings button');
 		$this->assertNotNull($saveGate, 'the one save is gated on that button, save');
 		$this->assertNotNull($title, 'the save handler ends before the page title');
 		$this->assertNotNull($replySection, 'the form has a DNS Reply Logging section');
-		$this->assertNotNull($addressesSection, 'and a Resolver addresses section after it');
+		$this->assertNotNull($addressesSection, 'and a Resolver Addresses section after it');
 		$this->assertSame(1, substr_count($page, 'new Form('), 'one form');
 		$this->assertSame(1, substr_count($page, "isset(\$_POST['save'])"), 'one save handler');
 
@@ -72,7 +72,7 @@ final class DnsReplyLoggingPreferencePageTest extends TestCase
 		$this->assertSame(1, $checkboxes, 'exactly one DNS Reply Logging checkbox');
 		$this->assertGreaterThan($form, $replySection, 'the section is in the form');
 		$this->assertGreaterThan($replySection, $found[0][0][1], 'and the checkbox is in the DNS Reply Logging section');
-		$this->assertLessThan($addressesSection, $found[0][0][1], 'not in the Resolver addresses section');
+		$this->assertLessThan($addressesSection, $found[0][0][1], 'not in the Resolver Addresses section');
 
 		// The one save reads the posted preference, writes it once, and does so before its one write_config()
 		$handler = substr($page, $saveGate, $title - $saveGate);

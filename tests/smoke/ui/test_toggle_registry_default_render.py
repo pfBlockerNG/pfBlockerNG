@@ -202,7 +202,7 @@ def test_absent_ip_toggle_renders_unchecked_from_the_registered_default(
 def test_fw_self_outbound_checkbox_renders_its_label_and_defaults_unchecked(
     smoke_vm: SmokeVM, webui: WebUI, node_state: Callable[[str, str | None], None]
 ) -> None:
-    """Scenario: issue #3382's 'Apply outbound rules to firewall traffic' checkbox.
+    """Scenario: issue #3382's 'Apply Outbound Rules to Firewall Traffic' checkbox.
 
     Given ``fw_self_outbound`` is stored 'on'.
     When the IP page renders.
@@ -212,7 +212,7 @@ def test_fw_self_outbound_checkbox_renders_its_label_and_defaults_unchecked(
     node_state(CFG_FW_SELF, "on")
     html = _render(smoke_vm, webui, IP_PAGE, "pfBlockerNG")
     assert _checkbox_is_checked(html, "fw_self_outbound"), "before: a stored 'on' fw_self_outbound must render checked"
-    assert "Apply outbound rules to firewall traffic" in html, "the checkbox label must render"
+    assert "Apply Outbound Rules to Firewall Traffic" in html, "the checkbox label must render"
 
     node_state(CFG_FW_SELF, None)
     html = _render(smoke_vm, webui, IP_PAGE, "pfBlockerNG")

@@ -35,7 +35,7 @@ pytestmark = pytest.mark.usefixtures("php_error_log_guard")
 # These are UI setting names and intentional list groupings, not sentence contracts.
 LIST_HELP = (
     (GENERAL, "pfb_dns_listen_vip", (("DNS Resolver",), ("DHCPv4",), ("DHCPv6",), ("Router Advertisements",))),
-    (GENERAL, "pfb_dns_listen_vip_only", (("pfB-DNS", "Resolver addresses"), ("DNS Name",))),
+    (GENERAL, "pfb_dns_listen_vip_only", (("pfB-DNS", "Resolver Addresses"), ("DNS Name",))),
     (GENERAL, "pfb_dns_dot", (("pfB-DNS",), ("DNS Name", "SSL/TLS Certificate"), ("DNSBL",))),
     (
         GENERAL,
@@ -49,10 +49,10 @@ LIST_HELP = (
         "pfb_dns_ddr_doh_443_interfaces",
         (("DDR", "DoH"), ("IPv4 DoH Port", "IPv6 DoH Port"), ("Resolver VIPs",)),
     ),
-    (GENERAL, "pfb_dns", (("Resolver addresses", "VIP-only mode", "Sync Scope"), ("DNS Name", "SSL/TLS Certificate"))),
+    (GENERAL, "pfb_dns", (("Resolver Addresses", "VIP-Only Mode", "Sync Scope"), ("DNS Name", "SSL/TLS Certificate"))),
     (IP, "pfb_agg_types", (("List Action",), ("Deny Inbound", "Deny Outbound", "Deny Both", "Alias Deny"))),
     (IP, "pfb_alias_delta_mode", (("Auto (recommended)", "5%"), ("Always incremental",), ("Always full replace",))),
-    (SYNC, "syncscope", (("VIP-only mode",), ("DNS Name", "SSL/TLS Certificate"), ("Automatic VIP interface",))),
+    (SYNC, "syncscope", (("VIP-Only Mode",), ("DNS Name", "SSL/TLS Certificate"), ("Automatic VIP Interface",))),
 )
 EXPANDABLE_HELP = tuple(row for row in LIST_HELP if row[1] not in {"pfb_alias_delta_mode", "syncscope"})
 

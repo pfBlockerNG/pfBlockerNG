@@ -92,7 +92,7 @@ final class CoreMaintenanceTest extends TestCase
 		);
 	}
 
-	/** Issue #6430: the setting New version check promises a check in the background, and the maintenance is what runs in the background. */
+	/** Issue #6430: the setting New Version Check promises a check in the background, and the maintenance is what runs in the background. */
 	public function testTheMaintenanceAsksForTheVersionCheckOnceAndLast(): void
 	{
 		$steps = [];
@@ -136,7 +136,7 @@ final class CoreMaintenanceTest extends TestCase
 	#[DataProvider('vipUpkeeps')]
 	public function testTheMaintenanceKeepsTheResolverVipsAsTheSettingsSayWithNoUpdate(bool $running, array $vips): void
 	{
-		// Given Resolver addresses on with an automatic IPv4 VIP that no VIP row backs yet (an HA receive, a save whose VIP write
+		// Given Resolver Addresses on with an automatic IPv4 VIP that no VIP row backs yet (an HA receive, a save whose VIP write
 		// failed, a DHCP server added since): issue #4798, the Update no longer applies them
 		$doubles = ['pfb_test_vip_list', 'pfb_test_configured_subnets', 'pfb_test_interface_ip', 'pfb_test_configured_ipv6', 'pfb_test_interfaces',
 			'pfb_test_interface_info', 'pfb_test_write_config_calls', 'pfb_test_unbound_configure_calls', 'pfb_test_dhcpd_configure_calls'];

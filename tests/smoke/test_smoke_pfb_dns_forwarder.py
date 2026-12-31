@@ -8,7 +8,7 @@ System > General Setup's ``192.168.89.2``), and ask the LAN client's questions o
 * Unbound mode with Unbound stopped: pfB-DNS forwards itself to the System > General Setup server (the stub sees the
   query) and files its own notice (``pfBlockerNG pfB-DNS``);
 * Standalone mode: Core stops Unbound and pfB-DNS answers through the stub; turning pfB-DNS off starts Unbound again;
-* the reply cache: a second question is answered without the upstream, and Clear cache (``ClearDNSCache``) empties it;
+* the reply cache: a second question is answered without the upstream, and Clear Cache (``ClearDNSCache``) empties it;
 * local records: a host override and a static DHCP mapping are answered by pfB-DNS itself with Unbound stopped.
 
 DESELECTED from the default ``python -m pytest``. Run it on the pool::
@@ -173,7 +173,7 @@ def test_standalone_with_no_usable_server_filters_in_front_of_unbound_until_it_h
 def test_a_cached_reply_is_answered_without_the_upstream_until_clear_cache(
     gw: Gateway, gateway_on: State, stub_dns: _StubDnsServer
 ) -> None:
-    """#4298: the second question is the cache's; Clear cache sends the third to the upstream again."""
+    """#4298: the second question is the cache's; Clear Cache sends the third to the upstream again."""
     vm = gw.vm
     with _standalone(gw, stub_dns):
         name = h.unique_domain("pfbcache")

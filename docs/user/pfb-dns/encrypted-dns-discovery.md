@@ -18,15 +18,15 @@ URLs, and checksums. Client sources and untested behavior are identified in each
 
 ## Shared DNS settings and per-family ports
 
-The top-level **DNS** tab opens **General**. **DNS Reply Logging** and **Resolver addresses** live there, not on
-the **DNSBL** sub-tab; the pfB-DNS settings are on the same page. Resolver addresses offers an optional existing VIP or **Create VIP automatically**
-for each family; **Automatic VIP interface** defaults to Localhost and applies only to automatic creation.
+The top-level **DNS** tab opens **General**. **DNS Reply Logging** and **Resolver Addresses** live there, not on
+the **DNSBL** sub-tab; the pfB-DNS settings are on the same page. Resolver Addresses offers an optional existing VIP or **Create VIP automatically**
+for each family; **Automatic VIP Interface** defaults to Localhost and applies only to automatic creation.
 On a selected VIP, port 443 may already be taken; an automatically created resolver VIP leaves 443 free.
 
 Resolver VIPs remain available with a **Localhost**-only listener selection. Empty selections and selections containing
 only down or unusable interfaces do not gain a VIP listener. Loopback remains available independently.
 
-Resolver addresses adds the VIP to the DNS servers of each DHCPv4 scope, each DHCPv6 scope and the Router Advertisement
+Resolver Addresses adds the VIP to the DNS servers of each DHCPv4 scope, each DHCPv6 scope and the Router Advertisement
 list, but leaves alone any of those lists that names a server you chose: an address that is neither the interface's own
 address nor one pfBlockerNG added. **DNS > General** warns about each list left alone, naming the interface, the list and
 those servers; add the Resolver VIP to that list by hand if you want clients to use it. A VIP pfBlockerNG added earlier is
@@ -34,7 +34,7 @@ removed from a list when you later add a server of your own to it, and returns w
 by hand is never touched. A second address of the interface, such as an IP alias or CARP VIP, counts as a server you chose.
 While the interface's own address cannot be determined, for example a tracked IPv6 prefix that is down, a non-empty list is
 left exactly as it is, DNS General does not warn about it, and the pfBlockerNG log gets one line for it on each apply.
-Disabling Resolver addresses behaves as before.
+Disabling Resolver Addresses behaves as before.
 
 A Resolver VIP joins the interface addresses; it does not replace them. Plain DNS, DoT, DoH and DoQ listen on the selected
 interfaces' addresses and on the VIP, so a host whose DNS setting or lease still names an interface address keeps
@@ -56,12 +56,12 @@ Disabling the option removes only owned VIPs; uninstall also removes recorded ad
 affected DHCP and DNS Resolver settings.
 
 Transport controls, the certificate and DDR remain under **DNS > General**. Each transport has an **IPv4** port and
-an **IPv6** port; an empty IPv6 port uses the IPv4 value. DDR has one **Advertise DoH on port 443** selection of interfaces
+an **IPv6** port; an empty IPv6 port uses the IPv4 value. DDR has one **Advertise DoH on Port 443** selection of interfaces
 (and Resolver VIPs you chose). It advertises 443 on the addresses of the selected entries; it does not change the listening ports.
 
 DDR omits `port` when the listener uses the transport default (DoH 443, DoT/DoQ 853), the compatible form for clients
 that do not understand the port key. A non-default listener port is advertised unless the address is advertised on 443 under
-**Advertise DoH on port 443**.
+**Advertise DoH on Port 443**.
 
 ## Check which transport clients use
 
@@ -315,9 +315,9 @@ Under **Discovery of Designated Resolvers (DDR)** on **DNS > General**:
   to an address gets designation only for encrypted transports listening on that address with a certificate loaded. With DDR
   disabled, or pfB-DNS off, the DNS Resolver answers as before. Enabling it alone does not make private-address DDR usable by
   Apple clients.
-- **Advertise DoH on port 443** (`dns/pfb_dns_ddr_doh_443_interfaces`): a multi-select, empty by default, applied on the next
+- **Advertise DoH on Port 443** (`dns/pfb_dns_ddr_doh_443_interfaces`): a multi-select, empty by default, applied on the next
   **Update**, node-local like the DoH interface list it is drawn from. Its entries are the **DoH Interface(s)** (never Localhost) and each
-  Resolver VIP you chose under **Resolver addresses**, shown by its address; the VIP the package created is not offered, because it
+  Resolver VIP you chose under **Resolver Addresses**, shown by its address; the VIP the package created is not offered, because it
   serves DoH on 443 itself. On the addresses of a selected entry DDR advertises DoH **without a `port`**, so clients use 443, while
   pfB-DNS keeps listening on its configured DoH port there; every other address advertises its own DoH port. Selecting an interface
   advertises that interface's addresses only, never a Resolver VIP that joins them: choose the VIP separately. It changes no listening
@@ -369,7 +369,7 @@ This is a non-blocking warning, not certificate validation: it does **not** chec
 It does not warn for loopback, RFC 1918, CGNAT, link-local, ULA, documentation, benchmarking, deprecated site-local or
 other explicitly excluded ranges, or for a public IPv6 address (a global IPv6 prefix changes, so a missing SAN there
 cannot be fixed). It compares parsed addresses, so equivalent IPv6 spellings match.
-For an address that is advertised under **Advertise DoH on port 443** **and** where DoH does not listen on 443, DoH is excluded because
+For an address that is advertised under **Advertise DoH on Port 443** **and** where DoH does not listen on 443, DoH is excluded because
 pfB-DNS cannot see the proxy's certificate; DoT and DoQ are still checked. If DoH itself listens on 443 there, it is checked even
 if the address is selected. The VIP the package created is checked like any other address, and being private it never warns. With DDR off, no DNS Name or no selected certificate, no address warning is shown. The exact excluded ranges and
 conditions are in the [shipped warning implementation][warning]. Absence of a warning is not proof of verified DDR.

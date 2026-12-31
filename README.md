@@ -225,7 +225,7 @@ than one line is an error, so call it for each line. A damaged line, such as one
 fewer fields than the others.
 
 A Starlark hook can use credential sets (**Feeds > Credentials**): select them
-in the hook's **Credential sets** column on the **Hooks** tab. The hook reads a
+in the hook's **Credential Sets** column on the **Hooks** tab. The hook reads a
 value as `ctx["secrets"]["<set>"]["<field>"]`, a string; `ctx["secrets"]` holds
 the selected sets alone, and is empty without one. The values reach the hook on
 a channel of its own, never on a command line or in the environment.
@@ -256,7 +256,7 @@ A shell or Python hook receives what changed in environment variables:
 | Variable | Value |
 | --- | --- |
 | `PFB_WHEN` | `pre` or `post` |
-| `PFB_TRIGGER` | `update` for **Run Now** with nothing forced, or an automatic Update that only applies saved settings; `force-reload` for **Run Now** with only **Process Again**; `cron` for a scheduled Update or a retry, which also apply saved settings that wait, or **Run Now** with a **Force download** other than **None** |
+| `PFB_TRIGGER` | `update` for **Run Now** with nothing forced, or an automatic Update that only applies saved settings; `force-reload` for **Run Now** with only **Process Again**; `cron` for a scheduled Update or a retry, which also apply saved settings that wait, or **Run Now** with a **Force Download** other than **None** |
 | `PFB_IP_CHANGED` | `1` if a firewall **rule** changed in this Update — a content-only alias refresh leaves it `0` |
 | `PFB_DNSBL_CHANGED` | `1` if DNSBL data changed in this Update |
 | `PFB_CHANGED_IP_ALIASES` | space-separated IP aliases (`pfB_*`) whose contents changed (empty when none) |

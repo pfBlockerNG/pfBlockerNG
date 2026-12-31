@@ -109,7 +109,7 @@ function snapshot(name, addresses, cache = '0 / 10,000', clearForm = '') {
 
 const drain = () => new Promise(resolve => setImmediate(resolve));
 async function harness(reply = snapshot('applied.example.com', ['192.0.2.9:53'], '42 / 10,000')) {
-	const clearMarkup = ' <form id="pfb-dns-clear-cache"><button name="pfb_dns_clear_cache">Clear cache</button></form>';
+	const clearMarkup = ' <form id="pfb-dns-clear-cache"><button name="pfb_dns_clear_cache">Clear Cache</button></form>';
 	const document = parse(snapshot('old.example.com', ['192.0.2.1:53', '127.0.0.1:53', '[::1]:53'], '1 / 10,000', clearMarkup));
 	const form = new Element('input', { id: 'pfb_dns_name' });
 	form.value = 'unsaved.example.com';
@@ -192,7 +192,7 @@ test('pagehide stops subsequent automatic snapshots', async () => {
 	assert.equal([...view.timers.values()].filter(timer => timer.delay === 30000).length, 0);
 });
 
-test('refresh updates the Cache row count and moves the existing Clear cache form into its cell while preserving focus', async () => {
+test('refresh updates the Cache row count and moves the existing Clear Cache form into its cell while preserving focus', async () => {
 	const view = await harness();
 	const originalClear = view.document.getElementById('pfb-dns-clear-cache');
 	const button = originalClear.querySelector('button[name="pfb_dns_clear_cache"]');
@@ -206,6 +206,6 @@ test('refresh updates the Cache row count and moves the existing Clear cache for
 	assert.ok(cacheCell, 'refreshed snapshot must include #pfb-dns-status-cache td');
 	assert.match(cacheCell.textContent, /^42 \/ 10,000/);
 	assert.equal(cacheCell.getElementById('pfb-dns-clear-cache'), originalClear,
-		'the live Clear cache form (with its CSRF token) must move into the refreshed Cache cell');
-	assert.equal(refocused, true, 'keyboard focus on Clear cache must survive refresh');
+		'the live Clear Cache form (with its CSRF token) must move into the refreshed Cache cell');
+	assert.equal(refocused, true, 'keyboard focus on Clear Cache must survive refresh');
 });

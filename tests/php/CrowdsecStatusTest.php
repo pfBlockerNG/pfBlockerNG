@@ -188,7 +188,7 @@ final class CrowdsecStatusTest extends TestCase
 		$result = pfb_crowdsec_lookup('192.0.2.1', $url, $key, $this->lapi(200, 'null'));
 
 		$this->assertSame([], $this->requests);
-		$this->assertSame('Store the Remote LAPI URL and the Bouncer API key on the Settings subtab first.', $result['error']);
+		$this->assertSame('Store the Remote LAPI URL and the Bouncer API Key on the Settings subtab first.', $result['error']);
 	}
 
 	// ---- the status, as the page reads it ------------------------------------------------------

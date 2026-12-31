@@ -98,7 +98,7 @@ PAGE_TABLE: tuple[Page, ...] = (
         (
             "IP Configuration",
             "IP Interface/Rules Configuration",
-            "ASN configuration",
+            "ASN Configuration",
             "Advanced Settings",
             "Aggregated Aliases",
             "Alias Table Apply Mode",
@@ -119,8 +119,8 @@ PAGE_TABLE: tuple[Page, ...] = (
         (
             "Clients That Bypass DNSBL",
             "Zero Trust (pfB-ZTA)",  # issue #6100: the Mode and exempt destinations of every client
-            "Decision cache max entries",
-            "Public-suffix handling",
+            "Decision Cache Max Entries",
+            "Public-Suffix Handling",
             "TLD Allow List",
             "DNS Redirect",
             "DoT/DoQ Block",
@@ -138,8 +138,8 @@ PAGE_TABLE: tuple[Page, ...] = (
             "Allow Shared-Hosting Suffixes (PSL PRIVATE)",
             # issue #2371 Step 3: the two feed-at-suffix policy selects render with
             # their labels and (one representative) option text.
-            "Feed entries at shared-hosting suffixes (PSL PRIVATE)",
-            "Feed entries at public suffixes (ICANN)",
+            "Feed Entries at Shared-Hosting Suffixes (PSL PRIVATE)",
+            "Feed Entries at Public Suffixes (ICANN)",
             "Block the suffix apex only",
             # issue #6003: the help says that the allows of a feed follow the settings.
             "the exact suffix name is blocked or allowed",
@@ -158,7 +158,7 @@ PAGE_TABLE: tuple[Page, ...] = (
         "/pfblockerng/pfblockerng_dns_general.php",
         (
             "DNS Reply Logging",
-            "Resolver addresses",
+            "Resolver Addresses",
             "pfB-DNS Settings",
             "DNS over TLS (DoT)",
             "DNS over HTTPS (DoH)",
@@ -209,7 +209,7 @@ PAGE_TABLE: tuple[Page, ...] = (
         "/pfblockerng/pfblockerng_group_policies.php?act=policy",
         ("Baseline uses a new group too",),
     ),
-    Page("credentials_edit", "/pfblockerng/pfblockerng_credentials.php?act=edit", ("Credential Set", "Add field")),
+    Page("credentials_edit", "/pfblockerng/pfblockerng_credentials.php?act=edit", ("Credential Set", "Add Field")),
     Page(
         "credentials_saved", "/pfblockerng/pfblockerng_credentials.php?saved=1", ("Feeds that waited for a value run",)
     ),
@@ -240,7 +240,7 @@ PAGE_TABLE: tuple[Page, ...] = (
     ),
     Page("alerts_unified", "/pfblockerng/pfblockerng_alerts.php?view=unified", ("Unified<small>",)),
     Page("alerts_reply", "/pfblockerng/pfblockerng_alerts.php?view=reply", ("DNS Reply<small>",)),
-    Page("log", "/pfblockerng/pfblockerng_log.php", ("Log/File Browser selections",)),
+    Page("log", "/pfblockerng/pfblockerng_log.php", ("Log/File Browser Selections",)),
     # issue #1485: the sanitized export of the settings; issue #4301: the traffic simulator
     Page(
         "diagnostics",
@@ -252,7 +252,7 @@ PAGE_TABLE: tuple[Page, ...] = (
     Page("crowdsec", "/pfblockerng/pfblockerng_crowdsec.php", ("CrowdSec Bouncer", "cscli bouncers add")),
     # issue #4073: its Status page
     Page("crowdsec_status", "/pfblockerng/pfblockerng_crowdsec_status.php", ("Bouncer Service", "Decision Lookup")),
-    Page("safesearch", "/pfblockerng/pfblockerng_safesearch.php", ("SafeSearch settings", "DNSBL SafeSearch")),
+    Page("safesearch", "/pfblockerng/pfblockerng_safesearch.php", ("SafeSearch Settings", "DNSBL SafeSearch")),
     Page(
         "update",
         "/pfblockerng/pfblockerng_update.php",
@@ -314,7 +314,7 @@ PAGE_TABLE: tuple[Page, ...] = (
         "threats_host", "/pfblockerng/pfblockerng_threats.php?host=203.0.113.5", ("Threat Source IP", "Threat Lookups")
     ),
     Page("threats_port", "/pfblockerng/pfblockerng_threats.php?port=8443", ("Threat Port",)),
-    Page("wizard", "/wizard.php?xml=pfblockerng_wizard.xml&stepid=0", ("Do not show this again",)),
+    Page("wizard", "/wizard.php?xml=pfblockerng_wizard.xml&stepid=0", ("Do Not Show This Again",)),
     # ADR-12 Update Hooks (pre/post update-command list). Reached as the Update -> Hooks sub-tab;
     # the markers are the Form_Section titles ('Update Hooks (Pre/Post Update Scripts)' + 'Hook
     # Entries'), stable regardless of the tab restructure. The sub-tab nav itself is pinned by
@@ -804,7 +804,7 @@ def test_feed_editor_help_says_a_key_in_the_address_shows_in_the_logs(webui: Web
 def test_hooks_page_renders_with_the_credential_sets_column(
     smoke_vm: SmokeVM, webui: WebUI, php_error_log_guard: PhpErrorLogGuard
 ) -> None:
-    """With the Credential sets column shown, a hook row still renders, its Delete button too (#5665).
+    """With the Credential Sets column shown, a hook row still renders, its Delete button too (#5665).
 
     The row names a set this firewall lacks, as HA sync can leave it. pfSense throws when a row's widths leave no
     column for the button.
@@ -835,7 +835,7 @@ def test_ip_page_has_the_filter_and_its_limits(webui: WebUI) -> None:
     """The IP page has the switch of its address filter, and the CIDR Limits (issue #6162)."""
     resp = webui.get(_IP_PAGE)
     assert resp.status_code == 200, f"GET {_IP_PAGE} -> HTTP {resp.status_code} (expected 200)"
-    assert "Save IP settings" in resp.text, "the Save button has no text"
+    assert "Save IP Settings" in resp.text, "the Save button has no text"
     for name in ("suppression", "suppression_cidr", "suppression_cidr_v6"):
         assert f'name="{name}"' in resp.text, f"{_IP_PAGE} has no control {name!r}"
 
@@ -1156,7 +1156,7 @@ def test_general_page_renders_log_trim_margin_field(webui: WebUI, php_error_log_
 
 def test_general_page_renders_nested_pass_timeout_field(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:  # noqa: ARG001
     """issue #2851: the General page gains an Advanced Settings section carrying the one
-    global ``pfb_reentry_timeout`` ("Database download timeout") control.
+    global ``pfb_reentry_timeout`` ("Database Download Timeout") control.
 
     Given the General page,
     When GET,
@@ -1182,9 +1182,9 @@ def test_general_page_renders_nested_pass_timeout_field(webui: WebUI, php_error_
     for attr in ('type="number"', 'min="60"', 'max="7200"', 'placeholder="1800"'):
         assert attr in field.group(0), f"pfb_reentry_timeout input is missing {attr}: {field.group(0)}"
 
-    label_re = re.compile(r'<label class="col-sm-2 control-label">\s*<span>Database download timeout</span>\s*</label>')
+    label_re = re.compile(r'<label class="col-sm-2 control-label">\s*<span>Database Download Timeout</span>\s*</label>')
     assert label_re.search(body), (
-        "the Database download timeout row label is not the expected visible control-label -- "
+        "the Database Download Timeout row label is not the expected visible control-label -- "
         "check it is not hidden by the desktop label.form-label media query"
     )
 
@@ -1283,7 +1283,7 @@ def test_log_page_lists_ip_parsed_error_log(webui: WebUI, php_error_log_guard: P
     """
     resp = webui.post(_LOG_PAGE, {"logtype": "corelogs"}, timeout=60.0)
     body = resp.text
-    result = evaluate_render(_LOG_PAGE, resp.status_code, body, ("Log/File Browser selections",))
+    result = evaluate_render(_LOG_PAGE, resp.status_code, body, ("Log/File Browser Selections",))
     assert result.ok, f"Log page render oracle failed: {result.detail}"
     assert "ip_parsed_error.log" in body, "Log page's Core file list is missing ip_parsed_error.log"
 
@@ -1323,7 +1323,7 @@ def test_log_page_lists_a_feed_file_under_the_name_of_the_feed(
 
         resp = webui.post(_LOG_PAGE, {"logtype": "dnsbl"}, timeout=60.0)
         body = resp.text
-        result = evaluate_render(_LOG_PAGE, resp.status_code, body, ("Log/File Browser selections",))
+        result = evaluate_render(_LOG_PAGE, resp.status_code, body, ("Log/File Browser Selections",))
         assert result.ok, f"Log page render oracle failed: {result.detail}"
         shown = dict(re.findall(r'<option value="([^"]*)"[^>]*>([^<]*)</option>', body))
         assert shown.get(feed_file) == f"{html.escape(name, quote=False)} (txt)", shown
@@ -1384,7 +1384,7 @@ def test_update_revamp_controls_render(webui: WebUI, php_error_log_guard: PhpErr
     """Update page revamp: new scope + force controls present; old opaque ones gone.
 
     The opaque Force/Update/Cron/Reload radio trio was replaced with an explicit Run
-    Scope radio (ip / dnsbl / both), a Process Again checkbox and a Force download radio
+    Scope radio (ip / dnsbl / both), a Process Again checkbox and a Force Download radio
     group (issue #5906).  A read-only Schedule section shows last-run and next-due per ledger job.
 
     Scenario: Update page revamp controls render after Phase 6 + the force controls.
@@ -1397,9 +1397,9 @@ def test_update_revamp_controls_render(webui: WebUI, php_error_log_guard: PhpErr
 
     Then the new scope radio IDs are PRESENT (``pfb_scope_both``, ``pfb_scope_ip``,
       ``pfb_scope_dnsbl``) — proving the scope selector rendered;
-    And the Process Again checkbox and each Force download radio are PRESENT, and the
+    And the Process Again checkbox and each Force Download radio are PRESENT, and the
       ``pfb_force_mode`` group they replace is ABSENT (issue #5906);
-    And ``Run Scope``, ``Process Again`` and ``Force download`` group labels are PRESENT — proving the new form
+    And ``Run Scope``, ``Process Again`` and ``Force Download`` group labels are PRESENT — proving the new form
       groups rendered;
     And ``Schedule`` section text is PRESENT — proving the new section rendered;
     And the old opaque radio IDs are ABSENT (``pfb_force_update``, ``pfb_force_cron``,
@@ -1418,7 +1418,7 @@ def test_update_revamp_controls_render(webui: WebUI, php_error_log_guard: PhpErr
     for needle in ('id="pfb_scope_both"', 'id="pfb_scope_ip"', 'id="pfb_scope_dnsbl"'):
         assert needle in body, f"Update page missing new scope radio {needle!r}"
 
-    # PRESENT: the Process Again checkbox and the Force download radios;
+    # PRESENT: the Process Again checkbox and the Force Download radios;
     # ABSENT: the one group they replace (issue #5906)
     for needle in (
         'name="pfb_force_parse"',
@@ -1431,7 +1431,7 @@ def test_update_revamp_controls_render(webui: WebUI, php_error_log_guard: PhpErr
     assert 'name="pfb_force_mode"' not in body, "Update page still has the one Force group"
 
     # PRESENT: section / group labels confirming the new design
-    for needle in ("Run Scope", "Process Again", "Force download", "Schedule"):
+    for needle in ("Run Scope", "Process Again", "Force Download", "Schedule"):
         assert needle in body, f"Update page missing new label {needle!r}"
 
     # ABSENT: old opaque force/reload radio IDs (PRESENT in old code → fail before Phase 6)
@@ -1466,7 +1466,7 @@ def test_update_page_schedule_and_help_polish(webui: WebUI, php_error_log_guard:
       ``Not yet run`` — the bl job only runs (and records a ledger entry) when the feature
       is enabled with a category selected, so an unconfigured install must say why it is
       not scheduled, not pretend a run is pending (pre-fix it showed ``<em>Not yet run</em>``);
-    And the help of Force download is itemized, a term per choice;
+    And the help of Force Download is itemized, a term per choice;
     And the Run button carries an inline right margin so it is visibly separated from the
       View button on desktop too (pre-fix the column-wrapped buttons sat flush, the gap only
       appearing on mobile).
@@ -1480,7 +1480,7 @@ def test_update_page_schedule_and_help_polish(webui: WebUI, php_error_log_guard:
 
     # DNSBL Category row: feature unconfigured ⇒ "Disabled". Scope to THIS row's value cell
     # (the markup right after its label), not the whole body, so unrelated markup can't pass it.
-    # The help of Force download names the feature too, so the anchor is the label.
+    # The help of Force Download names the feature too, so the anchor is the label.
     assert "<span>DNSBL Category</span>" in body, "Update page missing the 'DNSBL Category' schedule row"
     cat_row = body.split("<span>DNSBL Category</span>", 1)[1][:500]
     assert "<em>Disabled</em>" in cat_row, (
@@ -1488,13 +1488,13 @@ def test_update_page_schedule_and_help_polish(webui: WebUI, php_error_log_guard:
         f"not the misleading 'Not yet run' — row markup was: {cat_row[:200]!r}"
     )
 
-    # The help of Force download: a term per choice.
+    # The help of Force Download: a term per choice.
     for needle in ("<dt>None</dt>", "<dt>Scheduled feeds</dt>", "<dt>All feeds</dt>"):
-        assert needle in body, f"Force download help not itemized — missing {needle!r}"
+        assert needle in body, f"Force Download help not itemized — missing {needle!r}"
     # It says which feeds the scheduled ones leave out (issue #6055).
-    assert "One with a saved download is left out when it is on" in body, "Force download help lacks the saved download"
+    assert "One with a saved download is left out when it is on" in body, "Force Download help lacks the saved download"
     # It also says when an unchanged feed is processed again (issue #5909).
-    assert "or if a setting for its processing changed." in body, "Force download help lacks the changed setting"
+    assert "or if a setting for its processing changed." in body, "Force Download help lacks the changed setting"
 
     # Run button: inline right margin (desktop spacing). Scope to the Run Now <button>
     # element itself, not the whole body, so the margin is proven to be ON that button.
@@ -1526,12 +1526,12 @@ def test_update_page_schedule_section_is_cores_schedule(webui: WebUI, php_error_
 
     entry = r"Last: <strong>(?:[\d-]+ [\d:]{8}|—)</strong>&emsp;Next: <strong>[\d-]+ [\d:]{8}</strong>"
     rows = {
-        "Feed groups": ("Not scheduled",),
+        "Feed Groups": ("Not scheduled",),
         "Extras (GeoIP, ASN, TOP1M)": ("Not scheduled",),
         "DNSBL Category": ("Not scheduled", "Disabled", "None selected"),
     }
     for label, words in rows.items():
-        row = f"<span>{label}</span>"  # not the help of Force download, which names the DNSBL Category data too
+        row = f"<span>{label}</span>"  # not the help of Force Download, which names the DNSBL Category data too
         assert row in resp.text, f"Update page missing the {label!r} schedule row"
         cell = resp.text.split(row, 1)[1][:600]
         assert "service is not answering" not in cell, f"{label!r} row says Core is not answering: {cell[:300]!r}"
@@ -1548,7 +1548,7 @@ _WIDGET_PAGE = "/widgets/widgets/pfblockerng.widget.php"
 
 
 def test_widget_table_carries_combined_sort_setting(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:
-    """The widget table tells the widget JS whether Combined sort (IP/DNSBL) is on, so a
+    """The widget table tells the widget JS whether Combined Sort (IP/DNSBL) is on, so a
     column-header sort keeps IP aliases ahead of DNSBL groups while it is off (issue #3600).
     The setting defaults to off on a fresh box.
     """
@@ -2192,7 +2192,7 @@ def _require_node_exporter_absent(smoke_vm: SmokeVM) -> None:
 def test_general_metrics_export_requires_node_exporter(
     smoke_vm: SmokeVM, webui: WebUI, php_error_log_guard: PhpErrorLogGuard
 ) -> None:
-    """#3522: with pfSense-pkg-node_exporter absent, the General tab's Metrics export checkbox
+    """#3522: with pfSense-pkg-node_exporter absent, the General tab's Metrics Export checkbox
     renders disabled, with the red notice and its installer link."""
     _require_node_exporter_absent(smoke_vm)
 
@@ -2203,9 +2203,9 @@ def test_general_metrics_export_requires_node_exporter(
     body = resp.text
 
     checkbox = re.search(r'<input\b[^>]*\bname="pfb_metrics_export"[^>]*>', body)
-    assert checkbox is not None, "General page is missing the Metrics export checkbox"
+    assert checkbox is not None, "General page is missing the Metrics Export checkbox"
     assert re.search(r"\bdisabled\b", checkbox.group(0)), (
-        "Metrics export checkbox must render disabled while node_exporter is absent"
+        "Metrics Export checkbox must render disabled while node_exporter is absent"
     )
     assert (
         '<span class="text-danger">Requires the <a href="/pkg_mgr_install.php?pkg=pfSense-pkg-node_exporter">'
@@ -2216,7 +2216,7 @@ def test_general_metrics_export_requires_node_exporter(
 def test_general_metrics_export_save_is_refused_without_node_exporter(
     smoke_vm: SmokeVM, webui: WebUI, php_error_log_guard: PhpErrorLogGuard
 ) -> None:
-    """#3522: a General save that turns Metrics export on while pfSense-pkg-node_exporter is absent
+    """#3522: a General save that turns Metrics Export on while pfSense-pkg-node_exporter is absent
     is refused with the exact error, and the stored option stays off.
 
     The checkbox renders disabled, so the field is posted directly, as a crafted request would.
@@ -2226,7 +2226,7 @@ def test_general_metrics_export_save_is_refused_without_node_exporter(
     prior = helpers.config_get_state(smoke_vm, cfg_path)
     try:
         resp = webui.post("/pfblockerng/pfblockerng_general.php", {"pfb_metrics_export": "on"})
-        assert "Metrics export requires the node_exporter package." in resp.text, (
+        assert "Metrics Export requires the node_exporter package." in resp.text, (
             "the General save must refuse 'on' without node_exporter and show the exact error"
         )
         stored = helpers.config_get(smoke_vm, cfg_path)
@@ -2238,7 +2238,7 @@ def test_general_metrics_export_save_is_refused_without_node_exporter(
 def test_general_save_keeps_a_stored_metrics_export_while_node_exporter_is_absent(
     smoke_vm: SmokeVM, webui: WebUI, php_error_log_guard: PhpErrorLogGuard
 ) -> None:
-    """#3522: with pfSense-pkg-node_exporter absent and Metrics export stored ``on``, the checkbox renders enabled and
+    """#3522: with pfSense-pkg-node_exporter absent and Metrics Export stored ``on``, the checkbox renders enabled and
     checked, so an unrelated General save re-posts ``on`` and the stored value stays.
 
     The stored value is seeded through the config helper (the page itself refuses turning ``on`` here).
@@ -2257,7 +2257,7 @@ def test_general_save_keeps_a_stored_metrics_export_while_node_exporter_is_absen
 
         assert helpers.config_get(smoke_vm, skipfeed_path) == changed, "precondition: the unrelated save went through"
         stored = helpers.config_get(smoke_vm, metrics_path)
-        assert stored == "on", f"an unrelated General save must keep the stored Metrics export value, got {stored!r}"
+        assert stored == "on", f"an unrelated General save must keep the stored Metrics Export value, got {stored!r}"
     finally:
         helpers.config_restore_state(smoke_vm, metrics_path, prior_metrics)
         # A second save, now with the option back off, also drops the cron entry the first one installed.
@@ -2267,7 +2267,7 @@ def test_general_save_keeps_a_stored_metrics_export_while_node_exporter_is_absen
 def test_general_metrics_export_box_stays_operable_for_a_stored_on_without_node_exporter(
     smoke_vm: SmokeVM, webui: WebUI, php_error_log_guard: PhpErrorLogGuard
 ) -> None:
-    """#3522: with pfSense-pkg-node_exporter absent and Metrics export stored ``on``, the checkbox renders checked and
+    """#3522: with pfSense-pkg-node_exporter absent and Metrics Export stored ``on``, the checkbox renders checked and
     NOT disabled, so the operator can untick it; the red notice is still shown."""
     _require_node_exporter_absent(smoke_vm)
     metrics_path = "installedpackages/pfblockerng/config/0/pfb_metrics_export"
@@ -2282,7 +2282,7 @@ def test_general_metrics_export_box_stays_operable_for_a_stored_on_without_node_
         body = resp.text
 
         checkbox = re.search(r'<input\b[^>]*\bname="pfb_metrics_export"[^>]*>', body)
-        assert checkbox is not None, "General page is missing the Metrics export checkbox"
+        assert checkbox is not None, "General page is missing the Metrics Export checkbox"
         assert re.search(r"\bchecked\b", checkbox.group(0)), "a stored on must render the box checked"
         assert not re.search(r"\bdisabled\b", checkbox.group(0)), (
             "a stored on must keep the box enabled so it can be unticked"
@@ -2295,7 +2295,7 @@ def test_general_metrics_export_box_stays_operable_for_a_stored_on_without_node_
 def test_general_save_can_turn_metrics_export_off_without_node_exporter(
     smoke_vm: SmokeVM, webui: WebUI, php_error_log_guard: PhpErrorLogGuard
 ) -> None:
-    """#3522: with pfSense-pkg-node_exporter absent and Metrics export stored ``on``, unticking the box and saving
+    """#3522: with pfSense-pkg-node_exporter absent and Metrics Export stored ``on``, unticking the box and saving
     stores it off. ``WebUI.post`` cannot drop a field, so the unticked box is posted as the empty value."""
     _require_node_exporter_absent(smoke_vm)
     metrics_path = "installedpackages/pfblockerng/config/0/pfb_metrics_export"
@@ -2306,7 +2306,7 @@ def test_general_save_can_turn_metrics_export_off_without_node_exporter(
 
         resp = webui.post("/pfblockerng/pfblockerng_general.php", {"pfb_metrics_export": ""}, timeout=120.0)
 
-        assert "Metrics export requires the node_exporter package." not in resp.text, "unticking must not be refused"
+        assert "Metrics Export requires the node_exporter package." not in resp.text, "unticking must not be refused"
         stored = helpers.config_get(smoke_vm, metrics_path)
         assert stored == "", f"unticking the box must store the option off, got {stored!r}"
     finally:
@@ -2362,7 +2362,7 @@ def test_feed_that_needs_a_script_names_it(webui: WebUI, php_error_log_guard: Ph
     result = evaluate_render(path, resp.status_code, resp.text, ("Predefined Feeds",))
     assert result.ok, f"Feeds render oracle failed: {result.detail}"
     row = row_containing(resp.text, f'href="{html.escape(catalog_feed("ipv4", "honeypot_ips")["url"])}"')
-    assert "Pre-process Script: ip_pre_pfB_ProjectHoneyPot.star" in row, row
+    assert "Pre-Process Script: ip_pre_pfB_ProjectHoneyPot.star" in row, row
 
 
 @pytest.mark.parametrize(
@@ -2474,7 +2474,7 @@ def test_pfb_dns_page_renders_the_toggle_its_help_and_the_status(
         re.S,
     )
     assert cache and cache.group(1).strip() == "Not in use", (
-        f"a default box must show Cache row with Not in use and Clear cache form: {status_html!r}"
+        f"a default box must show Cache row with Not in use and Clear Cache form: {status_html!r}"
     )
     # the overview table closes its section; only the hidden refresh note and the panel's end follow
     after_overview = status_html.split("</table>", 1)[1]
@@ -3059,7 +3059,7 @@ def test_pfb_dns_page_renders_the_ddr_section_with_its_toggle_and_the_doh_443_se
     """issues #3583, #3694: the DDR section follows DoQ and ends the settings, before the form ends.
 
     Given DNS General renders, Then the DDR section title is there; `pfb_dns_ddr` is a checkbox of value `on`;
-    `pfb_dns_ddr_doh_443_interfaces[]` is a multiple select labelled `Advertise DoH on port 443`; the DoQ interface
+    `pfb_dns_ddr_doh_443_interfaces[]` is a multiple select labelled `Advertise DoH on Port 443`; the DoQ interface
     list, the DDR section title, the checkbox, the select and the form's end follow one another in the markup; and
     the two per-family checkboxes the select replaced are gone.
     """
@@ -3085,8 +3085,8 @@ def test_pfb_dns_page_renders_the_ddr_section_with_its_toggle_and_the_doh_443_se
         f"the 443 control must be a multi-select, got {select}"
     )
     visible = " ".join(re.sub(r"<[^>]+>", " ", html[marks["DDR checkbox"] : marks["form end"]]).split())
-    assert "Advertise DoH on port 443" in visible, (
-        f"the select lacks its label 'Advertise DoH on port 443'; the text after the DDR checkbox: {visible[:200]!r}"
+    assert "Advertise DoH on Port 443" in visible, (
+        f"the select lacks its label 'Advertise DoH on Port 443'; the text after the DDR checkbox: {visible[:200]!r}"
     )
     for gone in ('name="pfb_dns_ddr_doh_443"', 'name="pfb_dns_ddr_doh_443_6"'):
         assert gone not in html, f"the page still carries the retired checkbox {gone}"
@@ -3095,7 +3095,7 @@ def test_pfb_dns_page_renders_the_ddr_section_with_its_toggle_and_the_doh_443_se
 def test_pfb_dns_page_names_the_ddr_controls_by_their_visible_labels(
     webui: WebUI, php_error_log_guard: PhpErrorLogGuard
 ) -> None:
-    """issues #3583, #3694: assistive technology reads `DDR` and `Advertise DoH on port 443` for the two controls.
+    """issues #3583, #3694: assistive technology reads `DDR` and `Advertise DoH on Port 443` for the two controls.
 
     pfSense's Form_Group prints the visible label as `<label class="col-sm-2 control-label">` with no `for`, so the
     control must carry the name itself (an `aria-label`, as the interface lists do, issue #3517) or be pointed at.
@@ -3103,7 +3103,7 @@ def test_pfb_dns_page_names_the_ddr_controls_by_their_visible_labels(
     resp = webui.get(_PFB_DNS_PAGE)
     result = evaluate_render(_PFB_DNS_PAGE, resp.status_code, resp.text, ("pfB-DNS Settings", _DDR_TITLE))
     assert result.ok, f"pfB-DNS DDR render oracle failed: {result.detail}"
-    for control, label in (("pfb_dns_ddr", "DDR"), (f"{_DOH_443_SELECT}[]", "Advertise DoH on port 443")):
+    for control, label in (("pfb_dns_ddr", "DDR"), (f"{_DOH_443_SELECT}[]", "Advertise DoH on Port 443")):
         named = _control_name(resp.text, control)
         assert named == label, f"{control}: expected its accessible name {label!r}, got {named!r}"
 
@@ -3978,7 +3978,7 @@ def test_corrupt_group_actions_render_repairably(
 
 # The setup wizard's DNSBL step. Core wizard.php renders ONE step per GET, indexed by a 0-based `stepid` (verified
 # against pfSense upstream wizard.php: `$stepid` defaults to "0" and indexes $pkg['step']
-# directly). The DNSBL step is the 4th <step> (<id>4</id>, "DNSBL settings")
+# directly). The DNSBL step is the 4th <step> (<id>4</id>, "DNSBL Settings")
 # in pfblockerng_wizard.xml -> stepid=3. PAGE_TABLE has only the first step of the wizard, so this one gets
 # its own render assertion.
 _WIZARD_DNSBL_STEP = "/wizard.php?xml=pfblockerng_wizard.xml&stepid=3"
@@ -4059,7 +4059,7 @@ def test_wizard_dnsbl_step_renders_without_the_vip(webui: WebUI, php_error_log_g
     `php_error_log_guard` enrolls this GET in the module-level no-growth sweep.
     """
     resp = webui.get(_WIZARD_DNSBL_STEP)
-    result = evaluate_render(_WIZARD_DNSBL_STEP, resp.status_code, resp.text, ("DNSBL settings",))
+    result = evaluate_render(_WIZARD_DNSBL_STEP, resp.status_code, resp.text, ("DNSBL Settings",))
     assert result.ok, f"wizard DNSBL-step render oracle failed: {result.detail}"
     body = resp.text
     for retired in ("pfb_dnsvip_auto", "Auto VIP", "pfb_dnsvip4", "pfb_dnsvip6", "pfb_dnsport"):
@@ -4283,7 +4283,7 @@ def test_software_page_renders_when_override_forces_on(
         assert "pfb_pkg_ca_consent" not in resp.text, (
             "the retired CA-consent checkbox must not render on the Software page (issue #2691)"
         )
-        # what the page says after a Check now that could not read the catalogue
+        # what the page says after a Check Now that could not read the catalogue
         failed_path = f"{_SOFTWARE_PAGE}?check=failed"
         failed = webui.get(failed_path)
         result = evaluate_render(failed_path, failed.status_code, failed.text, ("could not read the pfBlockerNG",))
@@ -4350,7 +4350,7 @@ def test_software_panel_channel_falls_back_to_the_package_name_off_repo(
 def test_software_check_checkbox_posts_a_token_the_save_path_accepts(
     smoke_vm: SmokeVM, webui: WebUI, php_error_log_guard: PhpErrorLogGuard
 ) -> None:
-    """The "New version check" box must POST a token its own save path accepts (issue #2367).
+    """The "New Version Check" box must POST a token its own save path accepts (issue #2367).
 
     pfSense's Form_Checkbox posts ``yes`` unless the page passes a value, and the save path
     filters with PFB_FILTER_ON_OFF, which takes only ``on`` and ``''``. Built without that
@@ -4488,13 +4488,13 @@ def test_software_actions_link_to_package_manager(
 
 
 # The two Status-section spans issue #2674 asks the page to keep apart: the last SUCCESSFUL
-# catalogue read, and the last attempt that failed. Plus the query token Check now redirects
-# with when the refresh it forced did not work, and the bold "Check now" reference that only
+# catalogue read, and the last attempt that failed. Plus the query token Check Now redirects
+# with when the refresh it forced did not work, and the bold "Check Now" reference that only
 # the resulting feedback box renders (the button itself and the Status row help do not).
 _SOFTWARE_CHECKED_MARKER = "pfb-sw-checked"
 _SOFTWARE_FAILED_MARKER = "pfb-sw-check-failed"
 _SOFTWARE_CHECK_FAILED_QUERY = "?check=failed"
-_SOFTWARE_CHECK_FAILED_MARKUP = "<strong>Check now</strong>"
+_SOFTWARE_CHECK_FAILED_MARKUP = "<strong>Check Now</strong>"
 
 
 def test_software_page_shows_a_failed_catalogue_check(
@@ -4503,7 +4503,7 @@ def test_software_page_shows_a_failed_catalogue_check(
     """A failed catalogue refresh is visible on the page, and a successful one is not (#2674).
 
     On a box whose webConfigurator ``pkg`` cannot reach our repository, the page reported a
-    version, an "Up to date" verdict and a recent "Last checked" while every check it ran
+    version, an "Up to date" verdict and a recent "Last Checked" while every check it ran
     failed -- the cron tick kept the cache warm from a context where ``pkg`` works, and a
     failed read left no field on the cache naming the failure. So the state worth rendering
     is the one the cache now records, and this is the tier that proves it REACHES the page.
@@ -4517,7 +4517,7 @@ def test_software_page_shows_a_failed_catalogue_check(
       And when the same cache additionally records a failed attempt,
       Then the failed-attempt row renders its own time, distinct from the last successful
           check's, and the page still renders clean (a state, never a ``pkg`` error dump);
-      And Check now's feedback query renders a warning, while a plain GET stays silent.
+      And Check Now's feedback query renders a warning, while a plain GET stays silent.
 
     Fail-before/pass-after: without the fix the marker is absent in both states, because
     nothing records or renders the failure.
@@ -4590,7 +4590,7 @@ def test_software_page_shows_a_failed_catalogue_check(
                 "failed attempt could not be told apart from 'never checked' here"
             )
 
-            # Check now's own feedback, on its reachable GET: the query token the page's
+            # Check Now's own feedback, on its reachable GET: the query token the page's
             # failure redirect carries renders a warning an admin can actually see.
             #
             # Keyed on the MESSAGE, never on the ``alert-warning`` class: pfBlockerNG's
@@ -4610,7 +4610,7 @@ def test_software_page_shows_a_failed_catalogue_check(
             )
             # And it stays feedback about THIS action: a plain GET is silent.
             assert _SOFTWARE_CHECK_FAILED_MARKUP not in webui.get(_SOFTWARE_PAGE).text, (
-                "a plain GET must not raise the Check now warning — only the forced check that failed does"
+                "a plain GET must not raise the Check Now warning — only the forced check that failed does"
             )
     finally:
         smoke_vm.ssh("/bin/rm", "-f", software_cache)
@@ -4709,10 +4709,10 @@ def test_log_settings_section_redesign_render(webui: WebUI, php_error_log_guard:
 
     When the body is inspected for the grouped-column structure,
 
-    Then the two column-header texts (Max lines / Max days) are present in the body, emitted
+    Then the two column-header texts (Max Lines / Max Days) are present in the body, emitted
       once by the ``.pfb-logcolhdr`` row (PRESENT: option A);
     And the 2-item intro wording markers are present (the column-purpose ``<ul>`` sentences
-      written in issue #489's intro ``Form_StaticText``, updated for ADR-60's Max days column);
+      written in issue #489's intro ``Form_StaticText``, updated for ADR-60's Max Days column);
     And a representative set of ``log_max_days_<type>`` field names spanning the categories the
       retired controls covered (DNS block, General Unified, DNS Reply) are present, plus
       ``log_max_<type>`` — proving no control was dropped by the redesign;
@@ -4732,11 +4732,11 @@ def test_log_settings_section_redesign_render(webui: WebUI, php_error_log_guard:
       restrictive") come from the intro ``Form_StaticText`` — one column-purpose ``<ul>``,
       absent from ``origin/devel`` (which instead has the 3-item Schedule/Keep-lines intro).
     - PRESENT markers (the full header-cell markup
-      ``form-control-static hidden-xs"><strong>Max lines</strong>`` / Max days) come ONLY
+      ``form-control-static hidden-xs"><strong>Max Lines</strong>`` / Max Days) come ONLY
       from the per-category header ``Form_Group`` rows (``Form_StaticText('', '<p
       class="form-control-static hidden-xs"><strong>...</strong></p>')``). A bare
-      ``>Max lines<`` substring is NOT sufficient: the intro ``<ul>`` also renders
-      ``<li><strong>Max lines</strong> &mdash; ...`` (no ``hidden-xs``, no
+      ``>Max Lines<`` substring is NOT sufficient: the intro ``<ul>`` also renders
+      ``<li><strong>Max Lines</strong> &mdash; ...`` (no ``hidden-xs``, no
       ``form-control-static``), so it satisfies the old bare needle even with every header
       row deleted — the full markup needle only matches the header cell. (The
       ``pfb-loghdr`` class is NOT asserted for the same reason: its name also appears in
@@ -4765,15 +4765,15 @@ def test_log_settings_section_redesign_render(webui: WebUI, php_error_log_guard:
     ):
         assert needle in body, f"Log Settings intro wording {needle!r} missing — redesign intro not rendered"
 
-    # PRESENT: the single column-title row. A bare ">Max lines<" substring is ALSO
-    # satisfied by the intro <ul> ("<li><strong>Max lines</strong> ...") — dropping the
+    # PRESENT: the single column-title row. A bare ">Max Lines<" substring is ALSO
+    # satisfied by the intro <ul> ("<li><strong>Max Lines</strong> ...") — dropping the
     # header row entirely would still pass that needle. Assert the full header-cell HTML
     # instead — the intro carries neither "hidden-xs" nor "form-control-static". Count 1
     # pins option A's hoist: the pre-A page emitted this markup three times (once per
     # category).
     for needle in (
-        'form-control-static hidden-xs"><strong>Max lines</strong>',
-        'form-control-static hidden-xs"><strong>Max days</strong>',
+        'form-control-static hidden-xs"><strong>Max Lines</strong>',
+        'form-control-static hidden-xs"><strong>Max Days</strong>',
     ):
         assert body.count(needle) == 1, (
             f"Log Settings header cell {needle!r} count={body.count(needle)} — want exactly one (option A)"

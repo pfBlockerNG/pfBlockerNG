@@ -1,6 +1,6 @@
 """A new DNSBL group takes the global answer and logging, and a group keeps its own choices (issues #3288, #6583).
 
-**Block Response** and **Log blocks** of a new group are ``default``: the global setting counts for as long as the group
+**Block Response** and **Log Blocks** of a new group are ``default``: the global setting counts for as long as the group
 has no choice of its own. Manual and catalog creation are both exercised.
 
 A group that an earlier version stored has one cell, ``logging``. How a missing or empty one counts depends on whether

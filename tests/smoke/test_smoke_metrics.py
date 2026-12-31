@@ -1,4 +1,4 @@
-"""Metrics export (#3522, #3757) — live-VM smoke of the textfile publisher.
+"""Metrics Export (#3522, #3757) — live-VM smoke of the textfile publisher.
 
 Cases parse the real installed PHP writer's public textfile with the existing
 Prometheus parser. The receiving-endpoint matrix pins exact labels and sums
@@ -137,7 +137,7 @@ def _textfile_dir(deployed_vm: SmokeVM) -> Iterator[None]:
 
 
 def _set_export(vm: SmokeVM, on: bool) -> None:
-    """Set the Metrics export option the way a system-context caller does (the page save is package-gated)."""
+    """Set the Metrics Export option the way a system-context caller does (the page save is package-gated)."""
     toggle = "PfbToggle::On" if on else "PfbToggle::Off"
     result = h.php_eval(
         vm,

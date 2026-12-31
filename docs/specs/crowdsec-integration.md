@@ -154,14 +154,14 @@ firewall-bouncer part of the official package and live in a new `PFB_SECTIONS` a
 | --- | --- | --- | --- | --- |
 | `crowdsec/enable` | Enable checkbox | off | policy | — |
 | `crowdsec/lapi_url` | Remote LAPI URL | empty | policy | `http://` or `https://` URL with a host; required when enabled |
-| `crowdsec/api_key` | Bouncer API key (password field) | empty | **local** | 1–256 printable ASCII, no whitespace; required when enabled |
-| `crowdsec/log_level` | Log level select | `info` | local | `debug`, `info`, `warning`, `error` |
+| `crowdsec/api_key` | Bouncer API Key (password field) | empty | **local** | 1–256 printable ASCII, no whitespace; required when enabled |
+| `crowdsec/log_level` | Log Level select | `info` | local | `debug`, `info`, `warning`, `error` |
 | `crowdsec/rules_all_interfaces` | Apply to all interfaces | on | local | — |
 | `crowdsec/rules_interfaces` | Interface selection (multi) | empty | local | each a configured interface; at least one when "all" is off |
-| `crowdsec/rules_log` | Log blocked packets | off | policy | — |
+| `crowdsec/rules_log` | Log Blocked Packets | off | policy | — |
 | `crowdsec/rules_tag` | Tag | empty | policy | empty, or `[A-Za-z0-9_-]{1,63}` |
-| `crowdsec/rule_v4` | Enable the IPv4 rules | on | policy | — |
-| `crowdsec/rule_v6` | Enable the IPv6 rules | on | policy | — |
+| `crowdsec/rule_v4` | Enable the IPv4 Rules | on | policy | — |
+| `crowdsec/rule_v6` | Enable the IPv6 Rules | on | policy | — |
 
 - Sync classes follow `docs/specs/xmlrpc-per-field-sync.md`'s rule: the key is a
   credential, the interfaces are interfaces and the log level is a log setting, so they are

@@ -57,8 +57,8 @@ final class DnsblPslPolicyUiTest extends TestCase
 	{
 		$source = self::source();
 		foreach ([
-			'Feed entries at shared-hosting suffixes (PSL PRIVATE)',
-			'Feed entries at public suffixes (ICANN)',
+			'Feed Entries at Shared-Hosting Suffixes (PSL PRIVATE)',
+			'Feed Entries at Public Suffixes (ICANN)',
 			'Ignore entirely',
 			'Block the suffix apex only',
 			'Honor list rules',

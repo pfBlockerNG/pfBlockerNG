@@ -6,7 +6,7 @@ import (
 )
 
 // Scenario (#4410): Standalone takes over from the DNS Resolver only with a server it can forward to. A custom server row is its
-// transport, then its server; the servers learned from DHCP, PPP or OpenVPN count only while the System transport is plain DNS, as
+// transport, then its server; the servers learned from DHCP, PPP or OpenVPN count only while the System Transport is plain DNS, as
 // an encrypted one leaves them out (they have no TLS host name).
 func TestStandaloneTakesOverWithACustomRowOrALearnedServerItForwardsTo(t *testing.T) {
 	for _, c := range []struct {

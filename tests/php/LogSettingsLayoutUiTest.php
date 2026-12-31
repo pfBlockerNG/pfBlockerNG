@@ -41,7 +41,7 @@ final class LogSettingsLayoutUiTest extends TestCase
 		$loopPos = strpos($source, 'foreach ($log_types as $logdescr => $logtype)');
 		$this->assertNotFalse($colPos);
 		$this->assertNotFalse($loopPos);
-		$this->assertLessThan($loopPos, $colPos, 'the Max lines/Max days header row must sit above the category loop');
+		$this->assertLessThan($loopPos, $colPos, 'the Max Lines/Max Days header row must sit above the category loop');
 
 		$loop = self::logTypesLoop($source);
 		$this->assertStringNotContainsString(
@@ -114,10 +114,10 @@ final class LogSettingsLayoutUiTest extends TestCase
 		$intro = $m[1];
 		$this->assertStringContainsString("'<li>' . pfb_text_html('general.logs.help.lines')", $intro);
 		$this->assertStringContainsString("'<li>' . pfb_text_html('general.logs.help.days')", $intro);
-		// issue #6437: three logs of the service are not dated line by line, so Max days cannot trim them, and the help says so
+		// issue #6437: three logs of the service are not dated line by line, so Max Days cannot trim them, and the help says so
 		$this->assertStringContainsString("'<li>' . pfb_text_html('general.logs.help.no_time')", $intro);
-		$this->assertSame('The **pfBlockerNG**, **Error** and **Extras** logs under **Core Log Files** on **Logs** are not dated line by line, so **Max days** does not '
-			. 'trim them: only **Max lines** limits them.', pfb_text('general.logs.help.no_time'));
+		$this->assertSame('The **pfBlockerNG**, **Error** and **Extras** logs under **Core Log Files** on **Logs** are not dated line by line, so **Max Days** does not '
+			. 'trim them: only **Max Lines** limits them.', pfb_text('general.logs.help.no_time'));
 		$this->assertStringNotContainsString('general.trim_margin.', $intro);
 		$this->assertStringContainsString("\$trim->setHelp(pfb_text_html('general.trim_margin.help'))", $source);
 		$this->assertStringContainsString('less flash/SSD wear', pfb_text('general.trim_margin.help'));

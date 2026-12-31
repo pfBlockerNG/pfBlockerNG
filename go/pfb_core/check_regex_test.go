@@ -18,7 +18,7 @@ func TestCheckRegexReportsWhatTheDeciderWouldNotServe(t *testing.T) {
 	}{
 		{"served", "^ads\\.example$ # Ads\n(a+)+b\n", false, 0, ""},
 		{"refused by RE2", "ok\n^(?=x)y$\n", false, 1, "line 2: '^(?=x)y$': RE2 refuses it: error parsing regexp: invalid or unsupported Perl syntax: `(?=`\n"},
-		{"over the cap only while on", strings.Repeat("a", 201) + "\n", true, 1, "line 1: '" + strings.Repeat("a", 32) + "' ... (201 chars): over the 200-character length cap (\"Limit regex length to 200 characters\")\n"},
+		{"over the cap only while on", strings.Repeat("a", 201) + "\n", true, 1, "line 1: '" + strings.Repeat("a", 32) + "' ... (201 chars): over the 200-character length cap (\"Limit Regex Length to 200 Characters\")\n"},
 		{"the cap off", strings.Repeat("a", 201) + "\n", false, 0, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -215,7 +215,7 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
   reason, the kernel KILLs the child (Linux and FreeBSD). That covers the Outpost going away, for which the worker kills its whole process
   group. A stop of Core alone ends no hook, because the Update's worker runs on.
 - **A child that does not start** is logged with the reason and status 126 or 127.
-- **Credential sets** (issue #5490). A row's [`credentialSets`](#projection-hooks) name the sets of the
+- **Credential Sets** (issue #5490). A row's [`credentialSets`](#projection-hooks) name the sets of the
   [`credentials`](#projection-credentials) projection the hook gets, in `ctx["secrets"][set][field]`, strings; `ctx["secrets"]` is `{}`
   without one, and holds no set the row does not name. The child reads them as one JSON object on its stdin, a pipe only it holds, before
   the hook runs: never in its arguments or environment. The child itself writes each value as `[redacted]` in all it writes, print()
@@ -785,7 +785,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `typed_line` | `line` (number), `value` (string) | `line {line} is nothing this type can use: "{value}"` |
 | `typed_other_family` | `line` (number), `value` (string) | `line {line} is an address of the other family: "{value}"` |
 | `typed_regex` | `line` (number), `detail` (string) | `line {line} is no regular expression that DNSBL can use: {detail}` |
-| `typed_regex_too_long` | `line` (number), `max` (number) | `line {line} is over the {max}-character length cap ("Limit regex length to {max} characters")` |
+| `typed_regex_too_long` | `line` (number), `max` (number) | `line {line} is over the {max}-character length cap ("Limit Regex Length to {max} Characters")` |
 | `unknown_asn` | `asn` (string) | `the ASN data has no AS number "{asn}"` |
 | `unknown_category` | `category` (string) | `the DNSBL Category provider has no category "{category}"` |
 | `unknown_country` | `country` (string) | `the GeoIP data has no country "{country}"` |
@@ -1289,7 +1289,7 @@ in clear, as it carries feed credentials, and only Core's API hides them. Whethe
 | `ip2locationToken` | secret string without control characters, `""` | ip `ip2location_token` (`$pfb['ip2location_token']`; a stored `0` is none), for the country and the ASN data |
 | `top1mProvider` | enum `tranco` `cisco` `openpagerank` `majestic` `cloudflare`, `tranco` | DNSBL `top1m_source`, as its gateway adapter reads it (`alexa` is Tranco, `domcop` Open PageRank) |
 | `top1mToken` | secret string without control characters, `""` | DNSBL `top1m_token` |
-| `passTimeoutSeconds` | integer 60 to 7200, `1800` | general `pfb_reentry_timeout`, the Database download timeout (issue #6431): whole seconds in the range, else `1800`, as `pfb_reentry_timeout()` reads it |
+| `passTimeoutSeconds` | integer 60 to 7200, `1800` | general `pfb_reentry_timeout`, the Database Download Timeout (issue #6431): whole seconds in the range, else `1800`, as `pfb_reentry_timeout()` reads it |
 
 - **Where Core and today's PHP differ.** A locale the page never stores (`EN`, `xx`, a path in a hand-edited config.xml) is used as
   typed in a file name by PHP and reads as `en`. A token holding a control character (a line break, a NUL) or bytes that are not
@@ -2015,7 +2015,7 @@ address that two devices hold, on two networks, has no MAC address.
 
 ### ClearDNSCache
 
-Privileged; mutating (`requestId`). Issue #4298: empties pfB-DNS's reply cache (the forwarder's otter cache) at once; Clear cache on
+Privileged; mutating (`requestId`). Issue #4298: empties pfB-DNS's reply cache (the forwarder's otter cache) at once; Clear Cache on
 DNS > Status sends it. `cleared` is `false` when pfB-DNS serves nothing, so there is no cache to empty.
 
 ### GetDNSStatus

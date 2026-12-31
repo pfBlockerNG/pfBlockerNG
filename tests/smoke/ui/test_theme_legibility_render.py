@@ -20,7 +20,7 @@ pytestmark = pytest.mark.ui_render
 _LIST_PAGES: dict[str, str] = {
     "/pfblockerng/pfblockerng_dnsbl.php": "Clients That Bypass DNSBL",
     "/pfblockerng/pfblockerng_ip.php": "IP Configuration",
-    "/pfblockerng/pfblockerng_log.php": "Log/File Browser selections",
+    "/pfblockerng/pfblockerng_log.php": "Log/File Browser Selections",
     "/pfblockerng/pfblockerng_edit_hooks.php": "Load an Existing Hook Script",
     "/pfblockerng/pfblockerng_edit_list_scripts.php": "Load an Existing List Script",
     "/pfblockerng/pfblockerng_category_edit.php?type=ipv4": "Order of the Entries",

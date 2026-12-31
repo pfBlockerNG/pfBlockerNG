@@ -49,14 +49,14 @@ def test_the_general_tab_shows_safe_mode_and_its_button_resets_it(smoke_vm: Smok
         h.wait_until(lambda: _dns_only_core(vm), timeout=60, interval=1, what="the DNS-only Core")
         response = webui.get(PAGE)
         rendered = evaluate_render(
-            PAGE, response.status_code, response.text, (BOX, "exit status 3 &lt;b&gt;", "Reset safe mode")
+            PAGE, response.status_code, response.text, (BOX, "exit status 3 &lt;b&gt;", "Reset Safe Mode")
         )
         assert rendered.ok, f"General page GET in safe mode: {rendered.detail}"
-        for marker in (BOX, "exit status 3 &lt;b&gt;", "Reset safe mode", 'name="core_safe_mode_reset"'):
+        for marker in (BOX, "exit status 3 &lt;b&gt;", "Reset Safe Mode", 'name="core_safe_mode_reset"'):
             assert marker in response.text, f"the safe-mode box lacks {marker!r}"
         assert LAST not in response.text, "Core's last exit reached the page unescaped"
 
-        reset = webui.post(PAGE, {}, submit=("core_safe_mode_reset", "Reset safe mode"))
+        reset = webui.post(PAGE, {}, submit=("core_safe_mode_reset", "Reset Safe Mode"))
         assert reset.status_code == 200, reset.status_code
         assert vm.ssh(f"test -e {CRASH_FILE}", timeout=30).returncode != 0, "the reset left the crash file"
         assert _notices(vm) == [], "the reset left the safe-mode notice"

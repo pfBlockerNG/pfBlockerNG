@@ -73,15 +73,15 @@ def test_listener_only_mode_saves_without_rewriting_foreign_dhcp_or_ra_dns(
         browser_page.locator('input[name="pfb_dns_listen_vip"]').check()
         browser_page.locator('select[name="pfb_dns_listen_vip4"]').select_option("_vippfbsmoke3699listeneronly")
         browser_page.locator('select[name="pfb_dns_listen_vip6"]').select_option("none")
-        mode = browser_page.get_by_role("checkbox", name="VIP-only mode", exact=True)
+        mode = browser_page.get_by_role("checkbox", name="VIP-Only Mode", exact=True)
         mode.check()
         _save(browser_page)
         after = helpers._php_read_scalar(smoke_vm, "", core_hash)
         print(f"LISTENER_ONLY_CORE_DNS_SHA256 before={before} after={after}")
         errors = browser_page.locator(".input-errors").all_inner_texts()
         assert not errors, f"listener-only activation rejected administrator DNS lists: {errors}"
-        assert mode.is_checked(), "successful save did not render VIP-only mode enabled"
-        assert helpers.config_get(smoke_vm, MODE_PATH) == "on", "successful save did not persist VIP-only mode"
+        assert mode.is_checked(), "successful save did not render VIP-Only Mode enabled"
+        assert helpers.config_get(smoke_vm, MODE_PATH) == "on", "successful save did not persist VIP-Only Mode"
         assert before == after, "General save rewrote serialized DHCP4/DHCP6/RA configuration"
         help_group = browser_page.locator(".form-group").filter(has=mode)
         help_group.get_by_title("More information", exact=True).click()

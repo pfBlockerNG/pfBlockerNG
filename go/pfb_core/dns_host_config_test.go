@@ -172,7 +172,7 @@ func TestTheAPIAnswersWhilePfbDNSBoots(t *testing.T) {
 	waitFor(t, h.ready)
 }
 
-// Scenario (#4298): Standalone forwards to the System servers through the reply cache, which Clear cache empties, and
+// Scenario (#4298): Standalone forwards to the System servers through the reply cache, which Clear Cache empties, and
 // answers a host override itself.
 func TestStandaloneForwardsThroughTheCacheAndAnswersTheLocalRecords(t *testing.T) {
 	dir := scratchDir(t)
@@ -202,7 +202,7 @@ func TestStandaloneForwardsThroughTheCacheAndAnswersTheLocalRecords(t *testing.T
 	wantJSON(t, h.post("ClearDNSCache", `{"requestId":"c1"}`), 200, `{"cleared":true}`)
 	h.ask("cached.example", dnsmessage.TypeA)
 	if asked.Load() != 2 {
-		t.Errorf("after Clear cache the upstream was asked %d times, want 2", asked.Load())
+		t.Errorf("after Clear Cache the upstream was asked %d times, want 2", asked.Load())
 	}
 	if got := h.ask("nas.home.arpa", dnsmessage.TypeA); len(got) != 1 || got[0].String() != "192.168.1.10" {
 		t.Errorf("the host override nas.home.arpa = %v, want 192.168.1.10 from the local records", got)

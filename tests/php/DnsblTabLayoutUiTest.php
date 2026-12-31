@@ -23,7 +23,7 @@ final class DnsblTabLayoutUiTest extends TestCase
 	{
 		$titles = [
 			'DNSBL',
-			'Public-suffix handling',
+			'Public-Suffix Handling',
 			'TLD Allow List',
 			'DNSBL Control',
 			'DNS Bypass Prevention',
@@ -52,7 +52,7 @@ final class DnsblTabLayoutUiTest extends TestCase
 		$source = self::source();
 		$order = array_keys(self::sectionPositions($source));
 		$this->assertSame('DNSBL', $order[0]);
-		$this->assertSame('Public-suffix handling', $order[1]);
+		$this->assertSame('Public-Suffix Handling', $order[1]);
 		$this->assertStringContainsString("\$tld_list['gTLD']", $source);
 		$this->assertStringContainsString("include('foot.inc')", $source);
 		$this->assertGreaterThan(140000, strlen($source), 'dnsbl.php must keep the TLD tables; a truncated cut-paste is a hard fail');
@@ -79,7 +79,7 @@ final class DnsblTabLayoutUiTest extends TestCase
 		$this->assertNotFalse($cache);
 		$positions = self::sectionPositions($source);
 		$this->assertGreaterThan($positions['DNSBL'], $cache);
-		$this->assertLessThan($positions['Public-suffix handling'], $cache);
+		$this->assertLessThan($positions['Public-Suffix Handling'], $cache);
 	}
 
 	public function testRedirectExceptionAliasIsQualified(): void
@@ -113,15 +113,15 @@ final class DnsblTabLayoutUiTest extends TestCase
 		$this->assertStringContainsString("$('form .panel-body.collapse')", $source);
 		$this->assertStringNotContainsString("$('form .panel-collapse')", $source);
 		$this->assertStringContainsString('e.preventDefault()', $source);
-		$this->assertStringContainsString("const expand = <?=json_encode('Expand all'", $source);
-		$this->assertStringContainsString("const collapse = <?=json_encode('Collapse all'", $source);
+		$this->assertStringContainsString("const expand = <?=json_encode('Expand All'", $source);
+		$this->assertStringContainsString("const collapse = <?=json_encode('Collapse All'", $source);
 		$this->assertStringContainsString('$btn.text(anyClosed() ? expand : collapse)', $source);
 	}
 
 	public function testPslAllowPrivateSitsInPublicSuffixHandling(): void
 	{
 		$source = self::source();
-		$suffixPos = strpos($source, "new Form_Section('Public-suffix handling'");
+		$suffixPos = strpos($source, "new Form_Section('Public-Suffix Handling'");
 		$includePos = strpos($source, "new Form_Checkbox(\n\t'pfb_psl_include_private'");
 		$allowPos = strpos($source, "new Form_Checkbox(\n\t'pfb_psl_allow_private'");
 		$pickersPos = strpos($source, "new Form_Section('TLD Allow List'");

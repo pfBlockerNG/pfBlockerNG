@@ -203,7 +203,7 @@ func TestTheFeedsArePublishedInTodaysWalkOrderWithTheirAttributes(t *testing.T) 
 }
 
 // WHEN DNSBL is configured THEN the manifest's config and TLD Exclusion rows come from the settings: the built-in log flag is
-// that of the global Block Response and Log blocks, the TLD Exclusion List rides only while dns.tldWildcard is on, and the unlock set is empty (a full build
+// that of the global Block Response and Log Blocks, the TLD Exclusion List rides only while dns.tldWildcard is on, and the unlock set is empty (a full build
 // clears it, as today's writer does).
 func TestTheManifestConfigRowsComeFromTheSettings(t *testing.T) {
 	t.Parallel()

@@ -107,7 +107,7 @@ type ExtrasVerb struct {
 }
 
 // errPassTimeout is why the context of a pass ended at ExtrasSettings.PassTimeout.
-var errPassTimeout = errors.New("the pass reached the Database download timeout")
+var errPassTimeout = errors.New("the pass reached the Database Download Timeout")
 
 // RunExtras runs the verb as pfblockerng.php does and returns its exit code with the run's result. A name that is not an
 // Extras verb exits 1 without a download. A dcc that changed the TOP1M list reports it in the result (Top1MChanged); the

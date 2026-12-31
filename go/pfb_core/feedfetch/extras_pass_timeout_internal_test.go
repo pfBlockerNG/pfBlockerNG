@@ -38,18 +38,18 @@ func slowBlacklistRun(t *testing.T, ctx context.Context, wait, limit time.Durati
 	code, res = f.RunExtras(ctx, ExtrasVerb{Name: "bl", Args: []string{"ex"}, GeoIPShare: t.TempDir(), DBDir: t.TempDir(), Errors: &out,
 		Settings: ExtrasSettings{PassTimeout: limit, BlacklistEnabled: true, Providers: []BlacklistProvider{
 			{ID: "ex", Title: "Example", Feed: "http://lists.example:" + srv.URL[strings.LastIndex(srv.URL, ":")+1:] + "/cat/ex.tar.gz",
-				Username: "u", Password: "download", Selected: true}}}}) // a password that the log hides in the reason of a stopped download
+				Username: "u", Password: "Download", Selected: true}}}}) // a password that the log hides in the reason of a stopped download
 	srv.Close() // waits for the handler
 	return code, res, out.String(), did.Load()
 }
 
-// The Database download timeout ends a pass that runs longer, with its downloads, and the log says so (issue #6431).
+// The Database Download Timeout ends a pass that runs longer, with its downloads, and the log says so (issue #6431).
 func TestAPassLongerThanItsLimitIsStoppedAndLogged(t *testing.T) {
 	code, res, log, answered := slowBlacklistRun(t, t.Context(), 10*time.Second, 100*time.Millisecond)
 	if code == 0 || res.OK || len(res.Rows) != 1 || res.Rows[0].OK || answered {
 		t.Errorf("(exit, result, server answered) = (%d, %+v, %v), want a failed pass with one failed row and no answer", code, res, answered)
 	}
-	for _, want := range []string{"Failed to Download ex.tar.gz [ stage=aborted reason=the pass reached the Database [redacted] timeout", "Database download pass [ bl ] " + passTimedOut + "0.1s and was stopped"} {
+	for _, want := range []string{"Failed to Download ex.tar.gz [ stage=aborted reason=the pass reached the Database [redacted] Timeout", "Database download pass [ bl ] " + passTimedOut + "0.1s and was stopped"} {
 		if !strings.Contains(log, want) {
 			t.Errorf("the log does not say %q:\n%s", want, log)
 		}

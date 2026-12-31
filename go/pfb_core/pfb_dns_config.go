@@ -196,7 +196,7 @@ func networks(all []netip.Prefix) []netip.Prefix {
 }
 
 // nameAnswers is what the DNS Name is answered with by the address a query reached (#3694): a Resolver VIP answers with itself
-// and the other family's VIP; any other address with the usable addresses of the interface that carries it; in VIP-only mode
+// and the other family's VIP; any other address with the usable addresses of the interface that carries it; in VIP-Only Mode
 // every served address answers with the VIP pair. As LOCAL=ADDR[,ADDR] values.
 func (f *dnsFacts) nameAnswers(s pfbSettings, plain []string, tlsOn map[string]bool) []string {
 	locals := slices.Clone(plain)
@@ -325,7 +325,7 @@ func forwardServer(s dnslisten.Server) forward.Server {
 }
 
 // forwardConfig is what pfB-DNS forwards to: Standalone, the System > General Setup servers (and the learned ones when they may
-// override) or the custom list, each server over its row's transport, the System ones over the System transport (#4410); Unbound
+// override) or the custom list, each server over its row's transport, the System ones over the System Transport (#4410); Unbound
 // mode, Unbound, with the fallback chain System servers, learned servers when allowed, Quad9, Cloudflare, Google, or none and
 // no public bootstrap with unboundFallback off (#6528). Every mode routes the domain overrides to their own servers, and caches what it
 // forwards itself. A System or learned server that is pfB-DNS itself (loopback, or one of own, the addresses it listens on) is left out,

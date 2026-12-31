@@ -125,48 +125,48 @@ final class DnsVipOnlyModeTest extends TestCase
 		PfbConfig::write('dns/pfb_dns', '');
 		$this->assertNotEmpty($this->validate($this->post()), 'pfB-DNS must be enabled');
 		PfbConfig::write('dns/pfb_dns', 'on');
-		$this->assertNotEmpty($this->validate(array_replace($this->post(), ['pfb_dns_listen_vip' => ''])), 'Resolver addresses must be enabled');
+		$this->assertNotEmpty($this->validate(array_replace($this->post(), ['pfb_dns_listen_vip' => ''])), 'Resolver Addresses must be enabled');
 		$this->assertNotEmpty($this->validate(array_replace($this->post(), ['pfb_dns_listen_vip4' => 'none', 'pfb_dns_listen_vip6' => ''])), 'at least one family is required');
 		$this->assertSame([], $this->validate(['pfb_dns_listen_vip_only' => '']), 'disable is unconditional');
 	}
 
 	public function testPfbDnsOffRefusesOnlyAVipOnlyModeThatIsNewlyTurnedOn(): void
 	{
-		// Given pfB-DNS Off and a post with VIP-only mode On, Resolver addresses on and a VIP created automatically
+		// Given pfB-DNS Off and a post with VIP-Only Mode On, Resolver Addresses on and a VIP created automatically
 		PfbConfig::write('dns/pfb_dns', '');
 
-		// When VIP-only mode is not stored On, the post turns it On with pfB-DNS Off: refused, with the pfB-DNS and Resolver addresses message
+		// When VIP-Only Mode is not stored On, the post turns it On with pfB-DNS Off: refused, with the pfB-DNS and Resolver Addresses message
 		$this->mode(FALSE);
 		$errors = $this->validate($this->post());
 		$this->assertCount(1, $errors, json_encode($errors));
-		$this->assertStringContainsString('VIP-only mode requires pfB-DNS and Resolver addresses enabled', $errors[0]);
+		$this->assertStringContainsString('VIP-Only Mode requires pfB-DNS and Resolver Addresses enabled', $errors[0]);
 
-		// Then with VIP-only mode already stored On, the same post is accepted: it stays stored, inactive, while pfB-DNS is Off
+		// Then with VIP-Only Mode already stored On, the same post is accepted: it stays stored, inactive, while pfB-DNS is Off
 		$this->mode(TRUE);
-		$this->assertSame([], $this->validate($this->post()), 'VIP-only mode already stored On stays when pfB-DNS is turned Off');
+		$this->assertSame([], $this->validate($this->post()), 'VIP-Only Mode already stored On stays when pfB-DNS is turned Off');
 	}
 
 	public function testVipOnlyModeStoredOnWithPfbDnsOffSkipsTheVipChecksWhichRunAgainOncePfbDnsIsOn(): void
 	{
-		// Given pfB-DNS Off and VIP-only mode stored On: VIP-only mode is inactive, so no VIP check refuses the post
+		// Given pfB-DNS Off and VIP-Only Mode stored On: VIP-Only Mode is inactive, so no VIP check refuses the post
 		PfbConfig::write('dns/pfb_dns', '');
 		$this->mode(TRUE);
 		$noAddresses = array_replace($this->post(), ['pfb_dns_listen_vip' => '']);
 		$noFamily = array_replace($this->post(), ['pfb_dns_listen_vip4' => 'none', 'pfb_dns_listen_vip6' => '']);
 		$this->assertSame([], $this->validate($this->post()), 'the complete post is accepted');
-		$this->assertSame([], $this->validate($noAddresses), 'Resolver addresses off is accepted while pfB-DNS is Off');
+		$this->assertSame([], $this->validate($noAddresses), 'Resolver Addresses off is accepted while pfB-DNS is Off');
 		$this->assertSame([], $this->validate($noFamily), 'no VIP family is accepted while pfB-DNS is Off');
 
-		// When pfB-DNS is On, the same posts are refused: Resolver addresses off with the pfB-DNS and Resolver addresses message
+		// When pfB-DNS is On, the same posts are refused: Resolver Addresses off with the pfB-DNS and Resolver Addresses message
 		PfbConfig::write('dns/pfb_dns', 'on');
 		$errors = $this->validate($noAddresses);
 		$this->assertCount(1, $errors, json_encode($errors));
-		$this->assertStringContainsString('VIP-only mode requires pfB-DNS and Resolver addresses enabled', $errors[0]);
+		$this->assertStringContainsString('VIP-Only Mode requires pfB-DNS and Resolver Addresses enabled', $errors[0]);
 
 		// And no VIP family with the family message
 		$errors = $this->validate($noFamily);
 		$this->assertCount(1, $errors, json_encode($errors));
-		$this->assertStringContainsString('VIP-only mode requires at least one available Resolver VIP family', $errors[0]);
+		$this->assertStringContainsString('VIP-Only Mode requires at least one available Resolver VIP family', $errors[0]);
 	}
 
 	public function testOwnDnsListsRemainAppendOnlyAndSharedRaListIsNotInvented(): void
@@ -199,7 +199,7 @@ final class DnsVipOnlyModeTest extends TestCase
 
 	public function testApplyCreatesTheMissingAutomaticVipSoTheVipOnlyListenerSetIsTheVipNotEmpty(): void
 	{
-		// Given VIP-only mode saved On with an automatic IPv4 VIP that no VIP row backs yet (a save writes its settings before the apply creates it)
+		// Given VIP-Only Mode saved On with an automatic IPv4 VIP that no VIP row backs yet (a save writes its settings before the apply creates it)
 		PfbConfig::write('gen/pfb_dns_listen_vip4', 'auto');
 		$this->mode(TRUE);
 		$this->assertSame([], pfb_dns_proxy_listen(), 'premise: before the apply the VIP-only listener set is empty');

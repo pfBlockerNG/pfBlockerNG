@@ -631,7 +631,7 @@ def test_core_scheduled_maintenance_applies_and_retries(maintenance_vm: SmokeVM)
             h.assert_no_pfb_cron_entry(vm, "apply-window")
             # Enabled package, sentinel absent, no crontab entry: the page shows the next check, not a missing task.
             page = _update_page_status(vm)
-            assert "Next schedule check" in page, "the Update page lost its Next schedule check status"
+            assert "Next Schedule Check" in page, "the Update page lost its Next Schedule Check status"
             assert "Missing cron task" not in page, "the Update page reports a cron task Core replaced as missing"
             assert "[ Disabled" not in page, "the Update page reports the enabled package as disabled"
             # A failed feed: Core's quarter hour starts the `retry` Update, which fetches it again (the marker goes).

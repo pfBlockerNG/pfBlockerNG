@@ -319,7 +319,7 @@ final class FeedPagesTest extends TestCase
 		$this->answers['ValidateSettings'] = ['status' => 400, 'body' => ['error' => ['code' => 'invalid_argument', 'message' => 'x', 'fieldErrors' => [
 			$fault('typed_line', ['line' => 2, 'value' => 'a/b']), $fault('typed_regex', ['line' => 3, 'detail' => 'missing closing )']), $fault('typed_regex_too_long', ['line' => 4, 'max' => 200])]]], 'error' => NULL];
 		$errors = static fn(string $content): array => pfb_feed_save(self::post(['new' => 'typed', 'text' => 'x', 'contentkind' => $content]), 'dnsbl')['errors'];
-		$rest = ['New: line 3 is not a regular expression that DNSBL can use: missing closing )', 'New: line 4 is longer than 200 characters. Limit regex length to 200 characters on DNS > DNSBL refuses it.'];
+		$rest = ['New: line 3 is not a regular expression that DNSBL can use: missing closing )', 'New: line 4 is longer than 200 characters. Limit Regex Length to 200 Characters on DNS > DNSBL refuses it.'];
 		$this->assertSame(['New: line 2: a/b is no domain name and no rule that DNSBL can use.', ...$rest], $errors('domains'));
 		$this->assertSame(['New: line 2: a/b is no top-level domain.', ...$rest], $errors('tlds'));
 		$this->assertSame(['New: line 2: a/b has a character that a regular expression cannot have.', ...$rest], $errors('regex'));
@@ -1352,7 +1352,7 @@ final class FeedPagesTest extends TestCase
 		$titles = array_map(static fn($h): string => $h->textContent, iterator_to_array($page->querySelectorAll('h2')));
 		$this->assertSame(['Your Feeds', 'Search', 'Predefined Feeds', 'Feeds Catalog'], $titles);
 		$labels = array_map(static fn($l): string => $l->textContent, iterator_to_array($page->querySelectorAll('.pfb-finder label')));
-		$this->assertSame(['Name', 'Language', 'License', 'Commercial Use', 'Account', 'Sort by'], $labels);
+		$this->assertSame(['Name', 'Language', 'License', 'Commercial Use', 'Account', 'Sort By'], $labels);
 		foreach (['#pfb_catalog .pfb-finder [data-find]', '#pfb_catalog .list-group > .list-group-item', '#pfb_catalog [role=status] [data-similar][hidden]', '#pfb_catalog [role=status] [data-none][hidden]'] as $part) {
 			$this->assertNotNull($page->querySelector($part), $part);
 		}
@@ -1515,8 +1515,8 @@ final class FeedPagesTest extends TestCase
 		self::store([self::own(), self::typed()], ['G' => []]);
 		self::store([], ['D' => []], 'dnsbl');
 		$feed = self::text(self::page('feed_edit', ['type' => 'ipv4', 'id' => self::OWN]));
-		$this->assertStringContainsString('Download once downloads the feed once and keeps the list. It is only downloaded again when its download is lost, or when Force download on Update is set to All feeds or All downloadable data.', $feed);
-		$this->assertStringContainsString('Never skips the scheduled checks. The feed is only downloaded again when its download is lost, or when Force download on Update is set to All feeds or All downloadable data.', $feed);
+		$this->assertStringContainsString('Download once downloads the feed once and keeps the list. It is only downloaded again when its download is lost, or when Force Download on Update is set to All feeds or All downloadable data.', $feed);
+		$this->assertStringContainsString('Never skips the scheduled checks. The feed is only downloaded again when its download is lost, or when Force Download on Update is set to All feeds or All downloadable data.', $feed);
 		$filter = 'With Private and Reserved Address Filter on, the private and reserved addresses of a domain name are left out';
 		$this->assertStringNotContainsString($filter, $feed);
 		$this->assertStringContainsString($filter, self::text(self::page('feed_edit', ['type' => 'ipv6', 'new' => PFB_FEED_TYPED])));

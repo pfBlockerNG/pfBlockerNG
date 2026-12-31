@@ -1378,7 +1378,7 @@ def test_dns_redirect_answers_foreign_ipv6_resolver_query(deployed_vm: SmokeVM, 
 # Case 11 — pfB-DNS serves IPv6 on an IPv6 Resolver VIP: the IPv6 redirect targets an address it listens on
 # --------------------------------------------------------------------------- #
 
-# DNS General > Resolver addresses, and the pfB-DNS interface lists that its first turn-on seeds.
+# DNS General > Resolver Addresses, and the pfB-DNS interface lists that its first turn-on seeds.
 _LISTEN_KEYS = tuple(
     f"{h.CFG_GLOBAL}/{key}"
     for key in (
@@ -1435,8 +1435,8 @@ def _pfb_dns_on_with_resolver_vip6(vm: SmokeVM, domain: str, lan6: str, *, lan_l
             f"config_set_path({h._php_str(h.CFG_GLOBAL + '/pfb_dns_listen_vip6')}, 'auto');\n"
             f"config_set_path({h._php_str(h.CFG_GLOBAL + '/pfb_dns_listen_interface')}, 'lo0');\n"
             f"config_set_path({h._php_str(h.dns_config_path('pfb_dns_interface'))}, {h._php_str(lists)});\n"
-            "write_config('pfBlockerNG smoke: Resolver addresses on with an automatic IPv6 VIP');",
-            "Resolver addresses",
+            "write_config('pfBlockerNG smoke: Resolver Addresses on with an automatic IPv6 VIP');",
+            "Resolver Addresses",
         )
         _set_proxy_toggle(vm, True)
         _apply(vm)
@@ -1471,8 +1471,8 @@ def _pfb_dns_on_with_resolver_vip6(vm: SmokeVM, domain: str, lan6: str, *, lan_l
             _php_ok(
                 vm,
                 f"config_set_path({h._php_str(h.CFG_GLOBAL + '/pfb_dns_listen_vip')}, '');\n"
-                "write_config('pfBlockerNG smoke: Resolver addresses off');",
-                "Resolver addresses off",
+                "write_config('pfBlockerNG smoke: Resolver Addresses off');",
+                "Resolver Addresses off",
             )
             _set_proxy_toggle(vm, False)
             _apply(vm)
@@ -1498,7 +1498,7 @@ def test_dns_redirect_under_pfb_dns_answers_foreign_ipv6_resolver_query(
     for ``lan_listens``, the LAN's own address. A LAN no listener list names stays refused (DNS Redirect adds no
     access-control row); a listened-on LAN is answered.
 
-      Given pfB-DNS on with plain DNS on Localhost (and on the LAN when ``lan_listens``) and Resolver addresses on with
+      Given pfB-DNS on with plain DNS on Localhost (and on the LAN when ``lan_listens``) and Resolver Addresses on with
             an automatic IPv6 VIP on lo0, which answers a listed name,
         And civm routes the foreign resolver via pfSense's LAN IPv6 (read from config),
         And DNS redirect is off for ``lan``,

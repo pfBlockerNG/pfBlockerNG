@@ -167,7 +167,7 @@ LISTENER_SETTINGS = {
     "pfb_dns_doq_interface": "lan",
 }
 CFG_DDR = h.dns_config_path("pfb_dns_ddr")  # issue #3583: the DDR toggle
-CFG_DDR_DOH_443 = h.dns_config_path("pfb_dns_ddr_doh_443_interfaces")  # issue #3694: "Advertise DoH on port 443"
+CFG_DDR_DOH_443 = h.dns_config_path("pfb_dns_ddr_doh_443_interfaces")  # issue #3694: "Advertise DoH on Port 443"
 DDR_443_INTERFACES = "lan"  # the DoH interface the 443 advertisement is selected for
 CFG_DNS_NAME = h.dns_config_path("pfb_dns_name")  # issue #3694: DDR's target name, and the name the gateway answers
 DDR_DNS_NAME = h.unique_domain("ddrname")  # inert: not RFC 6761, listed in no feed
@@ -187,7 +187,7 @@ CONFIG_PATHS = tuple(
             "interfaces/lan/descr",
             "filter/rule",
             h.dns_config_path("pfb_dns_doh_trusted"),
-            # DNS General's Resolver addresses: the tests switch them on, and the apply pass records the VIP row it adds
+            # DNS General's Resolver Addresses: the tests switch them on, and the apply pass records the VIP row it adds
             f"{h.CFG_GLOBAL}/pfb_dns_listen_vip",
             f"{h.CFG_GLOBAL}/pfb_dns_listen_vip_only",
             f"{h.CFG_GLOBAL}/pfb_dns_listen_vip4",
@@ -241,7 +241,7 @@ def _assert_report_row(
     assert cells[-3:] == [transport, listener, interface], f"Reports endpoint snapshot for {name}: {cells}"
     assert len(cells) == 12, cells
     assert re.search(r"<th\b[^>]*>\s*Receiving IP\s*</th>", response.text)
-    assert re.search(r"<th\b[^>]*>\s*Receiving interface\s*</th>", response.text)
+    assert re.search(r"<th\b[^>]*>\s*Receiving Interface\s*</th>", response.text)
     assert len(cells) > 2 and re.search(rf"(?<![\d.:]){re.escape(client)}(?![\d.:])", cells[2]), (
         f"Reports client cell for {name}: expected {client}, got {cells}"
     )
@@ -1836,7 +1836,7 @@ def _ddr_doh_port_shown(client: SmokeVM, server: str = PFSENSE_LAN_IP) -> bool |
 
 def _set_ddr(vm: SmokeVM, on: bool, doh_443: bool) -> None:
     """The pfB-DNS form's DDR settings as its Save stores them: the toggle ('on' or the empty Off token) and the
-    interface list of "Advertise DoH on port 443".
+    interface list of "Advertise DoH on Port 443".
 
     DDR on is saved with the DNS name, its target (issue #3694); DDR off leaves the stored name as it is.
     """
@@ -2087,7 +2087,7 @@ def test_ddr_off_leaves_resolver_arpa_to_unbound_and_relays_its_answer_unchanged
 def test_ddr_doh_on_port_443_leaves_the_port_out_of_the_doh_record_and_nothing_else_changed(
     gw: Gateway, gateway_on: State
 ) -> None:
-    """Criterion 9 (revised): an interface selected for "Advertise DoH on port 443" has DoH advertised without `port`.
+    """Criterion 9 (revised): an interface selected for "Advertise DoH on Port 443" has DoH advertised without `port`.
 
     Given DoH listens on 4443 and the gateway runs with `--ddr` and no interface selected, whose DoH record carries
       `port=4443` (the before-state: the selection is what removes it),
@@ -2193,7 +2193,7 @@ def test_a_resolver_vip_joins_the_interface_addresses_and_ddr_follows_the_addres
     """issue #3694: the Resolver VIP is listened on besides the LAN address, for plain DNS, DoT, DoH and DoQ.
 
     Given the gateway serves plain DNS and DoT on the LAN, DoH and DoQ on the LAN, and DDR is on,
-    When the DNS General page turns on the Resolver addresses with an automatic IPv4 VIP and the update pass applies it,
+    When the DNS General page turns on the Resolver Addresses with an automatic IPv4 VIP and the update pass applies it,
     Then the gateway is the same process (the listen addresses changed live, no restart) and holds plain DNS (UDP and
       TCP), DoT, DoH and DoQ on the LAN address and on the VIP; a LAN client querying the LAN address gets an answer
       (its ACL row admits it, and the answer is the gateway's, not a refusal), as it does at the VIP; a DDR SVCB query
@@ -2640,7 +2640,7 @@ def test_an_automatic_resolver_vip_serves_doh_on_443_and_ddr_advertises_it_there
 ) -> None:
     """issue #3699: an automatically created Resolver VIP serves DoH only on port 443.
 
-    Given DoH listens on the LAN at 4443, DDR is on and no interface is selected for "Advertise DoH on port 443",
+    Given DoH listens on the LAN at 4443, DDR is on and no interface is selected for "Advertise DoH on Port 443",
     When the DNS General page turns on an automatic IPv4 Resolver VIP and the update pass applies it,
     Then the gateway holds a tcp4 socket on the VIP at 443, none there at 4443 and none on the LAN address at 443;
       DDR at the VIP advertises DoH without `port` and at the LAN address with `port=4443`; a DoH query to the VIP
@@ -3038,5 +3038,5 @@ def test_managed_vips_exclude_all_custom_ports_and_ddr_uses_bound_standard_ports
             h.config_get(vm, f"{h.CFG_GLOBAL}/pfb_dns_listen_vip_only"),
             h.config_get(vm, f"{h.CFG_GLOBAL}/pfb_dns_listen_vip"),
         )
-        _say(f"managed-VIP cleanup mode/Resolver addresses: {cleanup!r}")
+        _say(f"managed-VIP cleanup mode/Resolver Addresses: {cleanup!r}")
         assert cleanup == ("", ""), f"managed-VIP cleanup did not disable both settings: {cleanup!r}"

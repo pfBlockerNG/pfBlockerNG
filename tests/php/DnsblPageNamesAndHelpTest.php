@@ -45,7 +45,7 @@ final class DnsblPageNamesAndHelpTest extends TestCase
 	#[TestWith(['dnsbl.checks.exact', 'A DS or DNSKEY query for a name that only an exact entry lists goes to the resolver.', NULL])]
 	#[TestWith(['dnsbl.regex_cap.help.limits', 'A feed that is used to block also has limits for all its patterns together: 10,000 rules and 50,000 instructions.', NULL])]
 	#[TestWith(['dnsbl.ips.help', 'unless **List Action** is **Disabled**. **Deny Both**, **Deny Inbound** and **Deny Outbound** add a firewall rule that blocks them; **Alias Deny** and **Alias Native** add no rule.', 'and a firewall rule will be added'])]
-	#[TestWith(['dnsbl.idn.help.confusable', 'unless **Block clearly-malicious homoglyphs** is disabled. With **Block suspicious or malformed IDNs** enabled, those are blocked too.', 'block only cross-script'])]
+	#[TestWith(['dnsbl.idn.help.confusable', 'unless **Block Clearly-Malicious Homoglyphs** is disabled. With **Block Suspicious or Malformed IDNs** enabled, those are blocked too.', 'block only cross-script'])]
 	#[TestWith(['group.order.help.detail', 'With several **Primary** groups, the last one in the list is processed first.', NULL])]
 	#[TestWith(['rules.advanced.address.help', 'Enter the name of a pfSense address alias. Do not enter an address directly.', NULL])]
 	#[TestWith(['reputation.help.example', 'has six entries in one range. With a limit of five,', 'x.x.x.5'])]

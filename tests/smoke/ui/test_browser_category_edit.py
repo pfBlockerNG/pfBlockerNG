@@ -207,7 +207,7 @@ def test_the_script_columns_are_there_only_for_a_country_or_an_as_number(browser
     """Issue #6700: a feed has its scripts on its own page, so a group of feeds has nothing to show in these columns."""
     page = browser_page
     _open(page, webui, f"{CATEGORY_PAGE}?type=ipv4&rowid=9999")
-    script = page.locator("#pfb_entries th", has_text="Pre-process Script")
+    script = page.locator("#pfb_entries th", has_text="Pre-Process Script")
     expect(script).to_be_hidden()
     page.evaluate(
         "() => ['feed|smk', 'country|NL'].forEach(value =>"
@@ -264,7 +264,7 @@ def test_the_entries_of_a_group_fit_a_phone(
             page.locator("#pfb_entries").evaluate("t => t.parentElement.scrollWidth - t.parentElement.clientWidth") == 0
         )
         if gtype == "ipv4":
-            assert "Pre-process Script" in rows.last.locator(".pfb-entry-script").first.evaluate(
+            assert "Pre-Process Script" in rows.last.locator(".pfb-entry-script").first.evaluate(
                 "cell => getComputedStyle(cell, '::before').content"
             )
     finally:
@@ -275,7 +275,7 @@ def test_the_entries_of_a_group_fit_a_phone(
 def test_the_label_of_a_feed_with_a_long_name_stays_in_its_column(
     browser_page: Page, webui: WebUI, screenshot_dir: Path, width: int
 ) -> None:
-    """Issue #6700: the label "Add <feed> to" names the feed, and a feed's name has no space to break at."""
+    """Issue #6700: the label "Add <feed> To" names the feed, and a feed's name has no space to break at."""
     page = browser_page
     feed = catalog_feed("dnsbl", "7a8286d7-6f61-4950-8e63-f0e1856d7624")
     page.set_viewport_size({"width": width, "height": 900})

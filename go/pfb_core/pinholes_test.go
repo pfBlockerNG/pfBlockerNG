@@ -149,7 +149,7 @@ func TestWhomPfbDNSBypassesIsExempt(t *testing.T) {
 }
 
 // Scenario (#5744): each client has the mode of its first Group Policy that sets one, and the mode of Baseline without one: also when that is
-// off. Bypass all is off at its place in the order, and ends what later policies say. Exempt destinations are those of the policy's own clients. A
+// off. Bypass all is off at its place in the order, and ends what later policies say. Exempt Destinations are those of the policy's own clients. A
 // policy that decides nothing of DNSBL applies too; its Schedule counts, and so does the Update that brings it.
 func TestAGroupPolicySetsTheModeOfItsClients(t *testing.T) {
 	started, day := time.Now(), time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)

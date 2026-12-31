@@ -21,8 +21,8 @@ translate `en.json`; [interface-texts.md](interface-texts.md) says how to add a 
 | Entry | In a group: one feed, country, AS number or category. In a list: one line. | The act of entering. | `group.add.label` |
 | Category | A ready-made set of domains about one subject from a category provider, on **DNSBL Category**. | A group. | `category.providers.help` |
 | Credential set | The login, key or token of one feed provider, stored once for all its feeds. | A certificate. | `credentials.help` |
-| Pre-process Script | Changes a downloaded feed before it is read. | A hook. | `feed.script.pre.warning` |
-| Post-process Script | Runs after a feed is read, on a copy. It adds and removes no entries. | A hook. | `feed.script.post` |
+| Pre-Process Script | Changes a downloaded feed before it is read. | A hook. | `feed.script.pre.warning` |
+| Post-Process Script | Runs after a feed is read, on a copy. It adds and removes no entries. | A hook. | `feed.script.post` |
 | List script | A script for one feed: pre-process or post-process. | A hook. | `hooks.lists.new` |
 | Hook | A script of the user that runs at one point of every Update. | A list script. | `hooks.about` |
 | TOP1M | A public list of the most visited domains. It keeps feeds from blocking them. | A list to block. | `dnsbl.top1m.help.scope` |
@@ -60,7 +60,7 @@ translate `en.json`; [interface-texts.md](interface-texts.md) says how to add a 
 | Upstream block | Another DNS server already blocked the name. | A block by pfBlockerNG. | `dns.mode.help.unbound` |
 | Standalone | pfB-DNS answers without the DNS Resolver, which is stopped. | A firewall without a second one. | `dns.mode.help.standalone` |
 | Resolver VIP | A virtual IP address only for the DNS service. | An important person. | `dns.listen_vip.help.uses` |
-| Block Response | The answer that a client gets for a blocked name. | Whether the block is logged, which is **Log blocks**. | `dnsbl.block_response.help` |
+| Block Response | The answer that a client gets for a blocked name. | Whether the block is logged, which is **Log Blocks**. | `dnsbl.block_response.help` |
 | Null address | The answer to a blocked name is the address `0.0.0.0` or `::`. | "No address", which is NODATA. | `dnsbl.block_response.null` |
 | DNS reply | The answer of a DNS server. | An answer of a person, or of a web server. | `dns.reply_log.help` |
 | Wildcard Blocking | Blocks a domain together with all its subdomains. | The character `*`: it is not typed here. | `dnsbl.tld_exclusions.help` |
@@ -92,7 +92,7 @@ translate `en.json`; [interface-texts.md](interface-texts.md) says how to add a 
 | Term | Meaning here | Do not mix up with | Key |
 | --- | --- | --- | --- |
 | Update | The run that downloads the feeds, builds the lists and applies saved changes. | A new version of the package, which is on **Software**. | `general.apply` |
-| Force download, Process Again | Download again, or process all lists again, although nothing seems to have changed. | Using force against an error. | `update.download.help.fails` |
+| Force Download, Process Again | Download again, or process all lists again, although nothing seems to have changed. | Using force against an error. | `update.download.help.fails` |
 | Download once | A feed that is downloaded once and then kept. | A download that is started by hand. | `feed.state.help.hold` |
 | Certificate check | Whether the server of a feed proves with its certificate that it is the right one. | A check of the feed's content. | `feed.skip_cert.label` |
 | Event | One entry of a report: a block, a permit, a match or a DNS reply. | An appointment. | `reports.event.ip_block` |

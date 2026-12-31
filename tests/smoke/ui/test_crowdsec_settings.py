@@ -178,7 +178,7 @@ def test_each_rule_answers_with_its_message_and_a_refused_save_stores_nothing(
     errors = [re.sub(r"<[^>]+>", "", item).strip() for item in re.findall(r"<li>(.*?)</li>", alert.group(1), re.S)]
     expected = {
         "LAPI URL": "The Remote LAPI URL must be",
-        "API key": "The Bouncer API key must be",
+        "API key": "The Bouncer API Key must be",
         "Tag": "The Tag must be",
         "interface": "Select at least one interface",
     }

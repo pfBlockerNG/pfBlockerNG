@@ -34,7 +34,7 @@ final class WidgetGetTableArgOrderTest extends TestCase
 	}
 
 	/**
-	 * Scenario: Combined sort (IP/DNSBL) is on (issue #3600).
+	 * Scenario: Combined Sort (IP/DNSBL) is on (issue #3600).
 	 * Given the stored widget-sortmix setting is 'on',
 	 * When the widget renders,
 	 * Then the table tells the header-sort handler so, and IP and DNSBL rows may interleave.

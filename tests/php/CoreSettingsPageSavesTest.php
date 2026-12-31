@@ -301,7 +301,7 @@ final class CoreSettingsPageSavesTest extends TestCase
 
 	/**
 	 * Settings of DNS > General that wait for an Update, each changed alone (issues #4798, #6100): Mode, DNS Interfaces, Protected
-	 * interfaces, and the Resolver VIPs, which the redirect rules' IPv6 target is chosen from (pfb_dns_redirect_target6()). Only the
+	 * Interfaces, and the Resolver VIPs, which the redirect rules' IPv6 target is chosen from (pfb_dns_redirect_target6()). Only the
 	 * pfB-DNS switch starts that Update.
 	 *
 	 * @return array<string, array{0: array<string, mixed>, 1: array<string, mixed>, 2?: bool}> [stored, posted, whether the Update starts]
@@ -314,10 +314,10 @@ final class CoreSettingsPageSavesTest extends TestCase
 			'pfB-DNS turned Off with another change' => [['dns/pfb_dns_mode' => 'standalone'], ['pfb_dns' => NULL], TRUE],
 			'mode'                       => [['dns/pfb_dns_mode' => 'standalone'], []],
 			'plain DNS interfaces'       => [['dns/pfb_dns_interface' => 'lan'], []],
-			'Protected interfaces'       => [['dns/pfb_zta_interfaces' => 'lan'], []],
-			'Resolver addresses'         => [[], ['pfb_dns_listen_vip' => 'on', 'pfb_dns_listen_vip4' => 'auto']],
+			'Protected Interfaces'       => [['dns/pfb_zta_interfaces' => 'lan'], []],
+			'Resolver Addresses'         => [[], ['pfb_dns_listen_vip' => 'on', 'pfb_dns_listen_vip4' => 'auto']],
 			'Resolver IPv6 address'      => [['gen/pfb_dns_listen_vip' => 'on'], ['pfb_dns_listen_vip' => 'on', 'pfb_dns_listen_vip6' => 'auto']],
-			'VIP-only mode'              => [['gen/pfb_dns_listen_vip' => 'on', 'gen/pfb_dns_listen_vip4' => 'auto'],
+			'VIP-Only Mode'              => [['gen/pfb_dns_listen_vip' => 'on', 'gen/pfb_dns_listen_vip4' => 'auto'],
 			    ['pfb_dns_listen_vip' => 'on', 'pfb_dns_listen_vip4' => 'auto', 'pfb_dns_listen_vip_only' => 'on']],
 		];
 	}
@@ -726,7 +726,7 @@ final class CoreSettingsPageSavesTest extends TestCase
 		$scope = $this->generalSave();
 
 		$this->assertSame(['ValidateSettings'], $this->methods(), 'the dry run ran before the write; Core was not told after it');
-		$this->assertSame(['Client IP metrics could not be changed: pfSense refused the configuration write. Client IP metrics remain disabled; retry Save. No General settings were saved.'], $scope['input_errors'], 'a refused write is reported, not shown as a save');
+		$this->assertSame(['Client IP Metrics could not be changed: pfSense refused the configuration write. Client IP Metrics remain disabled; retry Save. No General settings were saved.'], $scope['input_errors'], 'a refused write is reported, not shown as a save');
 	}
 
 	/** @return array<string, array{bool|int}> what pfSense's write_config() answers for a refusal and for a file-write failure */

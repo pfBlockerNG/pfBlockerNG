@@ -397,7 +397,7 @@ if ($gtype === 'dnsbl' && ($notice = pfb_dnsbl_override_notice()) !== '') {
 
 ?>
 <style>
-/* On a phone, the choices of a row stand closer together, so that Log blocks shows at the edge of the table. */
+/* On a phone, the choices of a row stand closer together, so that Log Blocks shows at the edge of the table. */
 @media (max-width: 767px) {
 	#pfb_table td > [class*="col-sm-"] { padding: 0; }
 }

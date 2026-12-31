@@ -68,7 +68,7 @@ def test_a_row_names_the_policy_that_decided_it(smoke_vm: helpers.SmokeVM, webui
         assert "Policy: p.ui-&lt;policy&gt;</small>" in row, row
         assert "Policy:" not in row_containing(alerts.text, baseline)
         # the color of the light theme and that of the dark one have the same help (#6639)
-        assert alerts.text.count("DNS Reply Event color (Resolver only)") == 2
+        assert alerts.text.count("DNS Reply Event Color (Resolver only)") == 2
 
         replies = webui.get(f"{PAGE}?view=reply")
         assert replies.status_code == 200

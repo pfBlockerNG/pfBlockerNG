@@ -56,7 +56,7 @@ def _assert_nodata_soa(client_vm: SmokeVM, vm: SmokeVM, domain: str, *, context:
 
 
 def block_cells(block: tuple[str, str]) -> dict[str, str]:
-    """The stored cells of a **Block Response** and a **Log blocks** choice (issue #6583)."""
+    """The stored cells of a **Block Response** and a **Log Blocks** choice (issue #6583)."""
     return {"block_response": block[0], "block_log": block[1]}
 
 

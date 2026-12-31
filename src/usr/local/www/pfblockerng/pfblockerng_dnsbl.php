@@ -153,7 +153,7 @@ $options_dnsbl_redir_int	= $options_dnsbl_interface;
 // [ ADR-37 ] DoT/DoQ Block: WAN-excluded interface list.
 $options_dnsbl_dot_block_int	= $options_dnsbl_interface;
 
-// issues #5744, #6100: pfB-ZTA's settings of Baseline; its Protected interfaces are on DNS > General
+// issues #5744, #6100: pfB-ZTA's settings of Baseline; its Protected Interfaces are on DNS > General
 $pconfig['pfb_zta_mode']		= (string) PfbConfig::read('dns/pfb_zta_mode');
 $pfb_zta_stored_mode = $pconfig['pfb_zta_mode'];	// a refused save leaves the posted one in memory
 $pconfig['pfb_zta_exempt']		= (string) PfbConfig::read('dns/pfb_zta_exempt');

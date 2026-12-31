@@ -10,8 +10,8 @@ require_once __DIR__ . '/PageStatementLoader.php';
 /** Issue #6449: the interfaces step of the setup wizard checks the fields that a browser sends, and says once what is missing. */
 final class WizardInterfaceStepTest extends TestCase
 {
-	private const MISSING = 'pfBlockerNG IP settings | At least one Inbound interface and one Outbound interface must be selected.';
-	private const INVALID = 'pfBlockerNG IP settings | Invalid Interface selection';
+	private const MISSING = 'pfBlockerNG IP Settings | At least one Inbound interface and one Outbound interface must be selected.';
+	private const INVALID = 'pfBlockerNG IP Settings | Invalid Interface selection';
 
 	/** @return array<string, array{array<string, mixed>, list<string>}> what the step posts, and the errors it shows */
 	public static function posts(): array

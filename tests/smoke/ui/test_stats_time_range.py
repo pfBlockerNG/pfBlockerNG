@@ -179,7 +179,7 @@ def test_stats_time_range_is_one_shared_window_for_every_panel(
         # One labelled native control in its own pane of the page-level Statistics panel (owner, 2026-11-09),
         # outside any nested form, never a POST.
         select = page.locator("#Alert_Stats_Range")
-        _expect()(page.get_by_label("Time range", exact=True)).to_have_attribute("id", "Alert_Stats_Range")
+        _expect()(page.get_by_label("Time Range", exact=True)).to_have_attribute("id", "Alert_Stats_Range")
         assert select.get_attribute("name") == "range"
         assert select.evaluate("el => el.closest('form').id") == "iform_stats"
         assert page.locator("#iform_stats form").count() == 0
@@ -187,7 +187,7 @@ def test_stats_time_range_is_one_shared_window_for_every_panel(
         _expect()(top.locator(".panel-body #Alert_Stats_Range")).to_have_count(1)
         _expect()(top.locator(".panel-heading #Alert_Stats_Range")).to_have_count(0)
         title = {"dnsbl_reply_stat": "DNS Reply Statistics", "ip_block_stat": "IP Block Statistics"}[view]
-        assert top.locator(".panel-title").inner_text().split("Total event", 1)[0].strip() == title
+        assert top.locator(".panel-title").inner_text().split("Total Event", 1)[0].strip() == title
         assert {"24", "48", "168", "max"} <= set(select.locator("option").evaluate_all("o => o.map(e => e.value)"))
         _expect()(select.locator('option[value="max"]')).to_have_text("All time")
 

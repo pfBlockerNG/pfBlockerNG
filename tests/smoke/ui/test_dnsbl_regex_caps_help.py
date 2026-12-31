@@ -1,7 +1,7 @@
 """Tier-A ``ui_render`` coverage: the pages tell the admin the limits of a regular expression.
 
 A regex rule is served within limits on its own program, judged on its own. The help of a Custom Source of regular
-expressions states them, that of "Limit regex length to 200 characters" names the main ones, and neither says that a
+expressions states them, that of "Limit Regex Length to 200 Characters" names the main ones, and neither says that a
 pattern of any length is used. The oracle is the rendered page over the authenticated webConfigurator session.
 """
 
