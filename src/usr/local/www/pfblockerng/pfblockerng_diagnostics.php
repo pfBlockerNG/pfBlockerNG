@@ -204,7 +204,12 @@ $section = new Form_Section(pfb_text('diagnostics.simulator.section.title'));
 $section->addInput(new Form_Input('sim_target', pfb_text('diagnostics.simulator.field.target'), 'text', $pfb_sim_value('target'), [
 	'aria-label' => pfb_text('diagnostics.simulator.field.target'),
 	'placeholder' => 'https://www.example.com/',
-]))->setHelp(pfb_text_html('diagnostics.simulator.field.target.help'));
+]))->setHelp(pfb_text_html('diagnostics.simulator.field.target.help')
+	. '<div class="infoblock"><p>' . pfb_text_html('diagnostics.simulator.intro') . '</p><ul>'
+	. '<li>' . pfb_text_html('diagnostics.simulator.intro.live_dns') . '</li>'
+	. '<li>' . pfb_text_html('diagnostics.simulator.intro.new_connection') . '</li>'
+	. '<li>' . pfb_text_html('diagnostics.simulator.intro.qtype') . '</li>'
+	. '</ul></div>');
 $section->addInput(new Form_Input('sim_client', pfb_text('diagnostics.simulator.field.client'), 'text', $pfb_sim_value('client'), [
 	'aria-label' => pfb_text('diagnostics.simulator.field.client'),
 	'placeholder' => pfb_text('diagnostics.simulator.field.client.placeholder'),
@@ -234,14 +239,6 @@ if ($pfb_sim_result) {
 	$form->addGlobal(new Form_Button('sim_clear', pfb_text('diagnostics.simulator.button.clear'), '/pfblockerng/pfblockerng_diagnostics.php', 'fa-solid fa-eraser'));
 }
 print($form);
-?>
-<div class="infoblock">
-	<?php print_info_box('<p>' . pfb_text_html('diagnostics.simulator.intro') . '</p><ul>'
-		. '<li>' . pfb_text_html('diagnostics.simulator.intro.live_dns') . '</li>'
-		. '<li>' . pfb_text_html('diagnostics.simulator.intro.new_connection') . '</li>'
-		. '<li>' . pfb_text_html('diagnostics.simulator.intro.qtype') . '</li></ul>', 'info', FALSE); ?>
-</div>
-<?php
 if ($pfb_sim_result) {
 	print(pfb_simulator_html($pfb_sim_result));
 }
