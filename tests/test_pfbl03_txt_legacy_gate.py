@@ -24,6 +24,7 @@ import builtins
 import types
 from typing import Any
 
+import pytest
 from unboundmodule import MODULE_EVENT_NEW, DNSMessage
 
 import pfb_unbound as P
@@ -157,6 +158,27 @@ class TestLegacyTxtControlGate:
         P.operate(0, MODULE_EVENT_NEW, qstate, None)
 
         assert P.pfb["python_blacklist"] is True
+
+    @pytest.mark.parametrize("q_ip", ["127.0.0.1", "::1", "::ffff:127.0.0.1"])
+    @pytest.mark.parametrize(
+        ("transport", "honoured"),
+        [("UDP", True), ("TCP", True), ("DoT", False), ("DoH", False), ("DoQ", False)],
+    )
+    def test_txt_control_is_honoured_from_loopback_over_plain_dns_only(
+        self, transport: str, honoured: bool, q_ip: str
+    ) -> None:
+        # The firewall asks over plain DNS. An encrypted query from loopback is a client's, through a proxy
+        # on the firewall (issue #6644), so it is refused like one from any other client.
+        P.pfb["python_control"] = True
+        P.pfb["python_control_legacy"] = True
+        P.pfb["python_blacklist"] = True
+
+        qstate = _txt_control_qstate("python_control.disable.", q_ip=q_ip)
+        qstate.pfb_transport = transport
+        P.operate(0, MODULE_EVENT_NEW, qstate, None)
+
+        assert P.pfb["python_blacklist"] is not honoured
+        assert (qstate.return_msg is not None) is honoured  # refused: no answer of its own, the resolver is asked
 
 
 class TestLegacyControlStartupWarning:

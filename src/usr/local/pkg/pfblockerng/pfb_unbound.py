@@ -9153,7 +9153,12 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
             control_rcd = False
             control_msg = ""
             # PFBL-03: accept the loopback address over either family (the old check was IPv4-only).
-            if pfb["python_control"] and q_ip in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
+            # The firewall asks over plain DNS; an encrypted query from loopback is a client's, through a proxy here.
+            if (
+                pfb["python_control"]
+                and q_ip in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+                and get_q_transport(qstate, None) not in ("DoT", "DoH", "DoQ")
+            ):
                 control_command = q_name_original.split(".")
                 # PFBL-03: route to the SINGLE shared handler (also used by the local
                 # privileged command channel) -- one implementation of the grammar.
