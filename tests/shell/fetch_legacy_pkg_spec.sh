@@ -27,12 +27,16 @@ Describe 'fetch-legacy-pkg.sh (issue #3710)'
     FIXTURE_SCRIPT="${WORK}/fetch-legacy-pkg.sh"
     cp "$SCRIPT" "$FIXTURE_SCRIPT"
     for _leg in $LEGS; do
-      printf 'fixture bytes of %s\n' "$_leg" > "${RELEASE}/pfSense-pkg-pfBlockerNG-3.3.13-${_leg}.pkg"
-      _sha="$(sha_of "${RELEASE}/pfSense-pkg-pfBlockerNG-3.3.13-${_leg}.pkg")"
-      sed "s/^\\( *${_leg}) printf '%s\\\\n' '\\)[0-9a-f]*\\('.*\\)$/\\1${_sha}\\2/" \
-        "$FIXTURE_SCRIPT" > "${FIXTURE_SCRIPT}.new" && mv "${FIXTURE_SCRIPT}.new" "$FIXTURE_SCRIPT"
-      grep -q "'${_sha}'" "$FIXTURE_SCRIPT" || return 1
+      seed_asset 3.3.13 "$_leg"
     done
+  }
+
+  seed_asset() {
+    _fixture_file="${RELEASE}/pfSense-pkg-pfBlockerNG-$1-$2.pkg"
+    printf 'fixture bytes of %s\n' "$2" > "$_fixture_file"
+    _sha="$(sha_of "$_fixture_file")"
+    sed "s/^\\( *${2}) printf '%s\\\\n' '\\)[0-9a-f]*\\('.*\\)$/\\1${_sha}\\2/" \
+      "$FIXTURE_SCRIPT" > "${FIXTURE_SCRIPT}.new" && mv "${FIXTURE_SCRIPT}.new" "$FIXTURE_SCRIPT"
   }
   teardown() { rm -rf "$WORK"; }
 
@@ -64,6 +68,23 @@ Describe 'fetch-legacy-pkg.sh (issue #3710)'
     When call check_legs
     The status should be success
     The output should equal 'ok'
+  End
+
+  It 'downloads the unified 26.10 fixture from the shipped 3.3.16 release'
+    seed_asset 3.3.16 pfSense-26.10
+    When call run_fetch --image-ref ghcr.io/pfblockerng/pfsense-ce:26.10
+    The status should be success
+    The output should equal "${PFB_LEGACY_PKG_WORK}/pfSense-pkg-pfBlockerNG-3.3.16-pfSense-26.10.pkg"
+    The stderr should include 'tag=v3.3.16 leg=pfSense-26.10'
+    The contents of file "${PFB_LEGACY_PKG_WORK}/pfSense-pkg-pfBlockerNG-3.3.16-pfSense-26.10.pkg" should equal 'fixture bytes of pfSense-26.10'
+  End
+
+  It 'uses the same unified fixture when a Plus image reports 26.10 after upgrade'
+    seed_asset 3.3.16 pfSense-26.10
+    When call run_fetch --image-ref 'ghcr.io/pfblockerng/pfsense-plus:26.07' --pfsense-version '26.10-BETA'
+    The status should be success
+    The output should equal "${PFB_LEGACY_PKG_WORK}/pfSense-pkg-pfBlockerNG-3.3.16-pfSense-26.10.pkg"
+    The stderr should include 'tag=v3.3.16 leg=pfSense-26.10'
   End
 
   It 'reads the edition from the image name behind a registry port and a digest'

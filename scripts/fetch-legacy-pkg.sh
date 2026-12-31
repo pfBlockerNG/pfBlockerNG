@@ -1,5 +1,5 @@
 #!/bin/sh
-# scripts/fetch-legacy-pkg.sh — fetch the SHIPPED v3.3.13 pfBlockerNG .pkg (SMOKE_LEGACY_PKG).
+# scripts/fetch-legacy-pkg.sh — fetch the shipped 3.3 package used by lifecycle smoke.
 #
 # The settings-family lifecycle smoke (issue #3710, tests/smoke/test_settings_family_lifecycle.py)
 # installs the release a 3.2 user is told to run, over the branch build, to prove the downgrade
@@ -53,6 +53,7 @@ pinned_sha256() {
         Plus-25.11) printf '%s\n' '6563a0f40c444d87b21c6a4178a9307ec471dd51de8ac4b4c71c55fcdda36784' ;;
         Plus-26.03) printf '%s\n' '8f482c8608ee2e9dcb0feed2300d61ccb04112b0fbf6532c91ee0bc8d3a282bb' ;;
         Plus-26.07) printf '%s\n' 'ddbf0329f2d5abaef1fcc88c0bbd285bf719c828ee62ff2b82e5870a7fdcf614' ;;
+        pfSense-26.10) printf '%s\n' '3fccbaead29257af54fd13d1c624aa70594556372800c9fb111d1c8b7f5aba18' ;;
         *) return 1 ;;
     esac
 }
@@ -103,6 +104,11 @@ _mm="$(major_minor "$_version")"
     printf 'fetch-legacy-pkg: no pfSense version in --pfsense-version %s or the tag of %s\n' "'${_version}'" "$_ref" >&2
     exit "$_NO_PINNED_ASSET"
 }
+# 3.3.16 first shipped a fixture for unified 26.10. Either boot lineage uses it.
+if [ "$_mm" = 26.10 ]; then
+    _edition=pfSense
+    _TAG=v3.3.16
+fi
 _leg="${_edition}-${_mm}"
 _want="$(pinned_sha256 "$_leg")" || {
     printf 'fetch-legacy-pkg: no pinned package for leg %s: %s ships none\n' "$_leg" "$_TAG" >&2
