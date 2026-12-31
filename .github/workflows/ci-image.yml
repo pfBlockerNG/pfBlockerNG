@@ -74,7 +74,13 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ACTOR: ${{ github.actor }}
-        run: echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+        # Every job of a run waits for this one, and the registry does not answer now and then.
+        run: |
+          for try in 1 2 3; do
+            echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin && exit 0
+            [ "$try" = 3 ] || sleep $((try * 10))
+          done
+          exit 1
 
       - name: Build and push the images when missing
         env:

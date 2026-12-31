@@ -730,11 +730,16 @@ Describe 'resolve-legs.sh pull (issue #2246)'
 #!/bin/sh
 printf '%s\n' "$*" >> "${STUB_ARGV_LOG}"
 case "$1" in
-  pull) printf '%s\n' "$PWD" >> "${STUB_CWD_LOG}"; touch pulled.qcow2 ;;
+  pull) printf '%s\n' "$PWD" >> "${STUB_CWD_LOG}"
+        [ "$(wc -l < "${STUB_CWD_LOG}")" -gt "${STUB_FAILS:-0}" ] || { echo 'connection reset by peer' >&2; exit 1; }
+        touch pulled.qcow2 ;;
   *) exit 1 ;;
 esac
 EOF
-        chmod +x "${BIN}/oras"
+        printf '#!/bin/sh\nprintf "%%s\\n" "$1" >> "${STUB_SLEEP_LOG}"\n' > "${BIN}/sleep"
+        chmod +x "${BIN}/oras" "${BIN}/sleep"
+        STUB_SLEEP_LOG="${WORK}/sleep.log"
+        export STUB_SLEEP_LOG
         STUB_ARGV_LOG="${WORK}/argv.log"
         STUB_CWD_LOG="${WORK}/cwd.log"
         printf '' > "$STUB_ARGV_LOG"
@@ -785,6 +790,23 @@ EOF
         The contents of file "$STUB_ARGV_LOG" should include 'pull ghcr.io/pfblockerng/pfsense-ce:2.8@sha256:aaaa'
         The contents of file "$STUB_ARGV_LOG" should not include '--plain-http'
         The error should include 'pulled.qcow2'
+    End
+
+    It 'pulls again after a failed download'
+        When run env STUB_FAILS=2 sh "$SCRIPT" pull "ghcr.io/pfblockerng/pfsense-ce:2.8" "sha256:aaaa" "${OUTDIR}"
+        The status should be success
+        The lines of contents of file "$STUB_ARGV_LOG" should equal 3
+        The error should include 'try 2 of 3 failed'
+        The error should include 'pulled.qcow2'
+    End
+
+    It 'fails after three tries, without a wait after the last'
+        When run env STUB_FAILS=9 sh "$SCRIPT" pull "ghcr.io/pfblockerng/pfsense-ce:2.8" "sha256:aaaa" "${OUTDIR}"
+        The status should be failure
+        The lines of contents of file "$STUB_ARGV_LOG" should equal 3
+        The lines of contents of file "$STUB_SLEEP_LOG" should equal 2
+        The line 2 of contents of file "$STUB_SLEEP_LOG" should equal 20
+        The error should include 'try 3 of 3 failed'
     End
 
     It 'logs the outdir listing to stderr'
