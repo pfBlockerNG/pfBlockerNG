@@ -243,8 +243,7 @@ function pfb_simulator_behind(string $client): string {
  * @param callable(): array<int|string, string> $rules the descriptions of pf's rules, by number (pfb_simulator_rules())
  * @return array{error: string}|array{input: list<string>, meta: array{tuple: string, final_tuple: string, items: list<array{label: string, value: string}>},
  *   status: string, verdict: string, findings: list<string>, omit_findings: bool,
- *   steps: list<array{phase: string, id: string, title: string, status: string, text: string, details: list<string>,
- *     groups?: list<array{heading: string, items: list<string>}>, ordered?: bool, mono?: bool}>}
+ *   steps: list<array{phase: string, id: string, title: string, status: string, text: string, tables: list<list<array<string, string>>>}>}
  */
 function pfb_simulate(array $params, array $traffic, callable $call, callable $rules): array {
 	$reply = $call('SimulateTraffic', $params, NULL, 30);
@@ -267,7 +266,7 @@ function pfb_simulate(array $params, array $traffic, callable $call, callable $r
 		if ($segment['id'] === 'ip_lists') {
 			$lists = $segment;
 		}
-		$steps[] = pfb_simulator_step($segment);
+		$steps[] = pfb_simulator_step($segment, (string) $answer['input']['target']);
 	}
 	$incoming = ($params['direction'] ?? '') === 'ingress';
 	if ($incoming) { // the lists looked at the client
@@ -345,18 +344,16 @@ function pfb_simulator_title(string $id): string {
 	};
 }
 
-/** Localized verdict text shared by the `layers` and `cname` segments. */
-function pfb_simulator_verdict_code(string $code, string $policy, string $rule): ?string {
+/** Localized verdict text shared by the `layers` and `cname` segments, whose rows have the policy and the entry. */
+function pfb_simulator_verdict_code(string $code, string $policy): ?string {
 	return match ($code) {
 		'no_match'        => pfb_text('diagnostics.simulator.step.layers.no_match'),
-		'listed'          => $rule !== ''
-			? pfb_text('diagnostics.simulator.step.layers.listed', ['policy' => $policy, 'rule' => $rule])
-			: pfb_text('diagnostics.simulator.step.layers.listed_other', ['policy' => $policy]),
+		'listed'          => pfb_text('diagnostics.simulator.step.layers.listed'),
 		'idn_alert'       => pfb_text('diagnostics.simulator.step.layers.idn_alert'),
-		'block'           => pfb_text('diagnostics.simulator.step.layers.block', ['policy' => $policy, 'rule' => $rule]),
-		'noaaaa'          => pfb_text('diagnostics.simulator.step.layers.noaaaa', ['policy' => $policy]),
-		'permit'          => pfb_text('diagnostics.simulator.step.layers.permit', ['policy' => $policy, 'rule' => $rule]),
-		'safesearch'      => pfb_text('diagnostics.simulator.step.layers.safesearch', ['policy' => $policy]),
+		'block'           => '',
+		'noaaaa'          => pfb_text('diagnostics.simulator.step.layers.noaaaa'),
+		'permit'          => pfb_text('diagnostics.simulator.step.layers.permit'),
+		'safesearch'      => pfb_text('diagnostics.simulator.step.layers.safesearch'),
 		'bypass'          => pfb_text('diagnostics.simulator.step.layers.bypass', ['policy' => $policy]),
 		'bypassed'        => pfb_text('diagnostics.simulator.step.layers.bypassed'),
 		'blocking_off'    => pfb_text('diagnostics.simulator.step.layers.blocking_off'),
@@ -367,20 +364,35 @@ function pfb_simulator_verdict_code(string $code, string $policy, string $rule):
 	};
 }
 
-/** One of Core's segments as a step of the page. */
-function pfb_simulator_step(array $segment): array {
+/**
+ * The rows of a table of facts, by the label of each column. A column that says nothing, or in every row only what the page says already
+ * ($known), is left out, and so is a row without anything.
+ *
+ * @param list<array<string, string>> $rows each with the same columns
+ * @return list<array<string, string>>
+ */
+function pfb_simulator_rows(array $rows, string ...$known): array {
+	$says = [];
+	foreach ($rows as $row) {
+		$says += array_filter($row, static fn (string $cell): bool => !in_array($cell, ['', ...$known], TRUE));
+	}
+	$rows = array_map(static fn (array $row): array => array_intersect_key($row, $says), $rows);
+	return array_values(array_filter($rows, static fn (array $row): bool => implode('', $row) !== ''));
+}
+
+/** One of Core's segments as a step of the page. Its text is '' where the title, the status and the rows say it all. */
+function pfb_simulator_step(array $segment, string $target): array {
 	$id = (string) ($segment['id'] ?? '');
 	$code = (string) ($segment['code'] ?? '');
 	$details = $segment['details'] ?? [];
 	$params = $segment['params'] ?? [];
 	$policy = pfb_simulator_policy((string) ($params['policy'] ?? ''));
-	$rule = (string) ($params['rule'] ?? '');
 	$rcode = is_string($details['rcode'] ?? NULL) ? $details['rcode'] : (string) ($params['rcode'] ?? '');
 	$because = implode(', ', array_map('pfb_simulator_title', array_filter(explode(',', (string) ($params['because'] ?? '')), static fn (string $s): bool => $s !== '')));
 
 	$text = match ($id) {
 		'access' => match ($code) {
-			'allowed'     => pfb_text('diagnostics.simulator.step.access.allowed'),
+			'allowed'     => '',
 			'denied'      => pfb_text('diagnostics.simulator.step.access.denied'),
 			'refused'     => pfb_text('diagnostics.simulator.step.access.refused'),
 			'no_client'   => pfb_text('diagnostics.simulator.step.access.no_client'),
@@ -406,9 +418,9 @@ function pfb_simulator_step(array $segment): array {
 			'no_snapshot'  => pfb_text('diagnostics.simulator.step.layers.no_snapshot'),
 			default        => pfb_text('diagnostics.simulator.unknown_code', ['code' => $code]),
 		},
-		'layers' => pfb_simulator_verdict_code($code, $policy, $rule) ?? pfb_text('diagnostics.simulator.unknown_code', ['code' => $code]),
+		'layers' => pfb_simulator_verdict_code($code, $policy) ?? pfb_text('diagnostics.simulator.unknown_code', ['code' => $code]),
 		'resolution' => match ($code) {
-			'answered'    => pfb_text('diagnostics.simulator.step.resolution.answered'),
+			'answered'    => '',
 			'local'       => pfb_text('diagnostics.simulator.step.resolution.local'),
 			'not_needed'  => pfb_text('diagnostics.simulator.step.resolution.not_needed'),
 			'resolve_off' => pfb_text('diagnostics.simulator.step.resolution.resolve_off'),
@@ -417,7 +429,7 @@ function pfb_simulator_step(array $segment): array {
 			'rcode'       => pfb_text('diagnostics.simulator.step.resolution.rcode', ['rcode' => $rcode]),
 			default       => pfb_text('diagnostics.simulator.unknown_code', ['code' => $code]),
 		},
-		'cname' => pfb_simulator_verdict_code($code, $policy, $rule) ?? match ($code) {
+		'cname' => pfb_simulator_verdict_code($code, $policy) ?? match ($code) {
 			'not_resolved'   => pfb_text('diagnostics.simulator.step.cname.not_resolved'),
 			'no_cname'       => pfb_text('diagnostics.simulator.step.cname.no_cname'),
 			'decided_before' => pfb_text('diagnostics.simulator.step.cname.decided_before'),
@@ -428,11 +440,11 @@ function pfb_simulator_step(array $segment): array {
 			default          => pfb_text('diagnostics.simulator.unknown_code', ['code' => $code]),
 		},
 		'answer' => match ($code) {
-			'answered'   => pfb_text('diagnostics.simulator.step.answer.answered'),
+			'answered'   => '',
 			'nodata'     => pfb_text('diagnostics.simulator.step.answer.nodata'),
 			'nxdomain'   => pfb_text('diagnostics.simulator.step.answer.nxdomain'),
 			'redirected' => pfb_text('diagnostics.simulator.step.answer.redirected'),
-			'blocked'    => pfb_text('diagnostics.simulator.step.answer.blocked'),
+			'blocked'    => '',
 			'refused'    => pfb_text('diagnostics.simulator.step.answer.refused'),
 			'no_reply'   => pfb_text('diagnostics.simulator.step.answer.no_reply'),
 			'rcode'      => pfb_text('diagnostics.simulator.step.answer.rcode', ['rcode' => $rcode]),
@@ -440,10 +452,7 @@ function pfb_simulator_step(array $segment): array {
 			default      => pfb_text('diagnostics.simulator.unknown_code', ['code' => $code]),
 		},
 		'ip_lists' => match ($code) {
-			'blocked'          => pfb_text('diagnostics.simulator.step.ip_lists.blocked'),
-			'some_blocked'     => pfb_text('diagnostics.simulator.step.ip_lists.some_blocked'),
-			'firewall_decides' => pfb_text('diagnostics.simulator.step.ip_lists.firewall_decides'),
-			'unknown'          => pfb_text('diagnostics.simulator.step.ip_lists.unknown'),
+			'blocked', 'some_blocked', 'firewall_decides', 'unknown' => '', // the verdict's finding says it
 			'listed'           => pfb_text('diagnostics.simulator.step.ip_lists.listed'),
 			'no_match'         => pfb_text('diagnostics.simulator.step.ip_lists.no_match'),
 			'no_address'       => pfb_text('diagnostics.simulator.step.ip_lists.no_address'),
@@ -453,186 +462,185 @@ function pfb_simulator_step(array $segment): array {
 		default => pfb_text('diagnostics.simulator.unknown_code', ['code' => $code]),
 	};
 
-	$step = [
+	return [
 		'phase' => $id === 'ip_lists' ? 'ip' : 'dns',
 		'id' => $id,
 		'title' => pfb_simulator_title($id),
 		'status' => (string) $segment['status'],
 		'text' => $text,
-		'details' => [],
+		'tables' => array_values(array_filter(match ($id) {
+			'clients'         => pfb_simulator_client($details, $code !== 'policies'),
+			'layers', 'cname' => [pfb_simulator_layers($details, $target, $code)],
+			'resolution'      => pfb_simulator_resolution($details, $target),
+			'answer'          => [pfb_simulator_rows(array_map(static fn (array $r): array => [
+				pfb_text('diagnostics.simulator.col.name') => (string) $r['name'],
+				pfb_text('diagnostics.simulator.col.type') => (string) $r['type'],
+				pfb_text('diagnostics.simulator.col.answer') => (string) ($r['data'] ?? ''),
+			], $details['records'] ?? []), $target)],
+			'ip_lists'        => [pfb_simulator_addresses($details, $target)],
+			default           => [],
+		})),
 	];
-	if ($id === 'clients') {
-		$step['details'] = pfb_simulator_client($details, $code !== 'policies');
-	} elseif ($id === 'layers' || $id === 'cname') {
-		$step['details'] = array_map('pfb_simulator_layer', $details);
-		$step['ordered'] = TRUE;
-	} elseif ($id === 'resolution') {
-		$step['details'] = pfb_simulator_resolution($details);
-	} elseif ($id === 'answer') {
-		$step['details'] = array_map(static fn (array $r): string => "{$r['name']} {$r['type']} " . ($r['data'] ?? ''), $details['records'] ?? []);
-		$step['mono'] = TRUE;
-	} elseif ($id === 'ip_lists') {
-		$groups = array_map('pfb_simulator_address_group', $details);
-		$step['groups'] = $groups;
-		$flat = [];
-		foreach ($groups as $g) {
-			$flat[] = $g['heading'];
-			array_push($flat, ...$g['items']);
-		}
-		$step['details'] = $flat;
-	}
-	return $step;
 }
 
 /**
- * Who the client is and why skipped policies do not apply. When $includePolicies is true (e.g. bypassed/mac_unknown),
- * also includes the policy list since it is not shown inline in the step summary.
+ * Who the client is, and why skipped policies do not apply. $includePolicies is for a step whose line does not have the policies
+ * (bypassed, mac_unknown).
  *
- * @return list<string>
+ * @return list<list<array<string, string>>>
  */
 function pfb_simulator_client(array $client, bool $includePolicies = FALSE): array {
-	$lines = [];
-	if (($client['user'] ?? '') !== '') {
-		$lines[] = pfb_text('diagnostics.simulator.client.user', ['user' => (string) $client['user']]);
-	}
-	if (!empty($client['groups'])) {
-		$groups = array_column(pfb_core_policy_clients_settings()['userGroups'], 'name', 'id');
-		$lines[] = pfb_text('diagnostics.simulator.client.groups', [
-			'groups' => implode(', ', array_map(static fn (string $id): string => $groups[$id] ?? $id, $client['groups'])),
-		]);
-	}
-	if ($includePolicies && !empty($client['policies'])) {
-		$lines[] = pfb_text('diagnostics.simulator.client.policies', [
-			'policies' => implode(' → ', array_map('pfb_simulator_policy', $client['policies'])),
-		]);
-	}
-	foreach ($client['skipped'] ?? [] as $policy) {
-		$name = pfb_simulator_policy($policy['policy']);
-		$lines[] = match ($policy['why'] ?? '') {
-			'disabled'         => pfb_text('diagnostics.simulator.client.skip.disabled', ['policy' => $name]),
-			'missing'          => pfb_text('diagnostics.simulator.client.skip.missing', ['policy' => $name, 'names' => implode(', ', array_column($policy['missing'] ?? [], 'name'))]),
-			'not-in-group'     => pfb_text('diagnostics.simulator.client.skip.not_in_group', ['policy' => $name]),
-			'outside-schedule' => pfb_text('diagnostics.simulator.client.skip.outside_schedule', ['policy' => $name]),
-			default            => pfb_text('diagnostics.simulator.client.skip.other', ['policy' => $name, 'reason' => (string) ($policy['why'] ?? '')]),
-		};
-	}
-	return $lines;
+	$groups = empty($client['groups']) ? [] : array_column(pfb_core_policy_clients_settings()['userGroups'], 'name', 'id');
+	$who = [
+		pfb_text('diagnostics.simulator.col.user') => (string) ($client['user'] ?? ''),
+		pfb_text('diagnostics.simulator.col.user_groups') => implode(', ', array_map(static fn (string $id): string => $groups[$id] ?? $id, $client['groups'] ?? [])),
+		pfb_text('diagnostics.simulator.col.policies') => $includePolicies ? implode(' → ', array_map('pfb_simulator_policy', $client['policies'] ?? [])) : '',
+	];
+	$skipped = array_map(static fn (array $policy): array => [
+		pfb_text('diagnostics.simulator.col.skipped_policy') => pfb_simulator_policy($policy['policy']),
+		pfb_text('diagnostics.simulator.col.reason') => match ($policy['why'] ?? '') {
+			'disabled'         => pfb_text('diagnostics.simulator.client.skip.disabled'),
+			'missing'          => pfb_text('diagnostics.simulator.client.skip.missing', ['names' => implode(', ', array_column($policy['missing'] ?? [], 'name'))]),
+			'not-in-group'     => pfb_text('diagnostics.simulator.client.skip.not_in_group'),
+			'outside-schedule' => pfb_text('diagnostics.simulator.client.skip.outside_schedule'),
+			default            => (string) ($policy['why'] ?? ''),
+		},
+	], $client['skipped'] ?? []);
+	return [pfb_simulator_rows([$who]), pfb_simulator_rows($skipped)];
 }
 
-/** What one policy, or Baseline, did with the name asked or with a CNAME target. */
-function pfb_simulator_layer(array $layer): string {
-	$action = $layer['action'] ?? '';
-	$entry = static fn (array $m): string => "{$m['entry']} (" . implode(', ', array_unique([$m['group'], $m['feed']])) . ')';
-	$parts = [];
-	if ($action !== '') {
-		$parts[] = match ($action) {
-			'block'      => pfb_text('diagnostics.simulator.layer.action.block'),
-			'noaaaa'     => pfb_text('diagnostics.simulator.layer.action.noaaaa'),
-			'safesearch' => pfb_text('diagnostics.simulator.layer.action.safesearch'),
-			'permit'     => pfb_text('diagnostics.simulator.layer.action.permit'),
-			'bypass'     => pfb_text('diagnostics.simulator.layer.action.bypass'),
-			default      => $action,
+/**
+ * What each policy, and Baseline, did with the name asked, or with a CNAME target. A single row needs no outcome: the step has it.
+ *
+ * @return list<array<string, string>>
+ */
+function pfb_simulator_layers(array $layers, string $target, string $code): array {
+	$rows = [];
+	foreach ($layers as $layer) {
+		$action = $layer['action'] ?? '';
+		$listed = $layer['match'] ?? $layer['alert'] ?? [];
+		$notes = match ($layer['temporary'] ?? '') {
+			''      => [],
+			'lock'  => [($layer['lock'] ?? '') === '' ? pfb_text('diagnostics.simulator.layer.temp_lock') : pfb_text('diagnostics.simulator.layer.temp_lock_domain', ['domain' => (string) $layer['lock']])],
+			default => [pfb_text('diagnostics.simulator.layer.temp_unlock')],
 		};
-	} elseif (isset($layer['name'])) {
-		$parts[] = empty($layer['blocked'])
-			? pfb_text('diagnostics.simulator.layer.cname.allows', ['name' => (string) $layer['name']])
-			: pfb_text('diagnostics.simulator.layer.cname.blocks', ['name' => (string) $layer['name']]);
-	} else {
-		$parts[] = match (TRUE) {
-			!empty($layer['blocked']) => pfb_text('diagnostics.simulator.layer.overridden'),
-			isset($layer['match']) || isset($layer['permit']) => pfb_text('diagnostics.simulator.layer.did_not_decide'),
-			isset($layer['alert']) => pfb_text('diagnostics.simulator.layer.idn_alert', ['entry' => $entry($layer['alert'])]),
-			default => pfb_text('diagnostics.simulator.layer.no_match'),
-		};
-	}
-	if (isset($layer['match'])) {
-		$parts[] = pfb_text('diagnostics.simulator.layer.match', ['entry' => $entry($layer['match'])]);
-	}
-	if (($layer['permit'] ?? '') !== '') {
-		$parts[] = pfb_text('diagnostics.simulator.layer.permit', ['permit' => (string) $layer['permit']]);
-	}
-	if (($layer['temporary'] ?? '') !== '') {
-		if ($layer['temporary'] === 'lock') {
-			$lock = (string) ($layer['lock'] ?? '');
-			$parts[] = $lock !== ''
-				? pfb_text('diagnostics.simulator.layer.temp_lock_domain', ['domain' => $lock])
-				: pfb_text('diagnostics.simulator.layer.temp_lock');
-		} else {
-			$parts[] = pfb_text('diagnostics.simulator.layer.temp_unlock');
-		}
-	}
-	if (($layer['redirect'] ?? '') !== '') {
-		$parts[] = pfb_text('diagnostics.simulator.layer.redirect', ['target' => (string) $layer['redirect']]);
-	}
-	foreach ($layer['off'] ?? [] as $off) {
-		$parts[] = pfb_text('diagnostics.simulator.layer.feature_off', [
-			'feature' => pfb_policy_labels()[$off['feature']] ?? $off['feature'],
-			'policy' => pfb_simulator_policy($off['policy']),
-		]);
-	}
-	return pfb_simulator_policy($layer['policy'] ?? '') . ': ' . implode('; ', $parts);
-}
-
-/** Each query that was sent, the servers asked and what came back. @return list<string> */
-function pfb_simulator_resolution(array $resolution): array {
-	$lines = [];
-	foreach ($resolution['exchanges'] ?? [] as $exchange) {
-		$servers = array_map(static fn (array $s): string => $s['server'] . ' ' . ($s['error'] ?? $s['rcode'] ?? ''), $exchange['servers'] ?? []);
-		$lines[] = "{$exchange['name']}: " . (empty($exchange['cached']) ? $exchange['route'] : pfb_text('diagnostics.simulator.resolution.cached'))
-		    . ($servers === [] ? '' : ' (' . implode(', ', array_map('trim', $servers)) . ')') . (isset($exchange['rcode']) ? ", {$exchange['rcode']}" : '');
-	}
-	if (!empty($resolution['chain'])) {
-		$lines[] = 'CNAME: ' . implode(' → ', $resolution['chain']);
-	}
-	return $lines;
-}
-
-/** What the sets say of one address, grouped as a heading and its nested set items. @return array{heading: string, items: list<string>} */
-function pfb_simulator_address_group(array $address): array {
-	$code = (string) ($address['code'] ?? '');
-	$codeText = match ($code) {
-		'blocked'          => pfb_text('diagnostics.simulator.address.blocked'),
-		'firewall_decides' => pfb_text('diagnostics.simulator.address.firewall_decides'),
-		'unknown'          => pfb_text('diagnostics.simulator.address.unknown'),
-		'listed'           => pfb_text('diagnostics.simulator.address.listed'),
-		'no_match'         => pfb_text('diagnostics.simulator.address.no_match'),
-		default            => pfb_text('diagnostics.simulator.unknown_code', ['code' => $code]),
-	};
-	$heading = $address['address'] . (($address['country'] ?? '') === '' ? '' : " ({$address['country']})") . ': '
-	    . ($code === 'unknown' && in_array('sets', $address['unknown'], TRUE)
-	        ? pfb_text('diagnostics.simulator.address.unknown_sets_unreadable')
-	        : $codeText);
-	$items = [];
-	foreach ($address['sets'] as $set) {
-		$state = (string) ($set['state'] ?? '');
-		$stateText = match ($state) {
-			'held'       => pfb_text('diagnostics.simulator.set.held', ['entry' => (string) ($set['entry'] ?? '')]),
-			'unlocked'   => pfb_text('diagnostics.simulator.set.unlocked', ['until' => date('Y-m-d H:i T', $set['expires'] ?? 0)]),
-			'exempt'     => pfb_text('diagnostics.simulator.set.exempt'),
-			default      => pfb_text('diagnostics.simulator.set.unknown', [
-				'reason' => match ($set['reason'] ?? '') {
-					'not_applied' => pfb_text('diagnostics.simulator.set.reason.not_applied'),
-					'unreadable'  => pfb_text('diagnostics.simulator.set.reason.unreadable'),
-					'not_loaded'  => pfb_text('diagnostics.simulator.set.reason.not_loaded'),
-					default       => (string) ($set['reason'] ?? ''),
-				},
-			]),
-		};
-		$line = "{$set['table']} (" . ($set['action'] ?? $set['class']) . "): {$stateText}";
-		if (!empty($set['feeds'])) {
-			$line .= '; ' . pfb_text('diagnostics.simulator.set.feeds', [
-				'feeds' => implode(', ', array_map(static fn (array $f): string => "{$f['feed']} ({$f['entry']})", $set['feeds'])),
+		foreach ($layer['off'] ?? [] as $off) {
+			$notes[] = pfb_text('diagnostics.simulator.layer.feature_off', [
+				'feature' => pfb_policy_labels()[$off['feature']] ?? $off['feature'],
+				'policy' => pfb_simulator_policy($off['policy']),
 			]);
 		}
-		if (isset($set['reputation'])) {
-			$line .= '; ' . pfb_text('diagnostics.simulator.set.reputation', ['network' => (string) $set['reputation']['network']]);
-		}
-		if (($set['scenario'] ?? '') !== '') {
-			$line .= "; {$set['scenario']}";
-		}
-		$items[] = $line . (empty($set['pending']) ? '' : '; ' . pfb_text('diagnostics.simulator.set.pending'));
+		$rows[] = [
+			pfb_text('diagnostics.simulator.col.cname_target') => (string) ($layer['name'] ?? ''),
+			pfb_text('diagnostics.simulator.col.policy') => pfb_simulator_policy($layer['policy'] ?? ''),
+			pfb_text('diagnostics.simulator.col.outcome') => count($layers) === 1 ? '' : match (TRUE) {
+				$action === 'block'      => pfb_text('diagnostics.simulator.layer.action.block'),
+				$action === 'noaaaa'     => pfb_text('diagnostics.simulator.layer.action.noaaaa'),
+				$action === 'safesearch' => pfb_text('diagnostics.simulator.layer.action.safesearch'),
+				$action === 'permit'     => pfb_text('diagnostics.simulator.layer.action.permit'),
+				$action === 'bypass'     => pfb_text('diagnostics.simulator.layer.action.bypass'),
+				$action !== ''           => $action,
+				isset($layer['name'])    => empty($layer['blocked']) ? pfb_text('diagnostics.simulator.layer.not_blocked') : pfb_text('diagnostics.simulator.layer.action.block'),
+				!empty($layer['blocked']) => pfb_text('diagnostics.simulator.layer.overridden'),
+				isset($layer['match']) || isset($layer['permit']) => pfb_text('diagnostics.simulator.layer.did_not_decide'),
+				isset($layer['alert'])   => pfb_text('diagnostics.simulator.status.alert'),
+				default                  => pfb_text('diagnostics.simulator.layer.no_match'),
+			},
+			pfb_text('diagnostics.simulator.col.group') => (string) ($listed['group'] ?? ''),
+			pfb_text('diagnostics.simulator.col.feed') => ($listed['feed'] ?? '') === ($listed['group'] ?? '') ? '' : (string) $listed['feed'],
+			pfb_text('diagnostics.simulator.col.entry') => ($layer['match']['entry'] ?? '') === ($layer['name'] ?? NULL) ? '' : (string) ($layer['match']['entry'] ?? ''),
+			pfb_text('diagnostics.simulator.col.looks_like') => (string) ($layer['alert']['entry'] ?? ''),
+			pfb_text('diagnostics.simulator.col.permitted_by') => (string) ($layer['permit'] ?? ''),
+			pfb_text('diagnostics.simulator.col.kind') => ($layer['permit'] ?? '') === '' ? '' : match ($layer['strengthName'] ?? '') {
+				'user'    => pfb_text('diagnostics.simulator.layer.kind.user'),
+				'setting' => pfb_text('diagnostics.simulator.layer.kind.setting'),
+				'feed'    => pfb_text('diagnostics.simulator.layer.kind.feed'),
+				default   => (string) ($layer['strengthName'] ?? ''),
+			},
+			pfb_text('diagnostics.simulator.col.redirect') => (string) ($layer['redirect'] ?? ''),
+			pfb_text('diagnostics.simulator.col.note') => implode('; ', $notes),
+		];
 	}
-	return ['heading' => $heading, 'items' => $items];
+	$rows = pfb_simulator_rows($rows, $target);
+	// The step's line says that none matched, or whose Bypass All it is; the policies are in the step Client
+	$said = [pfb_text('diagnostics.simulator.col.policy') => '', pfb_text('diagnostics.simulator.col.outcome') => ''];
+	return in_array($code, ['no_match', 'bypass'], TRUE) && array_diff_key($rows[0] ?? [], $said) === [] ? [] : $rows;
+}
+
+/** Each server that was asked and what came back, and the chain of CNAME targets. @return list<list<array<string, string>>> */
+function pfb_simulator_resolution(array $resolution, string $target): array {
+	$rows = [];
+	foreach ($resolution['exchanges'] ?? [] as $exchange) {
+		foreach (($exchange['servers'] ?? []) ?: [['server' => '', 'rcode' => $exchange['rcode'] ?? '']] as $server) {
+			$rows[] = [
+				pfb_text('diagnostics.simulator.col.name') => (string) $exchange['name'],
+				pfb_text('diagnostics.simulator.col.route') => empty($exchange['cached']) ? (string) $exchange['route'] : pfb_text('diagnostics.simulator.resolution.cached'),
+				pfb_text('diagnostics.simulator.col.server') => (string) $server['server'],
+				pfb_text('diagnostics.simulator.col.result') => (string) ($server['error'] ?? $server['rcode'] ?? ''),
+			];
+		}
+	}
+	$chain = [pfb_text('diagnostics.simulator.step.cname.title') => implode(' → ', $resolution['chain'] ?? [])];
+	return [pfb_simulator_rows($rows, $target), pfb_simulator_rows([$chain])];
+}
+
+/**
+ * Which sets hold each address, by which entry of which feed. With one address the step has its outcome.
+ *
+ * @return list<array<string, string>>
+ */
+function pfb_simulator_addresses(array $addresses, string $target): array {
+	$rows = [];
+	foreach ($addresses as $address) {
+		$code = (string) ($address['code'] ?? '');
+		$where = [
+			pfb_text('diagnostics.simulator.col.address') => (string) $address['address'],
+			pfb_text('diagnostics.simulator.col.country') => (string) ($address['country'] ?? ''),
+			pfb_text('diagnostics.simulator.col.outcome') => count($addresses) === 1 && in_array($code, ['blocked', 'listed', 'no_match'], TRUE) ? '' : match ($code) {
+				'blocked'          => pfb_text('diagnostics.simulator.address.blocked'),
+				'firewall_decides' => pfb_text('diagnostics.simulator.address.firewall_decides'),
+				'unknown'          => in_array('sets', $address['unknown'], TRUE) ? pfb_text('diagnostics.simulator.address.unknown_sets_unreadable') : pfb_text('diagnostics.simulator.address.unknown'),
+				'listed'           => pfb_text('diagnostics.simulator.address.listed'),
+				'no_match'         => pfb_text('diagnostics.simulator.address.no_match'),
+				default            => pfb_text('diagnostics.simulator.unknown_code', ['code' => $code]),
+			},
+		];
+		foreach ($address['sets'] ?: [[]] as $set) {
+			$state = (string) ($set['state'] ?? '');
+			$entry = $state === 'held' ? (string) ($set['entry'] ?? '') : '';
+			$notes = [match ($state) {
+				'', 'held' => '',
+				'unlocked' => pfb_text('diagnostics.simulator.set.unlocked', ['until' => date('Y-m-d H:i T', $set['expires'] ?? 0)]),
+				'exempt'   => pfb_text('diagnostics.simulator.set.exempt'),
+				default    => pfb_text('diagnostics.simulator.set.unknown', [
+					'reason' => match ($set['reason'] ?? '') {
+						'not_applied' => pfb_text('diagnostics.simulator.set.reason.not_applied'),
+						'unreadable'  => pfb_text('diagnostics.simulator.set.reason.unreadable'),
+						'not_loaded'  => pfb_text('diagnostics.simulator.set.reason.not_loaded'),
+						default       => (string) ($set['reason'] ?? ''),
+					},
+				]),
+			}];
+			if (isset($set['reputation'])) {
+				$notes[] = pfb_text('diagnostics.simulator.set.reputation', ['network' => (string) $set['reputation']['network']]);
+			}
+			$notes[] = (string) ($set['scenario'] ?? '');
+			$notes[] = empty($set['pending']) ? '' : pfb_text('diagnostics.simulator.set.pending');
+			$both = count($set['direction'] ?? []) > 1 ? 'Both' : (($set['direction'] ?? []) === ['ingress'] ? 'Inbound' : 'Outbound');
+			$action = (string) ($set['action'] ?? '');
+			foreach (($set['feeds'] ?? []) ?: [[]] as $feed) {
+				$rows[] = $where + [
+					pfb_text('diagnostics.simulator.col.list') => (string) ($set['table'] ?? ''),
+					pfb_text('diagnostics.simulator.col.action') => pfb_rule_action_choices()[ucfirst($action) . "_{$both}"] ?? $action,
+					pfb_text('diagnostics.simulator.col.entry') => $entry,
+					pfb_text('diagnostics.simulator.col.feed') => (string) ($feed['feed'] ?? ''),
+					pfb_text('diagnostics.simulator.col.feed_entry') => ($feed['entry'] ?? '') === $entry ? '' : (string) $feed['entry'],
+					pfb_text('diagnostics.simulator.col.note') => implode('; ', array_filter($notes, static fn (string $n): bool => $n !== '')),
+				];
+			}
+		}
+	}
+	return pfb_simulator_rows($rows, $target);
 }
 
 /**
@@ -640,17 +648,16 @@ function pfb_simulator_address_group(array $address): array {
  * address was translated.
  *
  * @param array<string, mixed> $lists Core's ip_lists segment, with the addresses to connect to
- * @return array{list<array{phase: string, id: string, title: string, status: string, text: string, details: list<string>, ordered?: bool}>, string}
+ * @return array{list<array{phase: string, id: string, title: string, status: string, text: string, tables: list<list<array<string, string>>>}>, string}
  */
 function pfb_simulator_firewall(array $lists, string $client, array $traffic, callable $call, callable $rules): array {
-	$step = static fn (string $address, string $status, string $text, array $details = []): array => [
+	$step = static fn (string $address, string $status, string $text, array $rows = []): array => [
 		'phase' => 'firewall',
 		'id' => 'firewall',
 		'title' => pfb_text('diagnostics.simulator.firewall.title') . ($address === '' ? '' : ": {$address}"),
 		'status' => $status,
 		'text' => $text,
-		'details' => $details,
-		'ordered' => TRUE,
+		'tables' => $rows === [] ? [] : [$rows],
 	];
 	$addresses = array_column($lists['details'] ?? [], 'address');
 	if ($addresses === []) {
@@ -685,8 +692,8 @@ function pfb_simulator_firewall(array $lists, string $client, array $traffic, ca
 			$reply = $call('SimulateFirewall', $packet, NULL, 10);
 			$failure = pfb_core_failure_text($reply);
 			if ($failure === NULL) {
-				[$fwStatus, $fwText, $fwDetails, $translated] = pfb_simulator_path($reply['body'], $rules(), $packet);
-				$steps[] = $step($address, $fwStatus, $fwText, $fwDetails);
+				[$fwStatus, $fwText, $fwRows, $translated] = pfb_simulator_path($reply['body'], $rules(), $packet);
+				$steps[] = $step($address, $fwStatus, $fwText, $fwRows);
 				if (count($tested) === 1 && $translated !== '') {
 					$finalTuple = $translated;
 				}
@@ -742,7 +749,7 @@ function pfb_simulator_fw_why(string $code): string {
  *
  * @param array<int|string, string> $names the descriptions of pf's rules, by number
  * @param array<string, mixed> $packet what was asked
- * @return array{string, string, list<string>, string} the status, the sentence, the details, and the translated final tuple ('' if unchanged)
+ * @return array{string, string, list<array<string, string>>, string} the status, the sentence, a row for each step, and the translated final tuple ('' if unchanged)
  */
 function pfb_simulator_path(array $result, array $names, array $packet): array {
 	$assume = static fn (string $code): string => match ($code) {
@@ -753,7 +760,7 @@ function pfb_simulator_path(array $result, array $names, array $packet): array {
 		default                => $code,
 	};
 	$ruleName = static fn (string $id): string => $id === '' ? ''
-	    : (preg_match('~^filter/([0-9]+)$~D', $id, $m) === 1 && isset($names[$m[1]]) ? "\"{$names[$m[1]]}\"" : $id);
+	    : (preg_match('~^filter/([0-9]+)$~D', $id, $m) === 1 && isset($names[$m[1]]) ? $names[$m[1]] : $id);
 	$joinAssumes = static fn (array $codes): string => implode(', ', array_map($assume, array_unique($codes)));
 	$at = static function (array $end): string {
 		$port = ($end['Port']['First'] ?? 0) !== 0 && $end['Port']['First'] === $end['Port']['Last'] ? ":{$end['Port']['First']}" : '';
@@ -778,7 +785,7 @@ function pfb_simulator_path(array $result, array $names, array $packet): array {
 		pfb_text('diagnostics.simulator.fw.action.block'),
 		pfb_text('diagnostics.simulator.fw.action.reject'),
 	];
-	$last = $lines = $given = [];
+	$last = $rows = $given = [];
 	$before = $ends($packet);
 	foreach ($result['Steps'] ?? [] as $step) {
 		if ($step['Kind'] === 1 && $step['Why'] === '' && $step['Rule'] === '') {
@@ -795,59 +802,32 @@ function pfb_simulator_path(array $result, array $names, array $packet): array {
 			5 => pfb_text('diagnostics.simulator.fw.point.out'),
 			default => '?',
 		};
-		$rule = $ruleName($step['Rule']);
-		if ($step['Why'] !== '') {
-			$whyText = pfb_simulator_fw_why($step['Why']);
-			$what = $rule === ''
-				? pfb_text('diagnostics.simulator.fw.step.unknown', ['why' => $whyText])
-				: pfb_text('diagnostics.simulator.fw.step.unknown_by', ['rule' => $rule, 'why' => $whyText]);
-		} elseif ($step['Kind'] === 2) {
-			$what = $routes($step);
-		} elseif ($step['Kind'] === 1) {
-			if ($ends($step['After']) === $before) {
-				$what = $rule === ''
-					? pfb_text('diagnostics.simulator.fw.step.not_translated')
-					: pfb_text('diagnostics.simulator.fw.step.not_translated_by', ['rule' => $rule]);
-			} else {
-				$tuple = $at($step['After']['Src']) . ' → ' . $at($step['After']['Dst']);
-				$what = $rule === ''
-					? pfb_text('diagnostics.simulator.fw.step.translated', ['tuple' => $tuple])
-					: pfb_text('diagnostics.simulator.fw.step.translated_by', ['rule' => $rule, 'tuple' => $tuple]);
-			}
-		} else {
-			$act = $actions[$step['Action']] ?? '?';
-			$what = ($rule === '' ? $act : pfb_text('diagnostics.simulator.fw.step.action_by', ['action' => $act, 'rule' => $rule]))
-			    . (empty($step['Routes']) ? '' : ", {$routes($step)}"); // a rule with a gateway
-		}
-		$before = $ends($step['After']);
-		foreach ($step['Sets'] ?? [] as $set) {
-			if ($set['Is'] === 2) {
-				$what .= '; ' . pfb_text('diagnostics.simulator.fw.step.set_holds', [
-					'set' => (string) $set['Set'],
-					'entry' => ($set['Entry'] ?? '') === '' ? (string) $set['Addr'] : (string) $set['Entry'],
-				]);
-			}
-		}
+		$moved = $step['Kind'] === 1 && $step['Why'] === '' && $ends($step['After']) !== $before;
+		$held = array_filter($step['Sets'] ?? [], static fn (array $set): bool => $set['Is'] === 2);
 		$assumed = $step['Assumes'] ?? [];
+		$rows[] = [
+			pfb_text('diagnostics.simulator.col.where') => $where,
+			pfb_text('diagnostics.simulator.col.result') => match (TRUE) {
+				$step['Why'] !== ''  => pfb_text('diagnostics.simulator.fw.step.unknown', ['why' => pfb_simulator_fw_why($step['Why'])]),
+				$step['Kind'] === 2  => '', // the route says it
+				$step['Kind'] === 1  => $moved ? pfb_text('diagnostics.simulator.fw.step.translated') : pfb_text('diagnostics.simulator.fw.step.not_translated'),
+				default              => $actions[$step['Action']] ?? '?',
+			},
+			pfb_text('diagnostics.simulator.col.rule') => $step['Kind'] === 2 ? '' : $ruleName($step['Rule']),
+			pfb_text('diagnostics.simulator.col.list') => implode(', ', array_column($held, 'Set')),
+			pfb_text('diagnostics.simulator.col.entry') => implode(', ', array_map(static fn (array $set): string => (string) (($set['Entry'] ?? '') === '' ? $set['Addr'] : $set['Entry']), $held)),
+			pfb_text('diagnostics.simulator.col.translated_to') => $moved ? $at($step['After']['Src']) . ' → ' . $at($step['After']['Dst']) : '',
+			pfb_text('diagnostics.simulator.col.route') => $step['Why'] === '' ? $routes($step) : '', // also of a rule with a gateway
+			pfb_text('diagnostics.simulator.col.provided') => $result['Verdict'] === 1 ? '' : $joinAssumes($assumed), // the sentence of a pass has them
+		];
+		$before = $ends($step['After']);
 		$given = [...$given, ...$assumed];
-		$lines[] = $assumed === []
-			? "{$where}: {$what}"
-			: pfb_text('diagnostics.simulator.fw.step.provided', ['step' => "{$where}: {$what}", 'conditions' => $joinAssumes($assumed)]);
 		$last = $step;
 	}
-	$decidedRule = $ruleName($last['Rule'] ?? '');
 	[$status, $text] = match ($result['Verdict']) {
-		1 => ['pass', $given === []
-			? pfb_text('diagnostics.simulator.fw.verdict.pass')
-			: pfb_text('diagnostics.simulator.fw.verdict.pass_provided', ['conditions' => $joinAssumes($given)])],
-		2 => ['blocked', $decidedRule === ''
-			? pfb_text('diagnostics.simulator.fw.verdict.blocked')
-			: pfb_text('diagnostics.simulator.fw.verdict.blocked_by', ['rule' => $decidedRule])],
-		3 => ['blocked', $decidedRule === ''
-			? pfb_text('diagnostics.simulator.fw.verdict.rejected')
-			: pfb_text('diagnostics.simulator.fw.verdict.rejected_by', ['rule' => $decidedRule])],
-		4 => ['blocked', pfb_text('diagnostics.simulator.fw.verdict.no_route')],
-		default => ['unknown', pfb_text('diagnostics.simulator.fw.verdict.unknown', ['why' => pfb_simulator_fw_why($last['Why'] ?? '')])],
+		1 => ['pass', $given === [] ? '' : pfb_text('diagnostics.simulator.fw.verdict.pass_provided', ['conditions' => $joinAssumes($given)])],
+		2, 3, 4 => ['blocked', ''],
+		default => ['unknown', $rows === [] ? pfb_text('diagnostics.simulator.fw.verdict.unknown', ['why' => pfb_simulator_fw_why($last['Why'] ?? '')]) : ''],
 	};
 	$translated = '';
 	if (isset($result['After']['Src'], $result['After']['Dst'])) {
@@ -857,7 +837,7 @@ function pfb_simulator_path(array $result, array $names, array $packet): array {
 			$translated = $afterAt;
 		}
 	}
-	return [$status, $text, $lines, $translated];
+	return [$status, $text, pfb_simulator_rows($rows), $translated];
 }
 
 /**
@@ -918,7 +898,6 @@ function pfb_simulator_finding(array $finding): string {
 	$code = (string) ($finding['code'] ?? '');
 	$params = $finding['params'] ?? [];
 	$policy = pfb_simulator_policy((string) ($params['policy'] ?? ''));
-	$rule = (string) ($params['rule'] ?? '');
 	$name = (string) ($params['name'] ?? '');
 	$rcode = (string) ($params['rcode'] ?? '');
 	$because = implode(', ', array_map('pfb_simulator_title', array_filter(explode(',', (string) ($params['because'] ?? '')), static fn (string $s): bool => $s !== '')));
@@ -929,8 +908,8 @@ function pfb_simulator_finding(array $finding): string {
 			default => pfb_text('diagnostics.simulator.unknown_code', ['code' => $code]),
 		},
 		'dns' => match ($code) {
-			'blocked'           => pfb_text('diagnostics.simulator.finding.dns.blocked', ['policy' => $policy, 'rule' => $rule]),
-			'cname_blocked'     => pfb_text('diagnostics.simulator.finding.dns.cname_blocked', ['policy' => $policy, 'name' => $name, 'rule' => $rule]),
+			'blocked'           => pfb_text('diagnostics.simulator.finding.dns.blocked', ['policy' => $policy]),
+			'cname_blocked'     => pfb_text('diagnostics.simulator.finding.dns.cname_blocked', ['policy' => $policy, 'name' => $name]),
 			'no_aaaa'           => pfb_text('diagnostics.simulator.finding.dns.no_aaaa', ['policy' => $policy]),
 			'safesearch'        => pfb_text('diagnostics.simulator.finding.dns.safesearch', ['policy' => $policy]),
 			'refused'           => pfb_text('diagnostics.simulator.finding.dns.refused'),
@@ -960,9 +939,10 @@ function pfb_simulator_report(array $sim): string {
 	$lines = [pfb_text('diagnostics.simulator.report.header'), ...$sim['input'], '', $sim['verdict'], ...$findings, ''];
 	foreach ($sim['steps'] as $i => $step) {
 		[$word] = pfb_simulator_status_label($step['status']);
-		$lines[] = ($i + 1) . ". {$step['title']} [{$word}]: {$step['text']}";
-		foreach ($step['details'] as $detail) {
-			$lines[] = "   - {$detail}";
+		$lines[] = ($i + 1) . ". {$step['title']} [{$word}]" . ($step['text'] === '' ? '' : ": {$step['text']}");
+		foreach (array_merge(...$step['tables']) as $row) {
+			$cells = array_filter($row, static fn (string $cell): bool => $cell !== '');
+			$lines[] = '   - ' . implode('; ', array_map(static fn (string $label, string $cell): string => "{$label}: {$cell}", array_keys($cells), $cells));
 		}
 	}
 	return implode("\n", $lines) . "\n";
@@ -971,10 +951,11 @@ function pfb_simulator_report(array $sim): string {
 /** The simulation as the page shows it. */
 function pfb_simulator_html(array $sim): string {
 	$h = static fn (string $text): string => htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-	$list = static fn (array $items, bool $ordered = FALSE, string $class = '', bool $mono = FALSE): string =>
-		($ordered ? '<ol' : '<ul') . ($class === '' ? '' : " class=\"{$class}\"") . '>'
-		. implode('', array_map(static fn (string $i): string => '<li>' . ($mono ? '<code>' . $h($i) . '</code>' : $h($i)) . '</li>', $items))
-		. ($ordered ? '</ol>' : '</ul>');
+	$table = static fn (array $rows): string => '<table class="table table-condensed pfb-sim-table"><thead><tr>'
+		. implode('', array_map(static fn (string $label): string => '<th>' . $h($label) . '</th>', array_keys($rows[0]))) . '</tr></thead><tbody>'
+		. implode('', array_map(static fn (array $row): string => '<tr>' . implode('', array_map(
+			static fn (string $label, string $cell): string => '<td data-label="' . $h($label) . '">' . $h($cell) . '</td>', array_keys($row), $row)) . '</tr>', $rows))
+		. '</tbody></table>';
 
 	$phaseTitles = [
 		'dns'      => pfb_text('diagnostics.simulator.phase.dns'),
@@ -997,18 +978,7 @@ function pfb_simulator_html(array $sim): string {
 		foreach ($phaseSteps as $step) {
 			[$word, $class] = pfb_simulator_status_label($step['status']);
 			$autoOpen = in_array($step['status'], ['blocked', 'alert', 'error', 'unknown'], TRUE);
-			$detailHtml = '';
-			if (!empty($step['groups'])) {
-				$groupItems = '';
-				foreach ($step['groups'] as $group) {
-					$groupItems .= '<li>' . $h($group['heading']) . ($group['items'] === [] ? '' : $list($group['items'])) . '</li>';
-				}
-				$detailHtml = '<ul>' . $groupItems . '</ul>';
-			} elseif ($step['details'] !== []) {
-				$ordered = !empty($step['ordered']);
-				$listClass = ($step['id'] ?? '') === 'layers' || ($step['id'] ?? '') === 'cname' ? 'pfb-sim-layers' : '';
-				$detailHtml = $list($step['details'], $ordered, $listClass, !empty($step['mono']));
-			}
+			$detailHtml = implode('', array_map($table, $step['tables']));
 			$detailsBlock = $detailHtml === '' ? '' : '<details' . ($autoOpen ? ' open' : '') . '><summary>' . $h(pfb_text('diagnostics.simulator.result.details')) . '</summary>' . $detailHtml . '</details>';
 			$itemsHtml .= '<li class="pfb-sim-step pfb-sim-step--' . $h($step['status']) . '" value="' . $stepNumber . '">'
 			    . '<div class="pfb-sim-step-head"><strong>' . $h($step['title']) . '</strong> '
@@ -1031,7 +1001,8 @@ function pfb_simulator_html(array $sim): string {
 	    . '</div>';
 
 	$class = ['pass' => 'success', 'blocked' => 'danger'][$sim['status']] ?? 'warning';
-	$findingsHtml = !empty($sim['omit_findings']) || $sim['findings'] === [] ? '' : $list($sim['findings']);
+	$findingsHtml = !empty($sim['omit_findings']) || $sim['findings'] === [] ? ''
+	    : '<ul>' . implode('', array_map(static fn (string $finding): string => '<li>' . $h($finding) . '</li>', $sim['findings'])) . '</ul>';
 	return '<div class="panel panel-default" id="pfb-sim-result"><div class="panel-heading"><h2 class="panel-title">' . $h(pfb_text('diagnostics.simulator.result.title')) . "</h2></div>\n"
 	    . "<div class=\"panel-body\" style=\"padding: 12px;\">{$tupleHtml}\n"
 	    . "<dl class=\"pfb-sim-meta\">{$metaItems}</dl>\n"

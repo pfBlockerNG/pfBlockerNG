@@ -156,7 +156,7 @@ def test_the_page_says_why_a_client_does_not_reach_a_target(
     # One domain, two clients: only Kids' policy denies it
     page = _simulate(webui, f"https://{names.denied}/x", CLIENT_LAN_IP)
     report = _report(page)
-    assert no_address in report and f"Kids blocks the domain: {names.denied}" in report
+    assert no_address in report and "- Blocked by Kids.\n" in report and "   - Policy: Kids; Group: " in report
     answer = helpers.dns_probe_client(client_vm, names.denied)
     assert helpers.is_null_ip(answer), f"civm got {answer!r}, and the page says that Kids is blocked"
 
@@ -166,11 +166,13 @@ def test_the_page_says_why_a_client_does_not_reach_a_target(
     # A feed's domain is blocked for both; an IP list's address by its firewall rule
     for client in (CLIENT_LAN_IP, OTHER_CLIENT):
         report = _report(_simulate(webui, names.listed, client))
-        assert no_address in report and f"blocks the domain: {names.listed}" in report
+        assert no_address in report and "- Blocked by " in report
     report = _report(_simulate(webui, BLOCKED_IP, OTHER_CLIENT, port="8443"))
     assert "The client does not reach the target: the firewall stops the connection." in report
     assert "Connection: TCP 8443, in on LAN" in report
-    assert f'Firewall: {BLOCKED_IP} [Blocked]: Rejected by "{IP_ALIAS} auto rule".' in report
+    assert (
+        f"Firewall: {BLOCKED_IP} [Blocked]\n" in report and f"; Result: Rejected; Rule: {IP_ALIAS} auto rule" in report
+    )
     assert reached in _report(_simulate(webui, FREE_IP, OTHER_CLIENT))
 
     # An IPv4-only name has no IPv6 address, which is no block
@@ -195,7 +197,7 @@ def test_the_page_says_why_a_client_does_not_reach_a_target(
 
     # Without a client: Baseline, which does not deny the domain, and no firewall
     report = _report(_simulate(webui, names.denied))
-    assert "Client: none" in report and "Kids blocks" not in report
+    assert "Client: none" in report and "by Kids" not in report
     assert "Whether the client reaches the target is unknown." in report
 
     # A value that cannot be used is refused, and stays in the form
@@ -401,3 +403,10 @@ def test_each_row_has_a_label_and_the_result_can_be_read_in_both_themes(
         for part, least in (("#sim_clear i", 3), ("#pfb-sim-report", 4.5), (".pfb-sim-tuple", 4.5)):
             contrast = page.locator(part).evaluate(CONTRAST)
             assert contrast >= least, (theme, part, contrast)
+
+    # On a phone each cell has its label, and nothing is cut off
+    page.set_viewport_size({"width": 390, "height": 844})
+    cell = page.locator("#pfb-sim-steps [open] .pfb-sim-table td", has_text="Kids").first
+    assert "Policy" in cell.evaluate("cell => getComputedStyle(cell, '::before').content")
+    assert not page.locator("#pfb-sim-steps [open] .pfb-sim-table thead").first.is_visible()
+    assert page.evaluate("() => document.documentElement.scrollWidth <= document.documentElement.clientWidth")

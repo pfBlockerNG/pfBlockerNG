@@ -166,13 +166,34 @@ if ($pfb_sim_linked) {
 	font-size: 12px;
 	opacity: 0.78;
 }
-.pfb-sim-layers li + li {
-	margin-top: 2px;
+.pfb-sim-table {
+	width: auto;
+	margin: 4px 0 0;
+	overflow-wrap: anywhere;
 }
-.pfb-sim-step details > ul,
-.pfb-sim-step details > ol {
-	margin: 4px 0 0 0;
-	padding-left: 20px;
+.pfb-sim-table > thead > tr > th {
+	border-bottom-width: 1px;
+	font-size: 12px;
+}
+@media (max-width: 767px) {	/* one line for each cell, with its label */
+	.pfb-sim-table > thead,
+	.pfb-sim-table > tbody > tr > td:empty {
+		display: none;
+	}
+	.pfb-sim-table > tbody > tr {
+		display: block;
+		padding: 4px 0;
+		border-top: 1px solid rgba(127, 127, 127, 0.25);
+	}
+	.pfb-sim-table > tbody > tr > td {
+		display: block;
+		padding: 1px 0;
+		border: 0;
+	}
+	.pfb-sim-table > tbody > tr > td::before {
+		content: attr(data-label) ": ";
+		font-weight: 600;
+	}
 }
 #pfb-sim-report {
 	font-family: monospace;

@@ -97,7 +97,7 @@ final class PfbSimulatorUiImprovementsTest extends TestCase
 		]), [self::firewall(1)]);
 		$clientStep = array_column($single['steps'], NULL, 'title')['Client'];
 		$this->assertSame('Baseline', $clientStep['text']);
-		$this->assertSame([], $clientStep['details']);
+		$this->assertSame([], $clientStep['tables']);
 
 		$multi = $this->simulate(self::answer([
 			['id' => 'clients', 'status' => 'pass', 'code' => 'policies', 'details' => [
@@ -109,30 +109,11 @@ final class PfbSimulatorUiImprovementsTest extends TestCase
 		]), [self::firewall(1)]);
 		$multiStep = array_column($multi['steps'], NULL, 'title')['Client'];
 		$this->assertSame('p.kids → Baseline', $multiStep['text']);
-		$this->assertStringNotContainsString('Policies, in order', implode("\n", $multiStep['details']));
-		$this->assertContains('User: Kim', $multiStep['details']);
-		$this->assertContains('p.night does not apply, because the time is outside its Schedule.', $multiStep['details']);
+		$this->assertSame([[['User' => 'Kim']], [['Policy that does not apply' => 'p.night', 'Reason' => 'The time is outside its Schedule']]], $multiStep['tables'],
+			'the line has the policies that apply');
 	}
 
-	public function testListedStepDistinguishesPermitRuleAndHandlesEmptyPermit(): void
-	{
-		$withPermit = pfb_simulator_step(['id' => 'layers', 'status' => 'pass', 'code' => 'listed', 'params' => ['policy' => 'p.kids', 'rule' => 'google.com']]);
-		$this->assertSame('Matched in p.kids, but permitted by google.com.', $withPermit['text']);
-
-		$withoutPermit = pfb_simulator_step(['id' => 'layers', 'status' => 'pass', 'code' => 'listed', 'params' => ['policy' => 'p.kids', 'rule' => '']]);
-		$this->assertSame('Matched in p.kids, but permitted by another rule.', $withoutPermit['text']);
-		$this->assertStringNotContainsString('()', $withoutPermit['text']);
-	}
-
-	public function testNotTranslatedHasNoStrayComma(): void
-	{
-		$passed = self::firewall(1, ['Kind' => 1, 'Action' => 0, 'Rule' => 'rdr/1']);
-		$sim = $this->simulate(self::answer([self::lists(['198.51.100.7' => ['pass', 'no_match']])]), [$passed]);
-		$fw = array_column($sim['steps'], NULL, 'title')['Firewall: 198.51.100.7'];
-		$this->assertSame(['In on igb1: not translated by rdr/1'], $fw['details']);
-	}
-
-	public function testHtmlGroupsStepsByPhaseAutoExpandsBlockedAndNestsIpSets(): void
+	public function testHtmlGroupsStepsByPhaseAutoExpandsBlockedAndTabulatesTheFacts(): void
 	{
 		$lists = self::lists(['198.51.100.7' => ['blocked', 'blocked']], 'blocked', 'blocked');
 		$lists['details'][0]['sets'] = [[
@@ -152,8 +133,8 @@ final class PfbSimulatorUiImprovementsTest extends TestCase
 		$this->assertSame(3, substr_count($html, '<section class="pfb-sim-phase"'));
 		$this->assertStringContainsString('pfb-sim-step--blocked', $html);
 		$this->assertStringContainsString('<details open>', $html);
-		$this->assertStringContainsString('<ol class="pfb-sim-layers">', $html);
-		$this->assertMatchesRegularExpression('~<li>198\.51\.100\.7 \(NL\):[^<]*<ul><li>pfB_Abuse_v4~', $html);
+		$this->assertStringContainsString('<td data-label="Group">DNSBL_Ads</td><td data-label="Feed">Ads_feed</td>', $html);
+		$this->assertStringContainsString('<td data-label="List">pfB_Abuse_v4</td>', $html);
 	}
 
 	public function testPassVerdictOmitsRedundantNoneFinding(): void
