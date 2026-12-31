@@ -4012,14 +4012,6 @@ def test_corrupt_group_actions_render_repairably(
         assert not restore_errors, f"corrupt-action fixture restore failed: {restore_errors}"
 
 
-# The setup wizard's DNSBL step. Core wizard.php renders ONE step per GET, indexed by a 0-based `stepid` (verified
-# against pfSense upstream wizard.php: `$stepid` defaults to "0" and indexes $pkg['step']
-# directly). The DNSBL step is the 4th <step> (<id>4</id>, "DNSBL Settings")
-# in pfblockerng_wizard.xml -> stepid=3. PAGE_TABLE has only the first step of the wizard, so this one gets
-# its own render assertion.
-_WIZARD_DNSBL_STEP = "/wizard.php?xml=pfblockerng_wizard.xml&stepid=3"
-
-
 def test_group_action_validator_is_strict_on_appliance(smoke_vm: SmokeVM, webui: WebUI) -> None:  # noqa: ARG001
     """Issue #1346: shipped validator rejects cross-group and non-string actions."""
     result = helpers.php_eval(
@@ -4068,38 +4060,20 @@ def test_wizard_welcome_step_renders_the_fluid_support_logo(
     assert "enable-background" not in body, "wizard logo still carries the retired enable-background"
 
 
-# Step 2 ("pfBlockerNG Components") is the second <step> -> stepid=1.
-_WIZARD_COMPONENTS_STEP = "/wizard.php?xml=pfblockerng_wizard.xml&stepid=1"
-
-
-def test_wizard_components_step_columns_sit_in_rows(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:
-    """The step-2 callouts render inside Bootstrap rows (issue #2890).
-
-    Without a row parent the columns carry uncancelled negative gutters, which is
-    visible only in the shipped markup -- the PHP pin proves the source.
-    """
-    resp = webui.get(_WIZARD_COMPONENTS_STEP)
-    result = evaluate_render(_WIZARD_COMPONENTS_STEP, resp.status_code, resp.text, ("pfBlockerNG Components",))
-    assert result.ok, f"wizard components step render oracle failed: {result.detail}"
-    body = resp.text
-    assert "CAUTION BEFORE PROCEEDING!" in body, "step 2 lost its caution callout"
-    caution = body.index("CAUTION BEFORE PROCEEDING!")
-    assert 'class="row"' in body[max(0, caution - 400) : caution], (
-        "step 2's caution callout is not inside a Bootstrap row"
-    )
-
-
-def test_wizard_dnsbl_step_renders_without_the_vip(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:
-    """Issue #4053: the wizard DNSBL step renders cleanly and offers no DNSBL VIP or web server port.
-
-    `php_error_log_guard` enrolls this GET in the module-level no-growth sweep.
-    """
-    resp = webui.get(_WIZARD_DNSBL_STEP)
-    result = evaluate_render(_WIZARD_DNSBL_STEP, resp.status_code, resp.text, ("DNSBL Settings",))
-    assert result.ok, f"wizard DNSBL-step render oracle failed: {result.detail}"
-    body = resp.text
-    for retired in ("pfb_dnsvip_auto", "Auto VIP", "pfb_dnsvip4", "pfb_dnsvip6", "pfb_dnsport"):
-        assert retired not in body, f"wizard DNSBL step still renders {retired!r}"
+# Core's wizard.php renders one step per GET, by a stepid from 0. PAGE_TABLE has only the first step.
+@pytest.mark.parametrize(
+    ("stepid", "title", "shows"),
+    [(1, "Networks", "Your Networks"), (2, "Feeds", "Spamhaus DROP"), (3, "pfBlockerNG Finalize", "Finish")],
+)
+def test_a_later_step_of_the_wizard_renders(
+    webui: WebUI, php_error_log_guard: PhpErrorLogGuard, stepid: int, title: str, shows: str
+) -> None:
+    path = f"/wizard.php?xml=pfblockerng_wizard.xml&stepid={stepid}"
+    resp = webui.get(path)
+    result = evaluate_render(path, resp.status_code, resp.text, (title,))
+    assert result.ok, f"{path}: {result.detail}"
+    assert re.search(rf"<h2[^>]*>\s*{title}\s*<", resp.text), f"{path} has another title"
+    assert shows in resp.text
 
 
 def test_general_wizard_disable_get_is_state_free(

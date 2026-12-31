@@ -19,19 +19,19 @@ final class WizardIpSectionAutoruleSuffixTest extends TestCase
 	{
 		$source = file_get_contents(dirname(__DIR__, 2) . self::WIZARD);
 		$start  = $source === FALSE ? FALSE : strpos($source, "\t\$new_config['pfblockerngipsettings']['config'][0]['enable_dup']");
-		$end    = $start === FALSE ? FALSE : strpos($source, "\n\n\t// foreign section", $start);
+		$end    = $start === FALSE ? FALSE : strpos($source, "\n\n\t\$dnsbl_section", $start);
 		if ($source === FALSE || $start === FALSE || $end === FALSE) {
 			throw new RuntimeException('test bootstrap: wizard IP section region not found');
 		}
 
 		$saved_config = $GLOBALS['config'] ?? NULL;
 		try {
-			$GLOBALS['config'] = ['pfblockerng_wizard' => ['step2' => ['inbound_interface' => 'wan', 'outbound_interface' => 'lan']]];
+			$GLOBALS['config'] = ['pfblockerng_wizard' => ['step2' => ['outbound_interface' => 'lan']]];
 			$new_config = [];
 			eval(substr($source, $start, $end - $start));
 			$section = $new_config['pfblockerngipsettings']['config'][0] ?? NULL;
 			$this->assertIsArray($section, 'vacuity guard: the wizard region built the IP section');
-			$this->assertSame('wan', $section['inbound_interface'], 'vacuity guard: the region ran against the seeded wizard step');
+			$this->assertSame('lan', $section['outbound_interface'], 'vacuity guard: the region ran against the seeded wizard step');
 
 			$GLOBALS['config'] = [];
 			config_set_path(self::SECTION, $section);

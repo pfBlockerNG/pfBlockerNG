@@ -35,9 +35,14 @@ $pkg['step'] = pfb_wizard_texts($pkg['step']);
 // pfSense's wizard.php shows the texts it finds in $pkg, the steps it read from the XML file. It loads this file before it shows a step.
 // The buttons have their texts in the XML file: wizard.php makes the name of a button's field from its text, and pfSense translates it.
 function pfb_wizard_texts(array $steps): array {
-	$warning = '<span class="text-danger">' . pfb_text_html('common.warning') . '</span> ';
+	$warning = !pfb_wizard_settings_stored() ? '' : '
+		<div class="alert alert-danger" role="alert">
+			<i class="fa-solid fa-triangle-exclamation"></i> ' . pfb_text_html('wizard.warning.start') . '
+		</div>';
+	// Next on the first page forgets the answers of an earlier run, unless Back led there
+	$back = empty($_POST['back']) ? '' : '<input type="hidden" name="pfb_wizard_back" value="1">';
 	$texts = array(
-		array('title' => pfb_text('wizard.start.title'), 'description' => '
+		array('title' => pfb_text('wizard.start.title'), 'description' => $back . $warning . '
 		<div class="row">
 		<div class="col-sm-9">
 			<h4>' . pfb_text_html('wizard.start.welcome') . '</h4>
@@ -46,7 +51,7 @@ function pfb_wizard_texts(array $steps): array {
 				'creator' => '<a target="_blank" rel="noopener noreferrer" href="https://github.com/BBcan177">BBcan177</a>',
 				'maintainer' => '<a target="_blank" rel="noopener noreferrer" href="https://github.com/andrebrait">André Brait</a>')) . '</p>
 
-			<ul class="list-inline" style="margin-top: 4px; margin-bottom: -2px; border-style: outset; border-bottom-color: #8B181B; border-right-color: #8B181B; border-width: 2px;">
+			<ul class="list-inline">
 				<li class="list-inline-item"><a target="_blank" rel="noopener noreferrer" href="https://pfblockerng.com">
 					<span style="color: #8B181B;" class="fa-solid fa-globe"></span> ' . pfb_text_html('general.support.homepage') . '</a></li>
 				<li class="list-inline-item"><a target="_blank" rel="noopener noreferrer" href="https://twitter.com/intent/follow?screen_name=BBcan177">
@@ -78,41 +83,21 @@ function pfb_wizard_texts(array $steps): array {
 		</div>
 		</div>
 		'),
-		array('title' => pfb_text('wizard.components.title'), 'description' => '
-		<div class="row">
-		<div class="col-sm-4 alert alert-warning clearfix" role="alert">' . pfb_text_html('wizard.components.caution') . '</div>
-		</div>
-		<div class="row">
-		<div class="col-sm-11 alert-info" style="border-style: outset; border-bottom-color: #8B181B; border-right-color: #8B181B; border-width: 2px;">
-			<ul>
-				<li>' . pfb_text_html('wizard.components.default_setup') . '</li>
-				<li>' . pfb_text_html('wizard.components.new_installations') . '</li>
-				<li>' . $warning . pfb_text_html('wizard.components.replaces') . '</li>
-				<li>' . pfb_text_html('wizard.components.installed') . '</li>
-			</ul>
-			<dl class="dl-horizontal responsive">
-				<dt><strong>IP</strong>:</dt>
-				<dd>' . pfb_text_html('wizard.components.ip') . '</dd>
-
-				<dt><strong>DNSBL</strong>:</dt>
-				<dd>' . pfb_text_html('wizard.components.dnsbl') . '</dd>
-			</dl>
-		</div>
-		</div>
-		'),
-		array('title' => pfb_text('wizard.ip.title'), 'description' => pfb_text_html('wizard.ip.help')),
-		array('title' => pfb_text('wizard.dnsbl.title'), 'description' => pfb_text_html('wizard.dnsbl.help')),
-		array('title' => pfb_text('wizard.finish.title'), 'description' => pfb_text_html('wizard.finish.collected') . '
-			<p>' . $warning . pfb_text_html('wizard.finish.replaces') . '</p>
-			' . pfb_text_html('wizard.finish.save')),
+		array('title' => pfb_text('wizard.ip.title'), 'description' => ''),
+		array('title' => pfb_text('tab.feeds'), 'description' => pfb_text_html('wizard.feeds.help', array(), array('link' => pfb_wizard_feeds_link()))),
+		array('title' => pfb_text('wizard.finish.title'), 'description' => ''),	// pfb_wizard_show_finish() describes it
 	);
 	$fields = array(
 		'pfb_wizard_disable'	=> array('displayname' => pfb_text('wizard.disable.label'), 'description' => pfb_text_html('wizard.disable.help')),
-		'inbound_interface'	=> array('displayname' => pfb_text('wizard.ip.inbound.label'), 'description' => pfb_text_html('wizard.ip.inbound.help')),
 		'outbound_interface'	=> array('displayname' => pfb_text('wizard.ip.outbound.label'), 'description' => pfb_text_html('wizard.ip.outbound.help')),
-		'dnsbl_configuration'	=> array('name' => pfb_text('wizard.dnsbl.section')),
-		'suppression'		=> array('displayname' => pfb_text('wizard.dnsbl.whitelist.label'), 'description' => pfb_text_html('wizard.dnsbl.whitelist.help')),
+		'feed_spamhaus'		=> array('description' => pfb_text_html('wizard.feeds.spamhaus.help')),
+		'feed_oisd'		=> array('description' => pfb_text_html('wizard.feeds.oisd.help')),
+		'feed_adguard'		=> array('description' => pfb_text_html('wizard.feeds.adguard.help')),
+		'feed_referral'		=> array('description' => pfb_text_html('wizard.feeds.referral.help')),
 	);
+	foreach (pfb_wizard_feed_names() as $choice => $name) {
+		$fields["feed_{$choice}"]['displayname'] = $name;
+	}
 	foreach ($texts as $step => $text) {
 		$steps[$step] = $text + $steps[$step];
 		foreach ($steps[$step]['fields']['field'] as $key => $field) {
@@ -120,6 +105,79 @@ function pfb_wizard_texts(array $steps): array {
 		}
 	}
 	return $steps;
+}
+
+// The choices of the Feeds step, and the feeds of the catalog that each adds, by type.
+const PFB_WIZARD_FEEDS = array(
+	'spamhaus'	=> array('ipv4' => 'e7c19bf8-2560-4726-9d26-0dcb49c0a092', 'ipv6' => '0acbed61-9396-4696-8c1c-8bc56b6cad09'),
+	'oisd'		=> array('dnsbl' => '3bec9ade-1f21-4419-8b82-7ceb9367c43c'),
+	'adguard'	=> array('dnsbl' => '9f6c41d1-b25c-49a0-9e59-dafd9bf7c96e'),
+	'referral'	=> array('dnsbl' => 'ef6f4f4f-9fa4-40ce-84b0-a3cc9895f80f'),	// allows, and blocks nothing
+);
+
+/**
+ * What the installer stores on a new installation where it is not the default. Finish stores it again, and a different value is a setting to lose.
+ *
+ * @return array<string, string>
+ */
+function pfb_wizard_new_installation(): array {
+	return array(
+		PFB_SECTIONS['gen'] . '/pfb_require_converter_scripts'	=> 'on',
+		PFB_SECTIONS['ip'] . '/suppression_cidr'		=> '8',
+		PFB_SECTIONS['ip'] . '/suppression_cidr_v6'		=> '32',
+		PFB_SECTIONS['dnsbl'] . '/pfb_psl_feed_private_policy'	=> 'apex',
+		PFB_SECTIONS['dnsbl'] . '/pfb_psl_feed_icann_policy'	=> 'apex',
+		PFB_SECTIONS['dns'] . '/pfb_dns_dnsbl_migrated'		=> 'on',
+	);
+}
+
+/** The names of the choices of the Feeds step, as plain text. @return array<string, string> */
+function pfb_wizard_feed_names(): array {
+	return array('spamhaus' => pfb_text('wizard.feeds.spamhaus.label'), 'oisd' => pfb_text('wizard.feeds.oisd.label'),
+		'adguard' => pfb_text('wizard.feeds.adguard.label'), 'referral' => pfb_text('wizard.feeds.referral.label'));
+}
+
+function pfb_wizard_feeds_link(): string {
+	return '<a target="_blank" rel="noopener noreferrer" href="/pfblockerng/pfblockerng_feeds.php">' . pfb_text_html('tab.feeds') . '</a>';
+}
+
+/** The choices of the Feeds step as it was last left; before that, those checked at the start. @return list<string> */
+function pfb_wizard_chosen(): array {
+	return array_values(array_intersect(array_keys(PFB_WIZARD_FEEDS), explode(',', config_get_path('pfblockerng_wizard/step3/feeds') ?? 'spamhaus,oisd')));
+}
+
+/** Whether the answers are stored that Finish needs. Finish deletes them, so it resets nothing when it is posted again (issue #3576). */
+function pfb_wizard_answered(): bool {
+	return !empty(config_get_path('pfblockerng_wizard/step2/outbound_interface')) && config_get_path('pfblockerng_wizard/step3/feeds') !== NULL;
+}
+
+/** Whether more settings are stored than the installer writes on a new installation. In doubt they are: the wizard then warns that it deletes them. */
+function pfb_wizard_settings_stored(): bool {
+	$leaves = static function (mixed $value, string $path) use (&$leaves): array {
+		if (!is_array($value)) {
+			return array($path => (string) $value);
+		}
+		$found = array();
+		foreach ($value as $key => $one) {
+			$found += $leaves($one, "{$path}/{$key}");
+		}
+		return $found;
+	};
+	$default = array();
+	foreach (pfb_registry_pass(array()) as $section => $values) {
+		$default += $leaves($values, $section);
+	}
+	$stored = $leaves(pfb_settings_family_owned_sections(), 'installedpackages');
+	unset($stored[PFB_SECTIONS['gen'] . '/settings_family'], $stored['installedpackages/pfblockerng/pfb_wizard_skip']);
+	// the installer draws the time of the updates (issue #6620), and Finish keeps it
+	unset($stored[PFB_SECTIONS['gen'] . '/pfb_schedule_hour'], $stored[PFB_SECTIONS['gen'] . '/pfb_schedule_minute']);
+	$new = pfb_wizard_new_installation();
+	foreach ($stored as $path => $value) {
+		if ($value !== ($new[$path] ?? $default[$path] ?? '')) {
+			return TRUE;
+		}
+	}
+	return FALSE;
 }
 
 // Persist the 'Do Not Show This Again' choice ('disable' only; 'skip' is
@@ -161,20 +219,65 @@ function pfb_wizard_skip_check() {
 	exit;
 }
 
-function step2_stepbeforeformdisplay() {
+function step1_submitphpaction() {
+	pfb_wizard_skip_check();
+	if (empty($_POST['pfb_wizard_back'])) {
+		// foreign section: pfblockerng_wizard is a wizard temp section, not in registry
+		config_del_path('pfblockerng_wizard');
+	}
+}
+
+// wizard.php calls the functions named pfb_wizard_show_* before it shows their step
+function pfb_wizard_show_interfaces() {
 	global $pkg, $stepid, $pfb_wizard;
 
-	// foreign section: pfblockerng_wizard is a wizard temp section, not in registry
-	config_del_path('pfblockerng_wizard');
+	$field = &$pkg['step'][$stepid]['fields']['field'][0];
+	$field['options']['option'] = array();
+	foreach ($pfb_wizard['interface_list'] as $value => $name) {
+		$field['options']['option'][] = array('name' => $name, 'value' => $value);
+	}
+	$field['size'] = $pfb_wizard['interface_list_cnt'];
+}
 
-	$fields	= &$pkg['step'][2]['fields']['field'];
+// Checks the chosen feeds, and adds the license of each to its text, as the Feeds page shows it.
+function pfb_wizard_show_feeds() {
+	global $pkg, $stepid;
 
-	for ($key = 0; $key < 2; $key++) {
-		$fields[$key]['options']['option'] = array();
-		foreach ($pfb_wizard['interface_list'] as $value => $name) {
-			$fields[$key]['options']['option'][]	= array('name' => $name, 'value' => $value);
-			$fields[$key]['size']			= $pfb_wizard['interface_list_cnt'];
+	$chosen = pfb_wizard_chosen();
+	foreach ($pkg['step'][$stepid]['fields']['field'] as &$field) {
+		if (!str_starts_with($field['name'], 'feed_')) {
+			continue;
 		}
+		$choice = substr($field['name'], strlen('feed_'));
+		if (in_array($choice, $chosen, TRUE)) {
+			$field['value'] = 'on';
+		}
+		$gtype = array_key_first(PFB_WIZARD_FEEDS[$choice]);
+		$feed = array_column(pfb_catalog_offers($gtype), NULL, 'id')[PFB_WIZARD_FEEDS[$choice][$gtype]] ?? NULL;
+		if ($feed !== NULL) {
+			$field['description'] .= '<br />' . pfb_text_html('feeds.license.label') . ' ' . pfb_feed_license_html($feed) . ' &middot; ' . pfb_text_html('feeds.filter.commercial') . ' ' . pfb_feed_commercial_html($feed);
+		}
+	}
+}
+
+function pfb_wizard_show_finish() {
+	global $description;
+
+	$chosen = pfb_wizard_chosen();
+	if ($chosen === array()) {
+		$description = '<p>' . pfb_text_html('wizard.finish.nothing') . '</p>';
+	} else {
+		$dns = array_column(array_intersect_key(PFB_WIZARD_FEEDS, array_flip($chosen)), 'dnsbl') !== array();
+		$names = array_map('htmlspecialchars', array_intersect_key(pfb_wizard_feed_names(), array_flip($chosen)));
+		$description = '<p>' . pfb_text_html('wizard.finish.adds') . '</p><ul><li>' . implode('</li><li>', $names) . '</li></ul>'
+			. '<p>' . ($dns ? pfb_text_html('wizard.finish.whitelist') : pfb_text_html('wizard.finish.no_domains')) . '</p>'
+			. ($chosen === array('referral') ? '<p>' . pfb_text_html('wizard.finish.only_allows') . '</p>' : '');
+	}
+	if (pfb_wizard_settings_stored()) {
+		$description .= '
+		<div class="alert alert-danger" role="alert">
+			<i class="fa-solid fa-triangle-exclamation"></i> ' . pfb_text_html('wizard.warning.finish') . '
+		</div><input type="hidden" name="pfb_wizard_warned" value="1">';
 	}
 }
 
@@ -185,67 +288,59 @@ function step2_submitphpaction() {
 
 	if ($_POST) {
 		if (!empty($_POST['back'])) {	// pfSense posts the translated label of the button
-			$stepid = 0;
+			$stepid = -1;
 			return;
 		}
 
 		// issue #6449: a browser sends no field for a list with nothing selected
-		foreach (array($_POST['inbound_interface'] ?? '', $_POST['outbound_interface'] ?? '') as $wizard_interface) {
-			if (empty($wizard_interface)) {
-				$input_errors['missing'] = pfb_text('wizard.ip.error.missing');	// once, for both lists
-				continue;
-			}
-			if (is_array($wizard_interface)) {
-				foreach ($wizard_interface as $w_interface) {
-					if (!array_key_exists($w_interface, $pfb_wizard['interface_list'])) {
-						$input_errors[] = pfb_text('wizard.ip.error.invalid');
-					}
-				}
-			}
-			elseif (!array_key_exists($wizard_interface, $pfb_wizard['interface_list'])) {
-				$input_errors[] = pfb_text('wizard.ip.error.invalid');
-			}
+		$chosen = (array) ($_POST['outbound_interface'] ?? array());
+		if ($chosen === array()) {
+			$input_errors['missing'] = pfb_text('wizard.ip.error.missing');
+		} elseif (array_diff($chosen, array_keys($pfb_wizard['interface_list'])) !== array()) {
+			$input_errors[] = pfb_text('wizard.ip.error.invalid');
 		}
-
 		if ($input_errors) {
-			step2_stepbeforeformdisplay(); // Reload interface options
-			$stepid = 1;
-			return;
+			$stepid = 0;
 		}
 	}
-
-	// foreign section: pfblockerng_wizard is a wizard temp section, not in registry
-	config_set_path('pfblockerng_wizard/step2/inbound_interface', implode(',', (array)$_POST['inbound_interface']));
-	// foreign section: pfblockerng_wizard is a wizard temp section, not in registry
-	config_set_path('pfblockerng_wizard/step2/outbound_interface', implode(',', (array)$_POST['outbound_interface']));
 }
 
 // issue #3539: the DNSBL settings section the wizard writes (slice order is config order). The wizard sets up a fresh
-// install, so it stores the fresh-install policy; its ADs_Basic group follows it.
-function pfb_wizard_dnsbl_section(): array {
+// install, so it stores the fresh-install policy, and its groups follow it.
+function pfb_wizard_dnsbl_section(bool $on): array {
 	$registry = pfb_cfg_registry();
-	return array('pfb_dnsbl' => 'on',
+	return array('pfb_dnsbl' => $on ? 'on' : '',
+		'pfb_psl_feed_private_policy' => 'apex', 'pfb_psl_feed_icann_policy' => 'apex',	// issue #2371: the registry defaults are for an upgrade
+		'pfb_dnsbl_parse_mode' => $registry['dnsbl/pfb_dnsbl_parse_mode']['default'],	// without the key the next upgrade takes the mode of 3.2
 		'global_log_mode' => $registry['dnsbl/global_log_mode']['default'], 'block_response' => $registry['dnsbl/block_response']['default'],
 		'block_log' => $registry['dnsbl/block_log']['default']);
 }
 
 /**
- * The catalog's group $info as step 4 stores it, without the feeds that need a registration or credentials (issue #4983) or are discontinued.
+ * The feeds and groups that the choices $chosen of the Feeds step add, by type. Each feed is in the group of its first category, as on the Feeds page.
  *
- * @return array{0: list<array<string, mixed>>, 1: array<string, mixed>} its feeds, and the group
+ * @param list<string> $chosen
+ * @return ?array<string, array{feeds: list<array<string, mixed>>, groups: list<array<string, mixed>>}> NULL when the catalog lacks one of the feeds
  */
-function pfb_wizard_group(string $gtype, string $name, array $info): array {
-	$feeds = $items = array();
-	foreach ($info['feeds'] ?? array() as $entry) {
-		if (isset($entry['register']) || isset($entry['credential']) || ($entry['status'] ?? '') == 'discontinued') {
-			continue;
+function pfb_wizard_groups(array $chosen): ?array {
+	$added = array();
+	foreach ($chosen as $choice) {
+		foreach (PFB_WIZARD_FEEDS[$choice] as $gtype => $id) {
+			$entry = array_column(pfb_catalog_offers($gtype), NULL, 'id')[$id] ?? NULL;
+			if ($entry === NULL) {
+				return NULL;
+			}
+			$dnsbl = $gtype === 'dnsbl';
+			$category = $entry['categories'][0] ?? '';
+			$name = pfb_category_group_name($category);
+			$added[$gtype]['feeds'][] = pfb_feed_of_catalog($entry, pfb_catalog_frequencies($gtype)[$id] ?? '', array_column($added[$gtype]['feeds'] ?? array(), 'name'));
+			$added[$gtype]['groups'][$name] ??= array('aliasname' => $name, 'description' => pfb_catalog_categories($gtype)[$category]['description'] ?? '')
+				+ ($dnsbl ? array('action' => 'unbound', 'block_response' => 'default', 'block_log' => 'default', 'order' => 'default') : array('action' => 'Deny_Outbound', 'aliaslog' => 'enabled'))
+				+ array('item' => array());
+			$added[$gtype]['groups'][$name]['item'][] = array('kind' => 'feed', 'state' => 'Enabled', 'feed' => $id) + ($dnsbl ? array('action' => $entry['permit'] ? 'Permit' : 'Deny') : array());
 		}
-		$feeds[] = $feed = pfb_feed_of_catalog($entry, $gtype === 'dnsbl' ? 'EveryDay' : '01hour', array_column($feeds, 'name'));
-		$items[] = array('kind' => 'feed', 'state' => 'Enabled', 'feed' => $feed['id']) + ($gtype === 'dnsbl' ? array('action' => 'Deny') : array());
 	}
-	return array($feeds, array('aliasname' => $name, 'description' => $info['description'] ?? '')
-		+ ($gtype === 'dnsbl' ? array('action' => 'unbound', 'block_response' => 'default', 'block_log' => 'default', 'order' => 'default') : array('action' => 'Deny_Outbound', 'aliaslog' => 'enabled'))
-		+ array('item' => $items));
+	return array_map(static fn(array $a): array => array('feeds' => $a['feeds'], 'groups' => array_values($a['groups'])), $added);
 }
 
 function step3_submitphpaction() {
@@ -253,27 +348,51 @@ function step3_submitphpaction() {
 
 	pfb_wizard_skip_check();
 
-	if ($_POST) {
-		if (!empty($_POST['back'])) {	// pfSense posts the translated label of the button
-			$stepid = 0;
-			return;
-		}
+	// foreign section: pfblockerng_wizard is a wizard temp section, not in registry. Not a bound field: wizard.php forgets one that is not checked
+	config_set_path('pfblockerng_wizard/step3/feeds',
+		implode(',', array_filter(array_keys(PFB_WIZARD_FEEDS), static fn(string $choice): bool => !empty($_POST["feed_{$choice}"]))));
+	if (!empty($_POST['back'])) {	// pfSense posts the translated label of the button
+		$stepid = 0;
 	}
 }
 
 function step4_submitphpaction() {
 	global $pfb, $input_errors, $stepid;
-	// wizard.php increments $stepid after this action: a refusal sets 3, so the Finalize step (4) is re-rendered.
+	// wizard.php increments $stepid after this action: Back sets 1, and a refusal 2, so that the last page (3) is shown again.
 
 	pfb_wizard_skip_check();
-
-	// Load all pfBlockerNG Feeds
-	$feed_info_raw = pfb_feeds_catalog();
-	if (!isset($feed_info_raw['ipv4']['PRI1'], $feed_info_raw['dnsbl']['ADs_Basic'])) {
-		$input_errors[] = pfb_text('wizard.finish.error.feeds');
-		$stepid = 3;
+	if (!empty($_POST['back'])) {
+		$stepid = 1;
 		return;
 	}
+	if (!pfb_wizard_answered()) {
+		if (pfb_alerts_user_config_readonly()) {	// pfSense stored none of this user's answers, and would not store the settings
+			$input_errors[] = pfb_text('wizard.finish.error.not_written');
+			$stepid = 2;
+			return;
+		}
+		if (config_get_path('pfblockerng_wizard/step3/feeds') !== NULL) {	// the browser's Back after a Finish led to the feeds again
+			$input_errors[] = pfb_text('wizard.ip.error.missing');
+			$stepid = 0;
+			return;
+		}
+		// a second click on Finish: the first one has saved everything
+		header("Location: /pfblockerng/pfblockerng_update.php?wizard=reload");
+		exit;
+	}
+
+	$added = pfb_wizard_groups(pfb_wizard_chosen());
+	if ($added === NULL) {
+		$input_errors[] = pfb_text('wizard.finish.error.feeds');
+		$stepid = 2;
+		return;
+	}
+	// The page had no warning, and settings were saved after it was shown: show it again, now with the warning
+	if (empty($_POST['pfb_wizard_warned']) && pfb_wizard_settings_stored()) {
+		$stepid = 2;
+		return;
+	}
+	$dns = isset($added['dnsbl']);
 
 	$pfb_general_schedule = PfbConfig::readSection('installedpackages/pfblockerng/config/0');
 
@@ -283,6 +402,7 @@ function step4_submitphpaction() {
 	// Add default pfBlockerNG configuration
 	// foreign structure: bulk wizard init reads the whole installedpackages blob for re-write; not routed per-key
 	$new_config = config_get_path('installedpackages');
+	$new_config['pfblockerng']['config'][0]['settings_family']			= pfb_settings_family_from_version((string) pfb_pkg_ver()) ?? PFB_NIGHTLY_SETTINGS_FAMILY;	// issue #4095: without it the next upgrade restores older settings
 	$new_config['pfblockerng']['config'][0]['enable_cb']				= 'on';
 	$new_config['pfblockerng']['config'][0]['pfb_keep']				= 'on';
 	$new_config['pfblockerng']['config'][0]['pfb_require_converter_scripts']	= 'on';	// a fresh install's value (issue #5136): the registry default is off
@@ -290,11 +410,12 @@ function step4_submitphpaction() {
 	$new_config['pfblockerng']['config'][0]['pfb_schedule_weekday']		= pfb_schedule_numeric_token($pfb_general_schedule['pfb_schedule_weekday'] ?? NULL, 1, 7) ?? '7';
 	$new_config['pfblockerng']['config'][0]['pfb_schedule_hour']		= pfb_schedule_numeric_token($pfb_general_schedule['pfb_schedule_hour'] ?? NULL, 0, 23) ?? '0';
 	$new_config['pfblockerng']['config'][0]['pfb_schedule_minute']		= pfb_schedule_minute_token($pfb_general_schedule['pfb_schedule_minute'] ?? NULL) ?? '0';
+	$new_config['pfblockerng']['config'][0]['pfb_alias_delta_mode']			= pfb_cfg_registry()['gen/pfb_alias_delta_mode']['default'];	// without the key the next upgrade takes the mode of 3.2
 	$new_config['pfblockerng']['config'][0]['skipfeed']				= pfb_schedule_numeric_token($pfb_general_schedule['skipfeed'] ?? NULL, 0, 6) ?? '3';
 
 	$new_config['pfblockerngipsettings']['config'][0]['enable_dup']			= 'on';
 	$new_config['pfblockerngipsettings']['config'][0]['suppression']		= 'on';
-	$new_config['pfblockerngipsettings']['config'][0]['inbound_interface']		= config_get_path('pfblockerng_wizard/step2/inbound_interface');
+	$new_config['pfblockerngipsettings']['config'][0]['inbound_interface']		= 'wan';	// the wizard makes no inbound rule
 	$new_config['pfblockerngipsettings']['config'][0]['inbound_deny_action']	= 'block';
 	$new_config['pfblockerngipsettings']['config'][0]['outbound_interface']		= config_get_path('pfblockerng_wizard/step2/outbound_interface'); 
 	$new_config['pfblockerngipsettings']['config'][0]['outbound_deny_action']	= 'reject';	
@@ -302,26 +423,24 @@ function step4_submitphpaction() {
 	$new_config['pfblockerngipsettings']['config'][0]['autorule_suffix']		= 'autorule';	// the registry fresh-install default, written so the upgrade grandfather pass cannot flip it
 	$new_config['pfblockerngipsettings']['config'][0]['suppression_cidr']		= '8';	// the fresh-install limits (issue #3413): the wizard rebuilds this section after the installer seeded them
 	$new_config['pfblockerngipsettings']['config'][0]['suppression_cidr_v6']	= '32';
+	$new_config['pfblockerngipsettings']['config'][0]['enable_rdns']		= '';	// off, as on a new installation: without the key the next upgrade turns it on
 
-	// foreign section: pfblockerng_wizard/step3/* are wizard temp keys, not in registry
-	$dnsbl_section = pfb_wizard_dnsbl_section();
+	$dnsbl_section = pfb_wizard_dnsbl_section($dns);
 	foreach ($dnsbl_section as $pfb_dnsbl_key => $pfb_dnsbl_val) {
 		$new_config['pfblockerngdnsblsettings']['config'][0][$pfb_dnsbl_key] = $pfb_dnsbl_val;
 	}
-	// DNSBL runs only through pfB-DNS: DNSBL on needs it on (the Update that follows moves the Resolver); the sweep cleared the #3770 migration marker, stored again so a later pfB-DNS Off is kept
-	$new_config['pfblockerngdns']['config'][0]['pfb_dns']				= 'on';
+	// DNSBL runs only through pfB-DNS: both are on with a DNS feed (the Update that follows moves the Resolver); the sweep cleared the #3770 migration marker, stored again so a later pfB-DNS Off is kept
+	$new_config['pfblockerngdns']['config'][0]['pfb_dns']				= $dns ? 'on' : '';
 	$new_config['pfblockerngdns']['config'][0]['pfb_dns_dnsbl_migrated']		= 'on';
 
-	// Groups of the default installation
-	foreach (array('ipv4' => 'PRI1', 'dnsbl' => 'ADs_Basic') as $gtype => $name) {
-		[$feeds, $group] = pfb_wizard_group($gtype, $name, $feed_info_raw[$gtype][$name]);
-		$new_config[PFB_FEEDS_SECTIONS[$gtype]]['config'] = $feeds;
-		$new_config[PFB_GROUPS_SECTIONS[$gtype]]['config'] = array($group);
+	// The chosen feeds and their groups
+	foreach ($added as $gtype => $rows) {
+		$new_config[PFB_FEEDS_SECTIONS[$gtype]]['config'] = $rows['feeds'];
+		$new_config[PFB_GROUPS_SECTIONS[$gtype]]['config'] = $rows['groups'];
 	}
 
 	// Default DNSBL Whitelist
-	// foreign section: pfblockerng_wizard/step3/suppression is a wizard temp key, not in registry
-	if (pfb_cfg_toggle_read(config_get_path('pfblockerng_wizard/step3/suppression')) === PfbToggle::On) {
+	if ($dns) {
 
 		$whitelist =
 
@@ -369,13 +488,20 @@ ZXRnYXRlLmNvbQ0K
 
 	if (pfb_dns_config_write_failed(write_config('pfBlockerNG: Default Wizard configuration saved'))) {
 		$input_errors[] = pfb_text('wizard.finish.error.not_written');
-		$stepid = 3;
+		$stepid = 2;
 		return;
 	}
 	pfb_clear_contents();
 	pfb_global();
 	// issue #4139: the reset removed the CrowdSec settings and turned pfBlockerNG on: the bouncer follows at once
 	pfb_crowdsec_resync();
+
+	// pfB-DNS that served until now holds port 53, and gives it back only when Core is told: the Resolver could not take it below
+	if (!$dns) {
+		pfb_core_service();
+		pfb_core_settings_changed(NULL, TRUE, $generation, $instance);
+		pfb_dns_proxy_await_applied($generation, (string) $instance);
+	}
 
 	// Restart Unbound - Code from services_unbound.php 'apply'
 	pfb_unbound_dnsbl('disabled');

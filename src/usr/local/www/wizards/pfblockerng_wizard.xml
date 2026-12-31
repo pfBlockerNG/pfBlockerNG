@@ -23,7 +23,7 @@
  */
 </copyright>
 <!-- The texts of the steps come from i18n/en.json: pfb_wizard_texts() in pfblockerng_wizard.inc puts them in. pfSense translates the buttons. -->
-<totalsteps>5</totalsteps>
+<totalsteps>4</totalsteps>
 <step>
 	<id>1</id>
 	<fields>
@@ -42,48 +42,12 @@
 			<type>submit</type>
 		</field>
 	</fields>
-	<stepsubmitphpaction>pfb_wizard_skip_check();</stepsubmitphpaction>
+	<stepsubmitphpaction>step1_submitphpaction();</stepsubmitphpaction>
 	<includefile>/usr/local/www/wizards/pfblockerng_wizard.inc</includefile>
 </step>
 <step>
 	<id>2</id>
 	<fields>
-		<field>
-			<name>Skip</name>
-			<type>submit</type>
-		</field>
-		<field>
-			<name>pfb_wizard_disable</name>
-			<bindstofield>pfblockerng_wizard-&gt;skip-&gt;noshow</bindstofield>
-			<type>checkbox</type>
-			<value>on</value>
-		</field>
-		<field>
-			<name>Next</name>
-			<type>submit</type>
-		</field>
-	</fields>
-	<stepsubmitbeforesave>step2_stepbeforeformdisplay();</stepsubmitbeforesave>
-	<stepsubmitphpaction>pfb_wizard_skip_check();</stepsubmitphpaction>
-	<includefile>/usr/local/www/wizards/pfblockerng_wizard.inc</includefile>
-</step>
-<step>
-	<id>3</id>
-	<fields>
-		<field>
-			<name>inbound_interface</name>
-			<bindstofield>pfblockerng_wizard-&gt;step2-&gt;inbound_interface</bindstofield>
-			<type>select</type>
-			<value>wan</value>
-			<multiple>yes</multiple>
-			<size>1</size>
-			<options>
-				<option>
-					<name>Dummy</name>
-					<value>dummy</value>
-				</option>
-			</options>
-		</field>
 		<field>
 			<name>outbound_interface</name>
 			<bindstofield>pfblockerng_wizard-&gt;step2-&gt;outbound_interface</bindstofield>
@@ -117,21 +81,28 @@
 			<type>submit</type>
 		</field>
 	</fields>
+	<stepbeforeformdisplay>pfb_wizard_show_interfaces();</stepbeforeformdisplay>
 	<stepsubmitphpaction>step2_submitphpaction();</stepsubmitphpaction>
 	<includefile>/usr/local/www/wizards/pfblockerng_wizard.inc</includefile>
 </step>
 <step>
-	<id>4</id>
+	<id>3</id>
 	<fields>
 		<field>
-			<name>dnsbl_configuration</name>
-			<type>listtopic</type>
+			<name>feed_spamhaus</name>
+			<type>checkbox</type>
 		</field>
 		<field>
-			<name>suppression</name>
-			<bindstofield>pfblockerng_wizard-&gt;step3-&gt;suppression</bindstofield>
+			<name>feed_oisd</name>
 			<type>checkbox</type>
-			<value>enabled</value>
+		</field>
+		<field>
+			<name>feed_adguard</name>
+			<type>checkbox</type>
+		</field>
+		<field>
+			<name>feed_referral</name>
+			<type>checkbox</type>
 		</field>
 		<field>
 			<name>Back</name>
@@ -152,27 +123,27 @@
 			<type>submit</type>
 		</field>
 	</fields>
+	<stepbeforeformdisplay>pfb_wizard_show_feeds();</stepbeforeformdisplay>
 	<stepsubmitphpaction>step3_submitphpaction();</stepsubmitphpaction>
 	<includefile>/usr/local/www/wizards/pfblockerng_wizard.inc</includefile>
 </step>
 <step>
-	<id>5</id>
+	<id>4</id>
 	<fields>
 		<field>
-			<name>Skip</name>
+			<name>Back</name>
 			<type>submit</type>
 		</field>
 		<field>
-			<name>pfb_wizard_disable</name>
-			<bindstofield>pfblockerng_wizard-&gt;skip-&gt;noshow</bindstofield>
-			<type>checkbox</type>
-			<value>on</value>
+			<name>Skip</name>
+			<type>submit</type>
 		</field>
 		<field>
 			<name>Finish</name>
 			<type>submit</type>
 		</field>
 	</fields>
+	<stepbeforeformdisplay>pfb_wizard_show_finish();</stepbeforeformdisplay>
 	<stepsubmitphpaction>step4_submitphpaction();</stepsubmitphpaction>
 	<includefile>/usr/local/www/wizards/pfblockerng_wizard.inc</includefile>
 </step>

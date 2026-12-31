@@ -2023,17 +2023,18 @@ def test_update_page_cron_status_reports_permanent_suppression_with_no_cron_entr
 
 # --------------------------------------------------------------------------- #
 # Setup wizard Finish refused (issue #3515): no feeds catalog, from Core or the package. Finish refuses before the
-# sweep, so the package config and the masterfile stay as stored, and the Finalize step (index 4, the <id>5</id> step)
-# renders with its Finish and Skip controls.
+# sweep, so the package config and the masterfile stay as stored, and the Finalize step (index 3, the <id>4</id> step)
+# renders with its Back, Finish and Skip controls.
 # --------------------------------------------------------------------------- #
 
-WIZARD_FINISH_PATH = "/wizard.php?xml=pfblockerng_wizard.xml&stepid=4"
+WIZARD_FINISH_PATH = "/wizard.php?xml=pfblockerng_wizard.xml&stepid=3"
 PFB_FEEDS_BUNDLE = "/usr/local/pkg/pfblockerng/core/share/feeds.bundle"
 PFB_MASTERFILE = "/var/db/pfblockerng/core/masterfile"
 WIZARD_CONFIG_BACKUP = "/root/pfb_wizard_finish_config.xml"
 WIZARD_MASTERFILE_BACKUP = "/root/pfb_wizard_finish_masterfile.bak"
 WIZARD_FEEDS_BACKUP = "/root/pfb_wizard_finish_feeds.bundle.bak"
-FEEDS_REFUSAL = "Feeds database missing"
+FEEDS_REFUSAL = "A feed that you chose is not available. Nothing was changed."
+WIZARD_ANSWERS = "pfblockerng_wizard"
 REFUSALS = (FEEDS_REFUSAL,)
 
 
@@ -2055,6 +2056,12 @@ def _guest_ok(vm: helpers.SmokeVM, *argv: str, timeout: float = 60.0) -> None:
     result = vm.ssh(*argv, timeout=timeout)
     if result.returncode != 0:
         raise RuntimeError(f"guest command {argv!r} failed: rc={result.returncode} stderr={result.stderr!r}")
+
+
+def _answer_wizard(vm: helpers.SmokeVM, feeds: str) -> None:
+    """Store what the steps before Finish store: the network and the chosen feeds."""
+    helpers.config_set(vm, f"{WIZARD_ANSWERS}/step2/outbound_interface", "lan")
+    helpers.config_set(vm, f"{WIZARD_ANSWERS}/step3/feeds", feeds)
 
 
 @contextlib.contextmanager
@@ -2080,13 +2087,13 @@ def _assert_finalize_page(text: str, case: _FinishCase) -> None:
     assert case.refusal in text, f"the refusal {case.refusal!r} is not on the refused page; progress {progress}"
     for other in REFUSALS:
         assert other == case.refusal or other not in text, f"a different refusal {other!r} is on the refused page"
-    assert "Step 4 of 4" in text, f"Finish was refused, but the page is not the Finalize step; progress {progress}"
+    assert "Step 3 of 3" in text, f"Finish was refused, but the page is not the Finalize step; progress {progress}"
     assert re.search(r"<h2[^>]*>\s*pfBlockerNG Finalize\s*<", text), (
         f"the refused page has no Finalize title; progress {progress}"
     )
     for header in ("Project-Id-Version", "PACKAGE VERSION"):
         assert header not in text, f"the refused page shows gettext's PO header {header!r} as its title"
-    for control in ("finish", "skip"):
+    for control in ("back", "finish", "skip"):
         assert re.search(rf'<button\b[^>]*\bname="{control}"', text), (
             f"the refused Finalize page has no usable {control!r} button"
         )
@@ -2102,8 +2109,8 @@ def test_a_refused_wizard_finish_keeps_the_data_and_renders_the_finalize_step(
 
     Given the package config and the masterfile, and a box that refuses Finish for one reason (a missing feeds catalog),
     When Finish is posted through the wizard form,
-    Then the page is the Finalize step ("Step 4 of 4", its title, its Finish and Skip buttons, no PO header) and names
-      that refusal only, and the package config, config.xml and the masterfile are exactly as stored.
+    Then the page is the Finalize step ("Step 3 of 3", its title, its Back, Finish and Skip buttons, no PO header) and
+      names that refusal only, and the package config, config.xml and the masterfile are exactly as stored.
     """
     case = FINISH_CASES[name]
     vm = smoke_vm
@@ -2118,6 +2125,7 @@ def test_a_refused_wizard_finish_keeps_the_data_and_renders_the_finalize_step(
         assert vm.ssh("/bin/test", "-s", PFB_FEEDS_BUNDLE).returncode == 0, "precondition: no packaged feeds bundle"
         _guest_ok(vm, f"printf '%s' {shlex.quote(payload)} > {shlex.quote(PFB_MASTERFILE)}")
         helpers.config_set(vm, sentinel_cfg, token)
+        _answer_wizard(vm, "oisd")
         digest_before = helpers.pfb_config_digest(vm)
 
         with contextlib.ExitStack() as held:
@@ -2168,6 +2176,7 @@ def test_a_wizard_finish_with_no_concurrent_save_writes_the_reset_and_sweeps_the
         assert vm.ssh("/bin/test", "-s", PFB_FEEDS_BUNDLE).returncode == 0, "precondition: no packaged feeds bundle"
         _guest_ok(vm, f"printf '%s' {shlex.quote(token)} > {shlex.quote(PFB_MASTERFILE)}")
         helpers.config_set(vm, sentinel_cfg, token)
+        _answer_wizard(vm, "spamhaus,oisd")
 
         resp = webui.post(
             WIZARD_FINISH_PATH, {}, submit=("finish", "Finish"), timeout=SAVE_TIMEOUT, allow_redirects=False
@@ -2184,7 +2193,9 @@ def test_a_wizard_finish_with_no_concurrent_save_writes_the_reset_and_sweeps_the
         enable = helpers.config_get_state(vm, "installedpackages/pfblockerng/config/0/enable_cb")
         assert enable == (True, "on"), f"the wizard's defaults are not in config.xml: enable_cb {enable!r}"
         group = helpers.config_get_state(vm, f"{helpers.CFG_DNSBL_GROUPS}/0/aliasname")
-        assert group == (True, "ADs_Basic"), f"the wizard's default DNSBL group is not in config.xml: {group!r}"
+        assert group == (True, "Ads"), f"the group of the chosen feed is not in config.xml: {group!r}"
+        family = helpers.config_get_state(vm, "installedpackages/pfblockerng/config/0/settings_family")
+        assert family[0] and family[1], "Finish dropped the mark of the settings' version (issue #4095)"
         dns = helpers.config_get_state(vm, helpers.dns_config_path("pfb_dns"))
         assert dns == (True, "on"), (
             f"the wizard turned DNSBL on, so pfB-DNS must be on too (DNSBL runs only through it): {dns!r}"
@@ -2192,6 +2203,14 @@ def test_a_wizard_finish_with_no_concurrent_save_writes_the_reset_and_sweeps_the
         # pfblockerng.sh touches an empty masterfile when it finds none, so the oracle is the content, not the path
         masterfile = vm.ssh("/bin/cat", PFB_MASTERFILE)
         assert token not in masterfile.stdout, f"Finish left the masterfile's content behind: {masterfile.stdout!r}"
+
+        # issue #3576: a second click on Finish has no answers any more, so it only goes on to the update page
+        helpers.config_set(vm, sentinel_cfg, token)
+        again = webui.post(
+            WIZARD_FINISH_PATH, {}, submit=("finish", "Finish"), timeout=SAVE_TIMEOUT, allow_redirects=False
+        )
+        assert "pfblockerng_update.php?wizard=reload" in again.headers.get("Location", ""), again.status_code
+        assert helpers.config_get_state(vm, sentinel_cfg) == (True, token), "a second Finish reset the settings again"
     finally:
         try:
             helpers.restore_pfb_config_baseline(vm, snapshot_path=WIZARD_CONFIG_BACKUP)
@@ -2201,19 +2220,37 @@ def test_a_wizard_finish_with_no_concurrent_save_writes_the_reset_and_sweeps_the
             _guest_ok(vm, "/bin/rm", "-f", WIZARD_DB_BACKUP)
 
 
-WIZARD_DNSBL_STEP = "/wizard.php?xml=pfblockerng_wizard.xml&stepid=3"
+def test_a_finish_without_a_dns_feed_gives_port_53_back(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """Issue #6106: Finish turns pfB-DNS off when no DNS feed is chosen, and the Resolver answers before any Update.
 
-
-def test_wizard_dnsbl_step_offers_no_vip_or_ports(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
-    """issue #4053: the wizard's DNSBL step has no VIP or web server port fields and moves on to Finalize."""
+    Given pfB-DNS that serves on port 53 and blocks a name,
+    When Finish is posted with Spamhaus DROP alone, and the update page is not opened,
+    Then the Resolver has port 53 again, and does not block the name.
+    """
     vm = smoke_vm
+    blocked = helpers.unique_domain("wizardoff")
     _guest_ok(vm, "/bin/cp", "/conf/config.xml", WIZARD_CONFIG_BACKUP)
     try:
-        page = webui.get(WIZARD_DNSBL_STEP, timeout=SAVE_TIMEOUT)
-        for field in ("pfb_dnsvip_auto", "pfb_dnsvip4", "pfb_dnsvip6", "pfb_dnsport", "pfb_dnsport_ssl"):
-            assert f'name="{field}"' not in page.text, f"the wizard's DNSBL step still renders {field}"
-        resp = webui.post(WIZARD_DNSBL_STEP, {}, submit=("next", "Next"), timeout=SAVE_TIMEOUT)
-        assert not looks_like_login_page(resp.text), "DNSBL step POST returned the login form (session lost)"
-        assert re.search(r"<h2[^>]*>\s*pfBlockerNG Finalize\s*<", resp.text), "the DNSBL step must move on to Finalize"
+        feed = helpers.write_local_feed(vm, "wizard_off.txt", f"{blocked}\n")
+        case = helpers.DnsblCase(aliasname="smkwizard", feed_url=feed, header="smkwizard")
+        helpers.inject_dnsbl_lists(vm, [(case, "Deny")])
+        helpers.reload(vm, "updatednsbl")
+        assert helpers._pfb_dns_moved(vm), "precondition: pfB-DNS does not hold port 53"
+        assert helpers.dns_probe(vm, blocked).records == ["0.0.0.0"], "precondition: the name is not blocked"
+
+        _answer_wizard(vm, "spamhaus")
+        resp = webui.post(
+            WIZARD_FINISH_PATH, {}, submit=("finish", "Finish"), timeout=SAVE_TIMEOUT, allow_redirects=False
+        )
+        assert "pfblockerng_update.php?wizard=reload" in resp.headers.get("Location", ""), resp.text[:400]
+        assert helpers.config_get_state(vm, helpers.dns_config_path("pfb_dns")) == (True, "")
+
+        helpers.wait_until(
+            lambda: not helpers._pfb_dns_moved(vm), timeout=60.0, interval=2.0, what="port 53 back at the Resolver"
+        )
+        helpers.wait_unbound_ready(vm)
+        assert helpers.dns_probe(vm, "localhost").records == ["127.0.0.1"], "the Resolver does not answer"
+        assert helpers.dns_probe(vm, blocked).records != ["0.0.0.0"], "the name is still blocked"
     finally:
+        helpers.release_pfb_dns(vm)
         helpers.restore_pfb_config_baseline(vm, snapshot_path=WIZARD_CONFIG_BACKUP)

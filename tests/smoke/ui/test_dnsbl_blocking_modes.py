@@ -236,7 +236,6 @@ def test_dnsbl_page_legacy_prefill_get_and_unchanged_save_migrates_groups(
 # --------------------------------------------------------------------------- #
 
 _OPTION_RE = re.compile(r"<option\b([^>]*)>(.*?)</option>", re.IGNORECASE | re.DOTALL)
-_WIZARD_DNSBL_STEP = "/wizard.php?xml=pfblockerng_wizard.xml&stepid=3"
 ALERTS_DNSBL_STAT_PAGE = "/pfblockerng/pfblockerng_alerts.php?view=dnsbl_stat"
 DNSBL_LOG = "/var/log/pfblockerng/core/dnsbl.log"
 
@@ -272,15 +271,6 @@ def test_category_edit_names_no_vip_response(webui: WebUI) -> None:
     result = evaluate_render(CATEGORY_EDIT_DNSBL_PAGE, resp.status_code, resp.text, ("Entries",))
     assert result.ok, f"Tier-A render oracle failed for the DNSBL category-edit page: {result.detail}"
     assert "WebServer/VIP" not in resp.text, "the group editor still names the WebServer/VIP response"
-
-
-@pytest.mark.ui_render
-def test_wizard_dnsbl_step_names_no_vip(webui: WebUI) -> None:
-    """issue #4053: the setup wizard's DNSBL step no longer mentions the WebServer/VIP response."""
-    resp = webui.get(_WIZARD_DNSBL_STEP)
-    result = evaluate_render(_WIZARD_DNSBL_STEP, resp.status_code, resp.text, ("DNSBL Settings",))
-    assert result.ok, f"wizard DNSBL-step render oracle failed: {result.detail}"
-    assert "WebServer/VIP" not in resp.text, "the wizard DNSBL step still names the WebServer/VIP response"
 
 
 @pytest.fixture
