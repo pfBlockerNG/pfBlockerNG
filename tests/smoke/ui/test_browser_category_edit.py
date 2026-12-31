@@ -393,16 +393,16 @@ def test_enter_never_adds_an_entry_of_an_older_search(browser_page: Page, webui:
     expect(found.nth(5)).to_be_visible(timeout=JS_TIMEOUT_MS)
     field.press("ArrowDown")
     held: list[Route] = []
-    page.route(re.compile(r"[?&]term="), lambda route: held.append(route))
+    released = False
+    page.route(re.compile(r"[?&]term="), lambda route: route.continue_() if released else held.append(route))
     short = catalog_feed("ipv4", FOUND_FEED["ipv4"])["header"]
     field.press_sequentially(short)
     expect(found).to_have_count(0)
     field.press("Enter")
     expect(page.locator("#pfb_entries tr.pfb-entry")).to_have_count(0)
-    page.wait_for_timeout(500)  # longer than the menu waits before it asks the server
+    released = True  # the menu may ask only now
     for route in held:
         route.continue_()
-    page.unroute(re.compile(r"[?&]term="))
     expect(found.first).to_be_visible(timeout=JS_TIMEOUT_MS)
     assert all(short in text for text in found.all_inner_texts()), found.all_inner_texts()
 
@@ -411,6 +411,7 @@ def test_enter_in_the_panel_does_not_save(browser_page: Page, webui: WebUI) -> N
     page = browser_page
     _open(page, webui, f"{CATEGORY_PAGE}?type=dnsbl&rowid=9999")
     page.locator("#aliasname").fill("smknotsaved")
+    page.evaluate("window.smkSamePage = true")
     for kind, field in (("feed", "#pfb_add_feed"), ("new", "#pfb_new_name")):
         _add_panel(page, kind)
         if kind == "new":
@@ -418,10 +419,38 @@ def test_enter_in_the_panel_does_not_save(browser_page: Page, webui: WebUI) -> N
         page.locator(field).fill("no such entry")
         page.locator(field).press("Enter")
         page.wait_for_load_state("networkidle", timeout=JS_TIMEOUT_MS)
-        expect(page.locator("#aliasname")).to_have_value("smknotsaved")
+        assert page.evaluate("window.smkSamePage"), f"Enter in {field} sent the form"
     # in the form of a new list, it adds: here a list that cannot be one
     expect(page.locator("#pfb_new_errors")).to_contain_text("Name can only have letters")
     expect(page.locator("#pfb_new_name")).to_be_focused()
+
+
+def test_a_new_list_does_not_change_while_it_is_checked(browser_page: Page, webui: WebUI) -> None:
+    """Issue #6714: until the server has answered, the panel takes neither a second list nor other lines.
+
+    Given: a new list whose check has no answer yet
+    When:  the user presses Enter in its name again, and goes on to the description
+    Then:  one list joins the table, and the user stays in the description
+    """
+    page = browser_page
+    _open(page, webui, f"{CATEGORY_PAGE}?type=ipv4&rowid=9999")
+    form = _add_panel(page, "new")
+    name, text = form.locator("#pfb_new_name"), form.locator("#pfb_new_text")
+    name.fill("smktwice")
+    text.fill("192.0.2.1")
+    held: list[Route] = []
+    page.route("**/pfblockerng_category_edit.php?type=ipv4", lambda route: held.append(route))
+    name.press("Enter")
+    expect(text).to_be_disabled()
+    expect(name).to_be_disabled()
+    page.keyboard.press("Enter")
+    page.locator("#description").fill("typed on")
+    assert len(held) == 1, [route.request.post_data for route in held]
+    held[0].continue_()
+    expect(page.locator("#pfb_entries tr.pfb-entry")).to_have_count(1, timeout=JS_TIMEOUT_MS)
+    expect(page.locator("#description")).to_be_focused()
+    expect(text).to_be_enabled()
+    expect(text).to_have_value("")
 
 
 @pytest.mark.parametrize(

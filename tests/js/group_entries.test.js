@@ -50,7 +50,7 @@ function page(...rows) {
 }
 
 function pageOf(dnsbl, ...rows) {
-	const body = { rows, appendChild: (tr) => rows.push(tr), querySelectorAll: () => rows.map((tr) => tr.entry) };
+	const body = { rows, appendChild: (tr) => rows.push(tr), querySelectorAll: (selector) => rows.map((tr) => (selector === '[name^="action-"]' ? tr.action : tr.entry)).filter(Boolean) };
 	return {
 		rows,
 		querySelector: () => body,
@@ -93,6 +93,19 @@ test('a found feed starts with its action, where the table has one (#6558)', () 
 	assert.equal(add('feed|b', 'Deny').action.value, 'Deny');
 	assert.equal(add('category|ut1/adult').action.value, 'Deny', 'a category has none of its own');
 	assert.equal(context.pfb_group_entry_add(page(), { value: 'feed|a', name: 'A', kind: 'Feed', action: 'Permit' }).entry.value, 'feed|a', 'the table of an IP group has no actions');
+});
+
+test('a new Custom List starts with the action that all entries of the group have (#6571)', () => {
+	const start = (noaaaa, ...actions) => {
+		const document = pageOf(true, ...actions.map((action, n) => row(n, `feed|${n}`, false, true)));
+		actions.forEach((action, n) => { document.rows[n].action.value = action; });
+		return context.pfb_group_entry_add(document, { value: 'new|domains|MQ==', name: 'Lab', kind: 'New Custom List', noaaaa }).action.value;
+	};
+	assert.equal(start(true, 'Permit', 'Permit'), 'Permit', 'a group that only allows must not block');
+	assert.equal(start(true, 'Permit', 'Deny'), 'Deny');
+	assert.equal(start(true), 'Deny');
+	assert.deepEqual([start(true, 'NoAAAA'), start(false, 'NoAAAA')], ['NoAAAA', 'Deny'], 'not one that it cannot have');
+	assert.equal(context.pfb_group_entry_add(page(row(0, 'feed|a', false)), { value: 'new|domains|MQ==', name: 'Lab', kind: 'New Custom List' }).entry.value, 'new|domains|MQ==', 'the table of an IP group has no actions');
 });
 
 test('only an entry that can have the action No AAAA keeps it as a choice', () => {

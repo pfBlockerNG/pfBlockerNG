@@ -552,6 +552,9 @@ final class FeedPagesTest extends TestCase
 		$this->assertSame($opened, $found('feed', 'open'), 'a stored catalog feed is offered once, with the name that the Feeds page shows');
 		$this->assertSame($opened, $found('feed', 'opened'), 'the name in the logs finds it too, and changes nothing in what is shown');
 		$this->assertSame([['value' => 'feed|' . self::KEYED, 'name' => 'The Keyed list', 'kind' => 'Predefined feed, added with this group', 'tag' => 'Predefined', 'notes' => ['short name: <code>Keyed</code>', 'Account needed']]], $found('feed', 'keyed'));
+		self::store([self::own(['id' => self::KEYED, 'name' => 'Keyed', 'url' => 'https://keyed.example/{token}'])]);
+		$this->assertSame('Account needed', $found('feed', 'keyed')[0]['notes'][2] ?? '', 'a stored one says so too, as long as it has no credential set');
+		self::store([self::own(), self::typed()]);
 		$this->assertSame([], $found('feed', 'typed'), 'a Custom List has a choice of its own');
 		self::store([self::own(['id' => self::ASK, 'name' => 'Ask', 'url' => 'https://ask.example/?k=SECRET'])]);
 		$this->assertSame(['short name: <code>Ask</code>', 'address: <code>https://ask.example/?k=_API_KEY_</code>'], $found('feed', 'ask')[0]['notes'], 'not the key that the user typed');
@@ -568,6 +571,10 @@ final class FeedPagesTest extends TestCase
 		$this->assertSame([['value' => 'country|Africa', 'name' => 'Africa', 'kind' => 'Continent', 'ref' => '']], $found('country', 'africa'), 'a continent is no country');
 		$this->assertSame(['GeoIP'], array_column($found('country', 'satellite'), 'kind'));
 		$this->assertCount(6, $found('country', ''), 'all of them, before the user types');
+		$isos = $this->answers['GetGeoISOs'];
+		$this->answers['GetGeoISOs']['body']['isos'] = implode(',', array_map(static fn(int $n): string => "X{$n} [ Land {$n} ]", range(1, 500)));
+		$this->assertCount(500, $found('country', ''), 'a list that ends in the middle would look complete');
+		$this->answers['GetGeoISOs'] = $isos;
 		$this->assertSame([['value' => 'asn|AS64500', 'name' => 'AS64500', 'kind' => 'AS Number', 'ref' => 'AS64500 Example Net', 'notes' => ['name: Example Net']]], $found('asn', 'example net'));
 
 		$this->answers['SearchASN'] = ['status' => 200, 'body' => ['asns' => ['AS64501 [ <b> ]', 'AS64502']], 'error' => NULL];
@@ -715,6 +722,9 @@ final class FeedPagesTest extends TestCase
 	public function testANoteOfALinkIsOneLine(): void
 	{
 		$this->assertSame('192.0.2.1 # a <b>| 0.0.0.0/0', base64_decode(substr(pfb_group_prefill('ipv4', 'addgroup', "Whitelist|192.0.2.1|a <b>|\r\n0.0.0.0/0", [])[2][0]['value'], 12)));
+		$this->assertSame(' 4.3.2.1', base64_decode(substr(pfb_group_prefill('ipv4', 'addgroup', "Whitelist|\u{202E}4.3.2.1", [])[2][0]['value'], 12)), 'the row would show it as 1.2.3.4');
+		$this->assertSame('', pfb_group_entry_name(['value' => 'new|domains|MQ==', 'name' => ''] + PFB_ENTRY_ROW, []), 'a name that the user cleared stays empty');
+		$this->assertStringStartsWith('The Ask list: ', pfb_group_entries([['value' => 'feed|' . self::ASK] + PFB_ENTRY_ROW], 'ipv4', [], [], ['pre' => [], 'post' => []])[2][0], 'an error names the feed as the table does');
 	}
 
 	/** What a row shows is what a save of it stores again. */
