@@ -91,7 +91,7 @@ final class CoreSettingsFeedPageSavesTest extends TestCase
 		$group = ['aliasname' => 'Spam', 'action' => 'Deny_Inbound', 'cron' => 'Never'];
 		return [
 			'the group list removes an empty entry' => [self::LIST,
-				"// Remove any empty '<config></config>' XML tags", 'if (!empty($action) && isset($gtype) && isset($rowid)) {',
+				"// Remove any empty '<config></config>' XML tags", 'if (!empty($action) && isset($rowid)) {',
 				['rowdata' => [[], $group], 'rowdata_path' => self::V4], 'pfBlockerNG: Removed empty rowdata'],
 			'the group list deletes a group' => [self::LIST,
 				"\t\t\t\$name = pfb_filter(\$rowdata[\$rowid]['aliasname'] ?? '', PFB_FILTER_WORD, 'Category');", 'header("Location: /pfblockerng/pfblockerng_category.php?type={$gtype}&savemsg=" . urlencode($savemsg)',
