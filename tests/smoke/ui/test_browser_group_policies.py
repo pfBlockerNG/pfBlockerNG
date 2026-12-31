@@ -2,6 +2,7 @@
 
 * Bypass All asks before it clears what the policy decides by; a refusal keeps all of it.
 * The sections that Bypass All makes useless are hidden, and come back when it is cleared.
+* A setting that belongs to one feature is there only while the feature uses it, and keeps its value (issue #6703).
 * The actions of a row are icons in the same places as in the other rows, and Delete asks first (issue #6680).
 """
 
@@ -21,7 +22,7 @@ sync_api = pytest.importorskip("playwright.sync_api", reason="playwright not ins
 expect = sync_api.expect
 
 if TYPE_CHECKING:
-    from playwright.sync_api import Dialog, Page
+    from playwright.sync_api import Dialog, Locator, Page
 
     from .webui import WebUI
 
@@ -65,7 +66,9 @@ def test_bypass_all_asks_before_it_clears_the_rest(
     _shot(page, screenshot_dir, "group_policy_bypass")
 
     page.locator("#bypassAll").click()
-    expect(page.locator("#tldAllowList")).to_be_visible()
+    expect(page.locator("#tldAllow")).to_be_visible()
+    expect(page.locator("#tldAllow")).to_have_value("fallthrough")
+    expect(page.locator("#tldAllowList")).to_be_hidden()
     expect(page.locator("#tldAllowList")).to_have_value("")
     expect(page.locator("#noAaaa")).to_have_value("fallthrough")
     expect(page.locator("#ztaMode")).to_have_value("fallthrough")
@@ -92,6 +95,72 @@ def test_bypass_all_asks_before_it_clears_the_rest(
     action, text = page.locator("#pfb_r0 [name^=action-]").bounding_box(), marker.bounding_box()
     assert action and text and text["y"] >= action["y"] + action["height"], f"{text} is not below the list {action}"
     _shot(page, screenshot_dir, "dnsbl_group_not_in_use")
+
+
+def test_a_setting_is_there_only_while_its_feature_uses_it(
+    browser_page: Page, webui: WebUI, policies_vm: helpers.SmokeVM, screenshot_dir: Path
+) -> None:
+    _post(webui, f"{GROUPS}?act=group", {"name": "Kids", "networks": "198.51.100.0/24"})
+    group = stored(policies_vm)["userGroups"][0]["id"]
+    uses = {
+        "tldWildcard": ("on", ["tldExclusions"]),
+        "tldAllow": ("on", ["tldAllowList"]),
+        "top1m": ("on", ["top1mCount", "top1mInclusions"]),
+        "idnMode": ("confusable", ["idnBlockMalicious", "idnEscalateSuspicious"]),
+        "safeSearchDoh": ("on", ["safeSearchDohList[]"]),
+    }
+    page = browser_page
+
+    def row(name: str) -> Locator:
+        """The field with its label and help."""
+        return page.locator(".form-group", has=page.locator(f'[name="{name}"]'))
+
+    _open(page, webui, POLICY)
+    _shot(page, screenshot_dir, "group_policy_new")
+    for feature, (value, settings) in uses.items():
+        for choice in page.locator(f"#{feature} option").evaluate_all("options => options.map(o => o.value)"):
+            page.locator(f"#{feature}").select_option(choice)
+            for name in settings:
+                expect(row(name)).to_be_visible(visible=choice == value)
+        page.locator(f"#{feature}").select_option(value)
+    page.locator("#tldAllowList").fill("com")
+    page.locator('[name="safeSearchDohList[]"]').select_option(index=0)
+    _shot(page, screenshot_dir, "group_policy_all_settings")
+
+    # a refused save shows every setting, so the ones that it names are there; the browser does not stop it in silence
+    page.locator("#top1mInclusions").fill("a/b")
+    page.locator("#top1mCount").fill("0")
+    page.locator("#top1m").select_option("off")
+    page.locator("#name").fill("Evening")
+    page.locator("select[name='userGroups[]']").select_option(group)
+    page.locator("#save").click()
+    expect(page.locator(".input-errors")).to_contain_text("a/b")
+    expect(page.locator(".input-errors")).to_contain_text("TOP1M Domain Count")
+    expect(row("top1mInclusions")).to_be_visible()
+    expect(page.locator("#top1mCount")).to_have_value("0")
+    page.locator("#top1mCount").fill("1000")
+
+    page.locator("#top1mInclusions").fill("org")
+    page.locator("#tldAllow").select_option("off")
+    page.locator("#save").click()
+    expect(page.locator("#policies")).to_contain_text("Evening")
+    policy = stored(policies_vm)["policies"][0]
+    assert (policy["top1m"], policy["tldAllow"]) == ("off", "off"), policy
+    _open(page, webui, f"{POLICY}&id={policy['id']}")
+    for feature, name, text in (("top1m", "top1mInclusions", "org"), ("tldAllow", "tldAllowList", "com")):
+        expect(row(name)).to_be_hidden()
+        page.locator(f"#{feature}").select_option("on")
+        expect(row(name)).to_be_visible()
+        expect(page.locator(f"#{name}")).to_have_value(text)
+
+    # Bypass All hides the features, except where a refused save names one of their settings
+    page.locator("#top1mCount").fill("0")
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.locator("#bypassAll").check()
+    expect(page.locator("#top1m")).to_be_hidden()
+    page.locator("#save").click()
+    expect(page.locator(".input-errors")).to_contain_text("TOP1M Domain Count")
+    expect(page.locator("#top1mCount")).to_be_visible()
 
 
 def test_the_actions_of_the_rows_line_up(

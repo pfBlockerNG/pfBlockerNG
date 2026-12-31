@@ -186,6 +186,7 @@ if ($act === '') {
 }
 
 $form = new Form(pfb_text('common.save'));
+$form->setAttribute('novalidate', 'novalidate');	// a browser refuses a hidden field without a word; the save names it
 $form->addGlobal(new Form_Input('act', 'act', 'hidden', $act));
 // The names selected in a list: as posted after an error, else as stored. What is selected stays an option when it is gone
 $picked = static fn(string $field, array $stored, string $key = 'group'): array => $posted !== NULL ? array_filter((array) ($posted[$field] ?? array()), 'is_string') : array_column($stored, $key);
@@ -233,8 +234,7 @@ $lines = static function (string $field) use ($posted, $stored, $value, $label):
 $form->addGlobal(new Form_Input('loaded', 'loaded', 'hidden', $loaded));
 
 $section = new Form_Section(pfb_text('policy.title'));
-$section->addInput($check('enabled', pfb_text('policy.enabled.option')))
-	->setHelp(pfb_text_html('policy.enabled.help'));
+$section->addInput($check('enabled', pfb_text('policy.enabled.option')));
 $section->addInput(new Form_Input('name', '*' . $label('name'), 'text', $value('name'), array('maxlength' => '128')));
 $section->addInput(new Form_Input('description', pfb_text('policy.description.label'), 'text', $value('description')));
 $selected = $picked('userGroups', $stored['userGroups'] ?? array());
@@ -276,16 +276,21 @@ $form->add($section);
 
 $section = new Form_Section(pfb_text('policy.features.title'));
 $section->addClass('decides');
-$section->addInput(new Form_StaticText(pfb_text('policy.settings.label'), '<ul><li>' . pfb_text_html('policy.features.help.fallthrough') . '</li>'
-	. '<li>' . pfb_text_html('policy.features.help.on') . '</li>'
+$section->addInput(new Form_StaticText(pfb_text('policy.settings.label'), pfb_text_html('policy.features.help.fallthrough')
+	. '<div class="infoblock"><ul><li>' . pfb_text_html('policy.features.help.on') . '</li>'
 	. '<li>' . pfb_text_html('policy.features.help.off') . '</li></ul>'
-	. pfb_text_html('policy.features.help.lists')));
+	. '<p>' . pfb_text_html('policy.features.help.baseline') . '</p></div>'));
 $section->addInput($feature('tldWildcard'))
-	->setHelp(pfb_text_html('policy.tld_wildcard.help'));
+	->setHelp(pfb_text_html('policy.tld_wildcard.help')
+		. '<div class="infoblock">' . pfb_text_html('policy.tld_wildcard.help.detail') . '</div>');
 $section->addInput($lines('tldExclusions'))->setHelp(pfb_text_html('policy.tld_exclusions.help', ['setting' => $label('tldWildcard')]));
-$section->addInput($feature('tldAllow'))->setHelp(pfb_text_html('policy.tld_allow.help'));
+$section->addInput($feature('tldAllow'))
+	->setHelp(pfb_text_html('policy.tld_allow.help')
+		. '<div class="infoblock">' . pfb_text_html('policy.tld_allow.help.psl') . '</div>');
 $section->addInput($lines('tldAllowList'))->setHelp(pfb_text_html('policy.tld_allow_list.help'));
-$section->addInput($feature('top1m'))->setHelp(pfb_text_html('policy.top1m.help', ['tld_allow' => $label('tldAllow'), 'idn_mode' => $label('idnMode')]));
+$section->addInput($feature('top1m'))
+	->setHelp(pfb_text_html('policy.top1m.help')
+		. '<div class="infoblock">' . pfb_text_html('policy.top1m.help.detail', ['tld_allow' => $label('tldAllow'), 'idn_mode' => $label('idnMode')]) . '</div>');
 $section->addInput(new Form_Input('top1mCount', $label('top1mCount'), 'number', $value('top1mCount'), array('min' => '1', 'max' => '1000000')));
 $section->addInput($lines('top1mInclusions'))->setHelp(pfb_text_html('policy.top1m_inclusions.help'));
 $section->addInput($feature('idnMode'))->setHelp(pfb_text_html('policy.idn_mode.help'));
@@ -299,7 +304,7 @@ $section->addInput($feature('safeSearchDoh'))->setHelp(pfb_text_html('policy.saf
 $servers = $picked('safeSearchDohList', $stored['safeSearchDohList'] ?? array(), 'host');
 $server_options = array_unique(array_merge(pfb_policy_doh_servers(), $servers));
 $section->addInput(new Form_Select('safeSearchDohList', $label('safeSearchDohList'), $servers, array_combine($server_options, $server_options), TRUE))
-	->setAttribute('size', '20')
+	->setAttribute('size', '10')
 	->setHelp(pfb_text_html('policy.safe_search_doh_list.help'));
 $form->add($section);
 
@@ -358,11 +363,32 @@ events.push(function() {
 			}
 			decides.find('textarea, #ztaExempt').val('');
 			decides.find('select[multiple]').val([]);
-			features.val('fallthrough');
+			features.val('fallthrough').trigger('change');
 		}
 		decides.toggle(!bypass.is(':checked'));
 	});
-	decides.toggle(!bypass.is(':checked') || filled());
+	const refused = <?=json_encode((bool) $input_errors)?>; // an error may name any setting, so all are there
+	decides.toggle(!bypass.is(':checked') || filled() || refused);
+
+	// issue #6703: a setting is there only while its feature uses it; a hidden one keeps its value
+	const uses = {
+		tldWildcard: ['on', 'tldExclusions'],
+		tldAllow: ['on', 'tldAllowList'],
+		top1m: ['on', 'top1mCount', 'top1mInclusions'],
+		idnMode: ['confusable', 'idnBlockMalicious', 'idnEscalateSuspicious'],
+		safeSearchDoh: ['on', 'safeSearchDohList[]']
+	};
+	const showUsed = function() {
+		for (const [feature, [value, ...settings]] of Object.entries(uses)) {
+			for (const name of settings) {
+				decides.find(`[name="${name}"]`).closest('.form-group').toggleClass('hidden', $('#' + feature).val() !== value);
+			}
+		}
+	};
+	features.on('change', showUsed);
+	if (!refused) {
+		showUsed();
+	}
 });
 //]]>
 </script>
