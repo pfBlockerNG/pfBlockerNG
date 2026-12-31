@@ -1646,10 +1646,7 @@ final class FeedPagesTest extends TestCase
 		$this->assertStringNotContainsString($filter, self::text(self::page('feed_edit', ['type' => 'dnsbl', 'new' => PFB_FEED_TYPED])));
 
 		$typed = self::text(self::page('feed_edit', ['type' => 'dnsbl', 'new' => PFB_FEED_TYPED]));
-		$this->assertStringContainsString('Start a line with a dot to include all subdomains: .example.com. To block, this does not work for a name in the Public Suffix List, such as .com, .co.uk or .github.io: only that name itself is blocked.', $typed);
 		$this->assertStringContainsString('Enter one top-level domain per line, for example xyz. Every domain that ends in it is included, also when it is in the Public Suffix List, such as co.uk.', $typed);
-		$this->assertStringContainsString('Enter one regular expression per line, in RE2 syntax.', $typed);
-		$this->assertStringContainsString('longer than 1,024 bytes, compiles to more than 5,000 instructions, has more than 32,768 character-range entries, has more than 4 \p or \P escapes, or has more than 2,048 characters to case-fold', $typed);
 
 		$page = self::page('category_edit', ['type' => 'dnsbl', 'rowid' => '0']);
 		$group = self::text($page);
@@ -1752,6 +1749,39 @@ final class FeedPagesTest extends TestCase
 		}
 		$format->querySelector('.infoblock')->remove();
 		$this->assertStringContainsString('Default: Auto.', $format->textContent, 'what stays visible');
+	}
+
+	/** Issue #6758: what a line needs stays visible, and each other rule is an item. Each content has a block of its own, which goes with it. */
+	#[TestWith(['domains', 'Enter one domain name or Adblock rule per line. Start a line with a dot to include all subdomains: .example.com. Use # to add a comment.', [
+		'Adblock rules such as ||example.com^ need no header, and you can mix them with plain names.',
+		'An Adblock regular expression between slashes works too: /^ads[0-9]+\./. It has no effect on Permit. For regular expressions without slashes, use a Custom List of the type Regular expressions.',
+		'To block, the dot does not work for a name in the Public Suffix List, such as .com, .co.uk or .github.io: only that name itself is blocked. On Permit, the dot works for every name.',
+		'To block a whole top-level domain, use a Custom List of the type TLDs.',
+		'Wildcard Blocking does not apply to these lines.',
+		'With an Adblock header at the top, a line such as .example.com does not work: use ||example.com^.']])]
+	#[TestWith(['regex', 'Enter one regular expression per line, in RE2 syntax. It matches any part of a name, without regard to case. Use # to add a comment.', [
+		'Lookarounds and backreferences do not work.',
+		'The text after # names the expression in reports. Use \# to match a #.',
+		'DNSBL does not use an expression that is over one of these limits: At most 1,024 bytes. At most 5,000 instructions when compiled. At most 32,768 character-range entries. At most 4 \p or \P escapes. At most 2,048 characters to case-fold in its ranges and classes.']])]
+	#[TestWith(['tlds', 'Enter one top-level domain per line, for example xyz. Every domain that ends in it is included, also when it is in the Public Suffix List, such as co.uk. Use # to add a comment.', []])]
+	public function testTheHelpOfADnsblCustomListHasAnItemForEachRule(string $content, string $visible, array $items): void
+	{
+		$help = self::page('feed_edit', ['type' => 'dnsbl', 'new' => PFB_FEED_TYPED])->querySelector("[data-content={$content}]");
+		$text = static fn(Dom\Element $e): string => trim((string) preg_replace('/\s+/', ' ', strip_tags(str_replace('<li>', ' <li>', $e->innerHTML))));
+		$this->assertSame($items, array_map($text, iterator_to_array($help->querySelectorAll('.infoblock > ul > li'))));
+		$this->assertCount($content === 'regex' ? 5 : 0, $help->querySelectorAll('.infoblock li > ul > li'), 'the limits of an expression');
+		$this->assertSame($content === 'regex' ? 'https://github.com/google/re2/wiki/Syntax' : NULL, $help->querySelector('a')?->getAttribute('href'));
+		$help->querySelector('.infoblock')?->remove();
+		$this->assertSame($visible, $text($help));
+	}
+
+	/** Issue #6758: the panel of a group has the same help as the editor: what a line needs is visible there too. */
+	public function testTheAddPanelHasTheHelpOfTheEditor(): void
+	{
+		self::store([], ['D' => []], 'dnsbl');
+		$help = self::page('category_edit', ['type' => 'dnsbl', 'rowid' => '0'])->querySelector('#pfb_add_panel [data-kind=new] .help-block');
+		$this->assertStringStartsWith(pfb_feed_text_help('dnsbl'), $help->innerHTML);
+		$this->assertStringEndsWith('once you save this group.', $help->textContent);
 	}
 
 	/** Issue #1777: UT1's categories have a name and a description in each language that the page offers, of the package's own file. */

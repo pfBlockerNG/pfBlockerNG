@@ -4,10 +4,12 @@ import (
 	"net/netip"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"golang.org/x/net/dns/dnsmessage"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/customsource"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/coretest"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
@@ -21,10 +23,9 @@ func rowsOf(line string, cfg feedparse.DNSBLConfig) (rows []string) {
 	return rows
 }
 
-// GIVEN a rule with a comment, as "+" on the Alerts page writes it, in a Custom Source WHEN the source denies or permits THEN the DNS answer for a
-// name below the host follows it (issue #6162).
-func TestATypedRuleWithACommentDecides(t *testing.T) {
-	typed := feedparse.DNSBLConfig{Custom: true, ABPFeed: true, DNSBLIP: true, ParseMode: feedparse.ParseStrict}
+// blocks is whether a DNS server with the feeds blocks each of names.
+func blocks(t *testing.T, feeds []dnsbl.Feed, names ...string) (blocked []bool) {
+	t.Helper()
 	resolved := netip.MustParseAddr("192.0.2.80")
 	forward := func(query []byte) []byte {
 		var m dnsmessage.Message
@@ -38,6 +39,38 @@ func TestATypedRuleWithACommentDecides(t *testing.T) {
 		b, _ := m.Pack()
 		return b
 	}
+	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
+	dns, policy := coretest.Settings()
+	psl := []byte("// ===BEGIN ICANN DOMAINS===\ncom\nnet\norg\n// ===END ICANN DOMAINS===\n// ===BEGIN PRIVATE DOMAINS===\n// ===END PRIVATE DOMAINS===\n")
+	if _, err := decider.WriteSnapshot(path, dnsbl.Set{BuiltinLogFlag: "1", PSL: psl, Feeds: feeds}, dns, policy); err != nil {
+		t.Fatal(err)
+	}
+	f, err := decider.Open(decider.Options{StatsDir: t.TempDir(), LogDir: t.TempDir(), Snapshot: path, DNS: dns, Policy: policy})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	for _, name := range names {
+		q := dnsmessage.Message{Header: dnsmessage.Header{ID: 1, RecursionDesired: true},
+			Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName(name), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}}}
+		wire, err := q.Pack()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var reply dnsmessage.Message
+		if err := reply.Unpack(f.Resolve(wire, "127.0.0.1", forward, "udp", "127.0.0.1", "")); err != nil || len(reply.Answers) != 1 {
+			t.Fatalf("the answer for %s = %+v, %v; want one record", name, reply.Answers, err)
+		}
+		a, ok := reply.Answers[0].Body.(*dnsmessage.AResource)
+		blocked = append(blocked, !ok || netip.AddrFrom4(a.A) != resolved)
+	}
+	return blocked
+}
+
+// GIVEN a rule with a comment, as "+" on the Alerts page writes it, in a Custom Source WHEN the source denies or permits THEN the DNS answer for a
+// name below the host follows it (issue #6162).
+func TestATypedRuleWithACommentDecides(t *testing.T) {
+	typed := feedparse.DNSBLConfig{Custom: true, ABPFeed: true, DNSBLIP: true, ParseMode: feedparse.ParseStrict}
 	for _, c := range []struct{ line, name string }{
 		{"||shop.example.com^", "a.shop.example.com."},
 		{"||shop.example.com^ # Bob", "a.shop.example.com."},
@@ -51,30 +84,36 @@ func TestATypedRuleWithACommentDecides(t *testing.T) {
 				if mode == "permit" {
 					feeds = append(feeds, dnsbl.Feed{Name: "Ads", Group: "DNSBL_Ads", LogFlag: "1", Mode: "deny", Rows: []string{"||example.com^", "||example.net^"}})
 				}
-				path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
-				dns, policy := coretest.Settings()
-				if _, err := decider.WriteSnapshot(path, dnsbl.Set{BuiltinLogFlag: "1", Feeds: feeds}, dns, policy); err != nil {
-					t.Fatal(err)
-				}
-				f, err := decider.Open(decider.Options{StatsDir: t.TempDir(), LogDir: t.TempDir(), Snapshot: path, DNS: dns, Policy: policy})
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer f.Close()
-				q := dnsmessage.Message{Header: dnsmessage.Header{ID: 1, RecursionDesired: true},
-					Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName(c.name), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}}}
-				wire, err := q.Pack()
-				if err != nil {
-					t.Fatal(err)
-				}
-				var reply dnsmessage.Message
-				if err := reply.Unpack(f.Resolve(wire, "127.0.0.1", forward, "udp", "127.0.0.1", "")); err != nil || len(reply.Answers) != 1 {
-					t.Fatalf("the answer for %s = %+v, %v; want one record", c.name, reply.Answers, err)
-				}
-				if a, ok := reply.Answers[0].Body.(*dnsmessage.AResource); !ok || (netip.AddrFrom4(a.A) != resolved) != blocked {
-					t.Errorf("the answer for %s = %v, want blocked %t", c.name, reply.Answers[0].Body, blocked)
+				if got := blocks(t, feeds, c.name)[0]; got != blocked {
+					t.Errorf("%s is blocked: %t, want %t", c.name, got, blocked)
 				}
 			})
+		}
+	}
+}
+
+// GIVEN a Custom List of plain names and Adblock rules WHEN it has no Adblock header THEN each line works; under a header, a name
+// with a dot is refused (issue #6758). The help of the list says both.
+func TestATypedListMixesNamesAndAdblockRules(t *testing.T) {
+	lines := []string{"example.com", ".example.net", "||example.org^", "@@||ok.example.org^", `/^ads[0-9]+\./`}
+	var rows []string
+	for _, l := range lines {
+		rows = append(rows, rowsOf(l, feedparse.DNSBLConfig{Custom: true, DNSBLIP: true, ParseMode: feedparse.ParseStrict, ICANN: feedparse.AnyTLD})...)
+	}
+	names := []string{"example.com.", "a.example.com.", "example.net.", "a.example.net.", "a.example.org.", "ok.example.org.", "ads12.example.com.", "ads.example.com."}
+	got := blocks(t, []dnsbl.Feed{{Name: "Mine", Group: "DNSBL_Mine", LogFlag: "1", Provenance: "user", Mode: "deny", Rows: rows}}, names...)
+	if want := []bool{true, false, true, true, true, false, true, false}; !reflect.DeepEqual(got, want) {
+		t.Errorf("blocked %v of %v, want %v", got, names, want)
+	}
+	for header, refused := range map[string][]string{"": nil, "[Adblock Plus 2.0]\n": {".example.net"}} {
+		var bad []string
+		for _, l := range customsource.Read(header+strings.Join(lines, "\n"), "dnsbl") {
+			if l.Kind == customsource.Invalid {
+				bad = append(bad, l.Value)
+			}
+		}
+		if !reflect.DeepEqual(bad, refused) {
+			t.Errorf("header %q: refused %q, want %q", header, bad, refused)
 		}
 	}
 }

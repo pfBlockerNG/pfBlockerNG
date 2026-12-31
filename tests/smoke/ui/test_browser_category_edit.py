@@ -512,6 +512,14 @@ def test_the_panel_says_what_can_be_added_and_fits_a_phone(
             assert cut == [], cut
             _no_sideways_scroll(page)
             _shot(page, screenshot_dir, f"add_source_{gtype}_{button.get_attribute('data-add')}_{name}")
+            if gtype == "dnsbl" and button.get_attribute("data-add") == "new":  # issue #6758: the same help
+                domains = shown.locator("[data-content=domains]")
+                expect(domains).to_contain_text("Start a line with a dot")
+                expect(domains.locator("li").first).to_be_hidden()
+                domains.get_by_title("More information").click()
+                expect(domains.locator("li").last).to_be_visible(timeout=JS_TIMEOUT_MS)
+                _no_sideways_scroll(page)
+                _shot(page, screenshot_dir, f"add_source_{gtype}_help_{name}")
         feed = catalog_feed(gtype, FOUND_FEED[gtype])
         long_name, short = feed["feed"], feed["header"]
         _add_panel(page, "feed").locator("input").press_sequentially(short)
@@ -730,6 +738,14 @@ def test_the_help_follows_the_content_of_a_custom_source(
             help_text = page.locator(f"[data-content={content}]")
             expect(help_text).to_be_visible(visible=content == chosen, timeout=JS_TIMEOUT_MS)
         _shot(page, screenshot_dir, f"custom_source_{chosen}")
+        shown = page.locator(f"[data-content={chosen}]")
+        rules = shown.locator("li")
+        expect(shown.get_by_title("More information")).to_have_count(0 if chosen == "tlds" else 1)
+        if chosen != "tlds":  # issue #6758: the rules open below what one always sees
+            expect(rules.first).to_be_hidden()
+            shown.get_by_title("More information").click()
+            expect(rules.last).to_be_visible(timeout=JS_TIMEOUT_MS)
+            _shot(page, screenshot_dir, f"custom_list_help_{chosen}")
 
 
 @pytest.mark.parametrize("gtype", ["ipv4", "dnsbl"])
