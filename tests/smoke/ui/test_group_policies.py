@@ -227,8 +227,8 @@ def test_a_refused_policy_stores_nothing_and_names_the_line(webui: WebUI, polici
     group = stored(vm)["userGroups"][0]["id"]
     base = {"name": "Evening", "userGroups[]": [group]}
 
-    _post(webui, POLICY, base, "decides nothing")
-    _post(webui, POLICY, base | {"safeSearchDoh": "on"}, "at least one server")
+    _post(webui, POLICY, base, "This policy has no effect")
+    _post(webui, POLICY, base | {"safeSearchDoh": "on"}, "at least one DNS over HTTPS server")
     page = _post(webui, POLICY, base | {"tldAllow": "on", "tldAllowList": "com\na/b"}, "TLD Allow List, line 2", "a/b")
     assert scrape_form_fields(page)["tldAllowList"] == "com\na/b", "the form keeps what was typed"
     assert _names(vm) == []
@@ -324,7 +324,13 @@ def test_a_user_group_that_is_gone_stays_selected(webui: WebUI, policies_vm: hel
     page = _post(webui, POLICY, opened | {"userGroups[]": [kids, guests]}, "Save again")
     selected = selected_options(page, "userGroups[]")
     assert selected == [kids, guests] and f"{guests} (does not exist)" in page, selected
-    _post(webui, POLICY, scrape_form_fields(page) | {"userGroups[]": selected}, guests, "names no User Group")
+    _post(
+        webui,
+        POLICY,
+        scrape_form_fields(page) | {"userGroups[]": selected},
+        guests,
+        "names a User Group that does not exist",
+    )
     assert _names(vm) == []
 
 

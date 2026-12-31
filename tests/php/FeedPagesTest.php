@@ -290,9 +290,8 @@ final class FeedPagesTest extends TestCase
 		config_set_path('system/language', 'fr');
 		$fault = static fn(string $code, array $params): array => ['field' => 'changes.feeds/ipv4.feeds[0].name', 'message' => 'm', 'code' => $code, 'params' => $params];
 		$this->answers['ValidateSettings'] = ['status' => 400, 'body' => ['error' => ['code' => 'invalid_argument', 'message' => 'x', 'fieldErrors' => [
-			$fault('unknown_credential_set', ['set' => 'Mine']), $fault('unknown_country', ['country' => 'XX']), $fault('duplicate_key', [])]]], 'error' => NULL];
-		$this->assertSame(["New: Le jeu d'identifiants Mine n'existe pas sur ce pare-feu. Ajoutez-le dans Listes > Identifiants ou désactivez cette liste.",
-			"New: Pays absent des données GeoIP\u{a0}: XX.", 'New: fait double emploi avec un élément précédent'],
+			$fault('unknown_asn', ['asn' => 'AS64500']), $fault('unknown_country', ['country' => 'XX'])]]], 'error' => NULL];
+		$this->assertSame(["New: Le numéro d'AS AS64500 n'existe pas dans les données ASN.", "New: Pays absent des données GeoIP\u{a0}: XX."],
 			pfb_feed_save(self::post(['new' => 'typed', 'text' => '192.0.2.1']), 'ipv4')['errors']);
 	}
 

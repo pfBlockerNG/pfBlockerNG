@@ -97,7 +97,7 @@ final class GatewayPickersTest extends TestCase
 		$html = (string) $group->input;
 		$this->assertStringContainsString('<select name="agateway_in">', $html);
 		preg_match_all('~<option value="([^"]*)"( selected)?>([^<]*)</option>~', $html, $options);
-		$offered = array_combine(self::NAMES, self::NAMES) + ($stored === self::GONE ? [self::GONE => self::GONE . ' (not configured)'] : []);
+		$offered = ['default' => 'Default'] + array_combine(self::NAMES, self::NAMES) + ($stored === self::GONE ? [self::GONE => self::GONE . ' (not configured)'] : []);
 		$this->assertSame($offered, array_combine($options[1], $options[3]), 'the gateways offered');
 		$this->assertSame((array) $stored, array_values(array_intersect_key($options[1], array_filter($options[2]))), 'the gateways selected');
 	}

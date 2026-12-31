@@ -230,70 +230,39 @@ function pfb_core_failure_text(array $answer): ?string {
 
 /**
  * Why Core refuses a setting, in the language of the UI, for a page: the text for the code of a field error
- * (docs/misc/core-api-protocol.md, "Codes of the settings checks"). A code without a text here, which only a program at fault or a
- * newer Core gives, is told in Core's own words.
+ * (docs/misc/core-api-protocol.md, "Codes of the settings checks"). A code that no save of a page causes, or one of a newer Core, is
+ * told in Core's own words.
  *
  * @param array<mixed> $fault
  */
 function pfb_core_reason_text(array $fault): string {
-	$param = static fn(string $name): string => implode(', ', array_filter((array) ($fault['params'][$name] ?? ''), 'is_scalar'));
-	$code = $fault['code'] ?? '';
-	$credentials = match ($code) {
-		'authorization_and_basic'  => pfb_text('feed.credentials.reason.authorization'),
-		'basic_field_name'         => pfb_text('feed.credentials.reason.basic_field'),
-		'credential_field_in_host' => pfb_text('feed.credentials.reason.field_host'),
-		'credential_set_and_own'   => pfb_text('feed.credentials.reason.both'),
-		'credential_set_format'    => pfb_text('feed.credentials.reason.format'),
-		'credential_set_missing'   => pfb_text('feed.credentials.reason.needs_set'),
-		'credentials_need_http'    => pfb_text('feed.credentials.reason.scheme'),
-		'invalid_header_name'      => pfb_text('feed.credentials.reason.header_name'),
-		'invalid_header_value'     => pfb_text('feed.credentials.reason.header_value'),
-		'repeated_header'          => pfb_text('feed.credentials.reason.header_twice'),
-		'reserved_header'          => pfb_text('feed.credentials.reason.header_reserved'),
-		default                    => NULL,
-	};
-	if ($credentials !== NULL) {
-		return pfb_text('feed.credentials.error.refused', ['reason' => $credentials]);
-	}
-	return match ($code) {
-		'above_maximum'             => pfb_text('core.reason.above_maximum', ['max' => $param('max')]),
-		'already_listed'            => pfb_text('core.reason.already_listed'),
-		'api_key_placeholder'       => pfb_text('feed.error.api_key'),
-		'below_minimum'             => pfb_text('core.reason.below_minimum', ['min' => $param('min')]),
-		'bypass_all_alone'          => pfb_text('core.reason.bypass_all_alone'),
-		'credential_fields_missing' => pfb_text('feed.credentials.error.no_value', ['name' => $param('set'), 'fields' => $param('fields')]),
-		'dnsbl_group_in_use'        => pfb_text('core.reason.dnsbl_group_in_use', ['policy' => $param('policy'), 'group' => $param('group')]),
-		'doh_server_required'       => pfb_text('core.reason.doh_server_required'),
-		'duplicate_key'             => pfb_text('core.reason.duplicate_key'),
-		'empty_user_group'          => pfb_text('core.reason.empty_user_group'),
-		'identifier_taken'          => pfb_text('core.reason.identifier_taken', ['user' => $param('user')]),
-		'identifiers_required'      => pfb_text('core.reason.identifiers_required'),
-		'invalid_identifier'        => pfb_text('core.reason.invalid_identifier'),
-		'invalid_network'           => pfb_text('core.reason.invalid_network'),
-		'name_required', 'required' => pfb_text('core.reason.required'),
-		'name_taken'                => pfb_text('core.reason.name_taken'),
-		'no_aaaa_source'            => pfb_text('group.error.no_aaaa_source'),
-		'no_country_data'           => pfb_text('group.error.no_country_data', ['country' => $param('country')]),
-		'not_allowed'               => pfb_text('core.reason.not_allowed', ['allowed' => $param('allowed')]),
-		'pattern_mismatch'          => pfb_text('core.reason.pattern_mismatch'),
-		'policy_decides_nothing'    => pfb_text('core.reason.policy_decides_nothing'),
-		'reserved_alias'            => pfb_text('core.reason.reserved_alias'),
-		'reserved_group_name'       => pfb_text('group.error.name_reserved', ['name' => $param('name')]),
-		'reserved_value'            => pfb_text('core.reason.reserved_value', ['value' => $param('value')]),
-		'tld_allow_tld_required'    => pfb_text('core.reason.tld_allow_tld_required'),
-		'top_list_tld_required'     => pfb_text('core.reason.top_list_tld_required'),
-		'unknown_asn'               => pfb_text('core.reason.unknown_asn', ['asn' => $param('asn')]),
-		'unknown_category'          => pfb_text('group.error.category', ['category' => $param('category')]),
-		'unknown_country'           => pfb_text('group.error.country', ['country' => $param('country')]),
-		'unknown_credential_set'    => pfb_text('feed.credentials.error.missing', ['name' => $param('set')]),
-		'unknown_dnsbl_group'       => pfb_text('core.reason.unknown_dnsbl_group', ['group' => $param('group')]),
-		'unknown_feed'              => pfb_text('group.error.feed_gone'),
-		'unknown_list_script'       => pfb_text('feed.error.script', ['name' => $param('script')]),
-		'unknown_user'              => pfb_text('core.reason.unknown_user'),
-		'unknown_user_group'        => pfb_text('core.reason.unknown_user_group'),
-		'url_required'              => pfb_text('feed.error.no_address'),
-		'user_groups_required'      => pfb_text('core.reason.user_groups_required'),
-		default                     => is_scalar($fault['message'] ?? NULL) ? (string) $fault['message'] : '',
+	$param = static fn(string $name): string => is_scalar($fault['params'][$name] ?? NULL) ? (string) $fault['params'][$name] : '';
+	return match ($fault['code'] ?? '') {
+		'already_listed'         => pfb_text('core.reason.already_listed'),
+		'bypass_all_alone'       => pfb_text('core.reason.bypass_all_alone'),
+		'dnsbl_group_in_use'     => pfb_text('core.reason.dnsbl_group_in_use', ['policy' => $param('policy'), 'group' => $param('group')]),
+		'doh_server_required'    => pfb_text('core.reason.doh_server_required'),
+		'duplicate_key'          => pfb_text('core.reason.duplicate_key'),
+		'empty_user_group'       => pfb_text('core.reason.empty_user_group'),
+		'identifier_taken'       => pfb_text('core.reason.identifier_taken', ['user' => $param('user')]),
+		'identifiers_required'   => pfb_text('core.reason.identifiers_required'),
+		'invalid_identifier'     => pfb_text('core.reason.invalid_identifier'),
+		'invalid_network'        => pfb_text('core.reason.invalid_network'),
+		'name_taken'             => pfb_text('core.reason.name_taken'),
+		'no_aaaa_source'         => pfb_text('group.error.no_aaaa_source'),
+		'no_country_data'        => pfb_text('group.error.no_country_data', ['country' => $param('country')]),
+		'pattern_mismatch'       => pfb_text('core.reason.pattern_mismatch'),
+		'policy_decides_nothing' => pfb_text('core.reason.policy_decides_nothing'),
+		'tld_allow_tld_required' => pfb_text('core.reason.tld_allow_tld_required'),
+		'top_list_tld_required'  => pfb_text('core.reason.top_list_tld_required'),
+		'unknown_asn'            => pfb_text('core.reason.unknown_asn', ['asn' => $param('asn')]),
+		'unknown_category'       => pfb_text('group.error.category', ['category' => $param('category')]),
+		'unknown_country'        => pfb_text('group.error.country', ['country' => $param('country')]),
+		'unknown_dnsbl_group'    => pfb_text('core.reason.unknown_dnsbl_group', ['group' => $param('group')]),
+		'unknown_user'           => pfb_text('core.reason.unknown_user'),
+		'unknown_user_group'     => pfb_text('core.reason.unknown_user_group'),
+		'user_groups_required'   => pfb_text('core.reason.user_groups_required'),
+		default                  => is_scalar($fault['message'] ?? NULL) ? (string) $fault['message'] : '',
 	};
 }
 
@@ -13553,7 +13522,7 @@ function pfblockerng_retire_cron_jobs(): void {
 // A $stored gateway stays an option when it is gone, so that a save does not replace it with 'default' (issue #5939)
 function pfb_get_gateways(string ...$stored): array {
 	$gateway = array();
-	$gateway['default'] = pfb_text('rules.advanced.gateway.default');
+	$gateway['default'] = pfb_text('common.default_choice');
 
 	foreach (config_get_path('gateways/gateway_item', []) as $item) {
 		$gateway[$item['name']] = $item['name'];

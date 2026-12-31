@@ -15,8 +15,8 @@ them. The pages are converted one after the other: a page that still calls `gett
   from the saved country data. Without that data, the old continent pages keep their old texts until an Update writes the country data.
   The old Reputation page does too, but if the country provider also has no credentials, the upgrade writes that page without countries.
 - Core says why it refuses a setting with a code and its values ([core-api-protocol.md](core-api-protocol.md#codes-of-the-settings-checks)).
-  `pfb_core_reason_text()` has the text of each code that a save of a page can cause. Its keys start with `core.reason.`, except where a page
-  had a text for the same reason. A test refuses a new code without a decision about it.
+  `pfb_core_reason_text()` has the text of each code that a save of a page can cause; `tests/php/CoreReasonTextTest.php` lists the others, which stay
+  in Core's English, and refuses a new code that is in neither place.
 - **Firewall** in a page title is a menu of pfSense, which pfSense translates: it stays `gettext('Firewall')`.
 
 ## Use a text
