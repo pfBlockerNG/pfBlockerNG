@@ -46,9 +46,9 @@ func TestTheHostRefusesValuesThePlatformCannotHold(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var same bool
+	var was, now map[string]any
 	st.Refuse(func(id string, before, values map[string]any) []FieldError {
-		same = reflect.DeepEqual(before, values)
+		was, now = before, values
 		if id == "policy/clients" && len(values["users"].([]any)) > 0 {
 			return []FieldError{{Field: "users[0].name", Message: "not here"}}
 		}
@@ -56,12 +56,12 @@ func TestTheHostRefusesValuesThePlatformCannotHold(t *testing.T) {
 	})
 	change := changes(t, `{"policy/clients":{"users":[{"name":"Ann","identifiers":[{"identifier":"192.0.2.7"}]}]}}`)
 	_, saved := st.Save(t.Context(), change)
-	if same {
-		t.Error("a save gave the host the new values as the ones before")
+	if reflect.DeepEqual(was, now) {
+		t.Errorf("a save gave the host the new values as the ones before: %v", was)
 	}
 	dry := st.Validate(change)
-	if !same {
-		t.Error("a dry run gave the host other values before than the new ones")
+	if !reflect.DeepEqual(was, now) {
+		t.Errorf("a dry run gave the host %v as the values before, want the new ones, %v", was, now)
 	}
 	for why, err := range map[string]error{"a save": saved, "a dry run": dry} {
 		var v *ValidationError

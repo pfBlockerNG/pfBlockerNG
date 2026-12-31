@@ -214,9 +214,10 @@ def test_a_group_keeps_all_that_is_set_on_its_form(webui: WebUI, smoke_vm: helpe
     """An IPv4 group with each kind of entry and its own rules is stored as posted, and saving the shown form keeps it.
 
     Given: a port alias, a network alias and a free place for a group
-    When:  the form is saved with a new Custom Source, a country and an AS number that are off, and rules both ways;
-           then opened and saved again as it is
-    Then:  config.xml holds the entries in their order and every setting, and the second save changes nothing
+    When:  the form is saved with an AS number that the data does not have; then with a new Custom Source, a country
+           and an AS number that are off, and rules both ways; then opened and saved again as it is
+    Then:  the first save is refused, config.xml holds the entries in their order and every setting, and the last save
+           changes nothing
     """
     vm = smoke_vm
     rowid = _free_rowid(vm, CFG_IPV4)

@@ -599,7 +599,7 @@ func (s *Store) refusedByHost(projection string, before, values map[string]any) 
 type DataCheck func(kind, ref string) (named, loaded bool)
 
 // UseData has every later save and dry run take a new entry of a group, of a kind that Core's own data makes, only when that data names it
-// (issues #6119, #6124). An entry that the settings have already stays valid when it leaves the data. Without data only a country is
+// (issues #6119, #6124); a dry run before the first read of the settings takes any (issue #6638). An entry that the settings have already stays valid when it leaves the data. Without data only a country is
 // refused: a category can be chosen before its provider's first download. check must not call the store.
 func (s *Store) UseData(check DataCheck) {
 	s.wmu.Lock()

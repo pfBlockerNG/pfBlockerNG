@@ -271,6 +271,7 @@ func TestANewEntryIsOneThatTheDataHas(t *testing.T) {
 }
 
 // GIVEN a store that has not read the settings of the platform yet THEN its dry run cannot tell which entry is new, and refuses none (issue #6638).
+// What the host refuses is refused all the same.
 func TestADryRunBeforeTheFirstReadTakesEveryEntry(t *testing.T) {
 	st, err := Open(t.TempDir(), Production())
 	if err != nil {
@@ -279,6 +280,12 @@ func TestADryRunBeforeTheFirstReadTakesEveryEntry(t *testing.T) {
 	st.UseData(func(_, _ string) (bool, bool) { return false, true })
 	if got := dryRunShared(t, st, "feeds/ipv4", `{"groups": [{"name": "One", "action": "Deny_Both", "entries": [{"kind": "country", "ref": "SU", "name": "nSU"}]}]}`); got != nil {
 		t.Errorf("dry run = %q, want no refusal", got)
+	}
+	st.Refuse(func(_ string, _, _ map[string]any) []FieldError {
+		return []FieldError{{Field: "groups[0].name", Code: "no"}}
+	})
+	if got := dryRunShared(t, st, "feeds/ipv4", `{"groups": []}`); !reflect.DeepEqual(got, []string{"groups[0].name no"}) {
+		t.Errorf("dry run = %q, want the refusal of the host", got)
 	}
 }
 
