@@ -446,9 +446,10 @@ function pfb_geoip_shown(string $code, string $name): array {
 
 /**
  * What the group editor offers for $term, the best first: the type's stored feeds, then the catalog's others, then countries, AS numbers and
- * categories, but no feed that the catalog calls discontinued. Each has the entry's `value`, `<kind>|<ref>`, the `name` it gets, and a `label`
- * that says what it is; a feed also has the `action` that it starts with in a DNSBL group, and a stored one `noaaaa`, whether it can have
- * the action No AAAA. A country or an AS number has the `kind` that its row shows, and `ref`, which one it is.
+ * categories, but no feed that the catalog calls discontinued, except the user's own version of one. Each has the entry's `value`,
+ * `<kind>|<ref>`, the `name` it gets, and a `label` that says what it is; a feed also has the `action` that it starts with in a DNSBL group,
+ * and a stored one `noaaaa`, whether it can have the action No AAAA. A country or an AS number has the `kind` that its row shows, and `ref`,
+ * which one it is.
  *
  * @return list<array{value: string, name: string, label: string, kind?: string, ref?: string, action?: string, noaaaa?: bool}>
  */
@@ -854,7 +855,7 @@ function pfb_feeds_rows_html(string $gtype): string {
 			'skip_cert' => pfb_text_html('feed.skip_cert.mark'),
 			'old_tls'   => pfb_text_html('feed.old_tls.mark'),
 		} . '</div>', pfb_feed_tls_cells($feed)));
-		$gone = $discontinued[$feed['id']] ?? $discontinued[$feed['catalog_feed'] ?? ''] ?? NULL;
+		$gone = $discontinued[$kind === PFB_FEED_VARIANT ? $feed['catalog_feed'] : $feed['id']] ?? NULL;
 		if ($gone !== NULL && $kind === PFB_FEED_VARIANT && !pfb_feed_at_address((string) ($feed['url'] ?? ''), $gone)) {
 			$gone = NULL;	// the user gave it another address
 		}

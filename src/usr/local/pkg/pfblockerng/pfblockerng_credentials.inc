@@ -68,12 +68,12 @@ function pfb_catalog_feed_row(array $feed): array {
 		+ (($feed['script'] ?? '') === '' ? [] : ['script_pre' => $feed['script']]);
 }
 
-/** @return array<string, array<string, mixed>> the feeds and alternates of the catalog in use, or of the $package's, for $gtype (`ipv4`, `ipv6` or `dnsbl`), by ID; an alternate has the provider's name (`feed`) of its feed */
+/** @return array<string, array<string, mixed>> the feeds and alternates of the catalog in use, or of the $package's, for $gtype (`ipv4`, `ipv6` or `dnsbl`), by ID; an alternate has the provider's name (`feed`) of its feed, and its notes (`info`) unless it has its own */
 function pfb_catalog_feeds(string $gtype, bool $package = FALSE): array {
 	$feeds = [];
 	foreach (pfb_feeds_catalog(package: $package)[$gtype] ?? [] as $group) {
 		foreach ($group['feeds'] ?? [] as $feed) {
-			array_push($feeds, $feed, ...array_map(static fn(array $one): array => $one + array_intersect_key($feed, ['feed' => TRUE]), $feed['alternate'] ?? []));
+			array_push($feeds, $feed, ...array_map(static fn(array $one): array => $one + array_intersect_key($feed, ['feed' => TRUE, 'info' => TRUE]), $feed['alternate'] ?? []));
 		}
 	}
 	return array_column(array_filter($feeds, static fn(array $feed): bool => ($feed['id'] ?? '') !== ''), NULL, 'id');

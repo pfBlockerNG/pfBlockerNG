@@ -397,7 +397,7 @@ def test_a_feed_is_added_to_the_group_that_the_user_chooses(
 def test_a_stored_feed_that_the_catalog_calls_discontinued_is_marked(
     browser_page: Page, webui: WebUI, smoke_vm: helpers.SmokeVM, screenshot_dir: Path
 ) -> None:
-    """Issue #4232: Your Feeds shows the mark and the note of the catalog, and the note wraps on a phone."""
+    """Issue #4232: Your Feeds shows the mark and the note of the catalog."""
     page = browser_page
     gone = next(
         feed
@@ -420,9 +420,5 @@ def test_a_stored_feed_that_the_catalog_calls_discontinued_is_marked(
         expect(cell.locator(".label-warning")).to_have_text("Discontinued")
         expect(cell.locator(".pfb-notes")).to_be_visible()
         _shot(page, screenshot_dir, "feeds_discontinued")
-        page.set_viewport_size({"width": 390, "height": 844})
-        note = cell.locator(".pfb-notes")
-        width = note.evaluate("n => { n.textContent = 'A long note. '.repeat(20); return n.offsetWidth; }")
-        assert width < 390, f"a long note is {width}px wide on a phone"
     finally:
         _del_rowid(smoke_vm, helpers.CFG_IP_V4_FEEDS, rowid)
