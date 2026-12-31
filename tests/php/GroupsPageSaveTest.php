@@ -253,8 +253,8 @@ final class GroupsPageSaveTest extends TestCase
 		[$protocol, $target] = ['group.error.permit_protocol', 'group.error.permit_target'];
 		return [
 			'an IPv4 group' => ['ipv4', ['bravo' => ['action' => 'Deny_Inbound']], 'Bravo', [$protocol, $target]],
-			'an IPv4 group with the protocol any' => ['ipv4', ['bravo' => ['action' => 'Deny_Inbound', 'autoproto_in' => 'any', 'autoports_in' => 'on', 'aliasports_in' => 'Ports']], 'Bravo', ['group.error.protocol.in', $protocol]],
-			'an IPv4 group with a port and no protocol' => ['ipv4', ['bravo' => ['action' => 'Deny_Inbound', 'autoproto_in' => '', 'autoports_in' => 'on', 'aliasports_in' => 'Ports']], 'Bravo', ['group.error.protocol.in', $protocol]],
+			'an IPv4 group with the protocol any' => ['ipv4', ['bravo' => ['action' => 'Deny_Inbound', 'autoproto_in' => 'any', 'autoports_in' => 'on', 'aliasports_in' => 'Ports']], 'Bravo', ['rules.advanced.in.error.protocol', $protocol]],
+			'an IPv4 group with a port and no protocol' => ['ipv4', ['bravo' => ['action' => 'Deny_Inbound', 'autoproto_in' => '', 'autoports_in' => 'on', 'aliasports_in' => 'Ports']], 'Bravo', ['rules.advanced.in.error.protocol', $protocol]],
 			'an IPv4 group with a port alias that its box does not use' => ['ipv4', ['bravo' => ['action' => 'Deny_Inbound', 'autoproto_in' => 'tcp', 'aliasports_in' => 'Ports']], 'Bravo', [$target]],
 			'an IPv4 group with a destination alias that its box does not use' => ['ipv4', ['bravo' => ['action' => 'Deny_Inbound', 'autoproto_in' => 'tcp', 'aliasaddr_in' => 'Hosts']], 'Bravo', [$target]],
 			'an IPv4 group with both boxes on and no alias' => ['ipv4', ['bravo' => ['action' => 'Deny_Inbound', 'autoproto_in' => 'tcp', 'autoports_in' => 'on', 'autoaddr_in' => 'on']], 'Bravo', [$target]],
