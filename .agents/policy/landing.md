@@ -139,6 +139,11 @@ Commit only after the finding this fix answers is posted (see "Replies and the a
 **Post before you fix (PR findings).** The PR timeline is the audit trail; comment timestamps cannot be corrected afterwards, so a fix landing before the finding it answers makes the record unreconstructable. A finding already public — a bot's or contributor's comment — satisfies this without a further audit comment first. The pre-PR adversarial review has no PR yet: its findings ledger, with the fixing commit per finding, goes up as the PR's first audit comment.
 
 - Reply on **every** thread/finding, always via body **file** (never inline bodies — shells mangle backticks and `${...}`), stating verdict plainly: applied (cite commit) / skipped (validated reason) / deferred (link issue). Inline findings get threaded replies (REST `pulls/N/comments/{id}/replies` endpoint); nitpick/outside-diff-range findings (no thread) get one top-level comment.
+- **Reply, then resolve** (owner, 2026-12-31): the queue takes no PR with an open review thread. The PR's
+  author resolves each thread once its verdict is posted and the fix pushed, never without that reply;
+  a thread that needs a human decision stays open. IDs:
+  `gh api graphql -f query='{repository(owner:"O",name:"R"){pullRequest(number:N){reviewThreads(first:100){nodes{id isResolved path}}}}}'`,
+  then `gh api graphql -f query='mutation{resolveReviewThread(input:{threadId:"ID"}){thread{isResolved}}}'`.
 - **No synthetic attribution** — public bodies contain only substantive project content;
   add no generated-by, model, client, or harness footer.
 - **Deferred findings → tracking issue in SAME public repo** (finding already public on PR — routing it private disclose nothing and hide work; genuinely undisclosed vulnerability you found yourself still follow private disclosure rules). Body self-contained: finding, `file:line`, why out of scope for this PR, validated issue-gate block (producer, supported path, privilege, hand-crafted yes/no, impact scope, black-box reproduction), and link back to review comment; link issue in thread reply. Optionally also fix it in own branch + PR — issue is required artifact.
@@ -189,7 +194,8 @@ Poll until every **required** check complete, excluding only the advisory contex
 - **Set the PR title to `<scope>: <summary> (#issue)`** and put `Fixes #N` in the PR body. The title
   becomes the commit's title (a repository setting); the queue ignores `--subject` and `--body`.
 - **Add to the queue:** `gh pr merge N --squash --match-head-commit "$reviewed_sha"`. The command returns
-  before the PR lands. A PR whose checks still run enters the queue by itself once they pass.
+  before the PR lands. With a check still running or a review thread still open it reports success too, but
+  the PR only waits: it enters the queue by itself once that is done, so look at `isInMergeQueue`.
   `gh` needs the repository setting "Allow auto-merge" for this (cli/cli#13398).
 - **Wait for the state `MERGED`** as for any PR event ([`waits.md`](waits.md)). A PR that was
   queued, is no longer, and is still `OPEN` was removed: a check failed or timed out on the merged result,
@@ -197,7 +203,9 @@ Poll until every **required** check complete, excluding only the advisory contex
 - **To take it out yourself:** "Remove from queue" on the PR page, or
   `gh api graphql -f query='mutation{dequeuePullRequest(input:{id:"<PR node ID>"}){clientMutationId}}'`.
   Checks still running, so not queued yet: `gh pr merge N --disable-auto`.
-- **Never pass `--admin`:** it lands past the queue. Only the owner does that, in an emergency.
+- **Never pass `--admin`, never push to `devel`** (owner, 2026-12-31). GitHub allows both to the owner's
+  account, which agents use, but the right is the owner's alone: no agent lands past the queue, the check
+  or an open review thread. Exception: the coordinator, for one PR, on the owner's word.
 - After `MERGED`: fetch `origin`, require GitHub's signature on the landed commit, and compare the
   PR's head with `reviewed_sha`. A newer head did not land: keep branch and worktree, and take the
   newer commits to a new PR. Triage the comments that arrived since the sweep; fixes go to a new PR too.
