@@ -3851,7 +3851,12 @@
      "lip": "",
      "lif": "",
      "forwards": [],
-     "rows": []
+     "rows": [
+      [
+       "dns_reply.log",
+       "DNS-reply,2026-10-18 12:00:00,reply,AAAA,SOA,3600,noaaaa.example,192.0.2.10,noAAAA,unk,UDP,,"
+      ]
+     ]
     },
     {
      "op": "resolve",
@@ -3901,7 +3906,12 @@
      "lip": "",
      "lif": "",
      "forwards": [],
-     "rows": []
+     "rows": [
+      [
+       "dns_reply.log",
+       "DNS-reply,2026-10-18 12:00:00,reply,AAAA,SOA,3600,wild.noaaaa-wild.example,192.0.2.10,noAAAA,unk,UDP,,"
+      ]
+     ]
     },
     {
      "op": "resolve",
@@ -22003,7 +22013,12 @@
       "ttl": 300,
       "rrsets": []
      },
-     "rows": []
+     "rows": [
+      [
+       "dns_reply.log",
+       "DNS-reply,2026-10-18 12:00:00,reply,AAAA,SOA,300,noaaaa.example,192.0.2.7,noAAAA,unk,Unknown,,"
+      ]
+     ]
     }
    ]
   },
