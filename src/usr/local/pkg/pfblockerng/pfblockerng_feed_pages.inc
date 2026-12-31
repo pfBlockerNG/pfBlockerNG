@@ -1424,7 +1424,7 @@ function pfb_whitelisted(string $policy = ''): array {
 	return $data;
 }
 
-/** The entry of $data (pfb_whitelisted()) that allows $domain: its own, which stands for its `www.` too, or, with $above, the nearest `.<domain>`; '' for none. */
+/** The entry of $data (pfb_whitelisted()) that allows $domain: its own, which stands for its `www.` too, or its `.<domain>`, or, with $above, the nearest `.<domain>` of one above it; '' for none. */
 function pfb_whitelist_entry(string $domain, array $data, bool $above = TRUE): string {
 	$name = pfb_alerts_whitelist_name(strtolower($domain));
 	foreach ([$name, "www.{$name}"] as $entry) {
@@ -1432,7 +1432,7 @@ function pfb_whitelist_entry(string $domain, array $data, bool $above = TRUE): s
 			return $entry;
 		}
 	}
-	for ($from = ".{$name}"; $above && $from !== FALSE; $from = strpos($from, '.', 1) === FALSE ? FALSE : substr($from, strpos($from, '.', 1))) {
+	for ($from = ".{$name}"; $from !== FALSE; $from = !$above || strpos($from, '.', 1) === FALSE ? FALSE : substr($from, strpos($from, '.', 1))) {
 		if (isset($data[$from])) {
 			return $from;
 		}

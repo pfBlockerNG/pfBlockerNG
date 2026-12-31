@@ -563,6 +563,18 @@ final class AlertsDomainListsTest extends TestCase
 		}
 	}
 
+	/** Issue #6618: a DNS Reply row, which has no evaluated domain, has the trash of the name's own entry, a wildcard included, and none of a domain above the name (#6162). */
+	#[TestWith(['Shop.example', '.shop.example', 'delete_domainwildcard|.shop.example'])]
+	#[TestWith(['www.shop.example', '.shop.example', 'delete_domainwildcard|.shop.example'])]
+	#[TestWith(['shop.example', 'shop.example', 'delete_domain|shop.example'])]
+	#[TestWith(['a.shop.example', '.shop.example', ''])]
+	#[TestWith(['shop.example', '.example', ''])]
+	public function testAReplyRowHasTheTrashOfItsOwnEntry(string $asked, string $entry, string $trash): void
+	{
+		self::store(['User_DNSBL_Whitelist' => ['User_DNSBL_Whitelist' => ['Permit', $entry, '']]]);
+		$this->assertSame([$trash === '' ? [] : [$trash], $trash !== ''], array_slice(self::icons([2 => $asked, 5 => '', 6 => 'Unknown', 7 => '', 8 => '']), 0, 2));
+	}
+
 	private const KIDS = 'aaaaaaaa-aaaa-4aaa-8aaa-000000000001';
 	private const GUESTS = 'aaaaaaaa-aaaa-4aaa-8aaa-000000000002';
 
