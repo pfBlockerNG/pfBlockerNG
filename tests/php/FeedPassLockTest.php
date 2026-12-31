@@ -3,6 +3,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/support/FailingFlockStream.php';
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -520,5 +521,39 @@ final class FeedPassLockTest extends TestCase
 		fclose($pipes[1]);
 		proc_close($proc);
 		$this->assertTrue($freed, 'the lock must be released by the kernel when the holder is SIGKILLed');
+	}
+
+	/** @return array<string, array{callable-string}> */
+	public static function updateLocks(): array
+	{
+		return ['feed pass' => ['pfb_feed_pass_acquire'], 'scheduler dispatcher' => ['pfb_schedule_dispatch_begin']];
+	}
+
+	/**
+	 * issue #6746: an Update starts Unbound while it holds its locks. Killed after that, it must not leave them held by Unbound, or every
+	 * later Update is skipped.
+	 */
+	#[DataProvider('updateLocks')]
+	public function testAKilledUpdateLeavesNoLockToAProgramItStarted(string $acquire): void
+	{
+		$GLOBALS['pfb']['schedule_state_dir'] = $this->dbdir;
+		$started = "{$this->dbdir}/started.pid";
+		$update = pcntl_fork();
+		if ($update === 0) {
+			if ($acquire()) {
+				exec('/bin/sleep 60 </dev/null >/dev/null 2>&1 & echo $! > ' . escapeshellarg($started));
+			}
+			posix_kill(posix_getpid(), SIGKILL);
+		}
+		pcntl_waitpid($update, $status);
+		$program = (int) @file_get_contents($started);
+		try {
+			$this->assertTrue($program > 0 && posix_kill($program, 0), 'the Update took the lock, and the program it started still runs');
+			$this->assertTrue($acquire(), 'the next Update gets the lock');
+		} finally {
+			if ($program > 0) {
+				posix_kill($program, SIGKILL);
+			}
+		}
 	}
 }

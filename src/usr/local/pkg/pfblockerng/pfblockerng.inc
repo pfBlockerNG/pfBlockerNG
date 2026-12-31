@@ -32257,7 +32257,8 @@ function pfb_feed_pass_acquire(?bool &$contended = NULL, float $timeout_s = 0.0)
 	}
 
 	$lockpath = "{$pfb['dbdir']}/pfb_feed_pass.lock";
-	$lock = pfb_lock_open($lockpath);	// 'c': create if absent, no truncate
+	// 'e': closed in the programs an Update starts, such as Unbound, which would keep the lock of a killed Update (issue #6746)
+	$lock = pfb_lock_open($lockpath, 'ce');	// 'c': create if absent, no truncate
 	if ($lock === FALSE) {
 		// issue #3000: fail CLOSED like the un-contended flock failure below --
 		// continuing without the lock would run the pass unserialised over shared
