@@ -87,7 +87,7 @@ if ($over_http) {
 				<tr>
 					<th><?=pfb_text_html('feed.name.label')?></th>
 					<th><?=pfb_text_html('feeds.kind.label')?></th>
-					<th class="pfb-address"><?=pfb_text_html('feed.address.label')?></th>
+					<th><?=pfb_text_html('feed.address.label')?></th>
 					<th><?=pfb_text_html('feed.frequency.label')?></th>
 					<th><?=pfb_text_html('feed.groups.label')?></th>
 					<th><?=pfb_text_html('common.actions')?></th>
@@ -126,7 +126,6 @@ if ($over_http) {
 	</div>
 </div>
 <style>
-#pfb_feeds .pfb-address { padding-left: 10px; padding-right: 10px; text-align: center; white-space: nowrap; }
 .pfb-own-actions { margin: 10px 0 15px; }
 .pfb-own-actions .action-buttons { margin: 0 0 10px; }
 .pfb-own-actions > [id^="showinfo"] { margin-top: 5px; }

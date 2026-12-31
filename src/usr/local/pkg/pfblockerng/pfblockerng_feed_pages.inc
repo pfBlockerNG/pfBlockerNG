@@ -766,25 +766,35 @@ function pfb_feed_use_links(string $gtype, array $uses): array {
 	return $links;
 }
 
-/** The icon that stands for the address of a feed: a link when the browser can open it. Where the feed needs an $account, the browser would ask for it. */
-function pfb_feed_address_html(string $url, bool $account): string {
+/** The icon that stands for the address of a feed: a link when the browser can open it. */
+function pfb_feed_address_html(string $url): string {
 	if ($url === '') {
 		return '';
 	}
 	$html = htmlspecialchars($url, ENT_QUOTES | ENT_SUBSTITUTE);
-	[$icon, $words] = match (TRUE) {
-		$account                                     => ['fa-lock', pfb_text_html('feeds.address.account', ['address' => $url])],
-		preg_match('~^https?://~i', $url) === 1      => ['fa-globe', pfb_text_html('feeds.address.open', ['address' => $url])],
-		preg_match('~^(/|file://)~i', $url) === 1    => ['fa-file-lines', $html],
-		default                                      => ['fa-server', $html],
-	};
-	$shown = "class=\"pfb-action fa-solid {$icon}\" aria-label=\"{$words}\" title=\"{$words}\"><span class=\"sr-only\">{$html}</span>";
-	return $icon === 'fa-globe' ? "<a target=\"_blank\" rel=\"noopener noreferrer\" href=\"{$html}\" {$shown}</a>" : "<i role=\"img\" {$shown}</i>";
+	$text = "<span class=\"sr-only\">{$html}</span>";
+	if (preg_match('~^https?://~i', $url) === 1) {
+		$open = pfb_text_html('feeds.address.open', ['address' => $url]);
+		return "<a target=\"_blank\" rel=\"noopener noreferrer\" href=\"{$html}\" class=\"pfb-action fa-solid fa-globe\" aria-label=\"{$open}\" title=\"{$open}\">{$text}</a>";
+	}
+	$icon = preg_match('~^(/|file://)~i', $url) === 1 ? 'fa-file-lines' : 'fa-server';
+	return "<i role=\"img\" class=\"pfb-action fa-solid {$icon}\" aria-label=\"{$html}\" title=\"{$html}\">{$text}</i>";
+}
+
+/** The link of a feed that needs an account: to $register, the page of the catalog where the user gets one, else to the user's own credential set $set. */
+function pfb_feed_account_html(string $register, string $set): string {
+	if ($register === '' && $set === '') {
+		return '';
+	}
+	[$to, $words] = $register !== '' ? ['target="_blank" rel="noopener noreferrer" href="' . htmlspecialchars($register), pfb_text_html('feeds.account.get', ['address' => $register])]
+		: ['href="' . htmlspecialchars(pfb_credential_set_url($set)), pfb_text_html('feeds.account.set', ['name' => $set])];
+	return "<a {$to}\" class=\"pfb-action fa-solid fa-user\" aria-label=\"{$words}\" title=\"{$words}\"></a>";
 }
 
 /** The Feeds page's rows of the stored feeds of $gtype: what each is, where it is used, and its two actions. */
 function pfb_feeds_rows_html(string $gtype): string {
 	$catalog = pfb_catalog_feeds($gtype);
+	$sets = pfb_catalog_credentials();
 	$groups = pfb_shared_feeds_stored("feeds/{$gtype}", 1);
 	$feeds = array_filter(pfb_shared_feeds_stored("feeds/{$gtype}", 0), static fn(mixed $f): bool => is_array($f) && is_string($f['id'] ?? NULL));
 	usort($feeds, static fn(array $a, array $b): int => strnatcasecmp((string) ($a['name'] ?? ''), (string) ($b['name'] ?? '')));
@@ -806,8 +816,10 @@ function pfb_feeds_rows_html(string $gtype): string {
 		$remove = pfb_text_html('feeds.delete.label', ['name' => (string) ($feed['name'] ?? '')]);
 		$delete = $uses !== [] ? '' : '<button type="submit" name="delete" value="' . htmlspecialchars($feed['id']) . "\" class=\"pfb-action fa-solid fa-trash-can\" aria-label=\"{$remove}\" title=\"{$remove}\"><span class=\"sr-only\">"
 			. pfb_text_html('common.delete') . '</span></button>';
-		$html .= "<tr><td><a href=\"" . htmlspecialchars(pfb_feed_url($gtype, $feed['id'])) . "\">{$name}</a>{$marks}</td><td>{$kinds[$kind]}</td><td class=\"pfb-address\">"
-			. ($kind === PFB_FEED_TYPED ? '' : pfb_feed_address_html((string) ($feed['url'] ?? ''), ($feed['credential'] ?? '') !== '')) . '</td><td>' . htmlspecialchars($frequency) . "{$state}</td><td>"
+		$source = $kind === PFB_FEED_CATALOG ? $catalog[$feed['id']] : $feed;	// the stored address may hold the user's key in place of _API_KEY_
+		$set = (string) ($feed['credential'] ?? '');
+		$html .= "<tr><td><a href=\"" . htmlspecialchars(pfb_feed_url($gtype, $feed['id'])) . "\">{$name}</a>{$marks}</td><td>{$kinds[$kind]}</td><td class=\"text-nowrap\">"
+			. ($kind === PFB_FEED_TYPED ? '' : pfb_feed_address_html((string) ($source['url'] ?? '')) . pfb_feed_account_html($sets[$set]['register'] ?? $source['register'] ?? '', $set)) . '</td><td>' . htmlspecialchars($frequency) . "{$state}</td><td>"
 			. (implode(', ', pfb_feed_use_links($gtype, $uses)) ?: pfb_text_html('feeds.unused')) . '</td><td class="text-nowrap"><a class="pfb-action fa-solid fa-pencil" href="'
 			. htmlspecialchars(pfb_feed_url($gtype, $feed['id'])) . "\" aria-label=\"{$edit}\" title=\"{$edit}\"><span class=\"sr-only\">"
 			. pfb_text_html('common.edit') . "</span></a> {$delete}</td></tr>\n";
