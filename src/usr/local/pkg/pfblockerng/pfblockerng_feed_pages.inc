@@ -498,7 +498,8 @@ function pfb_group_entry_search(string $gtype, string $kind, string $term): arra
 				$shown = pfb_feed_shown_name($feed, $catalog);
 				if ($typed === ($kind === 'list') && !isset($discontinued[$feed['id']]) && $has($feed['name'], $shown, $url)) {
 					$found[] = ['value' => "feed|{$feed['id']}", 'name' => $shown, 'kind' => $typed ? pfb_text('feeds.kind.typed') : pfb_text('group.kind.feed')]
-						+ ($typed ? [] : ['notes' => [...(isset($catalog[$feed['id']]) ? $short($feed['name'], $shown) : []), ...($url === '' ? [] : [pfb_text_html('group.add.note.address', ['address' => $url])])]])
+						+ ($typed ? [] : ['notes' => [...(isset($catalog[$feed['id']]) ? $short($feed['name'], $shown) : []), ...($url === '' ? [] : [pfb_text_html('group.add.note.address', ['address' => $url])]),
+							...(($offers[$feed['id']]['register'] ?? '') !== '' && pfb_feed_use_errors(pfb_feed_now($feed, $catalog)) !== [] ? [pfb_text_html('feeds.account')] : [])]])
 						+ ['action' => (($offers[$feed['id']] ?? $offers[$feed['catalog_feed'] ?? ''] ?? [])['permit'] ?? FALSE) ? 'Permit' : 'Deny', 'noaaaa' => pfb_feed_takes_no_aaaa($feed)];
 				}
 			}
@@ -539,7 +540,7 @@ function pfb_group_entry_search(string $gtype, string $kind, string $term): arra
 			}
 			break;
 	}
-	return array_slice($found, 0, 100);
+	return array_slice($found, 0, $kind === 'country' ? NULL : 100);	// all countries: a list of them that ends in the middle looks complete
 }
 
 /**
@@ -685,7 +686,7 @@ function pfb_group_entries(array $rows, string $gtype, array $items, array $feed
 			}
 			$name = (string) ($feed['name'] ?? '');
 			foreach ($on ? pfb_feed_use_errors(pfb_feed_now($feed, $catalog)) : [] as $error) {
-				$errors[] = "{$name}: {$error}";
+				$errors[] = pfb_feed_shown_name($feed, $catalog) . ": {$error}";
 			}
 			$item += ['feed' => $ref];
 		} elseif ($kind === 'category') {
@@ -750,7 +751,7 @@ function pfb_group_names(array $groups): array {
 function pfb_group_prefill(string $gtype, string $action, string $what, array $groups, string $category = '', ?string $into = NULL): ?array {
 	$names = pfb_group_names($groups);
 	if ($action === 'addgroup' && str_starts_with($what, 'Whitelist|')) {
-		[, $address, $note] = array_pad(explode('|', (string) preg_replace('/[\x00-\x1f\x7f]+/', ' ', $what), 3), 3, '');	// one line, whatever the link says
+		[, $address, $note] = array_pad(explode('|', (string) preg_replace('/\p{C}+/u', ' ', $what), 3), 3, '');	// one line, and nothing that the user does not see, whatever the link says
 		return [count($groups), ['aliasname' => pfb_feed_free_name('Whitelist', $names), 'description' => 'pfBlockerNG Whitelist', 'action' => 'Permit_Outbound'],
 			[['value' => 'new|domains|' . base64_encode($note === '' ? $address : "{$address} # {$note}"), 'name' => pfb_feed_free_name('Whitelist_custom', array_column(pfb_shared_feeds_stored("feeds/{$gtype}", 0), 'name'))] + PFB_ENTRY_ROW]];
 	}
@@ -814,6 +815,7 @@ function pfb_group_entry_name(array $row, array $with): string {
 	return match ($kind) {
 		'feed'     => isset($with['feeds'][$ref]) ? pfb_feed_shown_name($with['feeds'][$ref], $with['catalog']) : (($with['catalog'][$ref]['feed'] ?? '') ?: $with['catalog'][$ref]['header'] ?? $ref),
 		'category' => (string) ($with['providers'][strtok($ref, '/')]['categories'][explode('/', $ref, 2)[1] ?? '']['name'] ?? $ref),
+		'new'      => $row['name'],
 		default    => $row['name'] === '' ? $ref : $row['name'],
 	};
 }

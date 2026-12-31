@@ -680,7 +680,7 @@ final class FeedPagesTest extends TestCase
 	#[TestWith([['entry-0' => 'category|ut1/adult'], 'cannot be added'])]
 	#[TestWith([['entry-0' => 'asn|64500'], 'cannot be added'])]
 	#[TestWith([['entry-0' => 'feed|cccccccc-cccc-4ccc-8ccc-cccccccccccc'], 'does not exist any more'])]
-	#[TestWith([['entry-0' => 'feed|' . self::ASK], 'Ask: Replace'])]
+	#[TestWith([['entry-0' => 'feed|' . self::ASK], 'The Ask list: Replace'])]
 	#[TestWith([['entry-0' => 'country|DE', 'name-0' => 'Mine', 'entry-1' => 'feed|' . self::OWN], 'Two entries have the name Mine'])]
 	#[TestWith([['entry-0' => 'country|DE', 'name-0' => 'a b'], 'letters, digits'])]
 	#[TestWith([['entry-0' => 'country|DE', 'script_post-0' => 'ip_post_no.star'], 'ip_post_no.star is not available'])]
@@ -1673,7 +1673,7 @@ final class FeedPagesTest extends TestCase
 		$shown['the Feeds page'] = $errors('feeds', ['type' => 'ipv4'], ['accept_catalog' => 'v2']);
 
 		$want = ['the feed editor' => 'Add it under Feeds > Credentials', 'a link of the group editor' => 'has no Go&ne any more',
-			'a refused save of the group editor' => 'Keyed: The credential set paid does not exist on this firewall. Add it under Feeds > Credentials', 'the Feeds page' => 'conflict: the catalog <v3> waits now'];
+			'a refused save of the group editor' => 'The Keyed list: The credential set paid does not exist on this firewall. Add it under Feeds > Credentials', 'the Feeds page' => 'conflict: the catalog <v3> waits now'];
 		foreach ($want as $page => $part) {
 			$this->assertStringContainsString($part, $shown[$page], $page);
 		}

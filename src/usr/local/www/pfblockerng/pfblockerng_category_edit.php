@@ -487,10 +487,11 @@ events.push(function() {
 		}
 	});
 	$('#pfb_new_add').click(function() {
-		const pressed = $(this).is(':focus');	// not when Enter in the name did it
-		const button = $(this).prop('disabled', true);
+		const from = document.activeElement;	// the button, or the name when Enter there did it
+		const fields = $('#pfb_new_name, #pfb_new_content, #pfb_new_text, #pfb_new_add');
 		$.ajax({type: 'POST', url: <?=$json("/pfblockerng/pfblockerng_category_edit.php?type={$gtype}")?>, dataType: 'json',
-			data: {newlist: 1, name: $('#pfb_new_name').val(), text: $('#pfb_new_text').val(), contentkind: $('#pfb_new_content').val()}
+			data: {newlist: 1, name: $('#pfb_new_name').val(), text: $('#pfb_new_text').val(), contentkind: $('#pfb_new_content').val()},
+			beforeSend: function() { fields.prop('disabled', true); }	// the answer is for what was sent, and clears it
 		}).done(function(checked) {
 			say(checked.errors);
 			if (checked.item) {
@@ -500,9 +501,9 @@ events.push(function() {
 		}).fail(function() {
 			say([<?=$json(pfb_text('group.add.error.failed'))?>]);
 		}).always(function() {
-			button.prop('disabled', false);
-			if (pressed || $('#pfb_new_text').val() === '') {	// a disabled button loses the focus
-				($('#pfb_new_text').val() === '' ? $('#pfb_new_name') : button)[0].focus({preventScroll: true});
+			fields.prop('disabled', false);
+			if ([from, document.body].includes(document.activeElement)) {	// what is disabled loses the focus; the user may have gone on elsewhere
+				($('#pfb_new_text').val() === '' ? $('#pfb_new_name')[0] : from).focus({preventScroll: true});
 			}
 		});
 	});

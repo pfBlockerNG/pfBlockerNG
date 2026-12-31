@@ -77,6 +77,11 @@ function pfb_group_entry_add(document, item) {
 	var action = row.querySelector('[name^="action-"]');
 	if (action && item.action) {
 		action.value = item.action;
+	} else if (action && /^new\|/.test(item.value)) {	// issue #6571: a list in a group that only allows must not block
+		var actions = Array.from(body.querySelectorAll('[name^="action-"]'), function(select) { return select.value; });
+		if (actions.length && actions.every(function(start) { return start === actions[0]; }) && (item.noaaaa || actions[0] !== 'NoAAAA')) {
+			action.value = actions[0];
+		}
 	}
 	body.appendChild(row);
 	return row;
