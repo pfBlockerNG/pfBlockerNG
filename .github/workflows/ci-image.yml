@@ -93,11 +93,23 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          if docker manifest inspect "$CI_REF" >/dev/null 2>&1 && docker manifest inspect "$CI_VM_REF" >/dev/null 2>&1 \
-            && docker manifest inspect "$UNBOUND_REF" >/dev/null 2>&1 && docker manifest inspect "$UNBOUND_PY_REF" >/dev/null 2>&1; then
-            echo "::notice::all four tags exist; skipping the build"
-            exit 0
-          fi
+          # The registry now and then says of an image that is there that it is not, and a build pushes the same tags again.
+          for try in 1 2 3; do
+            if error=$({ docker manifest inspect "$CI_REF" && docker manifest inspect "$CI_VM_REF" \
+              && docker manifest inspect "$UNBOUND_REF" && docker manifest inspect "$UNBOUND_PY_REF"; } 2>&1 >/dev/null); then
+              echo "::notice::all four tags exist; skipping the build"
+              exit 0
+            fi
+            echo "::warning::lookup $try of 3 of the CI images failed: $error"
+            [ "$try" = 3 ] || sleep $((try * 10))
+          done
+          case $error in
+            *"manifest unknown"* | *"no such manifest"*) ;;
+            *)
+              echo "::error::cannot tell whether the CI images exist: $error"
+              exit 1
+              ;;
+          esac
           if [ "$EVENT_NAME" = pull_request ] && [ "$HEAD_REPO" != "$REPO" ]; then
             echo "::error::fork PRs cannot publish images: this PR changes .github/docker/ or the Go module files, so the CI images for it do not exist yet. A maintainer must run ci-image.yml from a branch of this repository first."
             exit 1
