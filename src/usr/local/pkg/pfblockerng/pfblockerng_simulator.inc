@@ -275,7 +275,7 @@ function pfb_simulate(array $params, array $traffic, callable $call, callable $r
 	}
 	[$firewall, $finalTuple] = pfb_simulator_firewall($lists, (string) $answer['input']['target'], $params['client'] ?? '', $traffic, $call, $rules);
 	[$status, $verdict] = pfb_simulator_verdict($answer['diagnosis'], array_column($firewall, 'status'), $params['qtype'],
-	    (array_column($answer['segments'], 'details', 'id')['answer']['rcode'] ?? '') !== 'NXDOMAIN');
+	    ($given['details']['rcode'] ?? '') !== 'NXDOMAIN');
 
 	$findings = array_map('pfb_simulator_finding', $answer['diagnosis']);
 	if ($unstopped = $status === 'pass' && array_intersect(array_column($answer['diagnosis'], 'code'), ['blocked', 'some_blocked']) !== []) {
@@ -459,8 +459,8 @@ function pfb_simulator_step(array $segment, string $target, array $given): array
 		},
 		default => pfb_text('diagnostics.simulator.unknown_code', ['code' => $code]),
 	};
-	// The null address of a block is an address too
-	if ($id === 'ip_lists' && $details !== [] && $given !== [] && ($given['status'] === 'blocked' || empty($given['details']['addresses']))) {
+	// The null address of a block is an address too, also where the answer's status is unknown
+	if ($id === 'ip_lists' && $details !== [] && $given !== [] && (($given['details']['action'] ?? '') === 'block' || empty($given['details']['addresses']))) {
 		$text = ltrim("{$text} " . pfb_text('diagnostics.simulator.step.ip_lists.hidden'));
 	}
 
@@ -521,6 +521,7 @@ function pfb_simulator_layers(array $layers, string $target, string $code): arra
 	foreach ($layers as $layer) {
 		$action = $layer['action'] ?? '';
 		$listed = $layer['match'] ?? $layer['alert'] ?? [];
+		$entry = (string) ($layer['match']['entry'] ?? ($action === 'noaaaa' ? $layer['rule'] ?? '' : ''));
 		$notes = match ($layer['temporary'] ?? '') {
 			''      => [],
 			'lock'  => [($layer['lock'] ?? '') === '' ? pfb_text('diagnostics.simulator.layer.temp_lock') : pfb_text('diagnostics.simulator.layer.temp_lock_domain', ['domain' => (string) $layer['lock']])],
@@ -550,7 +551,7 @@ function pfb_simulator_layers(array $layers, string $target, string $code): arra
 			},
 			pfb_text('diagnostics.simulator.col.group') => (string) ($listed['group'] ?? ''),
 			pfb_text('diagnostics.simulator.col.feed') => ($listed['feed'] ?? '') === ($listed['group'] ?? '') ? '' : (string) $listed['feed'],
-			pfb_text('diagnostics.simulator.col.entry') => ($layer['match']['entry'] ?? '') === ($layer['name'] ?? NULL) ? '' : (string) ($layer['match']['entry'] ?? ''),
+			pfb_text('diagnostics.simulator.col.entry') => $entry === ($layer['name'] ?? NULL) ? '' : $entry,
 			pfb_text('diagnostics.simulator.col.looks_like') => (string) ($layer['alert']['entry'] ?? ''),
 			pfb_text('diagnostics.simulator.col.permitted_by') => (string) ($layer['permit'] ?? ''),
 			pfb_text('diagnostics.simulator.col.kind') => ($layer['permit'] ?? '') === '' ? '' : match ($layer['strengthName'] ?? '') {

@@ -768,6 +768,16 @@ final class PfbSimulatorTest extends TestCase
 		$this->assertSame([[['Policy' => 'p.kids', 'Group' => 'G', 'Feed' => 'F', 'Entry' => '.example']]], $tables(['match' => ['entry' => '.example', 'group' => 'G', 'feed' => 'F']]));
 	}
 
+	/** The entry of No AAAA that hides the IPv6 addresses is named, unless it is the name asked. */
+	public function testTheEntryOfNoAaaaIsNamed(): void
+	{
+		foreach (['.example' => ['Policy' => 'p.kids', 'Entry' => '.example'], 'ads.example' => ['Policy' => 'p.kids']] as $entry => $row) {
+			$sim = $this->simulate(self::answer([['id' => 'layers', 'status' => 'alert', 'code' => 'noaaaa', 'params' => ['policy' => 'p.kids', 'rule' => $entry],
+				'details' => [['policy' => 'p.kids', 'action' => 'noaaaa', 'rule' => $entry]]], self::lists([], 'unknown', 'not_resolved')]));
+			$this->assertSame([[$row]], $this->step($sim, 'DNSBL and Group Policies')['tables']);
+		}
+	}
+
 	/** The header names an address that is the target, so the firewall's step does not: not in its title, and not as the entry that holds it. */
 	public function testTheFirewallNamesNoAddressThatTheHeaderShows(): void
 	{
@@ -811,7 +821,8 @@ final class PfbSimulatorTest extends TestCase
 		$records = static fn (string $data): array => ['addresses' => [$data], 'records' => [['name' => 'ads.example', 'type' => 'A', 'data' => $data]]];
 		$named = ['Address' => '198.51.100.7', 'Country' => 'NL'];
 		return [
-			'a block that answers with the null address' => ['blocked', 'blocked', $records('0.0.0.0'), $hidden, $named],
+			'a block that answers with the null address' => ['blocked', 'blocked', $records('0.0.0.0') + ['action' => 'block'], $hidden, $named],
+			'such a block of a client whose MAC address is not known' => ['unknown', 'unknown', $records('0.0.0.0') + ['action' => 'block'], $hidden, $named],
 			'a block that answers with nothing' => ['blocked', 'nxdomain', ['rcode' => 'NXDOMAIN'], $hidden, $named],
 			'No AAAA' => ['alert', 'nodata', ['rcode' => 'NOERROR'], $hidden, $named],
 			'an answer' => ['pass', 'answered', $records('198.51.100.7'), 'Not in any IP list.', ['Country' => 'NL']],

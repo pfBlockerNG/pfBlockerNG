@@ -204,12 +204,6 @@ if ($pfb_sim_linked) {
 	font-weight: 600;
 	margin: 14px 0 8px;
 }
-#pfb-sim-result code {
-	background: rgba(127, 127, 127, 0.14);
-	color: inherit;
-	overflow-wrap: anywhere;
-	white-space: normal;
-}
 /* pfSense paints a button's icon white, also on the white button of its light theme */
 #sim_clear .icon-embed-btn {
 	color: inherit;

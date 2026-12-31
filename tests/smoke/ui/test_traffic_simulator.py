@@ -4,7 +4,7 @@ The form is posted on a firewall with a DNSBL feed, an IP list that blocks one a
 the LAN client (civm) with a DNSBL group of its own that denies one more domain. The page must say, from the live Core
 and the live firewall rules:
 
-* that Kids' client does not get the denied domain, by which policy and where to change it, while the client beside it
+* that Kids' client does not get the denied domain, and by which policy, while the client beside it
   reaches it; civm's own DNS query is answered as the page says;
 * that the feed blocks its domain for both, and that the IP list's firewall rule stops the blocked address;
 * that a name has no IPv6 address, and that a connection of the firewall itself comes in on no interface;

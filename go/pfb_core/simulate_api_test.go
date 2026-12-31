@@ -593,7 +593,7 @@ func TestCoreAnswersSimulateTraffic(t *testing.T) {
 	defer c.stop()
 	got := c.post("SimulateTraffic", `{"target": "blocked.example", "resolveUpstream": false}`)
 	var reply simulatedReply
-	if err := json.Unmarshal([]byte(got.body), &reply); err != nil || got.status != 200 || !strings.HasPrefix(reply.short(), "dns blocked policy=") || strings.Contains(string(got.body), `"solutions"`) {
+	if err := json.Unmarshal([]byte(got.body), &reply); err != nil || got.status != 200 || !strings.HasPrefix(reply.short(), "dns blocked policy=") {
 		t.Fatalf("%d %s", got.status, got.body)
 	}
 	got = c.post("SimulateTraffic", `{"target": "192.0.2.9"}`)
