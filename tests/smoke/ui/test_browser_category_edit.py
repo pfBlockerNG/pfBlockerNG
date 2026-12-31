@@ -65,7 +65,7 @@ def _names(rows: Locator) -> list[str]:
 
 def _add_panel(page: Page, kind: str) -> Locator:
     """Open the panel that adds an entry, choose what to add, and return its part of the panel."""
-    if page.locator("#addsource").is_visible():
+    if page.locator("#pfb_add_panel").is_hidden():
         page.locator("#addsource").click()
     page.locator(f"#pfb_add_panel [data-add={kind}]").click()
     return page.locator(f"#pfb_add_panel [data-kind={kind}]")
@@ -403,8 +403,8 @@ def test_the_panel_says_what_can_be_added_and_fits_a_phone(
 
     Given: the editor of a new group
     When:  Add Source is pressed, and each kind is chosen, on a desktop and on a phone
-    Then:  each kind shows its own fields alone, each field has a label, no control is cut off, and Close brings the
-           button back
+    Then:  each kind shows its own fields alone, each field has a label, no control is cut off, and Close
+           closes the panel
     """
     page = browser_page
     for viewport, name in ((None, "desktop"), (PHONE, "phone")):
@@ -414,7 +414,7 @@ def test_the_panel_says_what_can_be_added_and_fits_a_phone(
         panel = page.locator("#pfb_add_panel")
         expect(panel).to_be_hidden()
         page.locator("#addsource").click()
-        expect(page.locator("#addsource")).to_be_hidden()
+        expect(page.locator("#addsource")).to_have_attribute("aria-expanded", "true")
         buttons = panel.locator("[data-add]")
         expect(buttons).to_have_text(kinds)
         for button in buttons.all():
@@ -425,6 +425,16 @@ def test_the_panel_says_what_can_be_added_and_fits_a_phone(
             fields = shown.locator("input, select, textarea")
             for field in fields.all():
                 assert field.evaluate("el => el.labels.length") == 1, field.get_attribute("id")
+                inner, box = panel.locator(".pfb-add-kinds").bounding_box(), field.bounding_box()
+                assert inner is not None and box is not None
+                wanted = (
+                    0.98 if viewport or field.get_attribute("id") not in ("pfb_new_name", "pfb_new_content") else 0.1
+                )
+                assert box["width"] > wanted * inner["width"], f"{field.get_attribute('id')}: {box} in {inner}"
+            left = [box["x"] for button in buttons.all() if (box := button.bounding_box())]
+            assert left.count(min(left)) >= (3 if viewport and gtype == "ipv4" else 1), (
+                f"the buttons are not in line: {left}"
+            )
             cut = panel.evaluate(
                 """panel => {
                     const box = panel.getBoundingClientRect();
@@ -436,6 +446,13 @@ def test_the_panel_says_what_can_be_added_and_fits_a_phone(
             assert cut == [], cut
             _no_sideways_scroll(page)
             _shot(page, screenshot_dir, f"add_source_{gtype}_{button.get_attribute('data-add')}_{name}")
+        _add_panel(page, "feed").locator("input").press_sequentially("OISD" if gtype == "dnsbl" else "Spamhaus")
+        found = page.locator(".ui-autocomplete:visible .ui-menu-item")
+        expect(found.first).to_contain_text("Predefined", timeout=JS_TIMEOUT_MS)
+        assert re.search(r"^\w+, Predefined, ", found.first.get_attribute("aria-label") or "")
+        _no_sideways_scroll(page)
+        _shot(page, screenshot_dir, f"add_source_{gtype}_found_{name}")
+        page.keyboard.press("Escape")
         expect(panel.locator("#pfb_new_editor")).to_have_text(re.compile("Need schedule or scripts"))
         expect(panel.locator("#pfb_new_editor")).to_have_attribute(
             "href", f"/pfblockerng/pfblockerng_feed_edit.php?type={gtype}&new=typed"

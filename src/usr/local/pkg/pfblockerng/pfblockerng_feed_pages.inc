@@ -851,8 +851,7 @@ function pfb_group_row_html(string $gtype, string $n, array $row, array $with, b
 }
 
 /**
- * The control below the group editor's table that adds an entry (issue #6714): a button, and the panel that it opens. The panel has a button for each
- * kind of entry, and for each a search field or, for a new Custom List, a small form. Its fields have no names: the group's form does not post them.
+ * The panel below the group editor's table that adds an entry (issue #6714), which the page's Add Source button opens. It has a button for each kind of entry, and for each a search field or, for a new Custom List, a small form. Its fields have no names: the group's form does not post them.
  */
 function pfb_group_add_panel(string $gtype): string {
 	$button = static fn(string $kind, string $label): string => "<button type=\"button\" class=\"btn btn-sm btn-default\" data-add=\"{$kind}\" aria-pressed=\"false\">{$label}</button>";
@@ -875,14 +874,13 @@ function pfb_group_add_panel(string $gtype): string {
 		$contents .= "<option value=\"{$content}\">" . htmlspecialchars($label) . '</option>';
 	}
 	$text_help = pfb_feed_text_help($gtype);
-	return '<button type="button" class="btn btn-sm btn-success" id="addsource" aria-expanded="false" aria-controls="pfb_add_panel"><i class="fa-solid fa-plus icon-embed-btn" aria-hidden="true"></i>' . pfb_text_html('group.add.button') . '</button>'
-		. '<div id="pfb_add_panel" class="well well-sm" role="group" aria-labelledby="pfb_add_title" hidden>'
+	return '<div id="pfb_add_panel" class="well well-sm" role="group" aria-labelledby="pfb_add_title" hidden>'
 		. '<div class="pfb-add-head"><strong id="pfb_add_title">' . pfb_text_html('group.add.button') . '</strong><button type="button" class="btn btn-xs btn-default" id="pfb_add_close">' . pfb_text_html('common.close') . '</button></div>'
 		. "<div class=\"pfb-add-kinds\">{$buttons}" . $button('new', pfb_text_html('group.add.new')) . "</div>{$fields}"
 		. '<div data-kind="new" hidden><div class="pfb-add-row">' . $field('pfb_new_name', pfb_text_html('feed.name.label'), '<input type="text" class="form-control" id="pfb_new_name" autocomplete="off" />')
 		. ($contents === '' ? '' : $field('pfb_new_content', pfb_text_html('feed.content.label'), "<select class=\"form-control\" id=\"pfb_new_content\">{$contents}</select>")) . '</div>'
 		. $field('pfb_new_text', pfb_text_html('group.add.entries.label'), '<textarea class="form-control" id="pfb_new_text" rows="5" wrap="off" spellcheck="false"></textarea>')
-		. '<span class="help-block">' . ($gtype === 'dnsbl' ? "<div class=\"infoblock\">{$text_help}</div>" : "{$text_help}<br />") . pfb_text_html('group.add.new.help') . '</span>'
+		. '<span class="help-block">' . ($gtype === 'dnsbl' ? '' : "{$text_help}<br />") . pfb_text_html('group.add.new.help') . ($gtype === 'dnsbl' ? "<div class=\"infoblock\">{$text_help}</div>" : '') . '</span>'
 		. '<div id="pfb_new_errors" class="alert alert-danger" role="alert" hidden></div>'
 		. '<div class="pfb-add-foot"><button type="button" class="btn btn-sm btn-success" id="pfb_new_add"><i class="fa-solid fa-plus icon-embed-btn" aria-hidden="true"></i>' . pfb_text_html('group.add.submit') . '</button>'
 		. '<a target="_blank" rel="noopener noreferrer" id="pfb_new_editor" href="' . htmlspecialchars(pfb_feed_url($gtype, '', PFB_FEED_TYPED)) . '">' . pfb_text_html('group.add.editor') . ' <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i></a></div></div>'

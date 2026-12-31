@@ -163,7 +163,8 @@ $group = new Form_Group(NULL);
 $group->addClass('pfb-entries-group');
 $group->add(new Form_StaticText(NULL, '<div class="table-responsive">' . $table . '</div><div class="pfb-entries-actions clearfix">'
 	. '<button type="button" class="btn btn-sm btn-default pull-right" id="enableall"><i class="fa-solid fa-toggle-on icon-embed-btn" aria-hidden="true"></i>' . pfb_text_html('group.enable_all') . '</button>'
-	. pfb_group_add_panel($gtype) . '<div class="infoblock"><p>' . pfb_text_html('group.help.entries') . '</p>' . $help . '</div></div>'));
+	. '<button type="button" class="btn btn-sm btn-success" id="addsource" aria-expanded="false" aria-controls="pfb_add_panel"><i class="fa-solid fa-plus icon-embed-btn" aria-hidden="true"></i>' . pfb_text_html('group.add.button') . '</button>'
+	. '<div class="infoblock"><p>' . pfb_text_html('group.help.entries') . '</p>' . $help . '</div>' . pfb_group_add_panel($gtype) . '</div>'));
 $section->add($group);
 $form->add($section);
 
@@ -427,12 +428,12 @@ events.push(function() {
 	}
 	function open(on) {
 		panel.prop('hidden', !on);
-		$('#addsource').prop('hidden', on).attr('aria-expanded', on);
+		$('#addsource').attr('aria-expanded', on);
 		(on ? panel.find('[aria-pressed=true]') : $('#addsource')).trigger('focus');
 	}
 	choose(panel.find('[data-add]').first().data('add'));
 	panel.on('click', '[data-add]', function() { choose($(this).data('add')); });
-	$('#addsource').click(function() { open(true); });
+	$('#addsource').click(function() { open(panel.prop('hidden')); });
 	$('#pfb_add_close').click(function() { open(false); });
 	panel.on('keydown', 'input', function(event) {
 		if (event.key === 'Enter') {	// chooses an entry or adds the new list, and does not save the group
@@ -505,13 +506,17 @@ events.push(function() {
 .pfb-entries-actions { margin: 10px 0; }
 .pfb-entries-actions > [class^="infoblock"] { clear: both; }
 .pfb-entries-group:not(:has([name^=state-] > option[value=Disabled]:checked)) #enableall { display: none; }	/* every entry is on */
-#addsource[hidden], #pfb_add_panel [hidden], #pfb_add_panel[hidden] { display: none; }
+#pfb_add_panel [hidden], #pfb_add_panel[hidden] { display: none; }
 #pfb_add_panel { border-left: 3px solid #5cb85c; clear: both; margin: 10px 0; padding: 12px; }
 .pfb-add-head, .pfb-add-foot { align-items: center; display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; }
 .pfb-add-kinds { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
 .pfb-add-row { display: flex; gap: 10px; }
 .pfb-add-row > :first-child { flex: 1; }
+.pfb-add-kinds > .btn { margin: 0; }
 .pfb-add-field { margin-bottom: 10px; }
+#pfb_add_panel .form-control { max-width: none; width: 100%; }
+#pfb_add_panel .help-block { margin-bottom: 10px; }
+#pfb_new_editor > i { font-size: inherit; }
 #pfb_add_panel label { font-weight: bold; }
 #pfb_new_text { font-family: monospace; resize: vertical; }
 .pfb-add-menu { max-height: 50vh; overflow-x: hidden; overflow-y: auto; }
