@@ -105,7 +105,7 @@ func TestEveryDNSBLDownloadMovesWithItsValidatorsAndDigests(t *testing.T) {
 	t.Parallel()
 	db := dnsblOrigFixture(t)
 
-	if err := MoveDNSBLOrig(db); err != nil {
+	if err := realOperations().moveDNSBLDownloads(db); err != nil {
 		t.Fatal(err)
 	}
 
@@ -124,7 +124,7 @@ func TestTheMoveMakesTheCoreUpdatersFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := MoveDNSBLOrig(db); err != nil {
+	if err := realOperations().moveDNSBLDownloads(db); err != nil {
 		t.Fatal(err)
 	}
 
@@ -136,12 +136,12 @@ func TestTheMoveMakesTheCoreUpdatersFolder(t *testing.T) {
 func TestASecondMoveChangesNothing(t *testing.T) {
 	t.Parallel()
 	db := dnsblOrigFixture(t)
-	if err := MoveDNSBLOrig(db); err != nil {
+	if err := realOperations().moveDNSBLDownloads(db); err != nil {
 		t.Fatal(err)
 	}
 	before := filesUnder(t, db)
 
-	if err := MoveDNSBLOrig(db); err != nil {
+	if err := realOperations().moveDNSBLDownloads(db); err != nil {
 		t.Fatal(err)
 	}
 
@@ -150,9 +150,8 @@ func TestASecondMoveChangesNothing(t *testing.T) {
 	}
 }
 
-// cutAt makes the move's step-th write (a link or a removal) fail, for the rest of the test.
-func cutAt(t *testing.T, step int) {
-	t.Helper()
+// cutAt are the real operations, but the move's step-th write (a link or a removal) fails.
+func cutAt(step int) *operations {
 	writes := 0
 	cut := func() error {
 		if writes++; writes == step {
@@ -160,28 +159,28 @@ func cutAt(t *testing.T, step int) {
 		}
 		return nil
 	}
-	dnsblOrigLink = func(from, to string) error {
+	o := realOperations()
+	o.link = func(from, to string) error {
 		if err := cut(); err != nil {
 			return err
 		}
 		return os.Link(from, to)
 	}
-	dnsblOrigRemove = func(name string) error {
+	o.remove = func(name string) error {
 		if err := cut(); err != nil {
 			return err
 		}
 		return os.Remove(name)
 	}
-	t.Cleanup(func() { dnsblOrigLink, dnsblOrigRemove = os.Link, os.Remove })
+	return o
 }
 
 func TestAMoveCutShortAtAnyStepCompletesOnTheNext(t *testing.T) {
+	t.Parallel()
 	want := wantMoved()
 	for step := 1; ; step++ {
 		db := dnsblOrigFixture(t)
-		cutAt(t, step)
-		err := MoveDNSBLOrig(db)
-		dnsblOrigLink, dnsblOrigRemove = os.Link, os.Remove
+		err := cutAt(step).moveDNSBLDownloads(db)
 		if err == nil {
 			if step == 1 {
 				t.Fatal("the move made no write")
@@ -203,7 +202,7 @@ func TestAMoveCutShortAtAnyStepCompletesOnTheNext(t *testing.T) {
 			}
 		}
 
-		if err := MoveDNSBLOrig(db); err != nil {
+		if err := realOperations().moveDNSBLDownloads(db); err != nil {
 			t.Fatalf("step %d: the next move: %v", step, err)
 		}
 
@@ -214,8 +213,10 @@ func TestAMoveCutShortAtAnyStepCompletesOnTheNext(t *testing.T) {
 }
 
 func TestTheMoveNeverReplacesACopyFoundInDNSBL(t *testing.T) {
+	t.Parallel()
 	db := dnsblOrigFixture(t)
-	dnsblOrigLink = func(from, to string) error {
+	o := realOperations()
+	o.link = func(from, to string) error {
 		if filepath.Base(to) == "C.orig" {
 			// a copy appears between the move's look and its link, published as the Core Updater publishes: by a rename
 			tmp := to + ".tmp"
@@ -228,9 +229,8 @@ func TestTheMoveNeverReplacesACopyFoundInDNSBL(t *testing.T) {
 		}
 		return os.Link(from, to)
 	}
-	t.Cleanup(func() { dnsblOrigLink = os.Link })
 
-	if err := MoveDNSBLOrig(db); err == nil {
+	if err := o.moveDNSBLDownloads(db); err == nil {
 		t.Fatal("the move reported no error over a copy it did not move")
 	}
 
@@ -244,7 +244,7 @@ func TestNoDNSBLDownloadsNoMove(t *testing.T) {
 	t.Parallel()
 	db := t.TempDir()
 
-	if err := MoveDNSBLOrig(db); err != nil {
+	if err := realOperations().moveDNSBLDownloads(db); err != nil {
 		t.Fatal(err)
 	}
 

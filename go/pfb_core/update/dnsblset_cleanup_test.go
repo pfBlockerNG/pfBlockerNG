@@ -12,17 +12,18 @@ import (
 // WHEN a stale feed's file vanishes between the cleanup's listing and its inspection THEN the cleanup goes on: an absent
 // file is no failure, and the feed is removed, which the log says.
 func TestAFileThatVanishesDuringTheCleanupIsNoFailure(t *testing.T) {
+	t.Parallel()
 	s, settings := sideListTree(t) // Old is staged and no longer configured
 	touch(t, filepath.Join(s.FeedDir, "Old.orig"), "raw\n")
 	vanished := filepath.Join(s.FeedDir, "Old.orig")
-	dnsblLstat = func(name string) (fs.FileInfo, error) {
+	s.ops = realOperations()
+	s.ops.lstat = func(name string) (fs.FileInfo, error) {
 		if name == vanished {
 			os.Remove(name)
 			return nil, fs.ErrNotExist
 		}
 		return os.Lstat(name)
 	}
-	t.Cleanup(func() { dnsblLstat = os.Lstat })
 	var log strings.Builder
 	s.Log = &log
 	out, err := s.Build(context.Background(), DNSBLInput{Settings: settings})

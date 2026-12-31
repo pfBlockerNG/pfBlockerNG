@@ -266,6 +266,7 @@ func TestTheRetryOfAFailedApplyAsksForConnections(t *testing.T) {
 // #4931: WHEN the connections cannot be ended THEN the log and the error log say why and how many ended, or that no answer told it, and
 // the Update has succeeded all the same.
 func TestAFailedKillStatesIsLoggedAndFailsNoUpdate(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		setup func(t *testing.T, fx *loopFixture, k *killer)
 		want  string
@@ -277,12 +278,11 @@ func TestAFailedKillStatesIsLoggedAndFailsNoUpdate(t *testing.T) {
 		"the Outpost refuses": {func(_ *testing.T, _ *loopFixture, k *killer) { k.answer = link.TablesAnswer{Err: "refused: a line"} },
 			"Kill States failed, ended 0 connections of listed addresses: refused: a line\n"},
 		"no Outpost": {func(_ *testing.T, fx *loopFixture, _ *killer) { *fx.link = process.Link{} }, "Kill States failed, the number of connections ended is not known: "},
-		"it does not answer": {func(t *testing.T, _ *loopFixture, k *killer) {
+		"it does not answer": {func(t *testing.T, fx *loopFixture, k *killer) {
 			ctx, cancel := context.WithCancel(t.Context())
 			k.hang = cancel
-			old := killContext
-			killContext = func() (context.Context, context.CancelFunc) { return ctx, cancel }
-			t.Cleanup(func() { killContext = old })
+			fx.ops = realOperations()
+			fx.ops.killContext = func() (context.Context, context.CancelFunc) { return ctx, cancel }
 		}, "Kill States failed, the number of connections ended is not known: "},
 		"a custom list that does not read": {func(t *testing.T, fx *loopFixture, _ *killer) {
 			fx.settings["feeds/ipv4"]["groups"] = append(fx.settings["feeds/ipv4"]["groups"].([]any), map[string]any{"name": "Good", "action": "Permit_Both",
@@ -298,6 +298,7 @@ func TestAFailedKillStatesIsLoggedAndFailsNoUpdate(t *testing.T) {
 				t.Fatal(err)
 			}
 			tc.setup(t, fx, k)
+			u.loop.ops = fx.ops
 			u.snap["feeds/ipv4"] = stored(t, map[string]map[string]any{"feeds/ipv4": fx.settings["feeds/ipv4"]})["feeds/ipv4"]
 			var errorLog strings.Builder
 			u.sinks.Errors = &errorLog

@@ -190,7 +190,7 @@ as it was parsed last.*
 *Amendment 2026-11-28 (issue #3977): the rc script passes `--update-loop` and `--main-log /var/log/pfblockerng/pfblockerng.log`,
 so a real Update is the loop, which runs `--update-cmd` once as the Outpost apply. Core refuses `--update-cmd` without
 `--update-loop`, and the Outpost serves only the version 2 request. Before the work list, under the Update lock, the loop
-recovers `<db>/dnsbl` (`feedstage.Recover`) and moves PHP's `dnsblorig` downloads into it (`update.MoveDNSBLOrig`), so the
+recovers `<db>/dnsbl` (`feedstage.Recover`) and moves PHP's `dnsblorig` downloads into it (`update.moveDNSBLDownloads`), so the
 first Go Update downloads nothing again that it would not have downloaded before (#4258).*
 
 *Amendment 2026-11-29 (issue #3977, owner decision): an `apply` Update also builds every configured feed whose list was

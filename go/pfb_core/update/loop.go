@@ -57,6 +57,7 @@ type Loop struct {
 	stage     func(name string) // called as boundary
 	extrasRun func(*feedfetch.Fetcher, context.Context, feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult)
 	lookup    func(ctx context.Context, network, host string) ([]netip.Addr, error) // the names of a Custom Source
+	ops       *operations
 }
 
 // CheckPath refuses a path the loop cannot be given: one that is not absolute and clean, is not valid UTF-8 (the request is

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 )
 
 const (
@@ -19,8 +20,9 @@ const (
 // Command runs the platform Update in an independent worker. Context cancellation stops observation, not a launched
 // settings transaction; downloads and scripts retain their own operation-level bounds.
 type Command struct {
-	Path string
-	Loop *Loop // nil: the worker runs Path; else the Core Updater loop (issue #4038)
+	Path      string
+	Loop      *Loop         // nil: the worker runs Path; else the Core Updater loop (issue #4038)
+	briefHold time.Duration // how long Admit waits; 0, as always outside the tests, is the constant briefHold
 }
 
 // scratch is a temp file in dir, with the func that closes and removes it.

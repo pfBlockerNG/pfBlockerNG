@@ -6,7 +6,7 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * #3977: the Core Updater keeps each DNSBL feed's download, <feed>.orig, in the DNSBL feed folder (<db>/dnsbl), and the
- * cutover's first Update moves PHP's downloads there out of <db>/dnsblorig (update.MoveDNSBLOrig), which no writer fills
+ * cutover's first Update moves PHP's downloads there out of <db>/dnsblorig (update.moveDNSBLDownloads), which no writer fills
  * again. The Log browser's "Original DNSBL Files" tab lists the downloads where they are now.
  */
 final class LogOriginalDnsblFilesTest extends TestCase

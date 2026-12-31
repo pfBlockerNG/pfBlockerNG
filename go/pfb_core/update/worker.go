@@ -2,6 +2,7 @@ package update
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -28,7 +29,7 @@ const maxWorkerState = 4 << 20 // request plus bounded result and private dispos
 
 // briefHold bounds the wait for a holder of the lifetime lock that is no running Update: a View or a recovery that reads the
 // receipt, a worker about to exit, a child that Core forked and that has not started its program yet.
-var briefHold = time.Second // a variable for the tests
+const briefHold = time.Second
 
 // workerState is private to this binary; the nonce pairs admission and completion, never a PID.
 type workerState struct {
@@ -304,8 +305,12 @@ func salvageUnfinished(logPath string) error {
 // Recover records one finished receipt, once a brief holder of the lifetime lock is gone (briefHold). apply runs while the lock is
 // held; a write error leaves the receipt unsettled.
 func Recover(logPath string, apply func(int64, map[string]int64, Result, error) error) error {
+	return recoverWithin(briefHold, logPath, apply)
+}
+
+func recoverWithin(hold time.Duration, logPath string, apply func(int64, map[string]int64, Result, error) error) error {
 	lock, err := operationLock(logPath)
-	for end := time.Now().Add(briefHold); errors.Is(err, ErrRunning); lock, err = operationLock(logPath) {
+	for end := time.Now().Add(hold); errors.Is(err, ErrRunning); lock, err = operationLock(logPath) {
 		state, readErr := readWorkerState(logPath + ".status")
 		switch {
 		case errors.Is(readErr, os.ErrNotExist):
@@ -405,7 +410,7 @@ func (c *Command) Admit(logPath string) (*Admission, error) {
 		}
 	}
 	lock, err := operationLock(logPath)
-	for end := time.Now().Add(briefHold); errors.Is(err, ErrRunning); lock, err = operationLock(logPath) {
+	for end := time.Now().Add(cmp.Or(c.briefHold, briefHold)); errors.Is(err, ErrRunning); lock, err = operationLock(logPath) {
 		state, readErr := readWorkerState(logPath + ".status")
 		none := errors.Is(readErr, os.ErrNotExist)
 		switch {

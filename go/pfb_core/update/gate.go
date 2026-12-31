@@ -141,11 +141,12 @@ type Gate struct {
 	gen            int64      // bumped by every Start but the first: a cursor from an earlier Update reads from the start
 	cancel         context.CancelFunc
 	stopped        bool
-	prepublication bool       // this process admitted a worker whose initial status is not published yet
-	holding        bool       // a Hold holds the operation lock: the receipt is the last Update's, read as its holder
-	heldAt         time.Time  // when that Hold began
-	waiting        int        // the Starts that wait for that Hold: the next Hold comes after them
-	unheld         *sync.Cond // on mu: a Hold ended or got as old as holdWait, or the gate stopped
+	prepublication bool          // this process admitted a worker whose initial status is not published yet
+	holding        bool          // a Hold holds the operation lock: the receipt is the last Update's, read as its holder
+	heldAt         time.Time     // when that Hold began
+	waiting        int           // the Starts that wait for that Hold: the next Hold comes after them
+	unheld         *sync.Cond    // on mu: a Hold ended or got as old as holdWait, or the gate stopped
+	briefHold      time.Duration // how long View waits; 0, as always outside the tests, is the constant briefHold
 }
 
 // New returns a Gate with no local admission. A worker-backed Gate observes any retained worker from its durable receipt. Start
@@ -337,7 +338,7 @@ func (g *Gate) View(after int64, max int) (View, error) {
 	}
 	observed, err := observe(g.logPath)
 	// before the first Update a held lock leaves nothing to read: a brief holder (briefHold) is waited for, this Gate's own Update is not
-	for end := time.Now().Add(briefHold); errors.Is(err, os.ErrNotExist) && !g.prepublication && time.Now().Before(end); observed, err = observe(g.logPath) {
+	for end := time.Now().Add(cmp.Or(g.briefHold, briefHold)); errors.Is(err, os.ErrNotExist) && !g.prepublication && time.Now().Before(end); observed, err = observe(g.logPath) {
 		time.Sleep(time.Millisecond)
 	}
 	if err != nil {
