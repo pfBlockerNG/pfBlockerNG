@@ -122,6 +122,9 @@ def test_the_actions_of_the_rows_line_up(
                 boxes = [icon.bounding_box() for icon in icons]
                 assert len(boxes) == rows and all(boxes), (table, action, boxes)
                 assert len({(box["x"], box["width"]) for box in boxes if box}) == 1, (table, action, boxes)
+            # a solid icon in another weight is an empty box
+            drawn = page.locator(f"#{table} td:last-child .fa-solid")
+            assert set(drawn.evaluate_all("icons => icons.map(i => getComputedStyle(i).fontWeight)")) == {"900"}
             cells = page.locator(f"#{table} tbody td:last-child").all_inner_texts()
             assert not "".join(cells).strip(), cells
 
