@@ -38,13 +38,6 @@ use PHPUnit\Framework\TestCase;
  *     `'6' => 'Unknown'` provably never enters -- no reply-log analogue
  *     exists and none is needed; '' is inert by construction, not a guess.
  *
- * Note: the $isExclusion branch (dnsbl_whitelist_type :1978, the OTHER
- * reachable consumer of key 7) needs pfSense's array_get_path() to run --
- * no test double exists for it and this fix's file scope does not extend to
- * adding one to pfsense_doubles.php, so that branch is exercised live (the
- * functional-UI sweep), not here; the diagnostic-elimination proof below
- * covers the actual bug (undefined keys 5/7/8), independent of that branch.
- *
  * AlertsPageLoader.php (already used by AlertsRowOutputEncodingTest for the
  * sibling convert_dnsbl_log() callers) defines both functions off-appliance
  * from the REAL shipped source; the globals stood up in setUp() mirror
