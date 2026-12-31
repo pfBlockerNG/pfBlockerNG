@@ -13,7 +13,7 @@ use PHPUnit\Framework\TestCase;
  * and pfb_match_reported_cidr() did not find ::102:301 in a list line '::1.2.3.0/120'.
  *
  * The test doubles read addresses with inet_pton(), which gets the tail right, so these calls run in a fresh PHP
- * process with ip6_to_bin(), is_ipaddrv6(), gen_subnetv6(), bin_to_compressed_ip6() and Net_IPv6 as pfSense has them
+ * process with ip6_to_bin(), is_ipaddrv6(), gen_subnetv6() and bin_to_compressed_ip6() as pfSense has them
  * (fixtures/appliance_ipv6_dotted_tail.php). A network gives the same result whether it is written in hex or with a
  * dotted tail.
  */
@@ -64,7 +64,7 @@ final class V6NetworkDottedTailTest extends TestCase
 			. "\t}\n"
 			. "}\n"
 			. 'file_put_contents(' . var_export($out, TRUE) . ", json_encode(['probe' => strlen(ip6_to_bin('::ffff:1.2.3.0')),\n"
-			. "\t'lookup' => Net_IPv6::isInNetmask('::102:301', '::1.2.3.0/120'), 'results' => \$results]));\n");
+			. "\t'network' => gen_subnetv6('::1.2.3.0', '120'), 'results' => \$results]));\n");
 
 		$output = [];
 		$status = 0;
@@ -74,10 +74,10 @@ final class V6NetworkDottedTailTest extends TestCase
 		$this->assertSame(0, $status, 'the runner must exit cleanly: ' . implode("\n", $output));
 		$payload = json_decode((string) file_get_contents($out), TRUE);
 		$this->assertIsArray($payload, 'the runner must write its result');
-		// Seven groups, '1.2.3.0' read as the hex number 1230, and no match for the dotted network: the runner
+		// Seven groups, '1.2.3.0' read as the hex number 1230, and another network for the dotted one: the runner
 		// has pfSense's reading.
 		$this->assertSame(112, $payload['probe'], 'ip6_to_bin() must be pfSense\'s in the runner');
-		$this->assertFalse($payload['lookup'], 'Net_IPv6::isInNetmask() must be pfSense\'s in the runner');
+		$this->assertNotSame('::102:300', $payload['network'], 'gen_subnetv6() must be pfSense\'s in the runner');
 		$this->assertCount(count($calls), $payload['results']);
 		return $payload['results'];
 	}
@@ -155,7 +155,7 @@ final class V6NetworkDottedTailTest extends TestCase
 	/**
 	 * Given an IPv6 list line whose network may be in ::/96 or ::ffff:0:0/96 or written with a dotted IPv4 tail,
 	 *   and a logged address that may be written either way too,
-	 * When the line that covers the address is looked up with pfSense's gen_subnetv6() and Net_IPv6,
+	 * When the line that covers the address is looked up with pfSense's gen_subnetv6(),
 	 * Then it is found as the same network written in hex is found.
 	 */
 	#[DataProvider('lookups')]

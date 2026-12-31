@@ -24052,7 +24052,7 @@ function find_reported_header($ip, $pfbfolder, $geoip=FALSE) {
 			$cmd = "{$pfb['grep']} -s {$query_esc} {$pfb['ccdir']}/*.txt /dev/null | {$pfb['grep']} -v '{$geoip_list}' 2>&1";
 		}
 
-		// issue #809: the CIDR match (v4 mask math / v6 gen_subnetv6 + Net_IPv6::isInNetmask())
+		// issue #809: the CIDR match (v4 mask math / v6 gen_subnetv6 + pfb_ip_in_cidr())
 		// is pfb_match_reported_cidr_stream(), shared with the batched pfb_find_reported_headers()
 		// below. An entry that starts with the host's first octet (IPv6: first group) wins over
 		// a wider network (issue #5456); the grep output is read a line at a time (issue #5697).
@@ -24088,8 +24088,8 @@ function pfb_reported_cidr_net(string $cidr, bool $v4_type): ?array {
 	if (!validate_ipv6($cidr)) {
 		return NULL;
 	}
-	// gen_subnetv6() and Net_IPv6 read a dotted IPv4 tail as one hex group, so they get the network and the address
-	// in eight hex groups; text inet_pton() cannot read is no address (issue #5650).
+	// gen_subnetv6() can read a dotted IPv4 tail as one hex group, so it gets the network in eight hex groups; text
+	// inet_pton() cannot read is no address (issue #5650).
 	list($prefix, $length) = explode('/', $cidr);
 	$prefix = pfb_ipv6_range_end($prefix);
 	return $prefix === NULL ? NULL : array(FALSE, gen_subnetv6($prefix, $length) . "/{$length}");
@@ -24103,7 +24103,7 @@ function pfb_reported_cidr_has(array $net, string $ip): bool {
 	}
 	// A zone names the interface of a link-local address, not part of it: it is cut before inet_pton().
 	$ip = pfb_ipv6_range_end(explode('%', $ip, 2)[0]);
-	return $ip !== NULL && Net_IPv6::isInNetmask($ip, $net[1]);
+	return $ip !== NULL && pfb_ip_in_cidr($ip, $net[1]);
 }
 
 

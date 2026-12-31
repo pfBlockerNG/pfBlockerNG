@@ -23,7 +23,7 @@ use PHPUnit\Framework\TestCase;
  *
  *   Scenario: pfb_match_reported_cidr() -- the shared CIDR-selection core
  *     direct unit tests, no exec: v4 mask math (both sides), v6 subnet math (both sides,
- *     via the Net_IPv6 double), and an empty $result array.
+ *     via pfb_ip_in_cidr()), and an empty $result array.
  *
  *   Scenario: pfb_ip_prefetch_last_match() -- complete-entry attribution
  *     direct unit tests, no exec: an unprefixed (single-file) line, a file-prefixed
@@ -211,7 +211,7 @@ final class IpPrefetchTest extends TestCase
 		);
 
 		// Given: a host OUTSIDE the /64 (different top-64-bits) -- proves the v6
-		// gen_subnetv6() + Net_IPv6::isInNetmask() math is a real containment test.
+		// gen_subnetv6() + pfb_ip_in_cidr() math is a real containment test.
 		$outside = pfb_match_reported_cidr($result, '2001:db8:2::5', FALSE);
 		$this->assertNull(
 			$outside,
