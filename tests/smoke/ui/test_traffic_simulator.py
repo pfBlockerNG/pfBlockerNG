@@ -292,7 +292,10 @@ def test_a_row_of_reports_opens_the_simulator_with_its_values(webui: WebUI, name
     came = {"direction": "in", "port": "22", "interface": "wan"}
     report = _report(_simulate(webui, rows.wan_ip, BLOCKED_IP, **came))
     assert "Direction: Incoming" in report and "Connection: TCP 22, in on WAN" in report
-    assert "Blocked by a pfBlockerNG IP list." in report and f"{IP_ALIAS} (deny): holds {BLOCKED_IP}" in report
+    assert (
+        "Blocked by a pfBlockerNG IP list." in report
+        and f"List: {IP_ALIAS}; Action: Deny Both; Entry: {BLOCKED_IP}; " in report
+    )
     assert f"Firewall: {rows.wan_ip} [Blocked]" in report
     assert "Not in any IP list." in _report(_simulate(webui, rows.wan_ip, FREE_IP, **came))
     refused = html.unescape(input_errors_block(_simulate(webui, names.denied, FREE_IP, **came)) or "")
