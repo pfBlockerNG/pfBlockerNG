@@ -566,6 +566,7 @@ final class AlertsDomainListsTest extends TestCase
 	/** Issue #6618: a DNS Reply row, which has no evaluated domain, has the trash of the name's own entry, a wildcard included, and none of a domain above the name (#6162). */
 	#[TestWith(['Shop.example', '.shop.example', 'delete_domainwildcard|.shop.example'])]
 	#[TestWith(['www.shop.example', '.shop.example', 'delete_domainwildcard|.shop.example'])]
+	#[TestWith(['www.shop.example', '.www.shop.example', 'delete_domainwildcard|.www.shop.example'])]
 	#[TestWith(['shop.example', 'shop.example', 'delete_domain|shop.example'])]
 	#[TestWith(['a.shop.example', '.shop.example', ''])]
 	#[TestWith(['shop.example', '.example', ''])]

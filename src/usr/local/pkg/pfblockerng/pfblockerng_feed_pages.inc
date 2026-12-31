@@ -1427,12 +1427,12 @@ function pfb_whitelisted(string $policy = ''): array {
 /** The entry of $data (pfb_whitelisted()) that allows $domain: its own, which stands for its `www.` too, or its `.<domain>`, or, with $above, the nearest `.<domain>` of one above it; '' for none. */
 function pfb_whitelist_entry(string $domain, array $data, bool $above = TRUE): string {
 	$name = pfb_alerts_whitelist_name(strtolower($domain));
-	foreach ([$name, "www.{$name}"] as $entry) {
+	foreach ([$name, "www.{$name}", '.' . strtolower($domain)] as $entry) {
 		if (isset($data[$entry])) {
 			return $entry;
 		}
 	}
-	for ($from = ".{$name}"; $from !== FALSE; $from = !$above || strpos($from, '.', 1) === FALSE ? FALSE : substr($from, strpos($from, '.', 1))) {
+	for ($from = ".{$name}"; $from !== FALSE; $from = $above ? strstr(substr($from, 1), '.') : FALSE) {
 		if (isset($data[$from])) {
 			return $from;
 		}
