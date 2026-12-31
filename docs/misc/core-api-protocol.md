@@ -1211,7 +1211,7 @@ the only projection of the IDN mode.
 | `safeSearchYoutube` | enum `Disable` `Moderate` `Strict`, `Disable` | SafeSearch `safesearch_youtube`, the exact token |
 | `safeSearchDoh` | bool, `false` | SafeSearch `safesearch_doh` is exactly `Enable` |
 | `safeSearchDohList` | list keyed by `host`, `[]`; item without control character, space or comma | SafeSearch `safesearch_doh_list` (CSV, each token trimmed) |
-| `dnsblIpAction` | enum of the IP group actions, `Disabled` | dnsbl `action`, as `pfb_dnsblip_action_value()` |
+| `dnsblIpAction` | `Disabled`, `Deny_Inbound`, `Deny_Outbound`, `Deny_Both`, `Alias_Deny`, `Alias_Native`, as the DNSBL page offers; a stored IP group action outside these is read as it is and can be sent back unchanged, and no other is taken (issue #6566); default `Disabled` | dnsbl `action`, as `pfb_dnsblip_action_value()` |
 | `blockResponse` (derived) | enum of texts `null` `nxdomain` `nodata`, `"null"`: the answer to a blocked name | the answer of `pfb_dnsbl_policy_config()` (dnsbl `block_response`) |
 | `logBlocks` (derived) | bool, `true`: whether a block is logged | the logging of `pfb_dnsbl_policy_config()` (dnsbl `block_log`) |
 | `groups` (derived) | list keyed by `name`, `[]`; item `{name, blockResponse: the enum above, logBlocks: bool, primary: bool, top1mFilter: bool}` | the groups `feeds/dnsbl` projects, in its order: the effective answer and logging of the group, whether its stored `order` is `primary`, whether its `filter_top1m` toggle is on |
