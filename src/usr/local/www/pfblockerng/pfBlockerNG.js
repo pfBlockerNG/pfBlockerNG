@@ -40,17 +40,17 @@ window.onload = function() {
 	}
 }
 
-// Issue #6119: put what the search field of the group editor found ({value, name, label, action}) in its table, and give its row. An entry that
-// is there already stays the only one of its kind.
+// Issue #6119: put an item of pfb_group_entry_search() or pfb_group_new_list() in the table of the group editor, and give its row. An entry that
+// is there already stays the only one of its kind, but two new Custom Lists may have the same lines.
 function pfb_group_entry_add(document, item) {
 	var body = document.querySelector('#pfb_entries tbody');
 	var inputs = Array.from(body.querySelectorAll('[name^="entry-"]'));
-	var there = inputs.find(function(input) { return input.value === item.value; });
+	var there = inputs.find(function(input) { return input.value === item.value && !/^new\|/.test(item.value); });
 	if (there) {
 		return there.closest('tr');
 	}
 	var n = 1 + Math.max(-1, ...inputs.map(function(input) { return Number(input.name.split('-')[1]); }));
-	var named = /^(country|asn)\|/.test(item.value);
+	var named = /^(country|asn|new)\|/.test(item.value);
 	var row = document.getElementById(named ? 'pfb_entry_named' : 'pfb_entry_plain').content.querySelector('tr').cloneNode(true);
 	row.querySelectorAll('[name], [id]').forEach(function(field) {
 		['name', 'id'].forEach(function(attribute) {
@@ -60,10 +60,13 @@ function pfb_group_entry_add(document, item) {
 		});
 	});
 	row.querySelector('[name^="entry-"]').value = item.value;
-	row.querySelector('.pfb-entry-kind').textContent = item.kind || item.label;
+	row.querySelector('.pfb-entry-kind').textContent = item.kind + (item.warning ? ' ' + item.warning : '');
 	if (named) {
 		row.querySelector('[name^="name-"]').value = item.name;
 		row.querySelector('.pfb-entry-ref').textContent = item.ref || '';
+		if (/^new\|/.test(item.value)) {	// a Custom List has its scripts on its own page
+			row.querySelectorAll('.pfb-entry-script').forEach(function(cell) { cell.textContent = ''; });
+		}
 	} else {
 		row.querySelector('.pfb-entry-name').textContent = item.name;
 	}
@@ -74,6 +77,11 @@ function pfb_group_entry_add(document, item) {
 	var action = row.querySelector('[name^="action-"]');
 	if (action && item.action) {
 		action.value = item.action;
+	} else if (action && /^(feed|new)\|/.test(item.value)) {	// issue #6571: a Custom List in a group that only allows must not block
+		var actions = Array.from(body.querySelectorAll('[name^="action-"]'), function(select) { return select.value; });
+		if (actions.length && actions.every(function(start) { return start === actions[0]; }) && (item.noaaaa || actions[0] !== 'NoAAAA')) {
+			action.value = actions[0];
+		}
 	}
 	body.appendChild(row);
 	return row;

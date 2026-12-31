@@ -120,7 +120,7 @@ def _save_feed(
 
 def new_source(text: str, name: str, *, row: int = 0, state: str = "Enabled") -> dict[str, str]:
     """The cells of a group form's row ``row`` that add a Custom Source with ``text``, stored with the group."""
-    value = "new|" + base64.b64encode(text.encode()).decode()
+    value = "new|domains|" + base64.b64encode(text.encode()).decode()
     return {f"entry-{row}": value, f"name-{row}": name, f"state-{row}": state}
 
 
@@ -584,10 +584,12 @@ def _seed_file(vm: helpers.SmokeVM, path: str, content: str, *, timeout: float =
     assert result.returncode == 0, f"_seed_file({path!r}) failed: rc={result.returncode} {result.stderr!r}"
 
 
-def _search(webui: WebUI, gtype: str, term: str) -> dict[str, dict[str, str]]:
-    """What the search field of the group form offers for ``term``, by the value of each."""
+def _search(webui: WebUI, gtype: str, kind: str, term: str) -> dict[str, dict[str, str]]:
+    """What the group form's panel finds for ``term`` among the entries of ``kind``, by the value of each."""
     resp = webui.get(
-        CATEGORY_PAGE, params={"type": gtype, "term": term}, headers={"X-Requested-With": "XMLHttpRequest"}
+        CATEGORY_PAGE,
+        params={"type": gtype, "kind": kind, "term": term},
+        headers={"X-Requested-With": "XMLHttpRequest"},
     )
     assert resp.status_code == 200 and not looks_like_login_page(resp.text)
     return {entry["value"]: entry for entry in json.loads(resp.text)}
@@ -600,16 +602,16 @@ def test_the_search_offers_what_core_and_the_catalog_have(webui: WebUI, smoke_vm
     original = helpers.read_log_file(vm, _ASN_CACHE) if had_file else ""
     try:
         _seed_file(vm, _ASN_CACHE, "AS3320  Deutsche Telekom AG\nAS16509 Amazon.com, Inc.\n")
-        assert "Deutsche Telekom AG" in _search(webui, "ipv4", "telekom")["asn|AS3320"]["label"]
-        assert not [value for value in _search(webui, "dnsbl", "telekom") if value.startswith("asn|")]
+        assert "Deutsche Telekom AG" in _search(webui, "ipv4", "asn", "telekom")["asn|AS3320"]["ref"]
+        assert _search(webui, "dnsbl", "asn", "telekom") == {}
     finally:
         if had_file:
             _seed_file(vm, _ASN_CACHE, original)
         else:
             vm.ssh("rm", "-f", _ASN_CACHE)
     predefined = catalog_feed("ipv4", "abuse_feodo_c2")
-    assert f"feed|{predefined['id']}" in _search(webui, "ipv4", predefined["header"])
-    assert "category|ut1/adult" in _search(webui, "dnsbl", "adult")
+    assert f"feed|{predefined['id']}" in _search(webui, "ipv4", "feed", predefined["header"])
+    assert "category|ut1/adult" in _search(webui, "dnsbl", "category", "adult")
 
 
 _ASN_LINK_TARGET = "/var/db/pfblockerng/pfb_ui_asn_link_target.txt"
@@ -636,7 +638,7 @@ def test_asn_search_is_read_by_core_never_by_the_page(
 
         resp = webui.get(
             CATEGORY_PAGE,
-            params={"type": "ipv4", "term": "pfb-ui-asn-link"},
+            params={"type": "ipv4", "kind": "asn", "term": "pfb-ui-asn-link"},
             headers={"X-Requested-With": "XMLHttpRequest"},
         )
         assert resp.status_code == 200, f"ASN autocomplete -> HTTP {resp.status_code} (expected 200)"

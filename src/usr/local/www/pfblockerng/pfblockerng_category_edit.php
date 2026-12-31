@@ -31,9 +31,13 @@ pfb_global();
 $text = static fn(string $key): string => is_string($_REQUEST[$key] ?? NULL) ? $_REQUEST[$key] : '';
 $gtype = isset(PFB_GROUPS_SECTIONS[$text('type')]) ? $text('type') : 'dnsbl';
 
-// What the search field below the table offers
+// What the panel below the table adds
 if (isAjax() && isset($_GET['term'])) {
-	echo json_encode(pfb_group_entry_search($gtype, $text('term')));
+	echo json_encode(pfb_group_entry_search($gtype, $text('kind'), $text('term')));
+	exit;
+}
+if (isAjax() && isset($_POST['newlist'])) {
+	echo json_encode(pfb_group_new_list($_POST, $gtype));
 	exit;
 }
 
@@ -142,7 +146,7 @@ $scripts_shown = $with['scripts'] !== array('pre' => array(), 'post' => array())
 
 $table = '<table class="table table-striped table-condensed" id="pfb_entries"><thead><tr><th>' . pfb_text_html('feed.name.label') . '</th><th>' . pfb_text_html('feeds.kind.label') . '</th><th>'
 	. pfb_text_html('group.state.label') . '</th>' . ($gtype === 'dnsbl' ? '<th>' . pfb_text_html('group.action.label') . '</th>' : '')
-	. ($scripts_shown ? '<th class="pfb-entry-script">' . pfb_text_html('feed.script.pre') . '</th><th class="pfb-entry-script">' . pfb_text_html('feed.script.post') . '</th>' : '') . '<th></th></tr></thead><tbody>';
+	. ($scripts_shown ? '<th class="pfb-entry-script">' . pfb_text_html('feed.script.pre') . '</th><th class="pfb-entry-script">' . pfb_text_html('feed.script.post') . '</th>' : '') . '<th></th>' . ($pconfig['sort'] === 'sort' ? '' : '<th></th>') . '</tr></thead><tbody>';	// the last one for the controls that move a row
 foreach (array_values($rows) as $n => $row) {
 	$table .= pfb_group_row_html($gtype, (string) $n, $row, $with);
 }
@@ -157,13 +161,11 @@ $help = $gtype === 'dnsbl' ? '<p>' . pfb_text_html('group.help.permit') . '</p><
 		. pfb_text_html('group.help.alias.both') . '</li></ul>' . ($scripts_shown ? '<dl class="dl-horizontal">' . pfb_category_script_help('ip')['guide'] . '</dl>' : '');
 $group = new Form_Group(NULL);
 $group->addClass('pfb-entries-group');
-$group->add(new Form_StaticText(NULL, '<div class="table-responsive">' . $table . '</div><div class="pfb-entries-actions clearfix"><div class="pull-right">'
-	. '<button type="button" class="btn btn-sm btn-primary" id="enableall"><i class="fa-solid fa-toggle-on icon-embed-btn" aria-hidden="true"></i>' . pfb_text_html('group.enable_all') . '</button> '
-	. '<a class="btn btn-sm btn-success" id="addsource" target="_blank" rel="noopener noreferrer" href="' . htmlspecialchars(pfb_feed_url($gtype, '', PFB_FEED_TYPED)) . '"><i class="fa-solid fa-plus icon-embed-btn" aria-hidden="true"></i>'
-	. pfb_text_html('feeds.add_source') . '</a></div><div class="infoblock"><p>' . pfb_text_html('group.help.entries') . '</p>' . $help . '</div></div>'));
+$group->add(new Form_StaticText(NULL, '<div class="table-responsive">' . $table . '</div><div class="pfb-entries-actions clearfix">'
+	. '<button type="button" class="btn btn-sm btn-default pull-right" id="enableall"><i class="fa-solid fa-toggle-on icon-embed-btn" aria-hidden="true"></i>' . pfb_text_html('group.enable_all') . '</button>'
+	. '<button type="button" class="btn btn-sm btn-success" id="addsource" aria-expanded="false" aria-controls="pfb_add_panel"><i class="fa-solid fa-plus icon-embed-btn" aria-hidden="true"></i>' . pfb_text_html('group.add.button') . '</button>'
+	. '<div class="infoblock"><p>' . pfb_text_html('group.help.entries') . '</p>' . $help . '</div>' . pfb_group_add_panel($gtype) . '</div>'));
 $section->add($group);
-$section->addInput(new Form_Input('addentry', pfb_text('group.add.label'), 'search', '', array('autocomplete' => 'off', 'placeholder' => pfb_text('group.add.placeholder'))))
-	->setHelp($gtype === 'dnsbl' ? pfb_text_html('group.add.help.dnsbl') : pfb_text_html('group.add.help.ip'));
 $form->add($section);
 
 // Print Customization section
@@ -410,23 +412,100 @@ events.push(function() {
 		pfb_reorder_init('#pfb_entries > tbody', '.pfb-entry', null, <?=config_path_enabled('system/webgui', 'roworderdragging') ? 'false' : 'true'?>, <?=$json(pfb_reorder_texts())?>);
 <?php } ?>
 	}
-	$('#addentry').autocomplete({
-		minLength: 0,
-		delay: 200,
-		source: <?=$json("/pfblockerng/pfblockerng_category_edit.php?type={$gtype}")?>,
-		select: function(event, ui) {
+	function add(item) {
+		const row = pfb_group_entry_add(document, item);
+		reorder();
+		pfb_chg_state_bkgd();
+		row.scrollIntoView({block: 'nearest'});
+	}
+	const panel = $('#pfb_add_panel');
+	function choose(kind) {
+		panel.find('[data-add]').each(function() {
+			const on = $(this).data('add') === kind;
+			$(this).toggleClass('btn-primary', on).toggleClass('btn-default', !on).attr('aria-pressed', on);
+		});
+		panel.find('[data-kind]').each(function() { this.hidden = $(this).data('kind') !== kind; });
+	}
+	function open(on) {
+		panel.prop('hidden', !on);
+		$('#addsource').attr('aria-expanded', on);
+		(on ? panel.find('[aria-pressed=true]') : $('#addsource')).trigger('focus');
+	}
+	choose(panel.find('[data-add]').first().data('add'));
+	panel.on('click', '[data-add]', function() { choose($(this).data('add')); });
+	$('#addsource').click(function() { open(panel.prop('hidden')); });
+	$('#pfb_add_close').click(function() { open(false); });
+	panel.on('keydown', 'input', function(event) {
+		if (event.key === 'Enter') {	// chooses an entry or adds the new list, and does not save the group
 			event.preventDefault();
-			this.value = '';
-			const row = pfb_group_entry_add(document, ui.item);
-			reorder();
-			pfb_chg_state_bkgd();
-			row.scrollIntoView({block: 'nearest'});
-		},
-		focus: function(event) { event.preventDefault(); }	// or the arrow keys put the entry's ID in the field
-	}).on('focus', function() {
-		$(this).autocomplete('search');
-	}).on('keydown', function(event) {
-		if (event.key === 'Enter') { event.preventDefault(); }	// chooses an entry, and does not save the group
+			if (this.id === 'pfb_new_name') { $('#pfb_new_add').click(); }
+		}
+	});
+	panel.find('input[type=search]').each(function() {
+		const menu = $(this).autocomplete({
+			minLength: 0,
+			delay: 200,
+			classes: {'ui-autocomplete': 'pfb-add-menu'},
+			source: <?=$json("/pfblockerng/pfblockerng_category_edit.php?type={$gtype}&kind=")?> + $(this).closest('[data-kind]').data('kind'),
+			select: function(event, ui) {
+				event.preventDefault();
+				this.value = '';
+				add(ui.item);
+			},
+			focus: function(event) { event.preventDefault(); }	// or the arrow keys put the entry's ID in the field
+		}).on('focus', function() {
+			$(this).autocomplete('search');
+		}).on('input', function() {	// or Enter could add an entry that was found for an older text
+			$(this).autocomplete('close');
+		}).autocomplete('instance');
+		menu._resizeMenu = function() { this.menu.element.outerWidth(this.element.outerWidth()); };	// or a long line makes it wider than a phone
+		menu._renderItem = function(list, item) {
+			const about = $('<span>').append($('<b>').text(item.title || item.name));
+			(item.notes || []).forEach(function(html) { about.append(' ', $('<small>').append('[', $.parseHTML(html), ']')); });
+			if (item.warning) {
+				about.append(' ', $('<small class="text-danger">').text(item.warning));
+			}
+			const line = $('<div>').append(about, ' ', $('<span class="label label-default">').text(item.tag || item.kind));
+			return $('<li>').attr('aria-label', line.text()).append(line).appendTo(list);
+		};
+	});
+	function syncContent() {
+		panel.find('[data-content]').each(function() { this.hidden = $(this).data('content') !== $('#pfb_new_content').val(); });
+	}
+	$('#pfb_new_content').on('change', syncContent);
+	syncContent();
+	function say(errors) {
+		$('#pfb_new_errors').prop('hidden', errors.length === 0).empty().append(errors.map(function(error) { return $('<div>').text(error); }));
+	}
+	panel.closest('form').on('submit', function(event) {
+		if ($('#pfb_new_text').val().trim() !== '') {	// the save would lose what the user typed
+			event.preventDefault();
+			choose('new');
+			open(true);
+			say([<?=$json(pfb_text('group.add.error.pending', array('button' => pfb_text('group.add.submit'))))?>]);
+			$('#pfb_new_text').trigger('focus');
+		}
+	});
+	$('#pfb_new_add').click(function() {
+		const from = document.activeElement;	// the button, or the name when Enter there did it
+		const fields = $('#pfb_new_name, #pfb_new_content, #pfb_new_text, #pfb_new_add');
+		$.ajax({type: 'POST', url: <?=$json("/pfblockerng/pfblockerng_category_edit.php?type={$gtype}")?>, dataType: 'json',
+			data: {newlist: 1, name: $('#pfb_new_name').val(), text: $('#pfb_new_text').val(), contentkind: $('#pfb_new_content').val()},
+			beforeSend: function() { fields.prop('disabled', true); }	// the answer is for what was sent, and clears it
+		}).done(function(checked) {
+			say(checked.errors);
+			if (checked.item) {
+				add(checked.item);
+				$('#pfb_new_name, #pfb_new_text').val('');
+			}
+		}).fail(function() {
+			say([<?=$json(pfb_text('group.add.error.failed'))?>]);
+		}).always(function() {
+			fields.prop('disabled', false);
+			if ([from, document.body].includes(document.activeElement)) {	// what is disabled loses the focus; the user may have gone on elsewhere
+				($('#pfb_new_text').val() === '' ? $('#pfb_new_name')[0] : from).focus({preventScroll: true});
+			}
+		});
 	});
 	$(table).on('click', '.pfb-entry-remove', function() { $(this).closest('tr').remove(); });
 	$('#enableall').click(function() {
@@ -445,6 +524,25 @@ events.push(function() {
 .pfb-entries-group > div { width: 100%; }
 .pfb-entries-actions { margin: 10px 0; }
 .pfb-entries-actions > [class^="infoblock"] { clear: both; }
+.pfb-entries-group:not(:has([name^=state-] > option[value=Disabled]:checked)) #enableall { display: none; }	/* every entry is on */
+#pfb_add_panel [hidden], #pfb_add_panel[hidden] { display: none; }
+#pfb_add_panel { border-left: 3px solid #5cb85c; clear: both; margin: 10px 0; padding: 12px; }
+.pfb-add-head, .pfb-add-foot { align-items: center; display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; }
+.pfb-add-kinds { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.pfb-add-row { display: flex; gap: 10px; }
+.pfb-add-row > :first-child { flex: 1; }
+#pfb_add_panel .pfb-add-kinds > .btn { margin: 0; }
+.pfb-add-field { margin-bottom: 10px; }
+#pfb_add_panel .form-control { max-width: none; width: 100%; }
+#pfb_add_panel .help-block { margin-bottom: 10px; }
+#pfb_new_editor > i { font-size: inherit; }
+#pfb_add_panel label { font-weight: bold; }
+#pfb_new_text { font-family: monospace; resize: vertical; }
+.pfb-add-menu { max-height: 50vh; overflow-x: hidden; overflow-y: auto; }
+.pfb-add-menu .ui-menu-item > div { align-items: baseline; display: flex; gap: 8px; justify-content: space-between; }
+.pfb-add-menu .ui-menu-item > div > :first-child { min-width: 0; overflow-wrap: anywhere; }
+.pfb-add-menu small { display: inline-block; }	/* what stands in brackets goes to the next line as a whole */
+#pfb_entries > tbody > tr:not(.pfb-entry) { display: none; }	/* pfSense puts an empty row in an empty table */
 #pfb_entries .form-control { min-width: 8em; }	/* or a full table squeezes them until their text is gone */
 @media (max-width: 767px) {	/* a phone: the name with its kind below, the lists beside them, and the icons at the right */
 	#pfb_entries, #pfb_entries > tbody { display: block; }
@@ -458,6 +556,11 @@ events.push(function() {
 	#pfb_entries .pfb-reorder-ctl { grid-area: 2 / 3; }
 	#pfb_entries td:has([name^=script_pre-]) { grid-area: 3 / 1; }
 	#pfb_entries td:has([name^=script_post-]) { grid-area: 3 / 2 / 4 / 4; }
+	.pfb-add-kinds { display: grid; grid-template-columns: 1fr 1fr; }
+	.pfb-add-kinds > .btn { min-height: 36px; white-space: normal; }
+	.pfb-add-kinds > .btn:last-child:nth-child(odd) { grid-column: 1 / -1; }
+	.pfb-add-row { display: block; }
+	#pfb_new_add { min-height: 36px; width: 100%; }
 	#pfb_entries .pfb-entry-script::before { content: attr(data-label); display: block; font-weight: bold; }
 }
 </style>

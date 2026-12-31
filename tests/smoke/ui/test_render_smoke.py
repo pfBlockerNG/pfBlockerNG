@@ -284,8 +284,8 @@ PAGE_TABLE: tuple[Page, ...] = (
             "Takes the addresses of this group out of the block lists",
         ),  # issue #3413: the per-group IPv4 override of the IP tab's global limit
     ),
-    Page("category_edit_dnsbl", "/pfblockerng/pfblockerng_category_edit.php?type=dnsbl", ("Add an Entry",)),
-    Page("category_edit_ipv6", "/pfblockerng/pfblockerng_category_edit.php?type=ipv6", ("Add an Entry",)),
+    Page("category_edit_dnsbl", "/pfblockerng/pfblockerng_category_edit.php?type=dnsbl", ("Add Source",)),
+    Page("category_edit_ipv6", "/pfblockerng/pfblockerng_category_edit.php?type=ipv6", ("Add Source",)),
     Page(
         "category_edit_fresh_addgroup_whitelist",
         "/pfblockerng/pfblockerng_category_edit.php?type=ipv4&act=addgroup&atype=Whitelist%7C192.0.2.55%7Csmoke-1211",
@@ -3618,7 +3618,7 @@ def test_group_editor_moves_rows_only_when_the_sort_is_manual(
         assert seed.returncode == 0 and "OK" in seed.stdout, f"group not seeded: {seed.stdout!r} {seed.stderr!r}"
         path = f"/pfblockerng/pfblockerng_category_edit.php?type=dnsbl&rowid={rowid}"
         resp = webui.get(path)
-        result = evaluate_render(path, resp.status_code, resp.text, ("Add an Entry",))
+        result = evaluate_render(path, resp.status_code, resp.text, ("Add Source",))
         assert result.ok, f"{path}: group editor render oracle failed: {result.detail}"
         assert ("pfb_reorder_init('#pfb_entries > tbody'" in resp.text) == (sort == "no-sort")
     finally:
@@ -3874,13 +3874,13 @@ def test_corrupt_group_actions_render_repairably(
 
         path = f"/pfblockerng/pfblockerng_category_edit.php?type=dnsbl&rowid={effective_rowids['dnsbl']}"
         resp = webui.get(path)
-        result = evaluate_render(path, resp.status_code, resp.text, ("Add an Entry",))
+        result = evaluate_render(path, resp.status_code, resp.text, ("Add Source",))
         assert result.ok, f"Category Edit DNSBL corrupt-action render failed: {result.detail}"
         assert_disabled_selected(resp.text, path)
 
         path = f"/pfblockerng/pfblockerng_category_edit.php?type=ipv4&rowid={effective_rowids['ipv4']}"
         resp = webui.get(path)
-        result = evaluate_render(path, resp.status_code, resp.text, ("Add an Entry",))
+        result = evaluate_render(path, resp.status_code, resp.text, ("Add Source",))
         assert result.ok, f"Category Edit IPv4 corrupt-action render failed: {result.detail}"
         assert "PermitBogus" not in resp.text, f"invalid persisted action leaked into repair form on {path}"
         assert_disabled_selected(resp.text, path)

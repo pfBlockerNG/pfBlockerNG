@@ -125,12 +125,12 @@ final class CatalogFeedToGroupTest extends TestCase
 	/** Issue #6558 */
 	public function testTheSearchOfTheEditorSaysToAllowSuchAList(): void
 	{
-		$actions = static fn(): array => array_column(pfb_group_entry_search('dnsbl', '.example'), 'action', 'name');
+		$actions = static fn(): array => array_column(pfb_group_entry_search('dnsbl', 'feed', '.example'), 'action', 'name');
 		$this->assertEquals(['Allowed' => 'Permit', 'Domains' => 'Deny'], $actions());
 		config_set_path('installedpackages/' . PFB_FEEDS_SECTIONS['dnsbl'] . '/config', [['id' => self::ALLOWED, 'name' => 'Stored', 'url' => 'https://allowed.example/'],
 			['id' => '88888888-8888-4888-8888-888888888888', 'name' => 'Own', 'url' => 'https://own.example/'],
 			['id' => '99999999-9999-4999-8999-999999999999', 'catalog_feed' => self::ALLOWED, 'name' => 'Version', 'url' => 'https://version.example/']]);
-		$this->assertEquals(['Stored' => 'Permit', 'Own' => 'Deny', 'Version' => 'Permit', 'Domains' => 'Deny'], $actions(), 'also once it is stored, and the own version of it');
+		$this->assertEquals(['Allowed' => 'Permit', 'Own' => 'Deny', 'Allowed (Version)' => 'Permit', 'Domains' => 'Deny'], $actions(), 'also once it is stored, and the own version of it');
 	}
 
 	/** Issue #4232: the page shows a feed by its provider, so the editor finds it by that name too. */
@@ -139,7 +139,8 @@ final class CatalogFeedToGroupTest extends TestCase
 		config_set_path('installedpackages/' . PFB_FEEDS_SECTIONS['ipv4'] . '/config', [['id' => self::CUT, 'name' => 'Mine', 'url' => 'https://cut.example/'],
 			['id' => '99999999-9999-4999-8999-999999999999', 'catalog_feed' => self::BOTH, 'name' => 'Version', 'url' => 'https://version.example/'],
 			['id' => '88888888-8888-4888-8888-888888888888', 'name' => 'Own', 'url' => 'https://own.example/']]);
-		$this->assertSame(['Mine', 'Version', 'Both', 'Same'], array_column(pfb_group_entry_search('ipv4', 'both'), 'name'));
+		$this->assertSame([['Both', 'short name: <code>Mine</code>'], ['Both (Version)', 'address: <code>https://version.example/</code>'], ['Both', ''], ['Both', 'short name: <code>Same</code>']],
+			array_map(static fn(array $item): array => [$item['name'], $item['notes'][0] ?? ''], pfb_group_entry_search('ipv4', 'feed', 'both')));
 	}
 
 	/** As pfb_feed_kind() and Core have it: a stored feed of the catalog is that feed, whatever its catalog_feed says. */
@@ -148,7 +149,7 @@ final class CatalogFeedToGroupTest extends TestCase
 		config_set_path('installedpackages/' . PFB_FEEDS_SECTIONS['dnsbl'] . '/config', [
 			['id' => self::DOMAINS, 'catalog_feed' => self::ALLOWED, 'name' => 'Blocks', 'url' => 'https://domains.example/'],
 			['id' => self::ALLOWED, 'catalog_feed' => '', 'name' => 'Allows', 'url' => 'https://allowed.example/']]);
-		$this->assertEquals(['Blocks' => 'Deny', 'Allows' => 'Permit'], array_column(pfb_group_entry_search('dnsbl', '.example'), 'action', 'name'));
+		$this->assertEquals(['Domains' => 'Deny', 'Allowed' => 'Permit'], array_column(pfb_group_entry_search('dnsbl', 'feed', '.example'), 'action', 'name'));
 	}
 
 	public function testAFeedWhoseAccountThisFirewallHasStartsOn(): void
@@ -164,7 +165,7 @@ final class CatalogFeedToGroupTest extends TestCase
 			$this->assertNull(pfb_group_prefill('ipv4', 'add', $what, []), $what);
 		}
 		$this->assertNull(pfb_group_prefill('ipv4', 'addgroup', 'PRI9', []), 'the groups of the catalog are not offered');
-		$this->assertSame(['Both', 'Cut', 'Same', 'Servers'], array_column(pfb_group_entry_search('ipv4', 'example'), 'name'), 'nor does the editor find it, stored or not');
+		$this->assertSame(['feed|' . self::BOTH, 'feed|' . self::CUT, 'feed|' . self::SAME, 'feed|' . self::SERVERS], array_column(pfb_group_entry_search('ipv4', 'feed', 'example'), 'value'), 'nor does the editor find it, stored or not');
 	}
 
 	public function testTheChoiceOfTheGroup(): void

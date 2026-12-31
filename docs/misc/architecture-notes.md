@@ -2174,7 +2174,7 @@ covers the firewall's own connections, which never enter an interface. Every out
 (Deny/Permit/Match Outbound and the outbound leg of the Both actions) gets a twin,
 `<action> out quick on <each Inbound interface> from (self) to <alias>` (Match: no `quick`), always
 floating whatever the Floating Rules setting, carrying no gateway, and skipped when the list has a
-Custom Source. `pfb_firewall_rule()` emits the twins into `permit_self`/`deny_self`/`match_self`;
+Custom List. `pfb_firewall_rule()` emits the twins into `permit_self`/`deny_self`/`match_self`;
 `pfb_build_autorule_list()` places one per Inbound interface entry in the floating group's pfB
 pass/match and block/reject buckets. With Floating Rules on that entry is the comma-joined floating
 list, as for `permit_inbound`/`deny_inbound`, so it is one rule over all Inbound interfaces.
@@ -2951,9 +2951,9 @@ structurally cannot reach (a real `pfctl` failure, a real Unbound restart, a rea
 
 The DNSBL Whitelist, the TLD Blacklist and the Regex List of the DNSBL page, and the two Suppression lists of the IP page, are Custom Lists, each in a
 group of its own. `PFB_USER_LISTS` (`pfblockerng_feeds.inc`) is the one table of them: the settings that held each, the switch that it needed, the content
-of its source and what the group does with it.
+of its Custom List and what the group does with it.
 
-| Former list | Source and group | Type of the source | Used as |
+| Former list | Custom List and group | Type of the Custom List | Used as |
 | --- | --- | --- | --- |
 | DNSBL Whitelist | `User_DNSBL_Whitelist` | Domains | Permit |
 | TLD Blacklist | `User_TLD_Blacklist` | TLDs | Deny, off while Wildcard Blocking was off |
@@ -2970,7 +2970,7 @@ The page compares every form of an entry by `pfb_custom_source_domain()`.
 
 On a row that a Group Policy blocked, "+" can also add the domain for that policy alone (issue #6111, `pfb_policy_permit_add()`): to a Custom List on Permit
 that the policy uses, or to a new one in a DNSBL group that only this policy uses, which is made when there is none. The page asks, and names who else gets
-what a source allows, unless the policy has no such source yet, or one that nothing else uses. It takes the domain out of no block list, since a Permit beats
+what a Custom List allows, unless the policy has no such list yet, or one that nothing else uses. It takes the domain out of no block list, since a Permit beats
 a Deny in the same policy. See [the Alerts pipeline](alerts-reports-pipeline.md).
 
 ## IP Exempt groups: set subtraction (ADR-53, issue #6162)

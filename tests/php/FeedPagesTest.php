@@ -55,6 +55,8 @@ require_once __DIR__ . '/PageStatementLoader.php';
 #[CoversFunction('pfb_group_save')]
 #[CoversFunction('pfb_group_settings_shown')]
 #[CoversFunction('pfb_group_entry_search')]
+#[CoversFunction('pfb_group_new_list')]
+#[CoversFunction('pfb_group_new_ref')]
 #[CoversFunction('pfb_group_entry_name')]
 #[CoversFunction('pfb_policy_clients_renamed')]
 #[CoversFunction('pfb_group_url')]
@@ -537,32 +539,118 @@ final class FeedPagesTest extends TestCase
 		$this->assertSame('', pfb_ip_group_name_reserved_error('DNSBLIP_mine'));
 	}
 
-	public function testTheSearchFindsEverythingThatAGroupCanHave(): void
+	/** Issue #6714: the user first says what to add, and the search field finds only that. */
+	public function testTheSearchFindsWhatTheUserChose(): void
 	{
 		self::store([self::own(), self::typed(), self::own(['id' => self::OPEN, 'name' => 'Opened'])]);
 		$this->answers['GetGeoISOs'] = ['status' => 200, 'body' => ['isos' => 'DE [ Germany ],DE_rep [ Germany ],FR [ France ],BQ [ Bonaire, Saint Eustatius and Saba ],Africa [Continent],Proxy_and_Satellite [GeoIP]'], 'error' => NULL];
 		$this->answers['SearchASN'] = ['status' => 200, 'body' => ['asns' => ['AS64500 [ Example Net ]', 'nonsense']], 'error' => NULL];
-		$values = static fn(string $term, string $gtype = 'ipv4'): array => array_column(pfb_group_entry_search($gtype, $term), 'label', 'value');
-		$this->assertSame(['feed|' . self::OWN => 'Feed: Mine'], array_slice($values('mine.ex'), 0, 1));
-		$this->assertSame(['feed|' . self::OPEN => 'Feed: Opened'], array_slice($values('open'), 0, 1), 'a stored catalog feed is offered once, with its own name');
-		$this->assertSame(['feed|' . self::TYPED => 'Custom List: Typed'], array_slice($values('typed'), 0, 1));
-		$this->assertSame('Predefined feed: Keyed (Account needed)', $values('keyed')['feed|' . self::KEYED]);
-		$german = $values('germ');
-		$this->assertSame(['country|DE' => 'Country: Germany (DE)', 'country|DE_rep' => 'Country: Germany (DE_rep)'], array_slice($german, 0, 2));
-		$this->assertStringContainsString('AS64500 Example Net', $values('example net')['asn|AS64500']);
-		$shown = static fn(string $term): array => array_intersect_key(pfb_group_entry_search('ipv4', $term)[0], ['kind' => 0, 'ref' => 0]);
-		$this->assertSame([['kind' => 'Country', 'ref' => 'Germany (DE)'], ['kind' => 'AS number', 'ref' => 'AS64500 Example Net']], [$shown('germ'), $shown('example net')],
-			'what the new row shows as its kind, and what as its own');
-		$first = static fn(string $term): array => array_slice($values($term), 0, 1);
-		$this->assertSame(['country|DE_rep'], array_keys($first('de_REP')), 'a country is found by its code too');
-		$this->assertSame(['country|BQ' => 'Country: Bonaire, Saint Eustatius and Saba (BQ)'], $first('bonaire'), 'a comma does not end a name');
-		$this->assertSame([['country|Africa' => 'Continent (Africa)'], ['kind' => 'Continent', 'ref' => '']], [$first('africa'), $shown('africa')], 'a continent is no country');
-		$this->assertSame([['country|Proxy_and_Satellite' => 'GeoIP (Proxy_and_Satellite)'], ['kind' => 'GeoIP', 'ref' => '']], [$first('satellite'), $shown('satellite')]);
+		$found = static fn(string $kind, string $term, string $gtype = 'ipv4'): array => array_map(static fn(array $item): array => array_diff_key($item, ['action' => 0, 'noaaaa' => 0]), pfb_group_entry_search($gtype, $kind, $term));
+
+		$this->assertSame([['value' => 'feed|' . self::OWN, 'name' => 'Mine', 'kind' => 'Feed', 'notes' => ['address: <code>https://mine.example/l</code>']]], $found('feed', 'mine.ex'));
+		$opened = [['value' => 'feed|' . self::OPEN, 'name' => 'The Open list', 'kind' => 'Feed', 'notes' => ['short name: <code>Opened</code>', 'address: <code>https://open.example/l</code>']]];
+		$this->assertSame($opened, $found('feed', 'open'), 'a stored catalog feed is offered once, with the name that the Feeds page shows');
+		$this->assertSame($opened, $found('feed', 'opened'), 'the name in the logs finds it too, and changes nothing in what is shown');
+		$this->assertSame([['value' => 'feed|' . self::KEYED, 'name' => 'The Keyed list', 'kind' => 'Predefined feed, added with this group', 'tag' => 'Predefined', 'notes' => ['short name: <code>Keyed</code>', 'Account needed']]], $found('feed', 'keyed'));
+		self::store([self::own(['id' => self::KEYED, 'name' => 'Keyed', 'url' => 'https://keyed.example/{token}'])]);
+		$this->assertSame('Account needed', $found('feed', 'keyed')[0]['notes'][2] ?? '', 'a stored one says so too, as long as it has no credential set');
+		self::store([self::own(['catalog_feed' => self::KEYED, 'url' => 'https://keyed.example/{token}', 'credential' => 'paid'])]);
+		$this->assertContains('Account needed', $found('feed', 'mine')[0]['notes'], 'and so does an own version of it');
+		self::store([self::own(), self::typed()]);
+		$this->assertSame([], $found('feed', 'typed'), 'a Custom List has a choice of its own');
+		self::store([self::own(['id' => self::ASK, 'name' => 'Ask', 'url' => 'https://ask.example/?k=SECRET'])]);
+		$this->assertSame(['short name: <code>Ask</code>', 'address: <code>https://ask.example/?k=_API_KEY_</code>'], $found('feed', 'ask')[0]['notes'], 'not the key that the user typed');
+		self::store([self::own(['name' => 'Asked', 'catalog_feed' => self::ASK, 'url' => 'https://ask.example/?k=SECRET']), self::own(['id' => self::TYPED, 'name' => 'The Ask list', 'catalog_feed' => self::ASK, 'url' => ''])]);
+		$this->assertSame([['The Ask list (Asked)', ['address: <code>https://ask.example/?k=_API_KEY_</code>']], ['The Ask list', []]], array_map(static fn(array $i): array => [$i['name'], $i['notes']], array_slice($found('feed', 'the ask'), 0, 2)),
+			'nor in an own version of the feed; one name is not said twice, and an upgrade can leave a feed without an address');
+		$this->assertStringNotContainsString('SECRET', pfb_feeds_rows_html('ipv4'));
+		self::store([self::own(), self::typed()]);
+		$this->assertSame([['value' => 'feed|' . self::TYPED, 'name' => 'Typed', 'kind' => 'Custom List']], $found('list', ''));
+
+		$this->assertSame([['value' => 'country|DE', 'name' => 'DE', 'kind' => 'Country', 'ref' => 'Germany (DE)', 'title' => 'Germany', 'notes' => ['code: <code>DE</code>']], ['value' => 'country|DE_rep', 'name' => 'DE_rep', 'kind' => 'Country', 'ref' => 'Germany (DE_rep)', 'title' => 'Germany', 'notes' => ['code: <code>DE_rep</code>']]], $found('country', 'germ'));
+		$this->assertSame(['country|DE_rep'], array_column($found('country', 'de_REP'), 'value'), 'a country is found by its code too');
+		$this->assertSame(['Bonaire, Saint Eustatius and Saba (BQ)'], array_column($found('country', 'bonaire'), 'ref'), 'a comma does not end a name');
+		$this->assertSame([['value' => 'country|Africa', 'name' => 'Africa', 'kind' => 'Continent', 'ref' => '']], $found('country', 'africa'), 'a continent is no country');
+		$this->assertSame(['GeoIP'], array_column($found('country', 'satellite'), 'kind'));
+		$this->assertCount(6, $found('country', ''), 'all of them, before the user types');
+		$isos = $this->answers['GetGeoISOs'];
+		$this->answers['GetGeoISOs']['body']['isos'] = implode(',', array_map(static fn(int $n): string => "X{$n} [ Land {$n} ]", range(1, 500)));
+		$this->assertCount(500, $found('country', ''), 'a list that ends in the middle would look complete');
+		$this->answers['GetGeoISOs'] = $isos;
+		$this->assertSame([['value' => 'asn|AS64500', 'name' => 'AS64500', 'kind' => 'AS Number', 'ref' => 'AS64500 Example Net', 'notes' => ['name: Example Net']]], $found('asn', 'example net'));
+
+		$this->answers['SearchASN'] = ['status' => 200, 'body' => ['asns' => ['AS64501 [ <b> ]', 'AS64502']], 'error' => NULL];
+		$this->assertSame([['name: &lt;b&gt;'], []], array_column($found('asn', 'as6450'), 'notes'), 'the page puts it in its HTML');
+
 		$this->calls = [];
-		$this->assertCount(5, $values(''), 'feeds only, without a term');
+		$this->assertSame([], $found('asn', 'ex'), 'Core is asked from three characters on');
+		$this->assertSame([], [...$found('country', '', 'dnsbl'), ...$found('asn', 'example', 'dnsbl'), ...$found('category', 'adult'), ...$found('', ''), ...$found('new', '')], 'what a group of the type cannot have');
 		$this->assertSame([], $this->calls);
-		$this->assertArrayHasKey('category|ut1/adult', $values('pornography', 'dnsbl'));
-		$this->assertSame(['feed|' . self::DOMAINS], array_keys($values('domains list', 'dnsbl')));
+
+		[$adult] = $found('category', 'pornography', 'dnsbl');
+		$this->assertSame(['category|ut1/adult', 'Adult (XXX)', 'Category of UT1'], [$adult['value'], $adult['name'], $adult['kind']], 'its row says what the stored one says');
+		$this->assertSame(['feed|' . self::DOMAINS], array_column($found('feed', 'domains list', 'dnsbl'), 'value'));
+	}
+
+	/** Issue #6714: the panel says what is wrong with a new Custom List before it joins the table, as the editor of Custom Lists does. */
+	public function testANewCustomListIsCheckedAsItsEditorDoes(): void
+	{
+		self::store([self::own()], ['A' => [self::use(self::OWN)]]);
+		$text = "198.51.100.24 # scanner é\n203.0.113.0/24";
+		$new = pfb_group_new_list(['name' => 'Scanners', 'text' => $text], 'ipv4');
+		$this->assertSame(['errors' => [], 'item' => ['value' => 'new|domains|' . base64_encode($text), 'name' => 'Scanners', 'kind' => 'New Custom List, saved with this group', 'ref' => '198.51.100.24 # scanner é …', 'noaaaa' => TRUE]], $new);
+		$this->assertSame([self::own()], self::stored(), 'nothing is stored yet');
+		$checked = array_column($this->calls, 1, 0)['ValidateSettings']['changes']['feeds/ipv4'];
+		$this->assertSame(['Mine', 'Scanners'], array_column($checked['feeds'], 'name'), 'Core sees it beside the others');
+
+		$this->assertSame(['errors' => ['Another feed already has the name Mine.']], pfb_group_new_list(['name' => 'Mine', 'text' => $text], 'ipv4'));
+		$this->assertSame(['errors' => ['Name must not be empty.']], pfb_group_new_list(['text' => $text], 'ipv4'));
+		$this->assertSame(['errors' => ['Enter at least one line.']], pfb_group_new_list(['name' => 'Empty', 'text' => " \n"], 'ipv4'));
+		$this->answers['ValidateSettings'] = ['status' => 400, 'body' => ['error' => ['code' => 'invalid_argument', 'message' => 'x', 'fieldErrors' => [
+			['field' => 'feeds[1].text', 'code' => 'typed_line', 'params' => ['line' => 2, 'value' => 'x y']]]]], 'error' => NULL];
+		$this->assertSame(['errors' => ['Scanners: line 2: x y is no address, network, range or domain name.']], pfb_group_new_list(['name' => 'Scanners', 'text' => "192.0.2.1\nx y"], 'ipv4'));
+	}
+
+	/** Issue #6714: two new lists may have the same lines, but a name belongs to one feed, as in the editor of Custom Lists. */
+	public function testNewCustomListsAreToldApartByTheirNames(): void
+	{
+		self::store([self::own()]);
+		$post = ['entry-0' => 'new|domains|MQ==', 'name-0' => 'Office', 'entry-1' => 'new|domains|MQ==', 'name-1' => 'Lab'];
+		[$entries, $feeds, $errors] = self::entries($post, [], [self::own()]);
+		$this->assertSame([[], ['Mine', 'Office', 'Lab']], [$errors, array_column($feeds, 'name')]);
+		$this->assertSame(array_column(array_slice($feeds, 1), 'id'), array_column($entries, 'feed'), 'both are in the group');
+		$this->assertContains('Another feed already has the name Office.', self::entries(['name-1' => 'Office'] + $post, [], [self::own()])[2]);
+		$this->assertSame(['Name must not be empty.'], self::entries(['name-0' => '', 'name-1' => ''] + $post, [], [self::own()])[2]);
+		$this->assertContains('Another feed already has the name Mine.', self::entries(['name-1' => 'Mine'] + $post, [], [self::own()])[2], 'renamed in the table');
+	}
+
+	/** Issue #6714: a list of regular expressions stays one, from the panel to the stored feed. */
+	public function testANewDnsblListKeepsItsContent(): void
+	{
+		self::store([], [], 'dnsbl');
+		$items = [];
+		foreach (['regex' => '^ads', 'tlds' => 'xyz', 'domains' => 'ads.example'] as $content => $text) {
+			$items[$content] = pfb_group_new_list(['name' => "My_{$content}", 'text' => $text, 'contentkind' => $content], 'dnsbl')['item'];
+		}
+		$this->assertSame(['regex' => FALSE, 'tlds' => TRUE, 'domains' => TRUE], array_map(static fn(array $i): bool => $i['noaaaa'], $items));
+		$post = [];
+		foreach (array_values($items) as $n => $item) {
+			$post += ["entry-{$n}" => $item['value'], "name-{$n}" => $item['name'], "action-{$n}" => 'Deny'];
+		}
+		[$entries, $feeds, $errors] = self::entries($post, [], [], 'dnsbl');
+		$this->assertSame([], $errors);
+		$this->assertSame([['My_regex', '^ads', 'regex'], ['My_tlds', 'xyz', 'tlds'], ['My_domains', 'ads.example', NULL]],
+			array_map(static fn(array $f): array => [$f['name'], base64_decode($f['text']), $f['content'] ?? NULL], $feeds));
+		$this->assertSame(array_column($feeds, 'id'), array_column($entries, 'feed'));
+		$this->assertStringContainsString('cannot be added', implode(self::entries(['entry-0' => 'new|other|MQ==', 'name-0' => 'A'], [], [], 'dnsbl')[2]));
+
+		$with = ['feeds' => [], 'catalog' => [], 'providers' => [], 'scripts' => ['pre' => [], 'post' => []]];
+		$rows = array_map(static fn(array $row): string => pfb_group_row_html('dnsbl', '0', $row, $with), pfb_group_rows_posted($post));	// a refused save shows them again
+		$this->assertSame([FALSE, TRUE, TRUE], array_map(static fn(string $html): bool => str_contains($html, 'NoAAAA'), $rows));
+		$this->assertStringContainsString('New Custom List, saved with this group', $rows[0]);
+		$this->assertStringContainsString('<small class="pfb-entry-ref text-muted">^ads</small>', $rows[0]);
+		$this->assertSame(['&lt;b&gt;' . str_repeat('x', 56) . '…'], array_map(static fn(string $text): string => preg_match('~pfb-entry-ref text-muted">(.*?)</small>~', pfb_group_row_html('dnsbl', '0', ['value' => 'new|domains|' . base64_encode($text)] + PFB_ENTRY_ROW, $with), $m) === 1 ? $m[1] : '', ['<b>' . str_repeat('x', 90)]), 'only the start of a long line, and no HTML');
+		$this->assertSame('', base64_decode(self::entries(['entry-0' => 'new|domains|' . base64_encode("ads.example\x00"), 'name-0' => 'A'], [], [], 'dnsbl')[1][0]['text']), 'cleaned as in the editor of Custom Lists');
 	}
 
 	/** @return array{0: list<array<string, mixed>>, 1: list<array<string, mixed>>, 2: list<string>} */
@@ -594,7 +682,7 @@ final class FeedPagesTest extends TestCase
 	#[TestWith([['entry-0' => 'category|ut1/adult'], 'cannot be added'])]
 	#[TestWith([['entry-0' => 'asn|64500'], 'cannot be added'])]
 	#[TestWith([['entry-0' => 'feed|cccccccc-cccc-4ccc-8ccc-cccccccccccc'], 'does not exist any more'])]
-	#[TestWith([['entry-0' => 'feed|' . self::ASK], 'Ask: Replace'])]
+	#[TestWith([['entry-0' => 'feed|' . self::ASK], 'The Ask list: Replace'])]
 	#[TestWith([['entry-0' => 'country|DE', 'name-0' => 'Mine', 'entry-1' => 'feed|' . self::OWN], 'Two entries have the name Mine'])]
 	#[TestWith([['entry-0' => 'country|DE', 'name-0' => 'a b'], 'letters, digits'])]
 	#[TestWith([['entry-0' => 'country|DE', 'script_post-0' => 'ip_post_no.star'], 'ip_post_no.star is not available'])]
@@ -618,24 +706,30 @@ final class FeedPagesTest extends TestCase
 	/** The Alerts page's + makes a list of its own: the address goes to a new Custom Source. */
 	public function testANewCustomSourceComesWithItsGroup(): void
 	{
-		config_set_path('installedpackages/pfblockernggroupsv4/config', [['aliasname' => 'Whitelist']]);
+		self::store([self::own(['name' => 'Whitelist_custom'])], ['Whitelist' => []]);
 		[$rowid, $group, $rows] = pfb_group_prefill('ipv4', 'addgroup', 'Whitelist|192.0.2.7|a # b', pfb_shared_feeds_stored('feeds/ipv4', 1));
 		$this->assertSame([1, 'Whitelist_2', 'Permit_Outbound'], [$rowid, $group['aliasname'], $group['action']]);
 		$post = [];
 		foreach ($rows[0] as $cell => $value) {
 			$post[($cell === 'value' ? 'entry' : $cell) . '-0'] = $value;
 		}
-		[$items, $feeds, $errors] = self::entries($post, [], [self::own(['name' => 'Whitelist_custom'])]);
+		[$items, $feeds, $errors] = self::entries($post, [], self::stored());
 		$this->assertSame([], $errors);
 		$this->assertSame(['Whitelist_custom_2', "192.0.2.7 # a # b", 'Weekly'], [$feeds[1]['name'], base64_decode($feeds[1]['text']), $feeds[1]['cron']]);
 		$this->assertSame([self::use($feeds[1]['id'])], $items);
-		$this->assertStringContainsString('must not be empty', implode(self::entries(['entry-0' => 'new|MQ==', 'name-0' => ''])[2]));
+		$this->assertStringContainsString('must not be empty', implode(self::entries(['entry-0' => 'new|domains|MQ==', 'name-0' => ''])[2]));
 	}
 
 	/** A link of another page has one address and one note, on one line. */
 	public function testANoteOfALinkIsOneLine(): void
 	{
-		$this->assertSame('192.0.2.1 # a <b>| 0.0.0.0/0', base64_decode(substr(pfb_group_prefill('ipv4', 'addgroup', "Whitelist|192.0.2.1|a <b>|\r\n0.0.0.0/0", [])[2][0]['value'], 4)));
+		$this->assertSame('192.0.2.1 # a <b>| 0.0.0.0/0', base64_decode(substr(pfb_group_prefill('ipv4', 'addgroup', "Whitelist|192.0.2.1|a <b>|\r\n0.0.0.0/0", [])[2][0]['value'], 12)));
+		$this->assertSame(' 4.3.2.1', base64_decode(substr(pfb_group_prefill('ipv4', 'addgroup', "Whitelist|\u{202E}4.3.2.1", [])[2][0]['value'], 12)), 'the row would show it as 1.2.3.4');
+		$this->assertSame('192.0.2.1 # caf?', base64_decode(substr(pfb_group_prefill('ipv4', 'addgroup', "Whitelist|192.0.2.1|caf\xE9", [])[2][0]['value'], 12)), 'a bad byte does not take the address with it');
+		self::store([self::typed(), self::own()], [], 'dnsbl');
+		$this->assertSame([[FALSE], [TRUE]], array_map(static fn(string $kind): array => array_map(static fn(array $i): bool => isset($i['action']), array_slice(pfb_group_entry_search('dnsbl', $kind, ''), 0, 1)), ['list', 'feed']), 'a Custom List takes the action of the group');
+		$this->assertSame('', pfb_group_entry_name(['value' => 'new|domains|MQ==', 'name' => ''] + PFB_ENTRY_ROW, []), 'a name that the user cleared stays empty');
+		$this->assertStringStartsWith('The Ask list: ', pfb_group_entries([['value' => 'feed|' . self::ASK] + PFB_ENTRY_ROW], 'ipv4', [], [], ['pre' => [], 'post' => []])[2][0], 'an error names the feed as the table does');
 	}
 
 	/** What a row shows is what a save of it stores again. */
@@ -659,6 +753,25 @@ final class FeedPagesTest extends TestCase
 		$this->assertSame(['', 'Remove from this group', 'Remove from this group', 'button'], [trim($remove->textContent), $remove->getAttribute('title'), $remove->getAttribute('aria-label'), $remove->getAttribute('type')]);
 	}
 
+	/** Issue #6714: an entry has the name that the Feeds page shows: the catalog's, and that of the user for a feed or a version of their own. */
+	public function testAnEntryHasTheNameOfTheFeedsPage(): void
+	{
+		$version = self::own(['id' => self::TYPED, 'name' => 'Version', 'catalog_feed' => self::OPEN]);
+		$with = ['feeds' => [self::OWN => self::own(), self::TYPED => $version, self::OPEN => self::own(['id' => self::OPEN, 'name' => 'Opened'])], 'catalog' => pfb_catalog_feeds('ipv4')];
+		$name = static fn(string $id): string => pfb_group_entry_name(['value' => "feed|{$id}"] + PFB_ENTRY_ROW, $with);
+		$this->assertSame(['Mine', 'The Open list (Version)', 'The Open list', 'The Keyed list', 'gone'], array_map($name, [self::OWN, self::TYPED, self::OPEN, self::KEYED, 'gone']));
+	}
+
+	/** Issue #6714: the panel has buttons for a country and an AS number, and the editor of a Custom List has none. */
+	public function testTheHelpOfACustomListSaysWhereACountryGoes(): void
+	{
+		$here = 'For a country or an AS number, use the buttons above.';
+		$this->assertStringContainsString($here, pfb_group_add_panel('ipv4'));
+		$this->assertStringNotContainsString('AS number', pfb_group_add_panel('dnsbl'));
+		$this->assertStringContainsString('For a country or an AS number, use <strong>Add Source</strong> on the page of a group.', pfb_feed_text_help('ipv4'));
+		$this->assertStringNotContainsString($here, pfb_feed_text_help('ipv4'));
+	}
+
 	/** Issue #6700: the kind of an entry is Country or AS number, and which one it is stands with its name. */
 	public function testACountryAndAnAsNumberShowWhichOneTheyAre(): void
 	{
@@ -673,8 +786,8 @@ final class FeedPagesTest extends TestCase
 		$this->assertSame(['Continent', ''], $cells('country|Africa', 'Africa', ['Africa' => 'Continent']), 'a continent is no country');
 		$this->assertSame(['Continent', 'Africa'], $cells('country|Africa', 'South', ['Africa' => 'Continent']));
 		$this->assertSame(['GeoIP', ''], $cells('country|Proxy_and_Satellite', 'Proxy_and_Satellite', ['Proxy_and_Satellite' => 'GeoIP']));
-		$this->assertSame(['AS number', 'AS64500'], $cells('asn|AS64500', 'Net', []));
-		$this->assertSame(['AS number', ''], $cells('asn|AS64500', 'AS64500', []));
+		$this->assertSame(['AS Number', 'AS64500'], $cells('asn|AS64500', 'Net', []));
+		$this->assertSame(['AS Number', ''], $cells('asn|AS64500', 'AS64500', []));
 	}
 
 	public function testTheHelpAndTheErrorOfTheNameSayWhichLetters(): void
@@ -689,16 +802,21 @@ final class FeedPagesTest extends TestCase
 
 	public function testTheRowsOfADnsblGroup(): void
 	{
-		$with = ['feeds' => [], 'catalog' => pfb_catalog_feeds('dnsbl'), 'providers' => pfb_category_providers(), 'scripts' => ['pre' => [], 'post' => []]];
-		$row = static fn(string $value): string => strip_tags(preg_replace('~<select.*</select>~', '', pfb_group_row_html('dnsbl', '0', ['value' => $value] + PFB_ENTRY_ROW, $with)));
+		$with = static fn(): array => ['feeds' => [], 'catalog' => pfb_catalog_feeds('dnsbl'), 'providers' => pfb_category_providers(), 'scripts' => ['pre' => [], 'post' => []]];
+		$row = static fn(string $value): string => strip_tags(preg_replace('~<select.*</select>~', '', pfb_group_row_html('dnsbl', '0', ['value' => $value] + PFB_ENTRY_ROW, $with())));
 		$this->assertStringContainsString('Adult (XXX)Category of UT1', $row('category|ut1/adult'));
 		$this->assertStringContainsString('ut1/gone', $row('category|ut1/gone'));
 		$off = 'the provider is off on the DNSBL Category page';
 		$this->assertStringContainsString($off, $row('category|ut1/adult'));
-		$this->assertStringContainsString($off, pfb_group_entry_search('dnsbl', 'Adult')[0]['label']);
+		$this->assertStringContainsString($off, pfb_group_entry_search('dnsbl', 'category', 'Adult')[0]['warning']);
 		pfb_category_settings_save(self::categoryPost());
-		$this->assertStringNotContainsString($off, $row('category|ut1/adult') . pfb_group_entry_search('dnsbl', 'Adult')[0]['label']);
-		$this->assertStringContainsString('DomainsPredefined feed', $row('feed|' . self::DOMAINS));
+		$this->assertStringNotContainsString($off, $row('category|ut1/adult'));
+		$this->assertArrayNotHasKey('warning', pfb_group_entry_search('dnsbl', 'category', 'Adult')[0]);
+		config_set_path('installedpackages/pfblockerngblacklist/blacklist_lang', 'FR');
+		$french = pfb_group_entry_search('dnsbl', 'category', 'adult')[0]['name'];
+		$this->assertNotSame('Adult (XXX)', $french);
+		$this->assertStringContainsString("{$french}Category of UT1", $row('category|ut1/adult'), 'the row has the name that the search showed');
+		$this->assertStringContainsString('The Domains listPredefined feed', $row('feed|' . self::DOMAINS));
 		$this->assertStringContainsString('does not exist any more', $row('feed|' . self::OWN));
 	}
 
@@ -740,7 +858,7 @@ final class FeedPagesTest extends TestCase
 	{
 		self::store([], ['A' => []]);
 		$result = pfb_group_save(self::form('ipv4', 7, ['aliasname' => ' Mine ', 'description' => '<b>', 'action' => 'Deny_Both', 'sort' => ['x'], 'suppression_cidr' => '99', 'autoports_out' => 'on',
-			'autoproto_out' => 'tcp', 'entry-0' => 'new|' . base64_encode('192.0.2.1'), 'name-0' => 'Mine_custom']), 'ipv4', 7);
+			'autoproto_out' => 'tcp', 'entry-0' => 'new|domains|' . base64_encode('192.0.2.1'), 'name-0' => 'Mine_custom']), 'ipv4', 7);
 		$this->assertSame(['errors' => [], 'rowid' => 1], $result);
 		$group = self::saved()[1];
 		$this->assertSame(['Mine', '&lt;b&gt;', 'Deny_Both', 'sort', 'Disabled', 'on', '', 'tcp'],
@@ -1129,7 +1247,8 @@ final class FeedPagesTest extends TestCase
 		$file = 'src/usr/local/pkg/pfblockerng/test_query_global_usage';
 		try {
 			foreach (["https://q.example/get?a=1&b='2'" => "https://q.example/get?a=1&b='2'", 'https://q.example/?a=1&amp;b=2' => 'https://q.example/?a=1&amp;b=2', "https://q.example/\t?a" => ''] as $url => $stored) {
-				file_put_contents($file, "XML: query\nTITLE: Query\nDESCR: d\nFEED: {$url}\nSIZE: 1\nWEBSITE: w\nLICENSE: l\nNAME: a\nNAME EN: A\n");
+				file_put_contents($file, "XML: query\nTITLE: Query\nDESCR: d\nFEED: {$url}\nSIZE: 1\nWEBSITE: w\nLICENSE: l\nNAME: a\nNAME EN: A\nDESC EN: Tom & Co\n");
+				$this->assertSame(['Tom &amp; Co'], pfb_group_entry_search('dnsbl', 'category', 'Tom & Co')[0]['notes'], 'the page puts it in its HTML');
 				$this->assertSame([], pfb_category_settings_save(self::categoryPost()));
 				$this->assertSame($stored, array_column(self::categories()['item'], 'feed', 'xml')['query']);
 				$this->assertSame($stored ?: NULL, array_column(pfb_core_schedule_settings()['categoryProviders'], 'feed', 'id')['query'] ?? NULL);
@@ -1441,6 +1560,10 @@ final class FeedPagesTest extends TestCase
 		$this->assertSame([], pfb_group_save(self::form('ipv4', 0, ['sort' => 'sort']), 'ipv4', 0)['errors']);
 		$this->assertSame(['A0', 'aa_NL', 'B2', 'b10', 'c', 'a'], $shown());
 
+		self::store([self::own(['id' => self::OPEN, 'name' => 'Aa']), self::own(['name' => 'Mine'])], ['G' => [self::use(self::OPEN), self::use(self::OWN)]]);
+		$this->assertSame([], pfb_group_save(self::form('ipv4', 0, ['sort' => 'sort']), 'ipv4', 0)['errors']);
+		$this->assertSame(['Mine', 'The Open list'], $shown(), 'by the name that the page shows, not by the stored one');
+
 		$category = static fn(string $code): array => ['kind' => 'category', 'state' => 'Enabled', 'provider' => 'ut1', 'category' => $code, 'action' => 'Deny'];
 		self::store([], ['D' => [$category('agressif'), $category('publicite')]], 'dnsbl');
 		$this->assertSame([], pfb_group_save(self::form('dnsbl', 0), 'dnsbl', 0)['errors']);
@@ -1555,7 +1678,7 @@ final class FeedPagesTest extends TestCase
 		$shown['the Feeds page'] = $errors('feeds', ['type' => 'ipv4'], ['accept_catalog' => 'v2']);
 
 		$want = ['the feed editor' => 'Add it under Feeds > Credentials', 'a link of the group editor' => 'has no Go&ne any more',
-			'a refused save of the group editor' => 'Keyed: The credential set paid does not exist on this firewall. Add it under Feeds > Credentials', 'the Feeds page' => 'conflict: the catalog <v3> waits now'];
+			'a refused save of the group editor' => 'The Keyed list: The credential set paid does not exist on this firewall. Add it under Feeds > Credentials', 'the Feeds page' => 'conflict: the catalog <v3> waits now'];
 		foreach ($want as $page => $part) {
 			$this->assertStringContainsString($part, $shown[$page], $page);
 		}

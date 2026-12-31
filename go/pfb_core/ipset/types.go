@@ -20,14 +20,14 @@ type Feed struct {
 	Covered    []string
 }
 
-// Kind tells a Custom Source from every other list, in the order in which they get the /24 of dMax or pMax (share24). What each
+// Kind tells a Custom List from every other list, in the order in which they get the /24 of dMax or pMax (share24). What each
 // stage does with a kind: "Custom Lists" in docs/misc/architecture-notes.md.
 type Kind int
 
 const (
 	FeedList       Kind = iota // a feed, a continent or DNSBLIP
-	ResolvedCustom             // a Custom Source of domain names: what they resolve to
-	TypedCustom                // a Custom Source of addresses the user typed
+	ResolvedCustom             // a Custom List of domain names: what they resolve to
+	TypedCustom                // a Custom List of addresses the user typed
 )
 
 // Scope is what a deny list blocks, which decides the lists it stands in for: connections that come in, that go out, or both.

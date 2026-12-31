@@ -73,7 +73,7 @@ def test_dnsbl_group_action_edit_option_is_labelled_enable(webui: WebUI, smoke_v
         assert select is not None
         help_block = _HELP_BLOCK_RE.search(page.text, select.end())
         assert help_block is not None, "group Action help not rendered after its select"
-        for word in ("Enable", "Disabled", "Action"):
+        for word in ("Disabled", "enabled", "Action"):
             assert word in help_block.group(1), f"group Action help lacks {word!r}: {help_block.group(1)!r}"
     finally:
         _restore_node(vm, DNSBL_GROUPS, snap)
