@@ -3831,19 +3831,6 @@ function pfb_geoip_families(array $row): array {
 }
 
 /**
- * The sides ('in', 'out') of an IP group whose list is inverted (Invert Source, Invert Destination) although its action is not Disabled,
- * Alias Native or Exempt: deduplication and reputation would change what the inverted list means, so the editor refuses it. A Sync receiver
- * names those of them that write a rule (issue #6646).
- *
- * @param array<string, mixed> $group
- * @return list<string>
- */
-function pfb_group_inverted_sides(string $action, array $group): array {
-	return in_array($action, ['Disabled', 'Alias_Native', 'Exempt'], TRUE) ? []
-		: array_values(array_filter(['in', 'out'], static fn(string $dir): bool => pfb_dnsbl_toggle_enabled($group["autoaddrnot_{$dir}"] ?? '')));
-}
-
-/**
  * What is wrong with the firewall rules that a continent's settings $new ask for: the posted editor, or the stored settings with another action.
  *
  * @param array<string, mixed> $new

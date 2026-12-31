@@ -387,12 +387,8 @@ enum PfbForceDownload: string
 	}
 }
 
-// issue #6595: the start of the finding for an inbound permit the editor would refuse; the panel marks these lines, as the settings make an open rule
+// issue #6595: the start of the finding for an inbound permit the editor would refuse; the panel marks these lines, as the rule is in effect
 const PFB_SYNC_OPEN_PERMIT = 'Inbound permit is open and in effect (no protocol, or no port and no destination; fix it on the sender): ';
-// issue #6646: the same for a group whose list is inverted, which the editor refuses too
-const PFB_SYNC_INVERTED_LIST = 'Inverted list is in effect (';
-// issue #6657: this line is the first of the list only by its first letter (pfb_sync_effective_findings() sorts the marked lines as text)
-const PFB_SYNC_RULES_UNWRITTEN = 'Firewall rules were not updated, inbound or outbound (';
 
 /**
  * Whether Core refused an Update because one runs. It also refuses one while it finishes work of its own, with another code (issue #6328).
@@ -20785,25 +20781,16 @@ function pfb_blacklist_reg_providers(string $usage_glob = '/usr/local/pkg/pfbloc
 }
 
 /*
- * Facts about received policy that needs attention on this node (what cannot take effect, an inbound permit that is open, and a group whose list is inverted), read from the state the apply pass
+ * Facts about received policy that needs attention on this node (what cannot take effect, and an inbound permit that is open), read from the state the apply pass
  * just used. A missing token is named by its provider ('': none is). Names and flags only, never a credential, VIP address or interface.
  *
- * @return array{maxmind_missing: list<string>, geoip_token_missing: string, asn_token_missing: string, top1m_token_missing: bool, reserved_headers: list<string>, blacklist_missing: list<string>, open_permits: list<string>, inverted_lists: list<array{string, string, string}>, rules_unwritten: list<string>, drift: bool}
+ * @return array{maxmind_missing: list<string>, geoip_token_missing: string, asn_token_missing: string, top1m_token_missing: bool, reserved_headers: list<string>, blacklist_missing: list<string>, open_permits: list<string>, drift: bool}
  */
 function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblockerng/*_global_usage'): array {
 	global $pfb;
 
 	// What the enabled entries of the enabled groups need (and the enabled continents, which are country lists too).
-	$kinds = $providers = $reserved = $open = $inverted = $sides = array();
-	// The sides a rule needs an interface for. Issue #3382: an outbound rule without a Custom Source has a twin for the firewall's own traffic on the Inbound interfaces.
-	$self = PfbConfig::read('ip/fw_self_outbound') === PfbToggle::On;
-	$auto = FALSE;	// a group or a continent with a rule action turns the auto rules on (pfblockerng_apply.inc, "Configure Rule Suffix")
-	$needs = static function (string $side, array $row) use (&$sides, $self): void {
-		$sides += $side === 'Both' ? array('inbound' => TRUE, 'outbound' => TRUE) : array(strtolower($side) => TRUE);
-		if ($side !== 'Inbound' && $self && !(pfb_dnsbl_toggle_enabled($row['autoaddr_out'] ?? '') && ($row['aliasaddr_out'] ?? '') !== '')) {
-			$sides['inbound'] = TRUE;
-		}
-	};
+	$kinds = $providers = $reserved = $open = array();
 	if (($pfb['enable'] ?? NULL) === PfbToggle::On) {
 		foreach (array_keys(PFB_GROUPS_SECTIONS) as $gtype) {
 			$used = array();
@@ -20811,7 +20798,6 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 				if (!is_array($group) || !pfb_group_action_valid($group['action'] ?? NULL, $gtype) || $group['action'] === 'Disabled') {
 					continue;
 				}
-				$auto = $auto || preg_match('/^(Permit|Deny|Match)_/', $group['action']) === 1;
 				if (!is_array($group['item'] ?? NULL)) {
 					continue;
 				}
@@ -20828,20 +20814,9 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 						}
 					}
 				}
-				$label = ($gtype === 'ipv6' ? 'IPv6' : 'IPv4') . ' group ' . ($group['aliasname'] ?? '');
 				// issue #6595: a receive stores a policy without the editor's check, so the permits that check would refuse are listed here
 				if ($live && pfb_permit_inbound_errors($group['action'], $group) !== array()) {
-					$open[] = $label;
-				}
-				// issue #6646: the same for a list that is inverted; only an action with a rule on that side has one (not Alias Deny, not Deny Outbound for Invert Source)
-				if ($live && preg_match('/^(Permit|Deny|Match)_(Inbound|Outbound|Both)$/', $group['action'], $rule) === 1) {
-					$needs($rule[2], $group);
-					foreach (pfb_group_inverted_sides($group['action'], $group) as $dir) {
-						if ($rule[2] === 'Both' || ($rule[2] === 'Inbound') === ($dir === 'in')) {
-							$inverted[] = array($dir === 'in' ? 'Invert Source' : 'Invert Destination', ($dir === 'in' ? 'inbound ' : 'outbound ') . $rule[1],
-								$label);
-						}
-					}
+					$open[] = ($gtype === 'ipv6' ? 'IPv6' : 'IPv4') . ' group ' . ($group['aliasname'] ?? '');
 				}
 			}
 			foreach (pfb_shared_feeds_stored("feeds/{$gtype}", 0) as $feed) {
@@ -20856,23 +20831,10 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 			$action = is_array($row) ? ($row['action'] ?? 'Disabled') : 'Disabled';
 			if ($action !== 'Disabled' && pfb_group_action_valid($action, 'geoip')) {
 				$kinds['country'] = TRUE;
-				$auto = $auto || preg_match('/^(Permit|Deny|Match)_/', $action) === 1;
-				if (($row['countries4'] ?? '') . ($row['countries6'] ?? '') === '') {	// a continent without a country gets no rule
-					continue;
-				}
-				if (pfb_permit_inbound_errors($action, $row) !== array()) {
+				if (($row['countries4'] ?? '') . ($row['countries6'] ?? '') !== '' && pfb_permit_inbound_errors($action, $row) !== array()) {	// a continent without a country gets no rule
 					$open[] = "GeoIP {$continent}";
 				}
-				if (preg_match('/^(?:Permit|Deny|Match)_(Inbound|Outbound|Both)$/', $action, $rule) === 1) {
-					$needs($rule[1], $row);
-				}
 			}
-		}
-		// The rule of the DNSBL IPs list is a group of its own with the DNSBL page's settings. Its Deny turns the auto rules on by itself;
-		// the Update places its Permit or Match only while another rule action has them on (issue #5693).
-		if (pfb_dnsbl_active() && preg_match('/^(Permit|Deny|Match)_(Inbound|Outbound|Both)$/', pfb_dnsblip_action_value(pfb_core_table_text('dnsbl/action')), $rule) === 1
-		    && ($auto || $rule[1] === 'Deny')) {
-			$needs($rule[2], array('autoaddr_out' => PfbConfig::read('dnsbl/autoaddr_out'), 'aliasaddr_out' => PfbConfig::read('dnsbl/aliasaddr_out')));
 		}
 	}
 
@@ -20900,10 +20862,6 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 		}
 	}
 
-	// issue #6657: the interfaces of the auto rules are this node's own. With a rule for a side and no interface selected for it, the Update
-	// writes no rule at all (pfblockerng_apply.inc, "Assign Rules") and still ends as applied. The lines above stay: a rule that an earlier Update wrote stays in the configuration.
-	$unwritten = array_values(array_filter(array('inbound', 'outbound'),
-		static fn(string $side): bool => isset($sides[$side]) && (string) PfbConfig::read("ip/{$side}_interface") === ''));
 	return array(
 		'maxmind_missing'     => $maxmind_missing,
 		'geoip_token_missing' => $token_missing('country', $pfb['geoip_provider'] ?? ''),
@@ -20914,19 +20872,12 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 		'reserved_headers'    => $reserved,
 		'blacklist_missing'   => $blacklist_missing,
 		'open_permits'        => $open,
-		'inverted_lists'      => $inverted,
-		'rules_unwritten'     => $unwritten,
 		'drift'               => pfb_sync_receive_drift($pfb['outpostdir']) === TRUE,
 	);
 }
 
-/** Whether the finding $line is about a rule that the settings make open, or about rules that were not written: the panel marks these lines and lists them first (issues #6595, #6646, #6657). */
-function pfb_sync_finding_warns(string $line): bool {
-	return str_starts_with($line, PFB_SYNC_OPEN_PERMIT) || str_starts_with($line, PFB_SYNC_INVERTED_LIST) || str_starts_with($line, PFB_SYNC_RULES_UNWRITTEN);
-}
-
 /*
- * Maps the facts to fixed, value-free finding strings: unique, the marked lines first (pfb_sync_finding_warns()), each part sorted.
+ * Maps the facts to fixed, value-free finding strings: unique, the open inbound permits first, each part sorted.
  *
  * @param array<string,mixed> $facts
  * @return list<string>
@@ -20951,24 +20902,17 @@ function pfb_sync_effective_findings(array $facts): array {
 	foreach (($facts['blacklist_missing'] ?? array()) as $xml) {
 		$findings[] = "Blacklist {$xml}: username or password missing";
 	}
-	if (!empty($facts['rules_unwritten'])) {
-		$findings[] = PFB_SYNC_RULES_UNWRITTEN . 'no interface is selected under ' . implode(' and ', array_map('ucfirst', $facts['rules_unwritten']))
-			. ' Firewall Rules; fix it on the IP tab of this node)';
-	}
 	foreach (($facts['open_permits'] ?? array()) as $entry) {
 		$findings[] = PFB_SYNC_OPEN_PERMIT . $entry;
-	}
-	foreach (($facts['inverted_lists'] ?? array()) as list($box, $rule, $entry)) {
-		$findings[] = PFB_SYNC_INVERTED_LIST . "{$box} is on: the {$rule} rule matches every address not in the group; fix it on the sender): {$entry}";
 	}
 	if (!empty($facts['drift'])) {
 		$findings[] = 'Policy changed locally since the last accepted receive';
 	}
 	$findings = array_values(array_unique($findings));
 	sort($findings, SORT_STRING);
-	// what the firewall does now comes before what is missing
-	return array_merge(...array_map(static fn (bool $warns): array => array_values(array_filter($findings,
-		static fn (string $line): bool => pfb_sync_finding_warns($line) === $warns)), array(TRUE, FALSE)));
+	// a rule in effect comes before what is missing
+	return array_merge(...array_map(static fn (bool $permit): array => array_values(array_filter($findings,
+		static fn (string $line): bool => str_starts_with($line, PFB_SYNC_OPEN_PERMIT) === $permit)), array(TRUE, FALSE)));
 }
 
 // The decoded JSON object or array at $path; NULL when the file is missing, unreadable or holds anything else.
@@ -21082,18 +21026,15 @@ function pfb_sync_send_record(array $attempts, string $dbdir, array $io = array(
 /**
  * Issue #6405: the text of a sentence that a background job stored for the panels of the Sync page. They are stored in English, and the log
  * and the notice have some of them, so a new sentence needs a row here. What is not known, of a newer version for example, is shown as it is stored.
- * $unwritten (issue #6657): the last Update wrote no rule, so a line about a rule says that the rule may be active (an earlier Update may have
- * written it), not that it is.
  */
-function pfb_sync_stored_text(string $stored, bool $unwritten = FALSE): string {
+function pfb_sync_stored_text(string $stored): string {
 	if (str_contains($stored, ' | ')) {	// the checks of a target
 		return implode(' | ', array_map('pfb_sync_stored_text', explode(' | ', $stored)));
 	}
-	$active = $unwritten ? pfb_text('sync.finding.rule_may_be_active') : pfb_text('sync.finding.rule_active');
 	if (str_starts_with($stored, PFB_SYNC_OPEN_PERMIT)) {	// issue #6595
 		$entry = substr($stored, strlen(PFB_SYNC_OPEN_PERMIT));
 		if (preg_match('/^(IPv[46]) group (.*)$/Ds', $entry, $m) === 1) {
-			return pfb_text('sync.finding.open_permit.group', ['family' => $m[1], 'group' => $m[2], 'active' => $active]);
+			return pfb_text('sync.finding.open_permit.group', ['family' => $m[1], 'group' => $m[2]]);
 		}
 		$continent = match ($entry) {
 			'GeoIP Top Spammers'        => pfb_text('tab.geoip.top_spammers'),
@@ -21107,26 +21048,7 @@ function pfb_sync_stored_text(string $stored, bool $unwritten = FALSE): string {
 			'GeoIP Proxy and Satellite' => pfb_text('tab.geoip.proxy_and_satellite'),
 			default                     => '',
 		};
-		return $continent === '' ? $stored : pfb_text('sync.finding.open_permit.continent', ['continent' => $continent, 'active' => $active]);
-	}
-	if (str_starts_with($stored, PFB_SYNC_INVERTED_LIST)) {	// issue #6646
-		if (preg_match('/^(Invert (?:Source|Destination)) is on: the (in|out)bound (Permit|Deny|Match) rule matches every address not in the group; fix it on the sender\): (IPv[46]) group (.*)$/Ds',
-		    substr($stored, strlen(PFB_SYNC_INVERTED_LIST)), $m) !== 1) {
-			return $stored;
-		}
-		return pfb_text('sync.finding.inverted_list', ['family' => $m[4], 'group' => $m[5], 'active' => $active,
-			'box' => $m[1] === 'Invert Source' ? pfb_text('rules.advanced.in.invert.label') : pfb_text('rules.advanced.out.invert.label'),
-			'action' => pfb_rule_action_choices()["{$m[3]}_" . ucfirst($m[2]) . 'bound']]);
-	}
-	if (str_starts_with($stored, PFB_SYNC_RULES_UNWRITTEN)) {	// issue #6657
-		[$inbound, $outbound] = [pfb_text('ip.inbound_rules.label'), pfb_text('ip.outbound_rules.label')];
-		return match (substr($stored, strlen(PFB_SYNC_RULES_UNWRITTEN))) {
-			'no interface is selected under Inbound Firewall Rules; fix it on the IP tab of this node)'  => pfb_text('sync.finding.rules_unwritten', ['section' => $inbound]),
-			'no interface is selected under Outbound Firewall Rules; fix it on the IP tab of this node)' => pfb_text('sync.finding.rules_unwritten', ['section' => $outbound]),
-			'no interface is selected under Inbound and Outbound Firewall Rules; fix it on the IP tab of this node)'
-				=> pfb_text('sync.finding.rules_unwritten.both', ['inbound' => $inbound, 'outbound' => $outbound]),
-			default => $stored,
-		};
+		return $continent === '' ? $stored : pfb_text('sync.finding.open_permit.continent', ['continent' => $continent]);
 	}
 	$value = '';
 	if (preg_match('/^(GeoIP: |ASN: |Header skipped as reserved: |Blacklist |pfb_sync_\w+: invalid (?:incoming|current) value (?:at|in) )(.+?)( token missing|: username or password missing|)$/D', $stored, $m) === 1) {
@@ -21215,7 +21137,6 @@ function pfb_sync_receiver_panel(array $receive, ?bool $drift, array $findings, 
 	// issue #6450: findings that name a policy are shown for that policy alone
 	$found = ($receive['accepted_digest'] ?? NULL) !== NULL && ($findings['digest'] ?? $receive['accepted_digest']) === $receive['accepted_digest']
 	    ? $strs($findings['findings'] ?? NULL) : array();
-	$unwritten = array_filter($found, static fn (string $line): bool => str_starts_with($line, PFB_SYNC_RULES_UNWRITTEN)) !== array();
 
 	$objects = array();
 	// The two words that pfb_sync_copied_diff() stores beside the names of settings.
@@ -21242,8 +21163,7 @@ function pfb_sync_receiver_panel(array $receive, ?bool $drift, array $findings, 
 			NULL    => pfb_text_html('sync.receiver.drift.unknown'),
 		}),
 		'findings' => array(pfb_text_html('sync.receiver.findings.label'), $found === array() ? pfb_text_html('sync.receiver.findings.none') : $ul(array_map(
-			static fn (string $line): string => (pfb_sync_finding_warns($line) ? '<span class="text-danger">' . pfb_text_html('common.warning') . '</span> ' : '')
-				. $e(pfb_sync_stored_text($line, $unwritten)), $found))),
+			static fn (string $line): string => (str_starts_with($line, PFB_SYNC_OPEN_PERMIT) ? '<span class="text-danger">' . pfb_text_html('common.warning') . '</span> ' : '') . $e(pfb_sync_stored_text($line)), $found))),
 		'copied'   => array(pfb_text_html('sync.receiver.copied.label'), $objects === array() ? pfb_text_html('sync.receiver.copied.none') : $ul($objects)),
 	);
 
