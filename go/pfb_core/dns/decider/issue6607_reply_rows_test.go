@@ -116,3 +116,16 @@ func TestTheFirewallsQueryHasOneRowWhateverFollowsTheReply(t *testing.T) {
 		}
 	}
 }
+
+// Scenario (#6607): a block after SafeSearch of Baseline has its own row alone
+// GIVEN SafeSearch of Baseline that redirects a name to one whose alias Baseline blocks, and CNAME Validation
+// WHEN a client asks for the name
+// THEN there is a DNSBL row and no DNS Reply row.
+func TestABlockAfterSafeSearchOfBaselineHasItsOwnRowAlone(t *testing.T) {
+	b := baseline("tracker.example")
+	b.dns["cnameValidation"] = true
+	b.set.SafeSearch = []dnsbl.SafeSearch{{Host: "cname.example", A: "cname", AAAA: "shop.example", List: "safesearch"}}
+	if rows := rowsOf(t, b, b.open(t), other, "cname.example", RR_TYPE_A); len(rows) != 1 || !strings.HasPrefix(rows[0], "DNSBL-python,cname.example,") {
+		t.Errorf("%q, want one DNSBL row", rows)
+	}
+}
