@@ -301,7 +301,7 @@ func (f *Frontend) Resolve(wire []byte, clientIP string, fwd forward, transport,
 		state = f.chaseCname(query, qstate, fwd)
 	}
 	if state != MODULE_FINISHED {
-		qstate.returnMsg, qstate.returnRcode, qstate.why, relay = nil, RCODE_SERVFAIL, 0, nil
+		qstate.returnMsg, qstate.returnRcode, relay = nil, RCODE_SERVFAIL, nil
 	}
 	var limit *int
 	if transport == "UDP" {

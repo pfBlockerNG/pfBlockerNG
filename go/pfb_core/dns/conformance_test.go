@@ -120,7 +120,7 @@ func newConformRig(t *testing.T) *conformRig {
 }
 
 // conformAnswer is the server's reply: 1000 bytes of text below big.example and 1250 below huge.example, NXDOMAIN with an SOA record below
-// gone.example, SERVFAIL below broken.example, and one address for any other name. It has the OPT record of the query, with an option of the server's own.
+// gone.example, SERVFAIL below broken.example, an alias of the blocked tracker.example below alias.example, and one address for any other name. It has the OPT record of the query, with an option of the server's own.
 func conformAnswer(t *testing.T, wire []byte) []byte {
 	var m dnsmessage.Message
 	if err := m.Unpack(wire); err != nil {
@@ -139,6 +139,9 @@ func conformAnswer(t *testing.T, wire []byte) []byte {
 	case "gone.example.":
 		m.RCode = dnsmessage.RCodeNameError
 		m.Authorities = []dnsmessage.Resource{local.SOA(dnsmessage.MustNewName("example."), 60)}
+	case "alias.example.":
+		m.Answers = []dnsmessage.Resource{{Header: head, Body: &dnsmessage.CNAMEResource{CNAME: dnsmessage.MustNewName("tracker.example.")}},
+			{Header: dnsmessage.ResourceHeader{Name: dnsmessage.MustNewName("tracker.example."), Class: head.Class, TTL: head.TTL}, Body: &dnsmessage.AResource{A: [4]byte{203, 0, 113, 9}}}}
 	case "broken.example.":
 		m.RCode = dnsmessage.RCodeServerFailure
 	default:
@@ -220,6 +223,7 @@ var conformPaths = []struct {
 	{"a name blocked with NXDOMAIN", clientAllowed, "Nx.example.", dnsmessage.TypeA, dnsmessage.RCodeNameError, false, false, 0, 15},
 	{"a name blocked with NODATA", clientAllowed, "Empty.example.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, true, false, 0, 15},
 	{"a blocked name of 255 bytes", clientAllowed, conformLongest, dnsmessage.TypeA, dnsmessage.RCodeSuccess, true, false, 0, 15},
+	{"a name with a blocked CNAME target", clientAllowed, "Alias.example.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, false, true, 0, 4},
 	{"a blocked server for DNS over HTTPS", clientAllowed, "Doh.example.", dnsmessage.TypeA, dnsmessage.RCodeNameError, false, false, 0, 15},
 	{"No AAAA", clientAllowed, "V4.example.", dnsmessage.TypeAAAA, dnsmessage.RCodeSuccess, true, false, 0, 0},
 	{"SafeSearch", clientAllowed, "Search.example.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, false, false, 0, 0},
