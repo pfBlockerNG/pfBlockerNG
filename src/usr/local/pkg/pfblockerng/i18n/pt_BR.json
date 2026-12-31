@@ -127,7 +127,6 @@
 	"credentials.error.in_use": "O conjunto de credenciais {name} está em uso e não foi excluído: {uses}",
 	"credentials.error.invalid": "Valor inválido enviado.",
 	"credentials.error.missing": "O conjunto de credenciais não existe.",
-	"credentials.error.no_catalog": "O conjunto de credenciais {name} não foi excluído porque o serviço pfBlockerNG não forneceu o catálogo de feeds, então não se sabe quais feeds usam o conjunto.",
 	"credentials.error.not_written": "Credenciais: a configuração não pôde ser gravada, então nada foi salvo. Salve de novo em instantes.",
 	"credentials.error.removed": "O conjunto de credenciais {name} foi removido por outro salvamento.",
 	"credentials.field.add": "Adicionar campo",

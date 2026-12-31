@@ -127,7 +127,6 @@
 	"credentials.error.in_use": "The credential set {name} is in use and was not deleted: {uses}",
 	"credentials.error.invalid": "Invalid value submitted.",
 	"credentials.error.missing": "The credential set does not exist.",
-	"credentials.error.no_catalog": "The credential set {name} was not deleted: the pfBlockerNG service did not give its feeds catalog, so the feeds that use the set are not known.",
 	"credentials.error.not_written": "Credentials: the configuration could not be written, so nothing was saved. Save again in a moment.",
 	"credentials.error.removed": "The credential set {name} was removed by another save.",
 	"credentials.field.add": "Add field",
