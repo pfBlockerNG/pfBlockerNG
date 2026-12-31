@@ -2125,9 +2125,8 @@ def test_alerts_unified_log_colour_fields_render(
 
     Asserts the always-present 'block' row (``name="uniblock"``/``"uniblock2"``) AND, with the
     DNSBL master toggle turned on for this GET, the gated 'reply' row (``name="unireply2"``)
-    plus its light-only help asymmetry (``'(Resolver only)'`` — the light help text differs from
-    the dark help text only for this one row) — so a regression in the loop rewrite (a dropped
-    row, a missing gate, or a lost help-text override) is caught at the render tier.
+    plus its help text (``'(Resolver only)'``) — so a regression in the loop rewrite (a dropped
+    row, a missing gate, or a lost help text) is caught at the render tier.
     """
     original = helpers.config_get(smoke_vm, CFG_PFB_DNSBL)
     original_pfb_dns = helpers.config_get(smoke_vm, helpers.dns_config_path("pfb_dns"))
