@@ -123,7 +123,7 @@ final class InvertedAliasFamilyTest extends TestCase
 			return;
 		}
 		$kind = explode('_', $action)[0];
-		$this->assertStringContainsString("[ pfB_List_v6 ] Custom Destination alias [ {$alias} ] has no IPv6 address: "
+		$this->assertStringContainsString("[ pfB_List_v6 ] Custom Destination Address alias [ {$alias} ] has no IPv6 address: "
 			. ($not === 'on' ? "the {$kind} rule applies to every IPv6 address" : 'the IPv6 rule has no effect'), $log);
 		$this->assertSame(1, substr_count($log, 'has no IPv6 address'), 'one line for each finding');
 	}
@@ -133,8 +133,8 @@ final class InvertedAliasFamilyTest extends TestCase
 	{
 		$this->build('Deny_Both', '_v4', 'None', 'on', 'None', '');
 		$log = (string) file_get_contents($this->log);
-		$this->assertStringContainsString('[ pfB_List_v4 ] Custom Destination alias [ None ] has no IPv4 address: the Deny rule applies to every IPv4 address', $log);
-		$this->assertStringContainsString('[ pfB_List_v4 ] Custom Source alias [ None ] has no IPv4 address: the IPv4 rule has no effect', $log);
+		$this->assertStringContainsString('[ pfB_List_v4 ] Custom Destination Address alias [ None ] has no IPv4 address: the Deny rule applies to every IPv4 address', $log);
+		$this->assertStringContainsString('[ pfB_List_v4 ] Custom Source Address alias [ None ] has no IPv4 address: the IPv4 rule has no effect', $log);
 
 		file_put_contents($this->log, '');
 		$this->build('Permit_Outbound', '_v4', 'None', 'on');
