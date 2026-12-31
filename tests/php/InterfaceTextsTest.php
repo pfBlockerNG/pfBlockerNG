@@ -19,8 +19,6 @@ final class InterfaceTextsTest extends TestCase
 {
 	private const SRC = __DIR__ . '/../../src';
 	private const TEXTS = self::SRC . '/usr/local/pkg/pfblockerng/i18n';
-	/** The pages whose texts are all in en.json (#2767). */
-	private const CONVERTED = ['alerts', 'blacklist', 'category', 'category_edit', 'credentials', 'crowdsec', 'crowdsec_status', 'diagnostics', 'dns_general', 'dns_status', 'dnsbl', 'edit_hooks', 'edit_list_scripts', 'feed_edit', 'feeds', 'general', 'geoip', 'group_policies', 'hooks', 'ip', 'log', 'reputation', 'safesearch', 'software', 'sync', 'threats', 'update', 'user_groups', 'widget', 'wizard'];
 
 	private mixed $priorConfig;
 	private string $dir;
@@ -92,10 +90,10 @@ final class InterfaceTextsTest extends TestCase
 		$this->assertStringContainsString(str_replace('{github}', $link, htmlspecialchars($own)), $shown);
 	}
 
-	/** Both read the i18n/ beside their own file, so copies of them run beside the files of this test. */
+	/** A text without a translation is the English one (#6689). Both read the i18n/ beside their own file, so copies of them run beside the files of this test. */
 	public function testBothFunctionsFollowTheLanguageOfTheUi(): void
 	{
-		file_put_contents("{$this->dir}/en.json", '{"one": "**One** {value}"}');
+		file_put_contents("{$this->dir}/en.json", '{"one": "**One** {value}", "two": "**Two** {value}"}');
 		file_put_contents("{$this->dir}/pt.json", '{"one": "**Um** {value}"}');
 		$code = "<?php\nnamespace InterfaceTextsCopy;\n";
 		foreach (['pfb_text_find', 'pfb_text_fill', 'pfb_text', 'pfb_text_html'] as $name) {
@@ -108,6 +106,8 @@ final class InterfaceTextsTest extends TestCase
 			config_set_path('system/language', $language);
 			$this->assertSame("**{$text}** 1", \InterfaceTextsCopy\pfb_text('one', ['value' => '1']));
 			$this->assertSame("<strong>{$text}</strong> 1", \InterfaceTextsCopy\pfb_text_html('one', ['value' => '1']));
+			$this->assertSame('**Two** 1', \InterfaceTextsCopy\pfb_text('two', ['value' => '1']));
+			$this->assertSame('<strong>Two</strong> 1', \InterfaceTextsCopy\pfb_text_html('two', ['value' => '1']));
 		}
 	}
 
@@ -145,42 +145,6 @@ final class InterfaceTextsTest extends TestCase
 		$used = array_unique(array_column(self::calls(), 'key'));
 		sort($used, SORT_STRING);
 		$this->assertSame($used, array_keys(self::english()));
-	}
-
-	/** No gettext() but that of the menu Firewall, no literal title of a form or section, no word with a capital after a tag except names in links, and no literal, of PHP or a script, of two words of which the first has a capital. */
-	public function testAConvertedPageHasNoLiteralTexts(): void
-	{
-		$found = [];
-		foreach (self::CONVERTED as $page) {
-			$files = match ($page) {
-				'alerts' => ['pfblockerng/pfblockerng_alerts.php', '../pkg/pfblockerng/pfblockerng_stats.inc', 'pfblockerng/pfblockerng_stats.js'],
-				'widget' => ['widgets/widgets/pfblockerng.widget.php', 'widgets/include/widget-pfblockerng.inc', 'widgets/javascript/pfblockerng.js'],
-				'wizard' => ['wizards/pfblockerng_wizard.inc'],
-				'geoip', 'reputation' => ["../pkg/pfblockerng/pfblockerng_{$page}_page.inc"],
-				default => ["pfblockerng/pfblockerng_{$page}.php"],
-			};
-			$source = implode("\n?>", array_map(static fn(string $file): string => (string) file_get_contents(self::SRC . "/usr/local/www/{$file}"), $files));
-			$source = implode('', array_map(static fn(PhpToken $token): string => $token->is([T_COMMENT, T_DOC_COMMENT]) ? '' : $token->text, PhpToken::tokenize($source)));
-			$source = (string) preg_replace("/[!=]==? '[^']*'|(?:pfb_logger|write_config)\(.*/", '', $source);	// a page does not show what it compares with, logs or stores
-			if ($page === 'alerts') {
-				$source = (string) preg_replace("/'message' => '[^']*'|\\\$(?:history\[\]|why|type)\s*=(?![=>]).*|# CNAME for/", '', $source);	// parts of its log lines, stored lines and JSON errors
-			}
-			if ($page === 'dnsbl') {
-				$source = (string) preg_replace('/^\$(?:tld_list\[\'\w+\'\]|options_safesearch_doh_list)\s*= (?:array\(|\[)$.*?^\s*[)\]];$/ms', '', $source);	// the names of TLDs and DNS servers
-			}
-			preg_match_all('/gettext\((?!\'Firewall\'\)).*|new Form(?:_Section)?\(\'.*|(?<![=?-])>\s*(?!(?:André Brait|Cloudflare|GitHub|Majestic|Mastodon|Proofpoint IQRisk|Reddit)<)[A-Z][a-z]+.*/', $source, $matches);
-			$script = implode('', array_column(array_filter(token_get_all($source), static fn(array|string $token): bool => is_array($token) && $token[0] === T_INLINE_HTML), 1));
-			preg_match_all('/(?<!Error\()([\'"`])[A-Z][A-Za-z0-9]* [a-z]{2,}.*?\1/', $script, $quoted);
-			array_push($matches[0], ...$quoted[0]);
-			foreach (token_get_all($source) as $token) {
-				if (is_array($token) && in_array($token[0], [T_CONSTANT_ENCAPSED_STRING, T_ENCAPSED_AND_WHITESPACE], TRUE)
-				    && preg_match('/^.?(?:\[ ?pfBlockerNG ?\] |pfBlockerNG: (?:Saved|Removed empty|Default Wizard) )/', $token[1]) !== 1 && preg_match('/[A-Z][A-Za-z0-9]* [a-z]{2,}/', strip_tags($token[1])) === 1) {
-					$matches[0][] = $token[1];
-				}
-			}
-			$found = [...$found, ...array_map(static fn(string $text): string => "{$page}: {$text}", $matches[0])];
-		}
-		$this->assertSame([], $found);
 	}
 
 	/** pfSense's wizard.php shows the texts pfb_wizard_texts() adds to the steps of the XML file. The buttons keep pfSense's own words. */

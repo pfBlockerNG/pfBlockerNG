@@ -10,7 +10,7 @@ Scope: writing or changing PHP (`*.php`/`*.inc`). Load when: any touched PHP fil
   - No internals the administrator cannot act on: sockets, chroots, data structures, internal paths, which process does the work, raw library errors.
   - More than two enumerated items: a list (`<ul>`, or `<ol>` for steps), never prose.
   - `<strong>` for UI names, `<code>` for literals; match neighbouring wording.
-  - Texts are in `pkg/pfblockerng/i18n/en.json`, not in PHP, on every page converted so far, and in all new code: `docs/misc/interface-texts.md`.
+  - Every text a person sees has a key in `pkg/pfblockerng/i18n/en.json`, never a literal in PHP or JS; translations are optional in a PR: `docs/misc/interface-texts.md`.
 
 ## Writing config.xml (issue #5330)
 

@@ -71,8 +71,8 @@ final class CoreReasonTextTest extends TestCase
 		return $codes;
 	}
 
-	/** A new code of Core needs a text, or a place in one of the two lists above. */
-	public function testEveryCodeHasATextInEachLanguage(): void
+	/** A new code of Core needs a text, or a place in one of the two lists above. A language that does not have the text shows the English one (issue #6689). */
+	public function testEveryCodeHasAText(): void
 	{
 		$codes = self::codes();
 		$this->assertGreaterThan(80, count($codes));
@@ -82,7 +82,11 @@ final class CoreReasonTextTest extends TestCase
 			$fault = ['code' => $code, 'message' => 'as Core says it', 'params' => array_combine($params, array_map(static fn(string $name): string => "<{$name}>", $params))];
 			foreach (['', 'fr', 'pt_BR'] as $language) {
 				config_set_path('system/language', $language);
-				$texts["{$code} {$language}"] = $text = pfb_core_reason_text($fault);
+				$text = pfb_core_reason_text($fault);
+				if ($text === ($texts["{$code} "] ?? NULL)) {
+					continue;	// not translated yet
+				}
+				$texts["{$code} {$language}"] = $text;
 				$this->assertStringNotContainsString('as Core says it', $text, $code);
 				foreach (array_diff($params, $code === 'dnsbl_snapshot_missing' ? ['detail'] : ['pattern']) as $name) {	// left out: the system's words for a missing file, and a regular expression, which says nothing to the user
 					$this->assertStringContainsString("<{$name}>", $text, $code);
