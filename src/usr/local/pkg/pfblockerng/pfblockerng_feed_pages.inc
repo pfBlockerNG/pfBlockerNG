@@ -1426,8 +1426,9 @@ function pfb_whitelisted(string $policy = ''): array {
 
 /** The entry of $data (pfb_whitelisted()) that allows $domain: its own, which stands for its `www.` too, or its `.<domain>`, or, with $above, the nearest `.<domain>` of one above it; '' for none. */
 function pfb_whitelist_entry(string $domain, array $data, bool $above = TRUE): string {
-	$name = pfb_alerts_whitelist_name(strtolower($domain));
-	foreach ([$name, "www.{$name}", '.' . strtolower($domain)] as $entry) {
+	$domain = strtolower($domain);
+	$name = pfb_alerts_whitelist_name($domain);
+	foreach ([$name, "www.{$name}", ".{$domain}"] as $entry) {
 		if (isset($data[$entry])) {
 			return $entry;
 		}

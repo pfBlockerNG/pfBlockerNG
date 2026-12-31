@@ -551,6 +551,7 @@ final class AlertsDomainListsTest extends TestCase
 	#[TestWith(['ads.shop.example', 'TLD_CNAME', 'tracker.example', 'tracker.example', ''])]
 	#[TestWith(['ads.shop.example', 'DNSBL', 'x.tracker.example', 'x.tracker.example', ''])]
 	#[TestWith(['ads.shop.example', 'TLD', 'shop.example', 'shop.example', ''])]
+	#[TestWith(['www.shop.example', 'DNSBL', 'www.shop.example', '.www.shop.example', 'delete_domainwildcard|.www.shop.example'])]
 	public function testARowIsWhitelistedByTheNameThatWasAskedFor(string $asked, string $mode, string $evaluated, string $entry, string $trash): void
 	{
 		self::store(['User_DNSBL_Whitelist' => ['User_DNSBL_Whitelist' => ['Permit', "{$entry} # Bob", '']], 'Mine' => ['Mine' => ['Deny', '.shop.example', '']]]);
@@ -568,6 +569,8 @@ final class AlertsDomainListsTest extends TestCase
 	#[TestWith(['www.shop.example', '.shop.example', 'delete_domainwildcard|.shop.example'])]
 	#[TestWith(['www.shop.example', '.www.shop.example', 'delete_domainwildcard|.www.shop.example'])]
 	#[TestWith(['shop.example', 'shop.example', 'delete_domain|shop.example'])]
+	#[TestWith(['shop.example', ".shop.example\r\nshop.example", 'delete_domain|shop.example'])]
+	#[TestWith(['www.shop.example', ".shop.example\r\n.www.shop.example", 'delete_domainwildcard|.www.shop.example'])]
 	#[TestWith(['a.shop.example', '.shop.example', ''])]
 	#[TestWith(['shop.example', '.example', ''])]
 	public function testAReplyRowHasTheTrashOfItsOwnEntry(string $asked, string $entry, string $trash): void
