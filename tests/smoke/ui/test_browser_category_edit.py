@@ -360,8 +360,8 @@ def test_a_found_feed_starts_with_its_action(browser_page: Page, webui: WebUI) -
         response = route.fetch()
         found = response.json()
         for item in found:
-            name = item.get("short", item["name"])
-            if name in ("OISD", "AdGuard_DNS_Filter"):
+            name = next((n for n in ("OISD", "AdGuard_DNS_Filter") if n == item["name"] or f">{n}<" in str(item)), "")
+            if name:
                 served[name] = item["action"]
             if name == "AdGuard_DNS_Filter":
                 item["action"] = "Permit"
@@ -458,9 +458,11 @@ def test_the_panel_says_what_can_be_added_and_fits_a_phone(
         expect(found.first).to_contain_text(short, timeout=JS_TIMEOUT_MS)
         expect(found.first).to_contain_text("Predefined")
         names = found.first.evaluate("li => [...li.querySelectorAll('b, small')].map(el => el.textContent)")
-        assert names[0] == long_name, f"the name of the Feeds page comes first: {names}"
-        assert short in names[1:], f"the name that was searched for: {names}"
-        assert (found.first.get_attribute("aria-label") or "").startswith(f"{long_name}, {short}, Predefined")
+        assert names[:2] == [long_name, f"[short name: {short}]"], names
+        expect(found.first.locator("small code")).to_have_text(short)
+        spoken = found.first.get_attribute("aria-label") or ""
+        assert spoken.startswith(f"{long_name} [short name: {short}]"), spoken
+        assert spoken.endswith(" Predefined"), spoken
         _no_sideways_scroll(page)
         _shot(page, screenshot_dir, f"add_source_{gtype}_found_{name}")
         page.keyboard.press("Escape")

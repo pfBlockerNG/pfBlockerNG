@@ -458,12 +458,13 @@ events.push(function() {
 		}).autocomplete('instance');
 		menu._resizeMenu = function() { this.menu.element.outerWidth(this.element.outerWidth()); };	// or a long line makes it wider than a phone
 		menu._renderItem = function(list, item) {
-			const name = item.ref || item.name;
-			const line = $('<div>').append($('<span>').append($('<b>').text(name), ' ', [item.short, item.info].filter(Boolean).map(function(text) { return $('<small>').text(text + ' '); })), $('<span class="label label-default">').text(item.tag || item.kind));
+			const about = $('<span>').append($('<b>').text(item.title || item.name));
+			(item.notes || []).forEach(function(html) { about.append(' ', $('<small>').append('[', $.parseHTML(html), ']')); });
 			if (item.warning) {
-				line.children().first().append(' ', $('<small class="text-danger">').text(item.warning));
+				about.append(' ', $('<small class="text-danger">').text(item.warning));
 			}
-			return $('<li>').attr('aria-label', [name, item.short, item.tag || item.kind, item.info, item.warning].filter(Boolean).join(', ')).append(line).appendTo(list);
+			const line = $('<div>').append(about, ' ', $('<span class="label label-default">').text(item.tag || item.kind));
+			return $('<li>').attr('aria-label', line.text()).append(line).appendTo(list);
 		};
 	});
 	function syncContent() {
@@ -524,6 +525,7 @@ events.push(function() {
 .pfb-add-menu { max-height: 50vh; overflow-x: hidden; overflow-y: auto; }
 .pfb-add-menu .ui-menu-item > div { align-items: baseline; display: flex; gap: 8px; justify-content: space-between; }
 .pfb-add-menu .ui-menu-item > div > :first-child { min-width: 0; overflow-wrap: anywhere; }
+.pfb-add-menu small { display: inline-block; }	/* what stands in brackets goes to the next line as a whole */
 #pfb_entries > tbody > tr:not(.pfb-entry) { display: none; }	/* pfSense puts an empty row in an empty table */
 #pfb_entries .form-control { min-width: 8em; }	/* or a full table squeezes them until their text is gone */
 @media (max-width: 767px) {	/* a phone: the name with its kind below, the lists beside them, and the icons at the right */

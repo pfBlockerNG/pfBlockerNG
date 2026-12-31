@@ -547,21 +547,24 @@ final class FeedPagesTest extends TestCase
 		$this->answers['SearchASN'] = ['status' => 200, 'body' => ['asns' => ['AS64500 [ Example Net ]', 'nonsense']], 'error' => NULL];
 		$found = static fn(string $kind, string $term, string $gtype = 'ipv4'): array => array_map(static fn(array $item): array => array_diff_key($item, ['action' => 0, 'noaaaa' => 0]), pfb_group_entry_search($gtype, $kind, $term));
 
-		$this->assertSame([['value' => 'feed|' . self::OWN, 'name' => 'Mine', 'kind' => 'Feed', 'info' => 'https://mine.example/l']], $found('feed', 'mine.ex'));
-		$opened = [['value' => 'feed|' . self::OPEN, 'name' => 'The Open list', 'kind' => 'Feed', 'short' => 'Opened', 'info' => 'https://open.example/l']];
+		$this->assertSame([['value' => 'feed|' . self::OWN, 'name' => 'Mine', 'kind' => 'Feed', 'notes' => ['address: <code>https://mine.example/l</code>']]], $found('feed', 'mine.ex'));
+		$opened = [['value' => 'feed|' . self::OPEN, 'name' => 'The Open list', 'kind' => 'Feed', 'notes' => ['short name: <code>Opened</code>', 'address: <code>https://open.example/l</code>']]];
 		$this->assertSame($opened, $found('feed', 'open'), 'a stored catalog feed is offered once, with the name that the Feeds page shows');
 		$this->assertSame($opened, $found('feed', 'opened'), 'the name in the logs finds it too, and changes nothing in what is shown');
-		$this->assertSame([['value' => 'feed|' . self::KEYED, 'name' => 'The Keyed list', 'kind' => 'Predefined feed, added with this group', 'tag' => 'Predefined', 'short' => 'Keyed', 'info' => 'Account needed']], $found('feed', 'keyed'));
+		$this->assertSame([['value' => 'feed|' . self::KEYED, 'name' => 'The Keyed list', 'kind' => 'Predefined feed, added with this group', 'tag' => 'Predefined', 'notes' => ['short name: <code>Keyed</code>', 'Account needed']]], $found('feed', 'keyed'));
 		$this->assertSame([], $found('feed', 'typed'), 'a Custom List has a choice of its own');
 		$this->assertSame([['value' => 'feed|' . self::TYPED, 'name' => 'Typed', 'kind' => 'Custom List']], $found('list', ''));
 
-		$this->assertSame([['value' => 'country|DE', 'name' => 'DE', 'kind' => 'Country', 'ref' => 'Germany (DE)'], ['value' => 'country|DE_rep', 'name' => 'DE_rep', 'kind' => 'Country', 'ref' => 'Germany (DE_rep)']], $found('country', 'germ'));
+		$this->assertSame([['value' => 'country|DE', 'name' => 'DE', 'kind' => 'Country', 'ref' => 'Germany (DE)', 'title' => 'Germany', 'notes' => ['code: <code>DE</code>']], ['value' => 'country|DE_rep', 'name' => 'DE_rep', 'kind' => 'Country', 'ref' => 'Germany (DE_rep)', 'title' => 'Germany', 'notes' => ['code: <code>DE_rep</code>']]], $found('country', 'germ'));
 		$this->assertSame(['country|DE_rep'], array_column($found('country', 'de_REP'), 'value'), 'a country is found by its code too');
 		$this->assertSame(['Bonaire, Saint Eustatius and Saba (BQ)'], array_column($found('country', 'bonaire'), 'ref'), 'a comma does not end a name');
 		$this->assertSame([['value' => 'country|Africa', 'name' => 'Africa', 'kind' => 'Continent', 'ref' => '']], $found('country', 'africa'), 'a continent is no country');
 		$this->assertSame(['GeoIP'], array_column($found('country', 'satellite'), 'kind'));
 		$this->assertCount(6, $found('country', ''), 'all of them, before the user types');
-		$this->assertSame([['value' => 'asn|AS64500', 'name' => 'AS64500', 'kind' => 'AS Number', 'ref' => 'AS64500 Example Net']], $found('asn', 'example net'));
+		$this->assertSame([['value' => 'asn|AS64500', 'name' => 'AS64500', 'kind' => 'AS Number', 'ref' => 'AS64500 Example Net', 'notes' => ['name: Example Net']]], $found('asn', 'example net'));
+
+		$this->answers['SearchASN'] = ['status' => 200, 'body' => ['asns' => ['AS64501 [ <b> ]', 'AS64502']], 'error' => NULL];
+		$this->assertSame([['name: &lt;b&gt;'], []], array_column($found('asn', 'as6450'), 'notes'), 'the page puts it in its HTML');
 
 		$this->calls = [];
 		$this->assertSame([], $found('asn', 'ex'), 'Core is asked from three characters on');

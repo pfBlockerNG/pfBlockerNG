@@ -470,10 +470,10 @@ function pfb_group_entry_kinds(string $gtype): array {
  * first and then the catalog's others, but none that the catalog calls discontinued, except the user's own version of one.
  *
  * Each has the entry's `value`, `<kind>|<ref>`, the `name` it gets, and the `kind` that its row shows. A country or an AS number has `ref`, which
- * one it is, and a feed has `short`, its name in the logs, where that is another. `short`, `info` and a short `tag` in place of `kind` are for the search alone, and `warning` says why the entry does nothing. A feed has the
+ * one it is. `title`, the `notes` (HTML) that stand in brackets after it, and a short `tag` in place of `kind` are for the search alone, and `warning` says why the entry does nothing. A feed has the
  * `action` that it starts with in a DNSBL group, and a stored one `noaaaa`, whether it can have the action No AAAA.
  *
- * @return list<array{value: string, name: string, kind: string, ref?: string, short?: string, tag?: string, info?: string, warning?: string, action?: string, noaaaa?: bool}>
+ * @return list<array{value: string, name: string, kind: string, ref?: string, title?: string, notes?: list<string>, tag?: string, warning?: string, action?: string, noaaaa?: bool}>
  */
 function pfb_group_entry_search(string $gtype, string $kind, string $term): array {
 	$term = trim($term);
@@ -486,7 +486,7 @@ function pfb_group_entry_search(string $gtype, string $kind, string $term): arra
 			$catalog = pfb_catalog_feeds($gtype);
 			$offers = array_column(pfb_catalog_offers($gtype), NULL, 'id');
 			$discontinued = array_diff_key($catalog, $offers);
-			$short = static fn(string $name, string $shown): array => $name === $shown ? [] : ['short' => $name];	// what the logs show
+			$short = static fn(string $name, string $shown): array => $name === $shown ? [] : [pfb_text_html('group.add.note.short_name', ['name' => $name])];	// what the logs show
 			foreach (pfb_shared_feeds_stored("feeds/{$gtype}", 0) as $feed) {
 				if (!is_array($feed) || !is_string($feed['id'] ?? NULL) || !is_string($feed['name'] ?? NULL)) {
 					continue;
@@ -497,7 +497,7 @@ function pfb_group_entry_search(string $gtype, string $kind, string $term): arra
 				if ($typed === ($kind === 'list') && !isset($discontinued[$feed['id']]) && $has($feed['name'], $catalog[$feed['id']]['feed'] ?? $catalog[$feed['catalog_feed'] ?? '']['feed'] ?? '', $url)) {
 					$shown = pfb_feed_shown_name($feed, $catalog);
 					$found[] = ['value' => "feed|{$feed['id']}", 'name' => $shown, 'kind' => $typed ? pfb_text('feeds.kind.typed') : pfb_text('group.kind.feed')]
-						+ (isset($catalog[$feed['id']]) ? $short($feed['name'], $shown) : []) + ($typed ? [] : ['info' => $url])
+						+ ($typed ? [] : ['notes' => [...(isset($catalog[$feed['id']]) ? $short($feed['name'], $shown) : []), pfb_text_html('group.add.note.address', ['address' => $url])]])
 						+ ['action' => (($offers[$feed['id']] ?? $offers[$feed['catalog_feed'] ?? ''] ?? [])['permit'] ?? FALSE) ? 'Permit' : 'Deny', 'noaaaa' => pfb_feed_takes_no_aaaa($feed)];
 				}
 			}
@@ -505,7 +505,7 @@ function pfb_group_entry_search(string $gtype, string $kind, string $term): arra
 				if ($has($feed['header'], $feed['feed'] ?? '', $feed['url'])) {
 					$shown = ($feed['feed'] ?? '') ?: $feed['header'];
 					$found[] = ['value' => "feed|{$id}", 'name' => $shown, 'kind' => pfb_text('group.kind.catalog'), 'tag' => pfb_text('group.add.predefined')]
-						+ $short($feed['header'], $shown) + ['info' => $feed['register'] === '' ? '' : pfb_text('feeds.account'), 'action' => $feed['permit'] ? 'Permit' : 'Deny'];
+						+ ['notes' => [...$short($feed['header'], $shown), ...($feed['register'] === '' ? [] : [pfb_text_html('feeds.account')])], 'action' => $feed['permit'] ? 'Permit' : 'Deny'];
 				}
 			}
 			break;
@@ -516,7 +516,7 @@ function pfb_group_entry_search(string $gtype, string $kind, string $term): arra
 				foreach ($provider['categories'] as $code => $category) {
 					if ($has($category['name'], "{$provider['title']}_{$code}", $category['info'])) {
 						$found[] = ['value' => "category|{$id}/{$code}", 'name' => $category['name'], 'kind' => pfb_text('group.kind.category', ['provider' => $provider['title']]),
-							'tag' => $provider['title'], 'info' => $category['info']] + $off;
+							'tag' => $provider['title'], 'notes' => $category['info'] === '' ? [] : [htmlspecialchars($category['info'])]] + $off;
 					}
 				}
 			}
@@ -525,14 +525,15 @@ function pfb_group_entry_search(string $gtype, string $kind, string $term): arra
 			foreach (pfb_geoip_countries() as $code => $name) {
 				if ($has($code, $name)) {
 					[$what, $ref] = pfb_geoip_shown($code, $name);
-					$found[] = ['value' => "country|{$code}", 'name' => $code, 'kind' => $what, 'ref' => $ref];
+					$found[] = ['value' => "country|{$code}", 'name' => $code, 'kind' => $what, 'ref' => $ref] + ($ref === '' ? [] : ['title' => $name, 'notes' => [pfb_text_html('group.add.note.code', ['code' => $code])]]);
 				}
 			}
 			break;
 		case 'asn':
 			foreach (mb_strlen($term) > 2 ? pfb_asn_search($term) : [] as $asn) {
 				if (preg_match('/^(AS\d+)\b\s*(.*)$/Du', trim($asn), $m) === 1) {
-					$found[] = ['value' => "asn|{$m[1]}", 'name' => $m[1], 'kind' => pfb_text('group.kind.asn'), 'ref' => trim("{$m[1]} " . trim($m[2], "[] |\t"))];
+					$owner = trim($m[2], "[] |\t");
+					$found[] = ['value' => "asn|{$m[1]}", 'name' => $m[1], 'kind' => pfb_text('group.kind.asn'), 'ref' => trim("{$m[1]} {$owner}"), 'notes' => $owner === '' ? [] : [pfb_text_html('group.add.note.name', ['name' => $owner])]];
 				}
 			}
 			break;
