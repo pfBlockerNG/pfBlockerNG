@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -138,5 +139,18 @@ func TestAnRsyncFeedOnTheFirewallItselfNeedsNoException(t *testing.T) {
 	f.RsyncBin, f.Allow, f.Resolve = bin, nil, func(context.Context, string) ([]netip.Addr, error) { return addrs("127.0.0.1"), nil }
 	if res := f.Ingest(context.Background(), feed, feedfetch.Request{URL: "rsync://box.example/A.txt", Rsync: true}); !res.OK {
 		t.Errorf("the download: %+v, rsync %q", res, recorded("args"))
+	}
+}
+
+// Scenario: GIVEN an FTP feed whose host is the firewall itself, and an HTTP proxy WHEN it is downloaded
+// THEN the proxy is asked for it, with no entry on the exceptions list.
+func TestAnFTPFeedOnTheFirewallItselfNeedsNoExceptionBehindAProxy(t *testing.T) {
+	t.Parallel()
+	proxy, asked := countingServer(t, func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "198.51.100.77\n") })
+	f, feed := quickFetcher(t)
+	f.Proxy, _ = url.Parse(proxy)
+	f.Allow, f.Resolve = nil, func(context.Context, string) ([]netip.Addr, error) { return addrs("127.0.0.1"), nil }
+	if res := f.Ingest(context.Background(), feed, feedfetch.Request{URL: "ftp://box.example/A.txt"}); !res.OK || asked.Load() != 1 {
+		t.Errorf("the download: %+v after %d requests to the proxy, want the feed", res, asked.Load())
 	}
 }
