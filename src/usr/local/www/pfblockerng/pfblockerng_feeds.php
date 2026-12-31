@@ -125,6 +125,42 @@ if ($over_http) {
 		</div>
 	</div>
 </div>
+<style>
+#pfb_feeds td.pfb-address { min-width: 16em; overflow-wrap: anywhere; }
+.pfb-own-actions { margin: 10px 0 15px; }
+.pfb-own-actions .action-buttons { margin: 0 0 10px; }
+.pfb-own-actions > [id^="showinfo"] { margin-top: 5px; }
+.pfb-own-actions > [class^="infoblock"] { clear: both; }
+#pfb_catalog { margin-bottom: 20px; }
+#pfb_catalog [hidden] { display: none; }
+#pfb_catalog .pfb-catalog-note { margin: 0; padding: 10px 15px; }
+#pfb_catalog .pfb-status { margin: 0 15px 10px; }
+#pfb_catalog details { padding: 0; }
+#pfb_catalog summary { cursor: pointer; display: list-item; padding: 10px 15px; }
+#pfb_catalog summary > [id^="showinfo"] { font-size: 16px !important; margin: 0 0 0 6px !important; vertical-align: -1px; }
+#pfb_catalog .pfb-cat-info { cursor: default; display: block; }
+#pfb_catalog .pfb-cat-info > .alert { display: block; margin: 8px 0 0; padding: 8px 12px; }
+#pfb_catalog table { min-width: 938px; table-layout: fixed; }
+#pfb_catalog th, #pfb_catalog td { white-space: normal; }
+#pfb_catalog td { overflow-wrap: break-word; }
+#pfb_catalog th { width: 9%; }
+#pfb_catalog th:nth-child(1) { width: 19%; }
+#pfb_catalog th:nth-child(2) { width: 17.5%; }
+#pfb_catalog th:nth-child(3) { width: 10%; }
+#pfb_catalog th:nth-child(5) { width: 11.5%; }
+#pfb_catalog th:nth-child(7) { width: 10%; }
+#pfb_catalog th:nth-child(8) { width: 8%; }
+#pfb_catalog th:nth-child(9) { width: 6%; }
+#pfb_catalog .pfb-first { white-space: nowrap; }
+#pfb_catalog table i.fa-solid { font-size: 14px; }
+#pfb_catalog .pfb-languages { display: inline-block; text-align: left; white-space: normal; }
+.pfb-action { align-items: center; background: none; border: 0; display: inline-flex; font-size: 15px !important; height: 28px; justify-content: center; margin: -4px 0; padding: 0; position: relative; vertical-align: middle; width: 28px; }
+.pfb-action:hover { text-decoration: none; }
+button.pfb-action { color: #d9534f; }
+@media (max-width: 767px), (pointer: coarse) { .pfb-action { height: 40px; width: 40px; } }
+#pfb_catalog .fa-question { opacity: .67; }
+#pfb_catalog .pfb-notes { opacity: .78; white-space: pre-line; }
+</style>
 <form action="/pfblockerng/pfblockerng_feeds.php?type=<?=$gtype?>" method="post" name="iform" id="iform" class="form-horizontal">
 <input type="hidden" name="type" id="type" value="<?=$gtype?>" />
 <?php
@@ -160,41 +196,6 @@ print ($section);
 
 ?>
 </form>
-<style>
-#pfb_feeds td.pfb-address { min-width: 16em; overflow-wrap: anywhere; }
-.pfb-own-actions { margin: 10px 0 15px; }
-.pfb-own-actions .action-buttons { margin: 0 0 10px; }
-.pfb-own-actions > [id^="showinfo"] { margin-top: 5px; }
-.pfb-own-actions > [class^="infoblock"] { clear: both; }
-#pfb_catalog { margin-bottom: 20px; }
-#pfb_catalog [hidden] { display: none; }
-#pfb_catalog .pfb-catalog-note { margin: 0; padding: 10px 15px; }
-#pfb_catalog .pfb-status { margin: 0 15px 10px; }
-#pfb_catalog details { padding: 0; }
-#pfb_catalog summary { cursor: pointer; display: list-item; padding: 10px 15px; }
-#pfb_catalog summary > [id^="showinfo"] { font-size: 16px !important; margin: 0 0 0 6px !important; vertical-align: -1px; }
-#pfb_catalog .pfb-cat-info { cursor: default; display: block; }
-#pfb_catalog .pfb-cat-info > .alert { display: block; margin: 8px 0 0; padding: 8px 12px; }
-#pfb_catalog table { min-width: 1130px; table-layout: fixed; }
-#pfb_catalog th, #pfb_catalog td { white-space: normal; }
-#pfb_catalog td { overflow-wrap: break-word; }
-#pfb_catalog th { width: 9%; }
-#pfb_catalog th:nth-child(1) { width: 23%; }
-#pfb_catalog th:nth-child(2) { width: 15%; }
-#pfb_catalog th:nth-child(3) { width: 11%; }
-#pfb_catalog th:nth-child(6) { width: 10%; }
-#pfb_catalog th:nth-child(8) { width: 8%; }
-#pfb_catalog th:nth-child(9) { width: 6%; }
-#pfb_catalog .pfb-first { white-space: nowrap; }
-#pfb_catalog table i.fa-solid { font-size: 14px; }
-#pfb_catalog .pfb-languages { display: inline-block; text-align: left; white-space: normal; }
-.pfb-action { align-items: center; background: none; border: 0; display: inline-flex; font-size: 15px !important; height: 28px; justify-content: center; margin: -4px 0; padding: 0; position: relative; vertical-align: middle; width: 28px; }
-.pfb-action:hover { opacity: .75; text-decoration: none; }
-button.pfb-action { color: #d9534f; }
-@media (max-width: 767px), (pointer: coarse) { .pfb-action { height: 40px; width: 40px; } }
-#pfb_catalog .fa-question { opacity: .67; }
-#pfb_catalog .pfb-notes { opacity: .78; overflow-wrap: break-word; white-space: pre-line; }
-</style>
 <?=pfb_js_asset('pfblockerng_feeds_catalog.js', '/usr/local/www/pfblockerng/pfblockerng_feeds_catalog.js')?>
 
 <script>pfbFeedCatalog(document.getElementById('pfb_catalog'));</script>
