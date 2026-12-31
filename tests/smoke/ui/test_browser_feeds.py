@@ -303,6 +303,8 @@ def test_a_feed_is_added_to_the_group_that_the_user_chooses(
         loaded = page.locator("[name=aliasname_loaded]")
         entry = page.locator(f"#pfb_entries [value='feed|{feed}']")
         expect(into).to_be_visible(timeout=JS_TIMEOUT_MS * 3)
+        label = page.locator(".form-group", has=into).locator("label.control-label")
+        expect(label).to_have_text(re.compile("^\\s*Add .+ to\\s*$"))
         wait_for_document_ready(page)
         into.click()
         _shot(page, screenshot_dir, "feed_choice_of_the_group")
