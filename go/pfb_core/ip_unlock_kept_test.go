@@ -252,8 +252,8 @@ func TestAnIPUnlockThatWouldOpenNothingIsRefused(t *testing.T) {
 	_, err = ipUnlockMethods(h)["SetTemporaryIPUnlocks"].call(t.Context(), []byte(`{"unlocks":[{"address":"192.0.2.1","table":"pfB_Clean_v4","expires":`+
 		strconv.FormatInt(now.Add(time.Hour).Unix(), 10)+`}]}`))
 	var refused *apiError
-	if !errors.As(err, &refused) || refused.Code != codeConflict || refused.ReasonCode != "ip_unlock_not_blocked" { // issue #6462
-		t.Errorf("the unlock = %+v, want conflict with the reasonCode ip_unlock_not_blocked", err)
+	if !errors.As(err, &refused) || refused.Code != codeConflict || refused.ReasonCode != "ip_unlock_not_blocked" || refused.ReasonParams["address"] != "192.0.2.1" { // issue #6462
+		t.Errorf("the unlock = %+v, want conflict with the reasonCode ip_unlock_not_blocked and the address", err)
 	}
 }
 

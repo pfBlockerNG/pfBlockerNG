@@ -282,7 +282,7 @@ function pfb_core_reason_text(array $fault): string {
 		'invalid_identifier'     => pfb_text('core.reason.invalid_identifier'),
 		'invalid_network'        => pfb_text('core.reason.invalid_network'),
 		'ip_unlock_kept'         => pfb_text('core.reason.ip_unlock_kept', ['address' => $param('address'), 'table' => $param('table')]),
-		'ip_unlock_not_blocked'  => pfb_text('core.reason.ip_unlock_not_blocked'),
+		'ip_unlock_not_blocked'  => pfb_text('core.reason.ip_unlock_not_blocked', ['address' => $param('address')]),
 		'local_feed_unreadable'  => pfb_text('core.reason.local_feed_unreadable'),
 		'name_taken'             => pfb_text('core.reason.name_taken'),
 		'no_aaaa_source'         => pfb_text('group.error.no_aaaa_source'),

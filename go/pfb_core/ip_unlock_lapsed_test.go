@@ -463,6 +463,9 @@ func TestASetThatFailsForMoreThanTheCustomSourceHasNoCode(t *testing.T) {
 				!strings.Contains(refused.Message, "Custom Source") || !strings.Contains(refused.Message, c.failure) {
 				t.Errorf("the Set = %+v, want conflict with the reasonCode %q and a message with the Custom Source and %q", refused, c.code, c.failure)
 			}
+			if c.code != "" && (refused.ReasonParams["address"] != "192.0.2.1" || refused.ReasonParams["table"] != "pfB_Abuse_v4") {
+				t.Errorf("the Set's code has %v, want the address and the table of the unlock", refused.ReasonParams)
+			}
 		})
 	}
 }

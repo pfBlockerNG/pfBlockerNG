@@ -46,9 +46,18 @@ var (
 	// errIPNotBlocked refuses an Unlock of an address the table's set does not hold (#1470): there is nothing to unlock.
 	errIPNotBlocked = errors.New("nothing to unlock")
 
-	ipUnlockNotBlocked = reason.New("ip_unlock_not_blocked", "nothing to unlock: the address has no block that an Unlock lifts")
+	ipUnlockNotBlocked = reason.New("ip_unlock_not_blocked", "nothing to unlock: %s has no block that an Unlock lifts", "address")
 	ipUnlockKept       = reason.New("ip_unlock_kept", "an Unlock covers the entries of feeds only: GeoIP or a Custom Source blocks %s, so it is not unlocked from %s", "address", "table")
 )
+
+// ipNotBlockedError is the errIPNotBlocked of address and table, the one of a Set that it refuses.
+type ipNotBlockedError struct{ address, table string }
+
+func (e ipNotBlockedError) Error() string {
+	return fmt.Sprintf("%v: %s is not currently blocked by %s or through a feed of a Deny table", errIPNotBlocked, e.address, e.table)
+}
+
+func (ipNotBlockedError) Unwrap() error { return errIPNotBlocked }
 
 // ipKeptError refuses an Unlock of address from table when GeoIP or a Custom Source lists the address (#4716): it would go on
 // blocking it, as it does an exempt address.
@@ -284,7 +293,7 @@ func (h *ipHoles) set(req ipUnlockRequest) (queued bool, err error) {
 			if err == nil && !covers { // read only then: the alert's own table nearly always holds the address
 				var tables []string
 				if tables, err = update.HoleTables(h.store, w, false); err == nil && len(tables) == 0 {
-					err = fmt.Errorf("%w: %s is not currently blocked by %s or through a feed of a Deny table", errIPNotBlocked, w.Address, w.Table)
+					err = ipNotBlockedError{w.Address, w.Table}
 				}
 			}
 			if err != nil {
@@ -710,8 +719,8 @@ func ipUnlockMethods(h *ipHoles) map[string]method {
 				return nil, unavailable
 			}
 			queued, err := h.set(ipUnlockRequest{Unlocks: *p.Unlocks, Exempt: p.Exempt})
-			if errors.Is(err, errIPNotBlocked) {
-				return nil, newError(codeConflict, err.Error()).because(ipUnlockNotBlocked)
+			if none := (ipNotBlockedError{}); errors.As(err, &none) {
+				return nil, newError(codeConflict, err.Error()).because(ipUnlockNotBlocked, none.address)
 			}
 			if kept := (ipKeptError{}); errors.As(err, &kept) {
 				refused := newError(codeConflict, err.Error())

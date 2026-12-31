@@ -2136,9 +2136,9 @@ def test_ip_unlock_not_currently_blocked_records_nothing(
             f"pfctl said: {raw!r}"
         )
         # THEN: the savemsg names the "nothing to unlock" case, not a claimed unlock.
-        assert "there is nothing to unlock at the moment" in resp.text, (
-            "expected the 'there is nothing to unlock at the moment' savemsg after an unlock POST for a host "
-            "nothing live blocks; response body did not contain it"
+        assert f"there is nothing to unlock for {target} at the moment" in resp.text, (
+            f"expected the 'there is nothing to unlock for {target} at the moment' savemsg after an unlock POST for "
+            "a host nothing live blocks; response body did not contain it"
         )
     finally:
         helpers.reset(vm)

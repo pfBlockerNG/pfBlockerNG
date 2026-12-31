@@ -735,7 +735,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `invalid_network` | | `must be an IP address or a network without host bits, in lower case and its shortest form` |
 | `invalid_proxy_url` | | `must use http, https, socks5 or socks5h with a port from 1 to 65535 and no credentials, path or query` |
 | `ip_unlock_kept` | `address` (string), `table` (string) | `an Unlock covers the entries of feeds only: GeoIP or a Custom Source blocks {address}, so it is not unlocked from {table}` |
-| `ip_unlock_not_blocked` | | `nothing to unlock: the address has no block that an Unlock lifts` |
+| `ip_unlock_not_blocked` | `address` (string) | `nothing to unlock: {address} has no block that an Unlock lifts` |
 | `left_out_empty` | `projection` (string), `field` (string), `value` (string) | `{projection}: the {field} "{value}" is left out: nothing is left of it once the characters that are no letter, digit or underscore are removed` |
 | `left_out_taken` | `projection` (string), `field` (string), `value` (string), `becomes` (string) | `{projection}: the {field} "{value}" is left out: it becomes "{becomes}", which another one holds` |
 | `local_feed_unreadable` | | `not a regular file directly in a folder a local feed may sit in` |
@@ -2605,7 +2605,7 @@ Unlock and Lock of an IP. The page sends the whole set it wants, as for [SetTemp
   entries each; more is `invalid_argument` naming the field.
 - A new unlock of an address neither the table's set nor a Deny set (as Core last built them) holds is refused with `conflict`
   ("... is not currently blocked by ...", `reasonCode` `ip_unlock_not_blocked`), #1470, and so is one whose own `table` holds the address through GeoIP or a Custom
-  List ("an Unlock covers the entries of feeds only ...", `ip_unlock_kept` when nothing else failed), before Core keeps anything: a request Core refuses leaves a queued one
+  List ("an Unlock covers the entries of feeds only ...", `ip_unlock_kept` when it is the only failure), before Core keeps anything: a request Core refuses leaves a queued one
   as it was. An unlock Core holds, or one of the queued request, is refused for that second reason alone, and only when the request gives it a later
   `expires` than the held and the queued one have (issue #5811); with the same or an earlier one it is taken.
 - Core keeps the request in `ip-unlocks.pending` in `--state-dir` (synced to disk) first, then carries it out under the

@@ -103,7 +103,7 @@
 	"core.reason.invalid_identifier": "cannot be the address of a client. Write an IPv4 address as 192.0.2.1, not as IPv6. A MAC address must belong to a single device.",
 	"core.reason.invalid_network": "is an IPv4 address or network written as IPv6. Write it as 192.0.2.1 or 192.0.2.0/24.",
 	"core.reason.ip_unlock_kept": "GeoIP or a Custom Source blocks {address}, so it cannot be unlocked from the table {table}",
-	"core.reason.ip_unlock_not_blocked": "there is nothing to unlock at the moment",
+	"core.reason.ip_unlock_not_blocked": "there is nothing to unlock for {address} at the moment",
 	"core.reason.local_feed_unreadable": "this file cannot be read. It must be a regular file directly in a folder that pfBlockerNG allows, such as /var/db/pfblockerng.",
 	"core.reason.name_taken": "is already in use",
 	"core.reason.no_dnsbl_build": "DNSBL has no lists yet. Run an Update first.",
