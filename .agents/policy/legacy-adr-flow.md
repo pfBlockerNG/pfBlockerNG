@@ -14,4 +14,4 @@ Accepted/Implemented ADR still spec future readers plan against — stale text s
 - Accepted ADR body stay byte-identical as historical record. Same immutability apply to that ADR's phase documents and Results artifacts: later work append dated correction/addendum, never edit existing content. Direct edits allowed only while authoring, implementing, or testing ADR before acceptance.
 - Dated amendment/addendum is authoritative correction: one item per overturned piece, each naming issue/commit that overturned it and corrected decision.
 - Exemplars: `legacy/ADRs/ADR_60_Age_Based_Log_Retention/ADR.md` §8 and `legacy/ADRs/ADR_61_Sync_Status_Ledger/ADR.md` §8.
-- ADR text is dev-only no-PR class, so amendment commits directly to `devel` alongside (or right after) fix landing.
+- ADR text is a dev-only class: the amendment goes in the PR of its fix, or in a PR of its own right after.

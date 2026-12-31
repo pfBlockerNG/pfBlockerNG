@@ -1,12 +1,12 @@
 #!/bin/sh
 # release-ci-gate.sh — assert CI is green for the commit a release will tag.
 #
-# The release tags the current HEAD of the channel branch. A docs-only tip
-# (a runbook edit, an ADR amendment) skips CI via test.yml's paths-ignore
-# and carries NO 'All tests passed' check-run, so walk back first-parent
-# ancestors to the most recent commit that actually ran it and assert THAT is
-# success — the docs-only commits in between change no code, so the nearest
-# CI'd ancestor is authoritative.
+# The release tags the current HEAD of the channel branch. A documentation-only
+# tip has no 'All tests passed' check-run that tested code: a push skips test.yml
+# (paths-ignore), and in the merge queue the check passes with its code jobs
+# skipped. So walk back first-parent ancestors to the most recent commit that
+# tested code and assert THAT is success; the documentation in between changes no
+# code, so the nearest tested ancestor is authoritative.
 #
 # Usage: sh scripts/release-ci-gate.sh
 #   env REPO      owner/repo to query (required)
@@ -32,6 +32,15 @@ if [ -z "${REPO:-}" ]; then
 	exit 1
 fi
 
+# only_documentation <parent> <commit>: 0 when no changed path is code, 1 when one is, else git failed.
+only_documentation() {
+	git diff --quiet "$1" "$2" -- '.' \
+		':(top,exclude,glob)**/*.md' \
+		':(top,exclude,glob)*.md' \
+		':(top,exclude,glob)docs/**' \
+		':(top,exclude,glob)legacy/**' 2>/dev/null
+}
+
 CONCLUSION=""
 CHECK_SHA=""
 if ! sha=$(git rev-parse --verify HEAD); then
@@ -50,6 +59,16 @@ while [ "$walked" -lt 20 ]; do
 		echo "::error::check-runs query failed for ${sha} — cannot verify CI state; aborting instead of walking back."
 		exit 1
 	fi
+	# The green check of a documentation commit counts only if its run tested the code: ShellCheck stands for the
+	# code jobs, which are skipped or run together.
+	if [ "$c" = success ] && ! git diff --quiet "${sha}^" "$sha" 2>/dev/null && only_documentation "${sha}^" "$sha"; then
+		if ! tested=$(gh api "repos/${REPO}/commits/${sha}/check-runs?check_name=ShellCheck&per_page=100" \
+			--jq 'any(.check_runs[]; .name == "ShellCheck" and .conclusion == "success")'); then
+			echo "::error::check-runs query failed for ${sha} — cannot verify CI state; aborting instead of walking back."
+			exit 1
+		fi
+		[ "$tested" = true ] || c=""
+	fi
 	if [ -n "$c" ]; then CONCLUSION="$c"; CHECK_SHA="$sha"; break; fi
 	if ! parent=$(git rev-parse --verify "${sha}^" 2>/dev/null); then
 		root=$(git rev-list --max-parents=0 -n 1 "$sha" 2>/dev/null)
@@ -57,11 +76,7 @@ while [ "$walked" -lt 20 ]; do
 		echo "::error::Could not classify skipped commit ${sha}; cannot verify whether an older check-run applies."
 		exit 1
 	fi
-	git diff --quiet "$parent" "$sha" -- '.' \
-		':(top,exclude,glob)**/*.md' \
-		':(top,exclude,glob)*.md' \
-		':(top,exclude,glob)docs/**' \
-		':(top,exclude,glob)legacy/**' 2>/dev/null
+	only_documentation "$parent" "$sha"
 	diff_status=$?
 	if [ "$diff_status" -eq 1 ]; then
 		echo "::error::Skipped commit ${sha} changes CI-relevant paths; cannot rely on an older check-run."

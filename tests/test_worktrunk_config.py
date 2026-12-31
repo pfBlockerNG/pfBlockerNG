@@ -48,8 +48,8 @@ def test_landing_fetches_before_json_cleanup_and_reports_branch_deletion() -> No
     landing = LANDING_POLICY.read_text(encoding="utf-8")
     merge_section = extract_between(landing, "## Merge step", "## Post-merge")
 
-    merged = merge_section.index("PR's state must read `MERGED`")
-    fetch = merge_section.index("Run `git fetch origin` after that verification", merged)
+    merged = merge_section.index("After `MERGED`")
+    fetch = merge_section.index("fetch `origin`", merged)
     remove = merge_section.index("wt remove --foreground --format=json --yes <head>", fetch)
     outcome = merge_section.index("Inspect and report its JSON `branch_outcome`", remove)
     deleted = merge_section.index("requires `deleted`", outcome)

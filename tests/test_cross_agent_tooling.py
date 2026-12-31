@@ -58,113 +58,51 @@ def test_landing_needs_a_bot_review_and_no_unmoved_base() -> None:
     landing = (ROOT / ".agents/policy/landing.md").read_text(encoding="utf-8")
     assert "land on green and clean reviews, reviewed by at least" in landing
     assert "A moved `devel` holds nothing up" in landing
-    when = extract_between(landing, "### Rebase only when needed", "### CI wait")
-    assert "rebase before landing only when the" in when
-    overlap = (
-        "`git diff --no-renames --name-only HEAD...origin/devel | "
-        "grep -Fxf <(git diff --no-renames --name-only origin/devel...HEAD)`"
-    )
-    assert overlap in when, "a file that one side renamed counts as changed"
-    assert "another base: its own ref" in when
-    assert 'CONFLICTING (beyond what "Rebase only when needed" allows)' in landing
+    when = extract_between(landing, "### Rebase only on a conflict", "### CI wait")
+    assert "a moved base needs no rebase" in when
+    assert "also when the queue removed the PR for one" in when
+    assert "CONFLICTING (rebase it first)" in landing
     assert "reviewed_base" not in landing, "a moved base alone does not stop a landing"
     assert "**After the asks below, neither CodeRabbit nor Leveret reviewed the PR:** do not land" in landing
     assert "once merged, record a miss" in landing, "the ledger holds merged commits only"
     git_policy = (ROOT / ".agents/policy/git.md").read_text(encoding="utf-8")
-    assert 'before landing only per `landing.md` "Rebase only when needed"' in git_policy
+    assert 'before landing only per `landing.md` "Rebase only on a conflict"' in git_policy
     bots = (ROOT / ".agents/policy/review-bots.md").read_text(encoding="utf-8")
     assert "With neither, report to the owner." in bots
     assert "the adversarial review may land the PR" not in bots
 
 
-def test_landing_policy_pins_both_signed_linear_paths() -> None:
+def test_landing_policy_pins_the_merge_queue_as_the_only_path() -> None:
     landing = (ROOT / ".agents/policy/landing.md").read_text(encoding="utf-8")
     merge = extract_between(landing, "## Merge step", "## Post-merge")
-    head_binding = merge.index("reviewed_sha=$(git rev-parse HEAD)")
-    hosted = merge.index("**GitHub-hosted path:**")
-    local_start = merge.index("**Maintainer-local path:**")
-    assert head_binding < hosted
-    hosted_policy = merge[hosted:local_start]
-    assert 'gh pr merge N --squash --match-head-commit "$reviewed_sha"' in hosted_policy
-    assert "`devel` may have moved" in hosted_policy
-    assert "--delete-branch" not in hosted_policy
-    assert "require the exact landed squash commit OID to be GitHub-signed" in hosted_policy
+    order = [
+        merge.index(step)
+        for step in (
+            "reviewed_sha=$(git rev-parse HEAD)",
+            'git fetch origin "pull/N/head"',
+            "Re-run the catch-all",
+            "**Set the PR title to",
+            'gh pr merge N --squash --match-head-commit "$reviewed_sha"',
+            "**Wait for the state `MERGED`**",
+            "require GitHub's signature on the landed commit",
+            "--force-with-lease=refs/heads/<head>:<reviewed_sha>",
+            "**On lease failure:**",
+        )
+    ]
+    assert order == sorted(order)
+    assert '"Allow auto-merge"' in merge, "without that setting gh cannot add a pull request to the queue"
+    assert "Never pass `--admin`" in merge
+    assert "Never pass `--delete-branch`" in merge
 
-    for checkpoint in (
-        "git fetch origin",
-        'git fetch origin "pull/N/head"',
-        'remote_pr_head="$(git rev-parse FETCH_HEAD)"',
-        'local_head="$(git rev-parse HEAD)"',
-        'test "$remote_pr_head" = "$reviewed_sha"',
-        'test "$local_head" = "$reviewed_sha"',
-    ):
-        assert checkpoint in merge
-    pr_fetch = merge.index('git fetch origin "pull/N/head"')
-    resolve = merge.index('remote_pr_head="$(git rev-parse FETCH_HEAD)"')
-    remote_guard = merge.index('test "$remote_pr_head" = "$reviewed_sha"')
-    local_guard = merge.index('test "$local_head" = "$reviewed_sha"')
-    base_fetch = merge.index("Before either path run `git fetch origin`")
-    fence_call = merge.index("run the fence", base_fetch)
-    overlap_guard = merge.index('repeat the check of "Rebase only when needed"')
-    assert head_binding < pr_fetch < resolve < remote_guard < local_guard < base_fetch
-    assert base_fetch < fence_call < overlap_guard < hosted
-
-    local = extract_between(merge, "**Maintainer-local path:**", "From OUTSIDE")
-    assert 'git merge-base --is-ancestor "$reviewed_sha" origin/devel' in local
-    assert "A non-descendant `origin/devel` stops" in local
-    pre_push_fence = local.index("Immediately before push, run the PR head fence")
-    assert local.index("git merge-base --is-ancestor origin/devel HEAD") < pre_push_fence, "it must be a fast-forward"
-    push = local.index("git push origin HEAD:devel")
-    post_push_fence = local.index("After push, fetch `origin`, run the PR head fence again")
-    mismatch_marker = "**Post-push PR head fence mismatch:**"
-    match_marker = "**Post-push PR head fence match:**"
-    assert mismatch_marker in local, "post-push fresh-fence mismatch needs an explicit state machine"
-    assert match_marker in local, "evidence and terminal synchronization need a fresh-fence success gate"
-
-    mismatch = extract_between(local, mismatch_marker, match_marker)
-    assert "After `reviewed_sha` is confirmed landed but the fetched PR head differs" in mismatch
-    assert "retain the remote head branch and worktree; stop" in mismatch
-    mismatch_state = mismatch.index("read the PR state")
-    assert mismatch_state < mismatch.index("`MERGED` keeps terminal state")
-    assert "`MERGED` keeps terminal state and routes newer head commits to a new PR" in mismatch
-    assert "`OPEN` stays open and restarts affected review plus exact-head CI for the current head" in mismatch
-    assert (
-        "`CLOSED` reopens the PR and issue and restarts affected review plus exact-head CI for the current head"
-        in mismatch
-    )
-    assert "post landed evidence" not in mismatch
-    assert "close the PR and issue" not in mismatch
-    assert "--force-with-lease=refs/heads/<head>:<reviewed_sha>" not in mismatch
-
-    matched = extract_between(local, match_marker, "**On lease failure:**")
-    evidence = matched.index("post landed evidence")
-    state_read = matched.index("read the PR state")
-    merged_state = matched.index("If it is `MERGED`")
-    open_state = matched.index("If it is `OPEN`")
-    close = matched.index("close the PR and issue")
-    terminal = matched.index("verify both terminal states")
-    assert "If it is `MERGED`, verify the linked issue completed" in matched
-    assert "Any other state stops" in matched
-    assert "verify both terminal states and retain the worktree" in matched
-    delete = matched.index("--force-with-lease=refs/heads/<head>:<reviewed_sha>")
-    assert pre_push_fence < push < post_push_fence < local.index(mismatch_marker) < local.index(match_marker)
-    assert evidence < state_read < merged_state < open_state < close < terminal < delete
-
-    lease_failure = extract_between(local, "**On lease failure:**", "Only after leased deletion succeeds")
-    assert "retain the remote head branch and worktree; stop; do not clean up" in lease_failure
-    assert "`CLOSED` reopens the PR and issue and restarts review" in lease_failure
-    assert "`MERGED` keeps terminal state and routes newer head commits to a new PR" in lease_failure
-    success_cleanup = merge.index("Only after leased deletion succeeds")
-    outside_cleanup = merge.index("From OUTSIDE")
-    assert local.index("**On lease failure:**") < success_cleanup < outside_cleanup
-    assert "restart affected review plus exact-head CI" in merge
-    assert "every landed commit is locally signed and verified" in landing
-
-    issues = (ROOT / ".agents/policy/issues.md").read_text(encoding="utf-8")
-    assert "GitHub squash or indirect local fast-forward" in issues
-    assert "Local fast-forward not inferred as `MERGED`" in issues
-    assert "commit and issue auto-closure (`state_reason: completed`)" in issues
-    assert "close the issue `--reason completed`, and verify both terminal states" in issues
+    policies = [
+        ROOT / "AGENTS.md",
+        ROOT / "GROK.md",
+        ROOT / ".github/copilot-instructions.md",
+        *(ROOT / ".agents/policy").glob("*.md"),
+    ]
+    for policy in policies:
+        text = policy.read_text(encoding="utf-8")
+        assert "HEAD:devel" not in text and "local fast-forward" not in text, f"{policy.name}: a way past the queue"
 
     git_policy = (ROOT / ".agents/policy/git.md").read_text(encoding="utf-8")
     assert "git push origin --delete <branch>" not in git_policy

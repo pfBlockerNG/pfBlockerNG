@@ -139,7 +139,7 @@ def _workflow_text() -> str:
 
 def test_ci_workflow_paths_match_checker_triggers() -> None:
     # The CI trigger must mirror both checkers' surfaces: test.yml's global
-    # `paths-ignore: '**/*.md'` skips that whole workflow for md-only changes,
+    # `paths-ignore` and its docs-only rule skip the code jobs for md-only changes,
     # so the agent-config gates ride their own path-filtered workflow instead.
     text = _workflow_text()
     expected = set(car._TRIGGER_FILES) | {f"{d}**" for d in car._TRIGGER_DIRS} | _PARITY_EXTRA_TRIGGERS
@@ -155,11 +155,10 @@ def test_ci_workflow_paths_match_checker_triggers() -> None:
 
 
 def test_ci_workflow_runs_on_push() -> None:
-    # Dev-only classes (skills, agent config, policy docs) land as direct pushes
-    # to devel, so a pull_request-only gate never sees the dominant landing path.
+    # test.yml skips its code jobs for an md-only change, and what landed is checked again on devel.
     text = _workflow_text()
     push_block = extract_before(text, "pull_request:")
-    assert "push:" in push_block, "dev-only surfaces land as direct pushes to devel"
+    assert "push:" in push_block, "what landed on devel is checked again"
     assert re.search(r"^\s+branches: \[main, devel\]$", push_block, re.MULTILINE), push_block
 
 

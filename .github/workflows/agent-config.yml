@@ -1,10 +1,7 @@
 # Agent-config gates (issues #1387, #2473) — a standalone workflow, NOT a
-# test.yml job: test.yml's global `paths-ignore` ('**/*.md') would skip that
-# entire workflow for an md-only change to the registry doc
-# (.agents/policy/agent-roles.md) or to a skill (SKILL.md) — the exact files
-# these gates guard. Both triggers are wired, because dev-only classes (skills,
-# agent configuration, policy docs) land as direct pushes to devel, not only
-# through PRs. The `paths` lists mirror both checkers' trigger surfaces plus this
+# test.yml job: test.yml skips its code jobs for an md-only change to the registry
+# doc (.agents/policy/agent-roles.md) or to a skill (SKILL.md) — the exact files
+# these gates guard. The `paths` lists mirror both checkers' trigger surfaces plus this
 # file itself, so an edit to the triggers or the steps re-runs both gates; they
 # are pinned by
 # tests/test_agent_roles_check.py::test_ci_workflow_paths_match_checker_triggers.

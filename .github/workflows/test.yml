@@ -1,6 +1,6 @@
 name: Tests
 
-# push: runs on direct commits to main/devel (post-merge, admin bypass).
+# push: runs on what landed on main/devel.
 # pull_request: covers feature branches — the push trigger intentionally
 # omits them to avoid running two sets of checks on every PR commit.
 # For pull requests from forks, GitHub's built-in fork PR approval
@@ -8,14 +8,11 @@ name: Tests
 # gates the run: any repository collaborator can approve via the
 # "Approve and run" button on the PR page.
 #
-# paths-ignore: documentation-only changes skip CI entirely (nothing here builds
-# or tests docs). A run is skipped only when EVERY changed file matches a pattern
-# below, so any commit that also touches code still runs the full suite.
-# Caveat: `devel` is not branch-protected today; if the "All tests passed" check is
-# ever made a *required* status check, paths-ignore would leave docs-only PRs with a
-# never-reported required check (GitHub treats a skipped workflow's check as missing,
-# not passing) — at that point pair this with a companion workflow that reports the
-# same check name as a success for the ignored paths.
+# merge_group: the merge queue tests each queued pull request on top of devel and of those ahead of it.
+#
+# Documentation-only changes: a push skips the workflow (paths-ignore: only when EVERY changed file matches).
+# A pull request and a merge group always run it, as the merge queue requires "All tests passed" and a filtered
+# workflow never reports it. The `changes` job finds such a change, and the jobs that test code are skipped.
 on:
   push:
     branches:
@@ -35,11 +32,8 @@ on:
     # event payload (the label list at original event time). synchronize re-runs
     # the gates on new pushes while labeled.
     types: [opened, synchronize, reopened, labeled, unlabeled]
-    paths-ignore:
-      - '**/*.md'
-      - '*.md'
-      - 'docs/**'
-      - 'legacy/**'
+  merge_group:
+    types: [checks_requested]
   # Manual trigger to opt INTO the benchmark kill-gates (issue #76). They are OFF in
   # the automated push/PR flow: a synthetic corpus on a generic runner is not the
   # number that matters — the production-faithful build-time/RAM measurement belongs
@@ -75,6 +69,37 @@ jobs:
       contents: read
       packages: write
 
+  # `code` is false when every changed file is documentation. The paths are those of the push trigger.
+  changes:
+    name: Kind of change
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.changes.outputs.code }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # need the commit that the change is compared with
+
+      - name: Look for a change that is no documentation
+        id: changes
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          # A pull request is checked out as its merge commit, whose first parent is the base.
+          # A merge group is compared with the group ahead of it, so the queue must require every entry to pass.
+          BASE: ${{ github.event.merge_group.base_sha || 'HEAD^1' }}
+        run: |
+          set -eu
+          code=true
+          case "$EVENT_NAME" in pull_request|merge_group)
+            files="$(git diff --name-only "$BASE" HEAD -- '.' \
+              ':(top,exclude,glob)**/*.md' ':(top,exclude,glob)*.md' ':(top,exclude,glob)docs/**' ':(top,exclude,glob)legacy/**')"
+            [ -n "$files" ] || code=false ;;
+          esac
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
   # Derive the pytest + PHP test matrices from the single-source-of-truth
   # supported-versions matrix (ci-metadata orphan branch). The pytest matrix is
   # the distinct python versions (from each entry's py_flavor) and the PHP matrix
@@ -104,7 +129,8 @@ jobs:
 
   test:
     name: pytest / Python ${{ matrix.python-version }}
-    needs: [read-matrix, ci-image]
+    needs: [changes, read-matrix, ci-image]
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     # issue #2614: kernel-lock reachable, and a flock(2) acquire has no timeout of its
     # own -- without this budget a stuck lock burns GitHub's 360-minute default rather
@@ -180,7 +206,8 @@ jobs:
   test-typing:
     name: Test type checking (mypy)
     runs-on: ubuntu-latest
-    needs: ci-image
+    needs: [changes, ci-image]
+    if: needs.changes.outputs.code == 'true'
     container:
       image: ${{ needs.ci-image.outputs.ci }}
       options: --init
@@ -212,7 +239,8 @@ jobs:
   ruff:
     name: Ruff (lint + format)
     runs-on: ubuntu-latest
-    needs: ci-image
+    needs: [changes, ci-image]
+    if: needs.changes.outputs.code == 'true'
     container:
       image: ${{ needs.ci-image.outputs.ci }}
       options: --init
@@ -245,7 +273,8 @@ jobs:
   shellcheck:
     name: ShellCheck
     runs-on: ubuntu-latest
-    needs: ci-image
+    needs: [changes, ci-image]
+    if: needs.changes.outputs.code == 'true'
     container:
       image: ${{ needs.ci-image.outputs.ci }}
       options: --init
@@ -356,7 +385,8 @@ jobs:
   actionlint:
     name: actionlint (workflow files)
     runs-on: ubuntu-latest
-    needs: ci-image
+    needs: [changes, ci-image]
+    if: needs.changes.outputs.code == 'true'
     container:
       image: ${{ needs.ci-image.outputs.ci }}
       options: --init
@@ -408,7 +438,8 @@ jobs:
   go-quality:
     name: Go quality (gofmt, vet, race + Docker oracle, FreeBSD builds)
     runs-on: ubuntu-latest
-    needs: ci-image
+    needs: [changes, ci-image]
+    if: needs.changes.outputs.code == 'true'
     # The Docker Unbound oracle runs the image ci-image.yml pre-built: a cold runner no longer builds one first.
     timeout-minutes: 30
     # Same owner decision A prefix as the test job: the Docker Unbound oracle starts sibling
@@ -483,7 +514,8 @@ jobs:
   shell-tests:
     name: shellspec (POSIX sh)
     runs-on: ubuntu-latest
-    needs: ci-image
+    needs: [changes, ci-image]
+    if: needs.changes.outputs.code == 'true'
     container:
       image: ${{ needs.ci-image.outputs.ci }}
       options: --init
@@ -595,7 +627,8 @@ jobs:
 
   php-syntax:
     name: PHP syntax check (php -l) / PHP ${{ matrix.php-version }}
-    needs: [read-matrix, ci-image]
+    needs: [changes, read-matrix, ci-image]
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     container:
       image: ${{ needs.ci-image.outputs.ci }}
@@ -625,7 +658,8 @@ jobs:
 
   php-static-analysis:
     name: PHPStan static analysis / PHP ${{ matrix.php-version }}
-    needs: [read-matrix, ci-image]
+    needs: [changes, read-matrix, ci-image]
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     container:
       image: ${{ needs.ci-image.outputs.ci }}
@@ -685,7 +719,8 @@ jobs:
 
   php-codesniffer:
     name: PHPCS custom sniffs / PHP ${{ matrix.php-version }}
-    needs: [read-matrix, ci-image]
+    needs: [changes, read-matrix, ci-image]
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     container:
       image: ${{ needs.ci-image.outputs.ci }}
@@ -735,7 +770,8 @@ jobs:
 
   php-unit:
     name: PHPUnit unit tests / PHP ${{ matrix.php-version }}
-    needs: [read-matrix, ci-image]
+    needs: [changes, read-matrix, ci-image]
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     container:
       image: ${{ needs.ci-image.outputs.ci }}
@@ -870,7 +906,8 @@ jobs:
   widget-js-tests:
     name: Widget JS unit tests (node --test)
     runs-on: ubuntu-latest
-    needs: ci-image
+    needs: [changes, ci-image]
+    if: needs.changes.outputs.code == 'true'
     container:
       image: ${{ needs.ci-image.outputs.ci }}
       options: --init
@@ -893,7 +930,8 @@ jobs:
   webassets-vendor:
     name: Webassets vendor drift guard + Lezer grammar tests (issue #1669)
     runs-on: ubuntu-latest
-    needs: ci-image
+    needs: [changes, ci-image]
+    if: needs.changes.outputs.code == 'true'
     container:
       image: ${{ needs.ci-image.outputs.ci }}
       options: --init
@@ -1006,7 +1044,8 @@ jobs:
   # its reliability/speed warrant it — tracked as a follow-up issue.
   ui-suite:
     name: UI fan-out (all CI legs, live pfSense VM)
-    if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ui-tests')
+    # The bot's label comes after its pull request opens, and GitHub starts no run for it, so its branch counts too.
+    if: github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'ui-tests') || github.head_ref == 'tld-refresh/auto')
     # ui-tests.yml builds the images it needs itself, ahead of its own jobs; needing ci-image here
     # publishes them once for it. packages: write lets the callee's nested ci-image call do so.
     needs: ci-image
@@ -1026,7 +1065,7 @@ jobs:
   # ── Coverage-pairing gate (issue #921) ───────────────────────────────────
   # PR-only: diffs the PR head against its base and enforces src<->tests and
   # www<->ui-tests pairing (scripts/check_coverage_pairing.py). On push (post-
-  # merge, no PR base) it is skipped and folds into all-tests-passed as a pass,
+  # merge, no PR base) or in the merge queue it is skipped and folds into all-tests-passed as a pass,
   # same shape as the ui-suite label fold below.
   coverage-pairing:
     name: Coverage pairing (src/tests + www/ui)
@@ -1121,7 +1160,7 @@ jobs:
   # so the pre-existing narration is grandfathered until its cleanup lands. Forbids
   # ADR phase numbers, RESULTS/ handoff refs, and review archaeology in new
   # comments — that evidence belongs in the ADR / handoff / PR body. On push
-  # (post-merge, no PR base) it is skipped and folds into all-tests-passed as a
+  # (post-merge, no PR base) or in the merge queue it is skipped and folds into all-tests-passed as a
   # pass, same shape as coverage-pairing above.
   comment-narration:
     name: Comment narration (no process narration in new comments)
@@ -1153,81 +1192,46 @@ jobs:
     # (issue #42). Add it here + a result check below to make the kill-gates
     # required once their on-runner baseline is stable.
     # The ADR-14 UI suite (`ui-suite`) IS folded in: it is skipped (== pass) on an
-    # unlabeled PR / push, and only a `ui-tests`-labeled PR whose UI suite FAILS
+    # unlabeled PR, push and merge queue, and only a `ui-tests`-labeled PR whose UI suite FAILS
     # blocks here — that is how the opt-in label gates a merge.
-    needs: [read-matrix, test, test-typing, ruff, shellcheck, actionlint, go-quality, shell-tests, php-syntax, php-static-analysis, php-codesniffer, php-unit, markdownlint, widget-js-tests, webassets-vendor, ui-suite, coverage-pairing, comment-narration]
+    needs: [changes, read-matrix, test, test-typing, ruff, shellcheck, actionlint, go-quality, shell-tests, php-syntax, php-static-analysis, php-codesniffer, php-unit, markdownlint, widget-js-tests, webassets-vendor, ui-suite, coverage-pairing, comment-narration]
     runs-on: ubuntu-latest
     steps:
       - name: Check matrix results
         run: |
-          if [ "${{ needs.read-matrix.result }}" != "success" ]; then
-            echo "Reading the supported-version matrix failed or was cancelled."
-            exit 1
-          fi
-          if [ "${{ needs.test.result }}" != "success" ]; then
-            echo "One or more Python test jobs failed or were cancelled."
-            exit 1
-          fi
-          if [ "${{ needs.test-typing.result }}" != "success" ]; then
-            echo "Test type checking (mypy) failed or was cancelled."
-            exit 1
-          fi
-          if [ "${{ needs.ruff.result }}" != "success" ]; then
-            echo "Ruff lint/format check failed or was cancelled."
-            exit 1
-          fi
-          if [ "${{ needs.shellcheck.result }}" != "success" ]; then
-            echo "ShellCheck failed or was cancelled."
-            exit 1
-          fi
-          if [ "${{ needs.actionlint.result }}" != "success" ]; then
-            echo "actionlint (workflow files) failed or was cancelled."
-            exit 1
-          fi
-          if [ "${{ needs.go-quality.result }}" != "success" ]; then
-            echo "Go quality gate (gofmt, vet, race + Docker oracle, FreeBSD builds) failed or was cancelled."
-            exit 1
-          fi
-          if [ "${{ needs.shell-tests.result }}" != "success" ]; then
-            echo "shellspec shell tests failed or were cancelled."
-            exit 1
-          fi
-          if [ "${{ needs.php-syntax.result }}" != "success" ]; then
-            echo "PHP syntax check failed or was cancelled."
-            exit 1
-          fi
-          if [ "${{ needs.php-static-analysis.result }}" != "success" ]; then
-            echo "PHPStan static analysis failed or was cancelled."
-            exit 1
-          fi
-          if [ "${{ needs.php-codesniffer.result }}" != "success" ]; then
-            echo "PHPCS PFBL-01 RequirePfbFilter sniff failed or was cancelled."
-            exit 1
-          fi
-          if [ "${{ needs.php-unit.result }}" != "success" ]; then
-            echo "PHPUnit unit tests failed or were cancelled."
-            exit 1
-          fi
-          if [ "${{ needs.markdownlint.result }}" != "success" ]; then
-            echo "markdownlint failed or was cancelled."
-            exit 1
-          fi
-          if [ "${{ needs.widget-js-tests.result }}" != "success" ]; then
-            echo "Widget JS unit tests (node --test) failed or were cancelled."
-            exit 1
-          fi
-          if [ "${{ needs.webassets-vendor.result }}" != "success" ]; then
-            echo "Webassets vendor drift guard (CodeMirror 6 + Lezer) failed or was cancelled."
-            exit 1
-          fi
-          # ADR-14 UI suite (label-gated): 'skipped' (unlabeled PR / push) is a
+          expect() {  # expect <the only result that passes> <job> <its result>
+            [ "$3" = "$1" ] || { echo "$2: $3, expected $1."; exit 1; }
+          }
+          expect success changes "${{ needs.changes.result }}"
+          expect success read-matrix "${{ needs.read-matrix.result }}"
+          expect success markdownlint "${{ needs.markdownlint.result }}"
+          # The jobs that test code are skipped for documentation only.
+          case "${{ needs.changes.outputs.code }}" in
+            true) code=success ;;
+            false) code=skipped ;;
+            *) echo "The kind of change is unknown."; exit 1 ;;
+          esac
+          expect "$code" test "${{ needs.test.result }}"
+          expect "$code" test-typing "${{ needs.test-typing.result }}"
+          expect "$code" ruff "${{ needs.ruff.result }}"
+          expect "$code" shellcheck "${{ needs.shellcheck.result }}"
+          expect "$code" actionlint "${{ needs.actionlint.result }}"
+          expect "$code" go-quality "${{ needs.go-quality.result }}"
+          expect "$code" shell-tests "${{ needs.shell-tests.result }}"
+          expect "$code" php-syntax "${{ needs.php-syntax.result }}"
+          expect "$code" php-static-analysis "${{ needs.php-static-analysis.result }}"
+          expect "$code" php-codesniffer "${{ needs.php-codesniffer.result }}"
+          expect "$code" php-unit "${{ needs.php-unit.result }}"
+          expect "$code" widget-js-tests "${{ needs.widget-js-tests.result }}"
+          expect "$code" webassets-vendor "${{ needs.webassets-vendor.result }}"
+          # ADR-14 UI suite (label-gated): 'skipped' (unlabeled PR, push, merge queue) is a
           # PASS; only a `ui-tests`-labeled PR whose live-VM UI suite actually
           # FAILED (or was cancelled) blocks the merge.
           case "${{ needs.ui-suite.result }}" in
             success|skipped) ;;
             *) echo "Labeled UI suite (ui-tests) failed or was cancelled."; exit 1 ;;
           esac
-          # Coverage-pairing gate (issue #921): 'skipped' (push, no PR base) is a
+          # Coverage-pairing gate (issue #921): 'skipped' (push or merge queue, no PR base) is a
           # PASS; a PR whose src<->tests / www<->ui-tests pairing actually FAILED
           # (or was cancelled) blocks the merge, unless the no-test-needed label
           # already downgraded it to a warning (job still reports success).
@@ -1235,7 +1239,7 @@ jobs:
             success|skipped) ;;
             *) echo "Coverage-pairing gate (src/tests, www/ui) failed or was cancelled."; exit 1 ;;
           esac
-          # Comment-narration gate: 'skipped' (push, no PR base) is a PASS; a PR
+          # Comment-narration gate: 'skipped' (push or merge queue, no PR base) is a PASS; a PR
           # that ADDS process-narration comments (Phase N, RESULTS/, review
           # archaeology) blocks here.
           case "${{ needs.comment-narration.result }}" in

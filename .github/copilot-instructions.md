@@ -2,7 +2,7 @@
 
 [`AGENTS.md`](../AGENTS.md) is the canonical vendor-neutral agent policy bootstrap; this file is the GitHub Copilot adapter and holds the one copy of the pull-request review rules that every review bot applies (Copilot reads it natively; `AGENTS.md` points Codex here). Copilot noun translation lives in [`.agents/context/copilot-adapter.md`](../.agents/context/copilot-adapter.md).
 
-Hard invariants in `AGENTS.md` never-list, not restated here: work in a dedicated worktree, rebase onto live base before each push, land fully gated PRs by squash or fast-forward, keep linear history, ship tests with every change and red-to-green proof, route every config field through `PfbConfig`, never invoke Python directly on the appliance, and use POSIX shell only.
+Hard invariants in `AGENTS.md` never-list, not restated here: work in a dedicated worktree, rebase onto live base before each push, land fully gated PRs through the merge queue, keep linear history, ship tests with every change and red-to-green proof, route every config field through `PfbConfig`, never invoke Python directly on the appliance, and use POSIX shell only.
 
 ## Code Review Rules
 

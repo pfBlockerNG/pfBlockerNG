@@ -896,8 +896,8 @@ def test_cli_all_missing_git_exits_two(tmp_path: Path) -> None:
 
 
 def test_ci_workflow_paths_match_checker_triggers() -> None:
-    # The gate rides its own path-filtered workflow (test.yml's global
-    # `paths-ignore: '**/*.md'` would skip an md-only change — the exact class
+    # The gate rides its own path-filtered workflow (test.yml's paths-ignore and
+    # docs-only rule skip its code jobs for an md-only change — the exact class
     # this gate polices). Both trigger blocks must mirror the checker's surfaces.
     text = (_REPO_ROOT / ".github/workflows/context-budget.yml").read_text(encoding="utf-8")
     expected = (
@@ -909,7 +909,7 @@ def test_ci_workflow_paths_match_checker_triggers() -> None:
     # Compare each trigger block INDEPENDENTLY: the two hand-duplicated paths
     # lists drift exactly one-block-at-a-time, and a whole-file set comparison
     # cannot see an entry dropped from only one of them.
-    assert "push:" in text, "md-only pushes straight to devel are the dominant re-accretion vector"
+    assert "push:" in text, "what landed on devel is checked again"
     push_block = extract_before(text, "pull_request:")
     pr_block = extract_between(text, "pull_request:", "permissions:")
     for name, block in (("push", push_block), ("pull_request", pr_block)):

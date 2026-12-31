@@ -83,6 +83,7 @@ BARE: dict[JobKey, str] = {
     ("smoke.yml", "prepare"): _STOCK,
     ("test-version-matrix.yml", "test-reader"): _STOCK,
     ("test.yml", "all-tests-passed"): _SHELL_ONLY,
+    ("test.yml", "changes"): _STOCK,
     ("test.yml", "comment-narration"): _STOCK,
     ("test.yml", "coverage-pairing"): _STOCK,
     ("test.yml", "read-matrix"): _STOCK,

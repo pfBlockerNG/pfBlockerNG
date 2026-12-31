@@ -1,11 +1,11 @@
 name: Module-durations table refresh
 
 # Rebuild the smoke-suite module-duration table (tests/smoke/module-durations.txt,
-# issue #816) from CI and commit it when it drifts, so scripts/shard-modules.sh
+# issue #816) from CI and open a pull request when it drifts, so scripts/shard-modules.sh
 # keeps balancing the live-VM smoke shards by measured LOAD instead of going stale.
 #
 # WHY a separate workflow (not a step in smoke.yml): smoke.yml's standing
-# invariant is that it NEVER writes any branch. So the aggregate-and-commit runs
+# invariant is that it NEVER writes any branch. So the refresh runs
 # here, downstream, gated on that run finishing GREEN.
 #
 # Triggered by `workflow_run` after the smoke fan-out completes, but only for the
@@ -35,8 +35,9 @@ on:
 
 permissions:
   packages: read
-  contents: write   # commit the refreshed table to devel
-  actions: write    # download the smoke run's artifacts (cross-run) + dispatch CI onto devel (#902)
+  contents: write        # push the automation branch, never devel
+  pull-requests: write   # open the refresh PR
+  actions: read          # download the smoke run's artifacts (cross-run)
 
 # One refresh at a time; a newer run supersedes an in-flight one.
 concurrency:
@@ -53,7 +54,7 @@ jobs:
       packages: write
 
   refresh:
-    name: Rebuild + commit module-durations.txt
+    name: Rebuild module-durations.txt + open its PR
     needs: ci-image
     runs-on: ubuntu-latest
     container:
@@ -69,9 +70,8 @@ jobs:
       - name: Checkout devel
         uses: actions/checkout@v7
         with:
-          persist-credentials: true   # need to push the refreshed table to devel via git push
+          persist-credentials: true   # need to push the automation branch
           ref: devel
-          fetch-depth: 0   # full history so the pre-push rebase can replay cleanly
 
       # Automated commits must hit the same local gates as a human commit.
       - name: Activate git hooks
@@ -87,7 +87,7 @@ jobs:
           # in the job `if:`, but a manual workflow_dispatch names an ARBITRARY
           # run_id (completed, not necessarily green). Refuse a partial/failed run
           # here rather than aggregate its incomplete logs into a row-dropped table
-          # and commit it to devel.
+          # and propose it for devel.
           conc=$(gh run view "$RUN_ID" --json conclusion -q .conclusion)
           echo "source smoke run $RUN_ID conclusion: $conc"
           [ "$conc" = success ] || {
@@ -146,32 +146,28 @@ jobs:
           git config user.signingkey "$RUNNER_TEMP/pfb-bot-signing-key"
           git config commit.gpgsign true
 
-      - name: Commit the refreshed table (only if it changed)
+      # A pull request made with GITHUB_TOKEN gets its checks only after a person with
+      # write access clicks "Approve workflows to run" on it.
+      - name: Open or update the refresh PR (only if the table changed)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
+          branch=module-durations/auto
+          title="tests/smoke: refresh module-durations table from nightly smoke run"
           if git diff --quiet -- tests/smoke/module-durations.txt; then
-            echo "module-durations.txt unchanged — nothing to commit."
+            echo "module-durations.txt unchanged — nothing to propose."
             exit 0
           fi
+          # Only this workflow writes the branch, so a reset and a force-push are safe.
+          git checkout -B "$branch"
           git add tests/smoke/module-durations.txt
-          git commit -m "tests/smoke: refresh module-durations table from nightly smoke run"
-          # devel can advance between the nightly smoke start and now — rebase onto the
-          # live tip and retry the push a few times to absorb a concurrent landing.
-          n=0
-          until git push origin HEAD:devel; do
-            n=$((n + 1))
-            [ "$n" -le 5 ] || { echo "::error::push failed after $n rebase attempts."; exit 1; }
-            echo "push rejected — rebasing onto origin/devel (attempt $n) and retrying."
-            git pull --rebase origin devel
-          done
-          echo "Committed refreshed module-durations.txt to devel."
-
-          # GITHUB_TOKEN-created pushes trigger no workflow runs, so this commit
-          # would otherwise land on devel with no push-CI, and a stale table row
-          # (e.g. a test renamed between nightly start and this commit) silently
-          # reds the drift gate (tests/test_shard_union.py) on every later PR
-          # until someone notices (issue #902). Dispatch the unit suite onto
-          # devel's new tip ourselves; loud on failure (`set -eu`, no `|| true`).
-          gh workflow run test.yml --ref devel
+          git commit -m "$title"
+          git push --force origin "$branch"
+          open=$(gh pr list --head "$branch" --base devel --state open --json number,isCrossRepository --jq '.[] | select(.isCrossRepository | not) | .number')
+          if [ -n "$open" ]; then
+            echo "The open PR #$open now has the new table."
+            exit 0
+          fi
+          gh pr create --base devel --head "$branch" --title "$title" \
+            --body "Automated refresh of the table that balances the smoke shards, from the nightly smoke run. First click **Approve workflows to run**: GitHub starts no checks by itself on a pull request that a workflow made."

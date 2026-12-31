@@ -10,16 +10,12 @@ primary checkout, never shared with another agent (concurrent agents race on fil
 index, `HEAD`, refs). Session layouts (primary checkout vs harness-made session worktrees):
 [`sessions.md`](sessions.md).
 
-**Exception — dev-only classes need no PR.** Classes never shipped to users skip PR
-stage: **ADR text** (`legacy/ADRs/`), **skills** (`.claude/skills/`, `.agents/skills/`), **agent
+**Dev-only classes need a PR, but no review round.** Never shipped to users:
+**ADR text** (`legacy/ADRs/`), **skills** (`.claude/skills/`, `.agents/skills/`), **agent
 workflows/configuration** (`.claude/workflows/`, `.claude/settings.json`, `.codex/`),
-**documentation-only**
-changes (`**/*.md`, `docs/`, `AGENTS.md`). Each still uses a worktree,
-lands on `devel` only as a clean fast-forward of locally signed commits after fetch +
-rebase, and ends with the worktree removed as in `landing.md`. Anything touching
-`src/`, `tests/`, or CI — ADR *implementation* included — requires the full PR flow. The
-reviewed signed local fast-forward allowed by `landing.md` happens only after every PR
-gate; it is never a shortcut around the PR.
+**documentation-only** changes (`**/*.md`, `docs/`, `AGENTS.md`). Each uses a worktree and lands
+through the merge queue like every change ([`landing.md`](landing.md)). Anything touching
+`src/`, `tests/`, or CI — ADR *implementation* included — requires the full PR flow.
 
 **Agents cut and remove worktrees through `wt`.** Plain `git worktree` is the fallback,
 used only when `wt` is absent, exits non-zero, or reports success without leaving one —
@@ -70,7 +66,7 @@ which no worktree rule covers. Delete someone else's only when it is stale by mt
 session looks dead by mtime alone. Leftovers of ended sessions: `sessions.md`.
 
 - Branch off **current** base (`git fetch` first); a stale tip needs a rebase
-  before a push, and before landing only per `landing.md` "Rebase only when needed".
+  before a push, and before landing only per `landing.md` "Rebase only on a conflict".
 - **Rebase needs visible merge base.** In a shallow checkout a fetch can move
   `origin/devel` beyond retained history; `git rebase origin/devel` then mistakes base
   commits for work and replays them. If `git merge-base HEAD origin/devel` yields no
@@ -139,9 +135,7 @@ churned-then-reverted code, unused symbols, gratuitous reformatting, scratch fil
 
 **Push as soon as commit is green and final.** A commit that exists only on this
 workstation is invisible, unbacked-up work; never hold commits for a later batch
-push. Dev-only commits fast-forward directly to `devel` only when locally
-signed. Code branches push to their own remote through the full PR flow; only its final
-landing gate may choose GitHub squash or the reviewed signed local fast-forward
+push. Every branch goes to its own remote; only the merge queue writes `devel`
 ([`landing.md`](landing.md)).
 
 ## Branch naming (ADRs and issues)
