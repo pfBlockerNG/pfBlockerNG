@@ -406,8 +406,8 @@ func withPolicy(row []string, policyID string, more ...string) []string {
 }
 
 // getDetailsReply logs the reply the client is about to get as a dns_reply.log row. mType is reply (the module's own
-// MODDONE), or the callback that fired: reply-x (only python_control names, noAAAA AAAA queries and what a layer answered
-// itself pass), cache, local, servfail. A query of the firewall itself has one row, which says resolver instead.
+// MODDONE), local (Answered), or the callback that fired: reply-x (only python_control names, noAAAA AAAA queries and what a
+// layer answered itself pass), cache, servfail. A query of the firewall itself has one row, which says resolver instead.
 func (m *pfbUnbound) getDetailsReply(mType string, qinfo *queryInfo, qstate *moduleQstate, rep *replyInfo, kwargs *logKwargs) {
 	if m.trace != nil { // nothing to log or count, nor an error in what the row would say
 		return

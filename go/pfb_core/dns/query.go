@@ -24,6 +24,9 @@ type forwarder func(ctx context.Context, wire []byte) []byte
 // reach an address of the gateway.
 type decideFunc func(wire []byte, clientIP string, fwd func([]byte) []byte, transport, listenerIP, listenerInterface string) []byte
 
+// answeredFunc is (*decider.Frontend).Answered: it logs and counts a reply that the decider was not asked for.
+type answeredFunc func(wire []byte, clientIP string, reply []byte, transport, listenerIP, listenerInterface string)
+
 // clientTransport names the accepted listener, not the upstream exchange.
 type clientTransport byte
 
@@ -124,7 +127,8 @@ func (c *connLimit) release() {
 // gateway is the serving state shared by every listener: who may ask, who decides, where Unbound is.
 type gateway struct {
 	acl               *ACL
-	decide            decideFunc // the in-process decider's Resolve
+	decide            decideFunc   // the in-process decider's Resolve
+	answered          answeredFunc // the decider's Answered; nil: nobody logs what pfB-DNS answers itself
 	up                *upstream
 	timeout           time.Duration // wait for Unbound per exchange
 	grace             time.Duration
@@ -287,11 +291,24 @@ const (
 // screen applies what never needs the decider: the Resolver ACL's deny first, whatever the packet is, so that a denied
 // client is hung up on by any frame it sends; then no header or a response (never answered, so no reflection loops); then
 // the ACL's refuse; then DDR when it is on (issue #3583), then the DNS name's A and AAAA (issue #3694). local is the address
-// the query reached on any transport; plain says it came over plain DNS, the only transport DDR designates on (it is handed
-// no address on the others), and udp says it came as a datagram. The reply is ready to send.
-func (g *gateway) screen(client, local netip.Addr, plain, udp bool, wire []byte) (disposition, []byte) {
-	disp, reply, _ := g.judge(client, local, plain, udp, wire)
-	return disp, g.ready(client, udp, wire, reply)
+// the query reached on any transport, which DDR is handed for plain DNS alone, the only transport it designates on; listener is the
+// address for the log (listenerNames). The reply is ready to send.
+func (g *gateway) screen(client, local, listener netip.Addr, transport clientTransport, wire []byte) (disposition, []byte) {
+	disp, reply := g.screened(client, local, listener, transport, wire)
+	return disp, g.ready(client, transport == clientUDP, wire, reply)
+}
+
+// screened is screen before its reply is made ready, with what pfB-DNS answered itself logged.
+func (g *gateway) screened(client, local, listener netip.Addr, transport clientTransport, wire []byte) (disposition, []byte) {
+	disp, reply, by := g.judge(client, local, transport == clientUDP || transport == clientTCP, transport == clientUDP, wire)
+	if by != "" && g.answered != nil {
+		ip, label := g.listenerNames(listener)
+		g.decideSafely(func(w []byte, client string, _ func([]byte) []byte, transport, ip, label string) []byte {
+			g.answered(w, client, reply, transport, ip, label)
+			return nil
+		}, wire, addrKey(client).String(), nil, transportNames[transport], ip, label)
+	}
+	return disp, reply
 }
 
 // judge is screen before its reply is made ready, and what of pfB-DNS made the reply; "" for a refusal. Traces use it too.
@@ -419,15 +436,8 @@ func (g *gateway) resolve(ctx context.Context, client, listener netip.Addr, tran
 func (g *gateway) decided(ctx context.Context, decide decideFunc, client, listener netip.Addr, transport clientTransport, wire []byte, fwd forwarder) (reply []byte, late bool) {
 	ctx, cancel := context.WithTimeout(ctx, 2*g.timeout+g.grace)
 	defer cancel()
-	listener = listener.Unmap().WithZone("")
-	local, label := "", ""
-	if listener.IsValid() && !listener.IsUnspecified() {
-		local = listener.String()
-		if table := g.listenerInterfaces.Load(); table != nil {
-			label = (*table)[listener]
-		}
-	}
-	answer := g.decideSafely(decide, wire, client.Unmap().WithZone("").String(), func(w []byte) []byte { return fwd(ctx, w) }, transportNames[transport], local, label)
+	local, label := g.listenerNames(listener)
+	answer := g.decideSafely(decide, wire, addrKey(client).String(), func(w []byte) []byte { return fwd(ctx, w) }, transportNames[transport], local, label)
 	if answer == nil { // a DROP stays no reply, however late
 		return nil, false
 	}
@@ -435,6 +445,17 @@ func (g *gateway) decided(ctx context.Context, decide decideFunc, client, listen
 		return buildServfail(wire), true
 	}
 	return answer, false
+}
+
+// listenerNames is the address and the interface that a query which reached listener is logged and counted under.
+func (g *gateway) listenerNames(listener netip.Addr) (ip, label string) {
+	if listener = addrKey(listener); !listener.IsValid() || listener.IsUnspecified() {
+		return "", ""
+	}
+	if table := g.listenerInterfaces.Load(); table != nil {
+		label = (*table)[listener]
+	}
+	return listener.String(), label
 }
 
 // deciderFailureLogInterval is the least time between two lines about a failed decider call: the Python decider's

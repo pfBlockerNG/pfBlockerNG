@@ -103,6 +103,7 @@ type budgetClock struct {
 // frontend is the decider the gateway asks: (*decider.Frontend) in production. Degraded is what it serves without.
 type frontend interface {
 	Resolve(wire []byte, clientIP string, fwd func([]byte) []byte, transport, listenerIP, listenerInterface string) []byte
+	Answered(wire []byte, clientIP string, reply []byte, transport, listenerIP, listenerInterface string)
 	Degraded() []decider.DegradedPart
 	Close()
 }
@@ -260,6 +261,7 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 	trace("ready")
 
 	g := newGateway(acl, fe.Resolve, newUpstream(cfg.upstream, cfg.timeout), cfg.timeout, logf)
+	g.answered = fe.Answered
 	g.setLimits(cfg.limits)
 	g.pinholes = cfg.pinholes
 	if cfg.records != nil {

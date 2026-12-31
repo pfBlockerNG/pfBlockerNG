@@ -71,6 +71,8 @@ func (f *heldFrontend) Resolve([]byte, string, func([]byte) []byte, string, stri
 	return nil
 }
 
+func (*heldFrontend) Answered([]byte, string, []byte, string, string, string) {}
+
 func (f *heldFrontend) Close() {
 	f.closed.Store(true)
 	if f.closing != nil {

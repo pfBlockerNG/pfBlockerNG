@@ -288,7 +288,7 @@ func (g *gateway) serveDoHRequest(w http.ResponseWriter, r *http.Request, truste
 		return
 	}
 	// The name is answered for the listener's own address; dst is the PROXYv2 form, which differs when the families do.
-	disp, reply := g.screen(src.Addr(), info.local.Addr(), false, false, wire)
+	disp, reply := g.screen(src.Addr(), info.local.Addr(), info.local.Addr(), clientDoH, wire)
 	switch disp {
 	case discard:
 		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)

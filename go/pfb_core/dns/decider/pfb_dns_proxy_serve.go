@@ -15,7 +15,7 @@ import (
 type Options struct {
 	StatsDir  string // the folder of the statistics databases the module counts into
 	NoModule  bool   // boot no module: every query is forwarded (Python --no-module)
-	ReplyLog  bool   // with NoModule: log each relayed reply to dns_reply.log (Python --reply-log)
+	ReplyLog  bool   // with NoModule: log each reply to dns_reply.log (Python --reply-log)
 	LogDir    string // where the module and the reply log write dnsbl.log and dns_reply.log; "" writes no file (#5010)
 	MaxmindDB string // the GeoIP country database DNS Reply Logging reads; empty = none
 	Snapshot  string // the DNSBL snapshot file the Update worker writes, loaded at Open and by Reload

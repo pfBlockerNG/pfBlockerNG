@@ -116,7 +116,7 @@ func TestNameOwnershipScreenKeepsQuestionHeadersEDNSAndACL(t *testing.T) {
 							t.Fatalf("invalid question got a local reply: %x", got)
 						}
 					}
-					disp, reply = r.g.screen(netip.MustParseAddr(clientRefused), netip.MustParseAddr("10.0.0.1"), path.plain, path.udp, q)
+					disp, reply = r.g.screen(netip.MustParseAddr(clientRefused), netip.MustParseAddr("10.0.0.1"), netip.Addr{}, transportOf(path.plain, path.udp), q)
 					if disp != replyNow {
 						t.Fatalf("refused disposition %v", disp)
 					}

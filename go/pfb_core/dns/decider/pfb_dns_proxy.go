@@ -231,7 +231,7 @@ func (f *Frontend) Resolve(wire []byte, clientIP string, fwd forward, transport,
 	if f.module == nil {
 		reply := f.ask(fwd, wire, question)
 		if f.replyLog != nil {
-			f.logReply(query, clientIP, reply, transport, listenerIP, listenerInterface)
+			f.logReply("reply", query, clientIP, reply, transport, listenerIP, listenerInterface)
 		}
 		if reply == nil {
 			return errorReply(query, RCODE_SERVFAIL)

@@ -963,7 +963,7 @@ func TestDDRScreenSendsWhatIsNotOursToTheDeciderAndNeverAnswersAResponse(t *test
 			want = discard
 		}
 		t.Run(name, func(t *testing.T) {
-			disp, reply := r.g.screen(client, local, true, true, wire)
+			disp, reply := r.g.screen(client, local, local, clientUDP, wire)
 			if disp != want || reply != nil {
 				t.Fatalf("screen: got disposition %d reply %x, want disposition %d and no reply", disp, reply, want)
 			}
@@ -971,7 +971,7 @@ func TestDDRScreenSendsWhatIsNotOursToTheDeciderAndNeverAnswersAResponse(t *test
 	}
 	t.Run("a query for the zone is answered at once", func(t *testing.T) {
 		query := ddrQuery(t, 5, ddrAsk, dnsmessage.TypeSVCB, 0)
-		disp, reply := r.g.screen(client, local, true, true, query)
+		disp, reply := r.g.screen(client, local, local, clientUDP, query)
 		if disp != replyNow {
 			t.Fatalf("screen: got disposition %d, want replyNow (%d)", disp, replyNow)
 		}

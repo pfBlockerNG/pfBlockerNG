@@ -4,6 +4,7 @@
 // file. The rows are the module mode's, call for call: the pass after Unbound's reply (MODDONE) logs a "reply" row, and a
 // SERVFAIL (Unbound's, or the proxy's own when Unbound stays silent) goes through the servfail callback as it does in module
 // mode, which makes a SERVFAIL Unbound sent a client two rows there and here; the firewall itself gets one.
+// What pfB-DNS answers without the decider goes through the same row writer in both modes (Answered, issue #6640).
 //
 // What init_standard would have set up for that one function is all that is set up: the DNS Reply Logging switch, the
 // RCODE names, an empty noAAAA table, the GeoIP reader (as the module opens it, when its database is installed) and the log
@@ -11,6 +12,7 @@
 package decider
 
 import (
+	"cmp"
 	"fmt"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/dnswire"
@@ -40,22 +42,34 @@ func (m *pfbUnbound) closeReplyLog() {
 	m.closeMaxmind()
 }
 
+// Answered logs reply, and counts the query with DNSBL on: a whole message that the caller gave clientIP itself instead of asking Resolve (#6640), as Unbound's
+// local data was: with the type local. It does not wait.
+func (f *Frontend) Answered(wire []byte, clientIP string, reply []byte, transport, listenerIP, listenerInterface string) {
+	if f.module == nil && f.replyLog == nil {
+		return
+	}
+	if query, refusal, err := dnswire.ParseQuery(wire); err == nil && refusal == 0 {
+		f.logReply("local", query, clientIP, reply, transport, listenerIP, listenerInterface)
+	}
+}
+
 // logReply is ReplyLog.__call__: it logs one answered query and never fails the answer: a reply that does not parse gets
 // the rows its header gives (replyRow), and the failure is one error line.
-func (f *Frontend) logReply(query *dnswire.Message, clientIP string, reply []byte, transport, listenerIP, listenerInterface string) {
-	if err := f.replyRow(query, clientIP, reply, transport, listenerIP, listenerInterface); err != nil {
+func (f *Frontend) logReply(mType string, query *dnswire.Message, clientIP string, reply []byte, transport, listenerIP, listenerInterface string) {
+	if err := f.replyRow(mType, query, clientIP, reply, transport, listenerIP, listenerInterface); err != nil {
 		f.replyLogFailed.Do(func() {
 			logErr(fmt.Sprintf("DNS Reply logging failed, further failures are silent: %v", err))
 		})
 	}
 }
 
-// replyRow is ReplyLog._log; reply is nil when Unbound did not answer, else at least a header (Frontend.ask).
-func (f *Frontend) replyRow(query *dnswire.Message, clientIP string, reply []byte, transport, listenerIP, listenerInterface string) error {
-	m := f.replyLog
+// replyRow is ReplyLog._log, for a row of mType; reply is nil when Unbound did not answer, else at least a header (Frontend.ask, Answered).
+func (f *Frontend) replyRow(mType string, query *dnswire.Message, clientIP string, reply []byte, transport, listenerIP, listenerInterface string) error {
+	m := cmp.Or(f.module, f.replyLog)
 	question := query.Questions[0]
 	qstate := newModuleQstate(queryInfo{question.Name, question.Qtype, question.Qclass}, clientIP, 0, query.Flags, transport, listenerIP, listenerInterface)
-	if reply == nil { // Unbound did not answer: the proxy sends the client a SERVFAIL
+	qstate.snap = m.snapshot.Load() // no layer decided the query, so none is named in the row
+	if reply == nil {               // Unbound did not answer: the proxy sends the client a SERVFAIL
 		qstate.returnRcode = RCODE_SERVFAIL
 		m.fireReplyCallback("reply_servfail", qstate, nil)
 		return nil
@@ -70,7 +84,7 @@ func (f *Frontend) replyRow(query *dnswire.Message, clientIP string, reply []byt
 		// The lookup's rows when its answer cannot be read: no answer, and the rcode as the header carries it (NXDOMAIN
 		// included). A SERVFAIL gets its servfail row as well, as one that is read does. logReply reports err once.
 		qstate.returnMsg, qstate.returnRcode = nil, int(reply[3]&0xF)
-		m.getDetailsReply("reply", nil, qstate, nil, kwargs)
+		m.getDetailsReply(mType, nil, qstate, nil, kwargs)
 		if qstate.returnRcode == RCODE_SERVFAIL {
 			m.fireReplyCallback("reply_servfail", qstate, nil)
 		}
@@ -82,7 +96,7 @@ func (f *Frontend) replyRow(query *dnswire.Message, clientIP string, reply []byt
 		rcode = 0
 	}
 	qstate.returnMsg, qstate.returnRcode = message, rcode
-	m.getDetailsReply("reply", nil, qstate, message.rep, kwargs)
+	m.getDetailsReply(mType, nil, qstate, message.rep, kwargs)
 	if rcode == RCODE_SERVFAIL {
 		m.fireReplyCallback("reply_servfail", qstate, message.rep)
 	}

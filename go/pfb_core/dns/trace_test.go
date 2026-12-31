@@ -47,6 +47,7 @@ type traceRig struct {
 	config *Config
 	logs   *capture
 	cnames map[string]string // every other name is 203.0.113.9
+	rows   func(line string, columns []string)
 }
 
 func newTraceRig(t *testing.T, edit func(*traceRig)) *traceRig {
@@ -77,7 +78,7 @@ func newTraceRig(t *testing.T, edit func(*traceRig)) *traceRig {
 	}
 	r.logs = &capture{}
 	r.g = newGatewayWith(Paths{LogDir: t.TempDir(), StatsDir: t.TempDir()}, func() decider.Options {
-		return decider.Options{Snapshot: r.path, DNS: r.dns, Policy: r.policy, RowsOnly: true,
+		return decider.Options{Snapshot: r.path, DNS: r.dns, Policy: r.policy, RowsOnly: true, Rows: r.rows,
 			PoliciesOf: func(text []byte, a netip.Addr) []string { return r.clients(text, a).Policies }}
 	}, func() (map[string]any, map[string]any) { return r.dns, r.policy }, nil, &heldBinder{wants: func() []dnslisten.Want { return []dnslisten.Want{{Kind: "udp+tcp", Host: "127.0.0.1"}} }}, nil, r.logs.logf, seams{})
 	t.Cleanup(r.g.Stop)
@@ -159,7 +160,7 @@ func (r *traceRig) live(q TraceQuery) Answer {
 		r.t.Fatal(err)
 	}
 	plain := q.Transport == ""
-	disp, reply := g.screen(q.Client, q.Listener, plain, false, wire)
+	disp, reply := g.screen(q.Client, q.Listener, q.Listener, transportOf(plain, false), wire)
 	if disp == toDecider {
 		src, dst := netip.AddrPortFrom(q.Client, 53), ap("192.0.2.1:53")
 		reply = g.resolve(r.t.Context(), q.Client, q.Listener, clientTCP, wire, g.via(func(ctx context.Context, w []byte) []byte { return g.up.exchangeUDPThenTCP(ctx, src, dst, w) }))

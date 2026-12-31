@@ -889,7 +889,10 @@ logged twice. A change of the preference reaches the running pfB-DNS with the ne
 needed), sets up only what the module's `init_standard()` sets for its row writer (the switch, the RCODE table, an empty noAAAA
 table, the GeoIP reader when the database is installed, the log pipeline) and logs each relayed reply through the module's
 row writer, the same call sequence as the module mode (the MODDONE row, and the servfail callback for a SERVFAIL, which makes
-a SERVFAIL Unbound sent a client two rows in both modes; a query of the firewall itself gets one). The log file, columns, escaping, retention and the Reports/Stats readers are
+a SERVFAIL Unbound sent a client two rows in both modes; a query of the firewall itself gets one). What the gateway answers without the
+decider (local records, the DNS name, DDR) it hands to the same row writer (`Frontend.Answered`, issue #6640), so these replies are logged in
+both modes, with the type `local`, and counted with DNSBL on (a query of the firewall itself has the type `resolver` and is not counted); what the ACL refuses is not. For UDP the read loop does this itself, which costs it tens of
+microseconds for each such answer. The log file, columns, escaping, retention and the Reports/Stats readers are
 the module mode's. Nothing of DNSBL runs: no feed is read, no query decided, no watcher or database started. Logging cannot
 change an answer: a log directory that cannot be written costs one "Failed to write" line and the gateway keeps forwarding.
 The rows are pinned against `tests/fixtures/dns_reply_standalone_rows.json` by `pfb_dns_proxy_replylog_test.go` (which also
