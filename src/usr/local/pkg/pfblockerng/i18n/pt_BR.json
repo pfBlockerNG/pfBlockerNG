@@ -1477,6 +1477,7 @@
 	"feeds.convert.weekly": "Os nomes de domínio destas fontes personalizadas nunca eram consultados de novo. Agora eles são consultados semanalmente: {names}.",
 	"feeds.delete.label": "Excluir {name}",
 	"feeds.deleted": "O feed foi excluído.",
+	"feeds.discontinued": "Descontinuado",
 	"feeds.edit.label": "Editar {name}",
 	"feeds.experimental": "Experimental",
 	"feeds.filter.account": "Conta",

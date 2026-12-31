@@ -1477,6 +1477,7 @@
 	"feeds.convert.weekly": "The domain names of these Custom Sources were never looked up again. They are now looked up weekly: {names}.",
 	"feeds.delete.label": "Delete {name}",
 	"feeds.deleted": "The feed was deleted.",
+	"feeds.discontinued": "Discontinued",
 	"feeds.edit.label": "Edit {name}",
 	"feeds.experimental": "Experimental",
 	"feeds.filter.account": "Account",

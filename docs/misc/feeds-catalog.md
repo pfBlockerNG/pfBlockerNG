@@ -102,7 +102,7 @@ A firewall stores each feed once per type, and its groups refer to feeds by `id`
   changed setting is followed from the download of the former source until then, unless another parser would read that now.
   The first check after an upgrade from a version without the record downloads the whole list too.
 - A feed that no longer exists stays in the catalog with the status `discontinued`, and a script that feeds may name stays in the
-  bundle.
+  bundle. A firewall that uses such a feed goes on downloading it, and Your Feeds marks it as discontinued, with the catalog's note.
 
 How a feed gets its ID:
 

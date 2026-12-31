@@ -18,6 +18,8 @@ final class FeedsPageActionsTest extends TestCase
 {
 	private const KEY = '22222222-2222-4222-8222-222222222222';
 	private const CUT = '55555555-5555-4555-8555-555555555555';
+	private const DEAD = '66666666-6666-4666-8666-666666666666';
+	private const DEAD_CUT = '77777777-7777-4777-8777-777777777777';
 	private array $prior;
 
 	protected function setUp(): void
@@ -28,7 +30,9 @@ final class FeedsPageActionsTest extends TestCase
 		file_put_contents($GLOBALS['pfb']['feeds'], pfb_test_feeds_bundle(['credentials' => ['paid' => ['label' => ['i18n' => 'd'], 'register' => 'https://paid.example/', 'fields' => ['token' => ['label' => ['i18n' => 'd'], 'secret' => TRUE]]]],
 			'ipv4' => ['G' => ['description' => ['i18n' => 'd'], 'cron' => 'EveryDay', 'feeds' => [
 				['id' => self::KEY, 'header' => 'Key', 'url' => 'https://key.example/?k=_API_KEY_', 'feed' => 'Key', 'register' => 'https://key.example/register',
-					'alternate' => [['id' => self::CUT, 'header' => 'Key_30d', 'url' => 'https://key.example/30d']]]]]], 'ipv6' => [], 'dnsbl' => []], ['en' => ['d' => 'D']]));
+					'alternate' => [['id' => self::CUT, 'header' => 'Key_30d', 'url' => 'https://key.example/30d']]],
+				['id' => self::DEAD, 'header' => 'Dead', 'url' => 'https://dead.example/', 'feed' => 'Dead', 'status' => 'discontinued', 'info' => [['i18n' => 'gone']],
+					'alternate' => [['id' => self::DEAD_CUT, 'header' => 'Dead_30d', 'url' => 'https://dead.example/30d']]]]]], 'ipv6' => [], 'dnsbl' => []], ['en' => ['d' => 'D', 'gone' => 'Its <provider> closed.']]));
 	}
 
 	protected function tearDown(): void
@@ -49,6 +53,20 @@ final class FeedsPageActionsTest extends TestCase
 			$this->assertSame($action->getAttribute('title'), $action->getAttribute('aria-label'));
 			$this->assertSame(['pfb-action', 'fa-solid', $icon], explode(' ', $action->className), 'pfSense asks on a click on .fa-trash-can that is not .no-confirm');
 		}
+	}
+
+	/** Issue #4232: the download of such a feed goes on, so the page has to say it. */
+	public function testAFeedThatTheCatalogCallsDiscontinuedIsMarked(): void
+	{
+		config_set_path('installedpackages/' . PFB_FEEDS_SECTIONS['ipv4'] . '/config', array_map(static fn(array $feed): array => $feed + ['format' => 'auto', 'state' => 'Enabled', 'cron' => 'EveryDay'], [
+			['id' => self::DEAD, 'name' => 'A', 'url' => 'https://dead.example/'], ['id' => self::DEAD_CUT, 'name' => 'B', 'url' => 'https://dead.example/30d'],
+			['id' => '11111111-1111-4111-8111-111111111111', 'catalog_feed' => self::DEAD, 'name' => 'C', 'url' => 'https://dead.example/'],
+			['id' => self::CUT, 'name' => 'D', 'url' => 'https://key.example/30d'], ['id' => '33333333-3333-4333-8333-333333333333', 'name' => 'E', 'url' => 'https://dead.example/own']]));
+		$found = [];
+		foreach (Dom\HTMLDocument::createFromString('<!DOCTYPE html><table>' . pfb_feeds_rows_html('ipv4') . '</table>', LIBXML_NOERROR)->querySelectorAll('td:first-child') as $cell) {
+			$found[$cell->querySelector('code')?->textContent ?? $cell->querySelector('a')->textContent] = [$cell->querySelector('.label-warning')?->textContent, $cell->querySelector('.pfb-notes')?->textContent];
+		}
+		$this->assertEquals(['A' => ['Discontinued', 'Its <provider> closed.'], 'B' => ['Discontinued', NULL], 'C' => ['Discontinued', 'Its <provider> closed.'], 'D' => [NULL, NULL], 'E' => [NULL, NULL]], $found);
 	}
 
 	/** The links and icons in the address cell of the stored $feed. */

@@ -160,7 +160,7 @@ button.pfb-action { color: #d9534f; }
 i.pfb-action { opacity: .67; }
 @media (max-width: 767px), (pointer: coarse) { .pfb-action { height: 40px; width: 40px; } }
 #pfb_catalog .fa-question { opacity: .67; }
-#pfb_catalog .pfb-notes { margin-top: 3px; opacity: .78; white-space: pre-line; }
+.pfb-notes { margin-top: 3px; opacity: .78; white-space: pre-line; }
 #pfb_catalog .pfb-notes ul { margin: 0; padding-left: 1em; }
 .pfb-feed-name { background: rgba(128, 128, 128, .14); color: inherit; display: inline-block; font-size: 85%; line-height: 1.35; margin-top: 2px; max-width: 100%; overflow-wrap: anywhere; padding: 1px 5px; white-space: normal; }
 </style>
