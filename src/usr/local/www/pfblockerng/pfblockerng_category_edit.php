@@ -438,6 +438,7 @@ events.push(function() {
 //]]>
 </script>
 <style>
+.form-group:has(#pfb_add_to) > label { overflow-wrap: anywhere; }	/* a feed's name has no space to break at */
 #pfb_add_to .dropdown-menu { max-height: 60vh; overflow-y: auto; }
 #pfb_entries:not(:has(select[name^=script_])) .pfb-entry-script { display: none; }	/* only a country or an AS number has scripts here */
 .pfb-entries-group > label { display: none; }
