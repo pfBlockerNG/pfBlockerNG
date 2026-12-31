@@ -21121,12 +21121,14 @@ function pfb_sync_receiver_panel(array $receive, ?bool $drift, array $findings, 
 	    ? $strs($findings['findings'] ?? NULL) : array();
 
 	$objects = array();
+	// The two words that pfb_sync_copied_diff() stores beside the names of settings.
+	$words = array('(missing)' => '(' . pfb_text('sync.receiver.copied.missing') . ')', '(unexpected)' => '(' . pfb_text('sync.receiver.copied.unexpected') . ')');
 	foreach (is_array($copied['findings'] ?? NULL) ? $copied['findings'] : array() as $kind => $labels) {
 		if (!is_string($kind)) {
 			continue;
 		}
 		foreach (is_array($labels) ? $labels : array() as $label => $attrs) {
-			$attrs     = $strs($attrs);
+			$attrs     = array_map(static fn (string $attr): string => $words[$attr] ?? $attr, $strs($attrs));
 			$objects[] = htmlspecialchars("{$kind}: {$label}", ENT_QUOTES) . ($attrs === array() ? '' : ' (' . implode(', ', array_map($e, $attrs)) . ')');
 		}
 	}

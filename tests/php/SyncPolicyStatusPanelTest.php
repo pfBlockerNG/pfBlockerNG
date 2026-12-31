@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -901,6 +902,20 @@ final class SyncPolicyStatusPanelTest extends TestCase
 		$this->assertSame(['pfB_Alpha' => ['address', '(unexpected)']], $copied['findings']['aliases'], 'before-state: the reader returns the seeded findings');
 		$this->assertSame(
 			'<ul><li>aliases: pfB_Alpha (address, (unexpected))</li><li>nat: pfB_Beta#2 (destination/port, (missing))</li></ul>',
+			$this->cell($this->receiverPanel(self::receive(), NULL, [], $copied), 'copied')
+		);
+	}
+
+	/** Issue #6656: the state file keeps the two words in English, and the page shows them in its language. Names of settings stay. */
+	#[TestWith(['', 'unexpected', 'missing'])]
+	#[TestWith(['fr', 'en trop', 'introuvable'])]
+	#[TestWith(['pt_BR', 'a mais', 'ausente'])]
+	public function testAnObjectThatIsNewOrGoneIsToldInTheLanguageOfThePage(string $language, string $unexpected, string $missing): void
+	{
+		$copied = ['recorded' => [], 'findings' => ['aliases' => ['Alpha' => ['(unexpected)', 'address']], 'nat' => ['Beta#2' => ['(missing)']]]];
+		$GLOBALS['config'] = ['system' => ['language' => $language]];
+		$this->assertSame(
+			"<ul><li>aliases: Alpha (({$unexpected}), address)</li><li>nat: Beta#2 (({$missing}))</li></ul>",
 			$this->cell($this->receiverPanel(self::receive(), NULL, [], $copied), 'copied')
 		);
 	}
