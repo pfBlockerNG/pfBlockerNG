@@ -79,6 +79,17 @@ func TestEveryReplyHasOneRow(t *testing.T) {
 			}
 		}
 	}
+	f.module.snapshot.Load().settings.pythonReply = false // the counter does not need the log
+	for _, client := range []string{other, kid} {
+		for _, name := range []string{"free.example", "good.example", "own.example", "cname.example"} {
+			if rows := rowsOf(t, b, f, client, name, RR_TYPE_A); len(rows) != 0 || len(queue) != 1 {
+				t.Errorf("without DNS Reply Logging, %s asks %s: %q, counted %d times, want no row and 1", client, name, rows, len(queue))
+			}
+			for len(queue) > 0 {
+				<-queue
+			}
+		}
+	}
 }
 
 // Scenario (#6608): events that follow the reply add no row to a query of the firewall itself
