@@ -381,11 +381,13 @@ $section->addInput(new Form_Checkbox(
 	'on'
 ))->setHelp('<p>' . pfb_text_html('general.keep.help') . '</p>'
 		. '<p><span class="text-danger">' . pfb_text_html('common.warning') . '</span> ' . pfb_text_html('general.keep.help.removal') . '</p>'
-		. '<p>' . pfb_text_html('general.keep.help.clear') . '</p>'
+		. '<p>' . pfb_text_html('general.keep.help.download') . '</p>'
 		. '<ol>'
-		. '<li>' . pfb_text_html('general.keep.help.clear.off') . '</li>'
-		. '<li>' . pfb_text_html('general.keep.help.clear.on') . '</li>'
-		. '<li>' . pfb_text_html('general.keep.help.clear.run') . '</li>'
+		. '<li>' . pfb_text_html('general.keep.help.download.open') . '</li>'
+		. '<li>' . pfb_text_html('general.keep.help.download.scope') . '</li>'
+		. '<li>' . pfb_text_html('general.keep.help.download.parse') . '</li>'
+		. '<li>' . pfb_text_html('general.keep.help.download.feeds') . '</li>'
+		. '<li>' . pfb_text_html('general.keep.help.download.run') . '</li>'
 		. '</ol>'
 );
 
