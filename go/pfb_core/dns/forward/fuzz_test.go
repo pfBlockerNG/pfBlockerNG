@@ -133,6 +133,8 @@ func FuzzForwardReply(f *testing.F) {
 	f.Add([]byte("\x00\x07\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x03a.b\x07example\x00\x00\x01\x00\x01"), []byte("\x00\x07\x81\x80\x00\x01\x00\x00\x00\x00\x00\x00\x03a.b\x07example\x00\x00\x01\x00\x01"))
 	f.Add([]byte("\x00\x07\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x01"), // an alias that points at the count of additional records
 		[]byte("\x00\x07\x81\x80\x00\x01\x00\x01\x00\x00\x00\x01\x00\x00\x01\x00\x01\xc0\x0c\x00\x05\x00\x01\x00\x00\x01\x2c\x00\x02\xc0\x0b\x00\x00\x29\x10\x00\x00\x00\x00\x00\x00\x00"))
+	f.Add([]byte("\x00\x07\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x01"), // an alias that points into its own TTL
+		[]byte("\x00\x07\x81\x80\x00\x01\x00\x01\x00\x00\x00\x01\x00\x00\x01\x00\x01\xc0\x0c\x00\x05\x00\x01\x00\x00\x01\x2c\x00\x02\xc0\x19\x00\x00\x29\x10\x00\x00\x00\x00\x00\x00\x00"))
 	clock := newClock()
 	c := newCache(16, time.Hour, clock)
 	f.Fuzz(func(t *testing.T, query, reply []byte) {
@@ -189,8 +191,17 @@ func FuzzForwardReply(f *testing.F) {
 			copy(spelled[12:questionEnd(query)], query[12:]) // the client's own capitals, which a name that points into the question takes too
 			if stored, err := dnswire.Parse(spelled); err == nil {
 				served, errHit := dnswire.Parse(hit)
-				if errHit != nil || !sameRecords(stored, served, false) {
-					t.Fatalf("the cached reply %x has other records: %x (%v)", reply, hit, errHit)
+				if errHit != nil || !sameRecords(stored, served, false) { // then by its bytes: a name may point into a TTL, which the cache lowers
+					rest := bytes.Clone(hit)
+					for _, wire := range [][]byte{spelled, rest} {
+						eachTTL(wire, func(ttl []byte) { clear(ttl) })
+					}
+					if !bytes.Equal(spelled[12:], rest[12:]) {
+						t.Fatalf("the cached reply %x has other records: %x (%v)", reply, hit, errHit)
+					}
+				}
+				if errHit != nil {
+					return
 				}
 				least := ^uint32(0)
 				for _, rr := range fuzzRecords(stored) {
