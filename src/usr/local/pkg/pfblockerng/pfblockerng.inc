@@ -16880,10 +16880,11 @@ function pfb_registry_pass(array $sections, ?array $registry = NULL, ?array $mod
 		$section = PFB_SECTIONS[$alias];
 		$blob    = $result[$section];
 		// Migrated/received values predate this section's captured NEWCFG mode (#3649, #3770: the pfB-DNS enable and the run-once
-		// marker the DNSBL migration wrote). Unset DoT choices belong to the first Resolver seed, not the registry default.
+		// marker the DNSBL migration wrote; #6620: the random time the schedule migration drew). Unset DoT choices belong to the
+		// first Resolver seed, not the registry default.
 		if (($alias === 'dns_shared' && (array_key_exists($key, $blob) ||
 		    in_array($key, ['pfb_dns_dot', 'pfb_dns_dot_port'], TRUE))) ||
-		    (in_array($path_key, ['dns/pfb_dns', 'dns/pfb_dns_dnsbl_migrated'], TRUE) && array_key_exists($key, $blob))) {
+		    (in_array($path_key, ['dns/pfb_dns', 'dns/pfb_dns_dnsbl_migrated', 'gen/pfb_schedule_hour', 'gen/pfb_schedule_minute'], TRUE) && array_key_exists($key, $blob))) {
 			continue;
 		}
 		$map     = $entry['grandfather'] ?? array();
