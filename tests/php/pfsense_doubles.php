@@ -2047,6 +2047,64 @@ if (!class_exists('pfsense_xmlrpc_client')) {
 	}
 }
 
+// Issue #6625: the send makes its request with PEAR's XML_RPC2 client itself (pfb_sync_xmlrpc_request()), so that the peer gets the limit in
+// seconds. This double takes that client's place under the records of the double above: create() records the connection (read back from the
+// URL), the first call of a client records [method, params, the number handed to the peer, the client's own limit in milliseconds], and every
+// call counts in $GLOBALS['pfb_test_xmlrpc_attempts']. $GLOBALS['pfb_test_xmlrpc_fail'][<ip>] is still the error text of pfSense's client: the
+// double throws, or answers, what makes pfSense's code build that text (a text of no known form is the message of a plain exception; '' is a
+// reply of NULL). $GLOBALS['pfb_test_xmlrpc_fail_times'][<ip>] limits the failure to that many calls.
+// The second between two attempts is not slept under PHPUnit: it is recorded in $GLOBALS['pfb_test_sleeps'].
+$GLOBALS['pfb_test_sleep'] ??= static function (int $seconds): void {
+	$GLOBALS['pfb_test_sleeps'][] = $seconds;
+};
+if (!class_exists('XML_RPC2_Client')) {
+	class XML_RPC2_FaultException extends Exception {
+		public function getFaultCode() { return $this->getCode(); }
+		public function getFaultString() { return $this->getMessage(); }
+	}
+	class XML_RPC2_CurlException extends Exception {}
+	class XML_RPC2_Client {
+		private int $calls = 0;
+
+		private function __construct(private string $ip, private array $options) {}
+
+		public static function create($url, $options) {
+			preg_match('~^(\w+)://([^:@]*):([^@]*)@(.*):([^:/]*)/xmlrpc\.php$~', $url, $m);
+			$GLOBALS['pfb_test_xmlrpc_connection'] = $GLOBALS['pfb_test_xmlrpc_connections'][] = [
+				'ip' => $m[4], 'port' => $m[5], 'username' => rawurldecode($m[2]), 'password' => rawurldecode($m[3]), 'protocol' => $m[1],
+			];
+			return new self($m[4], $options);
+		}
+
+		public function __call($method, $args) {
+			if ($this->calls++ === 0) {
+				$GLOBALS['pfb_test_xmlrpc_calls'][] = [$method, $args[0], $args[1], $this->options['connectionTimeout']];
+			}
+			$GLOBALS['pfb_test_xmlrpc_attempts'] = ($GLOBALS['pfb_test_xmlrpc_attempts'] ?? 0) + 1;
+			$text = $GLOBALS['pfb_test_xmlrpc_fail'][$this->ip] ?? NULL;
+			if ($text === NULL || $this->calls > ($GLOBALS['pfb_test_xmlrpc_fail_times'][$this->ip] ?? PHP_INT_MAX)) {
+				return ['status' => 'ok'];
+			}
+			if ($text === '') {
+				return NULL;
+			}
+			if (str_starts_with($text, 'An authentication failure')) {
+				return 'Authentication failed';
+			}
+			if (preg_match('/^Exception calling XMLRPC method \S+ #(-?\d+) : (.*)$/s', $text, $m) === 1) {
+				throw new XML_RPC2_FaultException($m[2], (int) $m[1]);
+			}
+			if (preg_match('/^CurlException calling XMLRPC method \S+ #(.*)$/s', $text, $m) === 1) {
+				throw new XML_RPC2_CurlException('curl', 0, new Exception($m[1]));
+			}
+			if (preg_match('/^A communications error occurred while attempting to call XMLRPC method \S+: (.*)$/s', $text, $m) === 1) {
+				throw new XML_RPC2_CurlException("HTTP_Request2_ConnectionException: {$m[1]} in /usr/local/share/pear/HTTP/Request2/Adapter/Curl.php:1");
+			}
+			throw new Exception(preg_match('/^Exception calling XMLRPC method \S+ # (.*)$/s', $text, $m) === 1 ? $m[1] : $text);
+		}
+	}
+}
+
 // array_get_path()/array_set_path(): verbatim pfsense/pfsense util.inc bodies at 9363ac5b
 // (src/etc/inc/util.inc:4645-4664, :4726-4779), incl. the empty-string rule (issue #3452).
 if (!function_exists('array_get_path')) {
