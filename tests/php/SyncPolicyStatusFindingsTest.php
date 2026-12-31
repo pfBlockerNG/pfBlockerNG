@@ -127,7 +127,7 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 			'top1m'          => [['top1m_token_missing' => TRUE], ['TOP1M: provider token missing']],
 			'reserved'       => [['reserved_headers' => ['pfB_Top (pfblockerngfeedsv4)']], ['Header skipped as reserved: pfB_Top (pfblockerngfeedsv4)']],
 			'blacklist'      => [['blacklist_missing' => ['regprov']], ['Blacklist regprov: username or password missing']],
-			'open permit'    => [['open_permits' => ['IPv4 group G', 'GeoIP Europe']], ['Inbound permit is open (no protocol, or no port and no destination); fix it on the sender: GeoIP Europe', 'Inbound permit is open (no protocol, or no port and no destination); fix it on the sender: IPv4 group G']],
+			'open permit'    => [['open_permits' => ['IPv4 group G', 'GeoIP Europe']], ['Inbound permit is open and in effect (no protocol, or no port and no destination; fix it on the sender): GeoIP Europe', 'Inbound permit is open and in effect (no protocol, or no port and no destination; fix it on the sender): IPv4 group G']],
 			'nothing'        => [[], []],
 			'all falsy'      => [['maxmind_missing' => [], 'asn_token_missing' => '', 'top1m_token_missing' => FALSE, 'reserved_headers' => [], 'blacklist_missing' => []], []],
 		];
