@@ -1098,13 +1098,15 @@ def test_general_page_lists_the_steps_that_download_all_feeds_again(webui: WebUI
     result = evaluate_render(_GENERAL_PAGE, resp.status_code, resp.text, ("General Settings",))
     assert result.ok, f"General page render oracle failed: {result.detail}"
     steps = (
+        '<div class="infoblock"><p>To download all feeds again, with pfBlockerNG on:</p>'
         "<ol><li>Open <strong>Update</strong>.</li>"
         "<li>Set <strong>Run Scope</strong> to <strong>Both</strong>.</li>"
         "<li>Turn on <strong>Process Again</strong>.</li>"
         "<li>Set <strong>Force download</strong> to <strong>All feeds</strong>.</li>"
-        "<li>Click <strong>Run Now</strong>.</li></ol>"
+        "<li>Click <strong>Run Now</strong>.</li></ol></div>"
     )
-    assert steps in resp.text, f"General page: expected the help to hold {steps!r}, actual: it does not"
+    shown = resp.text.partition('name="pfb_keep"')[2].partition('name="pfb_feed_internal_filter"')[0]
+    assert steps in shown, f"Keep Settings: expected the help to hold {steps!r}, actual: {shown!r}"
 
 
 def test_general_page_renders_ip_parse_error_log_row(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:  # noqa: ARG001

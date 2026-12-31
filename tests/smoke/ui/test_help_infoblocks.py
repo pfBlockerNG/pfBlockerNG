@@ -21,10 +21,12 @@ if TYPE_CHECKING:
 
     from .webui import WebUI
 
+SETTINGS = "/pfblockerng/pfblockerng_general.php"
 GENERAL = "/pfblockerng/pfblockerng_dns_general.php"
 IP = "/pfblockerng/pfblockerng_ip.php"
 SYNC = "/pfblockerng/pfblockerng_sync.php"
 PAGE_MARKERS = {
+    SETTINGS: ("General Settings",),
     GENERAL: ("DNS Reply Logging", "pfB-DNS Settings"),
     IP: ("IP Configuration",),
     SYNC: ("XMLRPC Sync Settings",),
@@ -34,6 +36,11 @@ pytestmark = pytest.mark.usefixtures("php_error_log_guard")
 
 # These are UI setting names and intentional list groupings, not sentence contracts.
 LIST_HELP = (
+    (
+        SETTINGS,
+        "pfb_keep",
+        (("Update",), ("Run Scope", "Both"), ("Process Again",), ("Force download", "All feeds"), ("Run Now",)),
+    ),
     (GENERAL, "pfb_dns_listen_vip", (("DNS Resolver",), ("DHCPv4",), ("DHCPv6",), ("Router Advertisements",))),
     (GENERAL, "pfb_dns_listen_vip_only", (("pfB-DNS", "Resolver addresses"), ("DNS Name",))),
     (GENERAL, "pfb_dns_dot", (("pfB-DNS",), ("DNS Name", "SSL/TLS Certificate"), ("DNSBL",))),
@@ -164,7 +171,7 @@ def test_help_toggle_reveals_readable_setting_lists(
     assert toggle.count() == 1, f"{name}: no uniquely named More information control"
     toggle.click()
     block.wait_for(state="visible", timeout=JS_TIMEOUT_MS)
-    items = block.locator("ul > li")
+    items = block.locator("li")
     texts = items.all_text_contents()
     assert texts, f"{name}: expanded help contains no semantic list items"
     for labels in associations:
