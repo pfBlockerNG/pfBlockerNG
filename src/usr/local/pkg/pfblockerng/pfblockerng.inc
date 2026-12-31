@@ -20542,7 +20542,7 @@ function pfblockerng_sync_dnsblip_mismatch(string $scope, mixed $synconchanges, 
  * One XMLRPC request to a sync peer, after pfsense_xmlrpc_client (setConnectionData() and xmlrpc_internal(), pfSense CE 2.8 and 2.9): the same
  * address, up to four attempts a second apart, the same error texts, the notice of the last error. The one wanted difference is why it exists
  * (issue #6625); besides it, an attempt that fails is judged by its own error (pfSense's client lets an earlier reply "Authentication failed"
- * replace it), a fault of the peer is noticed once, with the last error, not at each attempt, and a refused password is not tried again (issue #6661).
+ * replace it), a fault of the peer is noticed once, with the last error, not at each attempt, and a refused login is not tried again (issue #6661).
  * pfSense's client takes one number as its own limit in milliseconds and hands that number to the peer, whose handler makes it the limit of
  * the sockets of its request, in seconds: 150 seconds became 150000 there. When the peer's event daemon (check_reload_status) hangs, the
  * peer's web worker then waits for it for days, and each attempt holds one more. Here the peer gets $seconds, and the client $seconds * 1000.
@@ -20587,7 +20587,7 @@ function pfb_sync_xmlrpc_request(mixed $syncip, mixed $port, mixed $username, mi
 			return array($resp, '');
 		}
 		if ($denied) {
-			break;	// issue #6661: the same password fails again, and the peer's sshguard blocks an address that keeps trying
+			break;	// the same login fails again, and the peer's sshguard blocks an address that keeps trying
 		}
 		if ($attempt < 4) {
 			logger(LOG_NOTICE, "Retrying XMLRPC Request due to error: {$error}", LOG_PREFIX_PKG_PFBLOCKERNG);

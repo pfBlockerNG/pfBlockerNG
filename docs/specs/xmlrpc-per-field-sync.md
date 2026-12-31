@@ -82,7 +82,8 @@ never claims that a peer supports, accepted, or applied a payload.
     element (`xmlparse.inc:105-111`, `:293-295`, `:305-307`), so `''` and `[]` are indistinguishable
     once stored.
   - `xmlrpc_client` retries a failed call up to four times (`xmlrpc_client.inc:95-150`); the package's own send
-    (`pfb_sync_xmlrpc_request()`, issue #6625) does the same.
+    (`pfb_sync_xmlrpc_request()`, issue #6625) does the same, except that it stops after the first
+    refused login (issue #6661).
   - pfSense HA replaces `filter`, `nat`, and `aliases` wholesale on the receiver
     (`xmlrpc.php:199-233`); the sender strips only entries flagged `nosync`
     (`rc.filter_synchronize:110-129`).
@@ -374,7 +375,7 @@ The receiver's own `syncscope` is not consulted.
   the sender never reads a peer's state, so that absence is not a detector it can use. An
   unreachable or refusing peer is different: the sender observes the transport failure itself.
   Manual: the client's error (connection, TLS, authentication, or timeout), recorded per target
-  after the client's retries. Automatic: pfSense HA sync's own report, which the package does not
+  after the client's retries (a refused login has none, issue #6661). Automatic: pfSense HA sync's own report, which the package does not
   duplicate.
 - There is no automatic fallback to a legacy scope. `all` would overwrite the local fields the
   operator chose to keep, and `lists` would restore the #3441 hazard.
