@@ -378,10 +378,11 @@ enum PfbForceDownload: string
 	}
 }
 
-// issue #6595: the start of the finding for an inbound permit the editor would refuse; the panel marks these lines, as the rule is in effect
+// issue #6595: the start of the finding for an inbound permit the editor would refuse; the panel marks these lines, as the settings make an open rule
 const PFB_SYNC_OPEN_PERMIT = 'Inbound permit is open and in effect (no protocol, or no port and no destination; fix it on the sender): ';
 // issue #6646: the same for a group whose list is inverted, which the editor refuses too
 const PFB_SYNC_INVERTED_LIST = 'Inverted list is in effect (';
+// issue #6657: this line is the first of the list only by its first letter (pfb_sync_effective_findings() sorts the marked lines as text)
 const PFB_SYNC_RULES_UNWRITTEN = 'Firewall rules were not updated, inbound or outbound (';
 
 /**
@@ -20908,13 +20909,13 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 	);
 }
 
-/** Whether the finding $line is about a rule in effect, or about rules that were not written: the panel marks these lines and lists them first (issues #6595, #6646, #6657). */
+/** Whether the finding $line is about a rule that the settings make open, or about rules that were not written: the panel marks these lines and lists them first (issues #6595, #6646, #6657). */
 function pfb_sync_finding_warns(string $line): bool {
 	return str_starts_with($line, PFB_SYNC_OPEN_PERMIT) || str_starts_with($line, PFB_SYNC_INVERTED_LIST) || str_starts_with($line, PFB_SYNC_RULES_UNWRITTEN);
 }
 
 /*
- * Maps the facts to fixed, value-free finding strings: unique, the lines about a rule in effect first (pfb_sync_finding_warns()), each part sorted.
+ * Maps the facts to fixed, value-free finding strings: unique, the marked lines first (pfb_sync_finding_warns()), each part sorted.
  *
  * @param array<string,mixed> $facts
  * @return list<string>

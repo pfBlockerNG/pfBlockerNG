@@ -205,7 +205,7 @@ final class SyncPolicyStatusPanelTest extends TestCase
 		return ['accepted_digest' => str_repeat('c', 64)] + self::receive();
 	}
 
-	/** Issues #6595 and #6646: an open inbound permit or an inverted list is in effect on this node, so its line has the page's warning mark; a missing token has none. */
+	/** Issues #6595 and #6646: the settings make an open inbound permit or an inverted list on this node, so its line has the page's warning mark; a missing token has none. */
 	public function testALineAboutARuleInEffectHasTheWarningMark(): void
 	{
 		$permit = pfb_sync_effective_findings(['open_permits' => ['IPv4 group <G>']])[0];

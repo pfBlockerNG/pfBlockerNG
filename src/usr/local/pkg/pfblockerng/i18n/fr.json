@@ -3122,7 +3122,7 @@
 	"sync.finding.open_permit.group": "Le groupe {family} {group} autorise le trafic entrant sans préciser de protocole, ou sans port ni destination valides. {active} Corrigez le groupe sur l'émetteur.",
 	"sync.finding.reserved_name": "La liste {feed} est ignorée, car son nom est réservé",
 	"sync.finding.rule_active": "La règle est active sur ce pare-feu.",
-	"sync.finding.rule_may_be_active": "La règle peut être active sur ce pare-feu.",
+	"sync.finding.rule_may_be_active": "La règle est peut-être active sur ce pare-feu.",
 	"sync.finding.rules_unwritten": "La dernière mise à jour n'a créé aucune règle de pare-feu, ni entrante ni sortante, car aucune interface n'est sélectionnée dans {section}. Les règles précédentes n'ont pas été modifiées. Sélectionnez une interface dans l'onglet IP de ce pare-feu.",
 	"sync.finding.rules_unwritten.both": "La dernière mise à jour n'a créé aucune règle de pare-feu, ni entrante ni sortante, car aucune interface n'est sélectionnée dans {inbound} ni dans {outbound}. Les règles précédentes n'ont pas été modifiées. Sélectionnez les interfaces dans l'onglet IP de ce pare-feu.",
 	"sync.finding.top1m_token": "Le jeton d'API du fournisseur TOP1M est manquant",
