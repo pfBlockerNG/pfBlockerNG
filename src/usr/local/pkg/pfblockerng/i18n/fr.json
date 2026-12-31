@@ -1733,7 +1733,7 @@
 	"group.name.help": "Uniquement des lettres, des chiffres et des traits de soulignement, {count} caractères au maximum.",
 	"group.name.help.prefix": "Ne faites pas commencer le nom par **pfB_** ou **pfb_**.",
 	"group.name.help.suffix": "Ne le terminez pas par **_v4** ou **_v6**.",
-	"group.order.help": "**Prioritaire** : le groupe est traité avant tous les autres groupes DNSBL et les catégories.",
+	"group.order.help": "**Prioritaire** : le groupe est traité avant tous les autres groupes DNSBL et les catégories.",
 	"group.order.help.detail": "Les autres groupes sont traités dans l'ordre indiqué dans **Groupes DNSBL**. Si plusieurs groupes ont l'option **Prioritaire**, le dernier de la liste est traité en premier.",
 	"group.order.label": "Ordre du groupe",
 	"group.order.primary": "Prioritaire",
