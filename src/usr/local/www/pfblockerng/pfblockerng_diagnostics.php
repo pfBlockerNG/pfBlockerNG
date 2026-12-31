@@ -77,21 +77,6 @@ if ($pfb_sim_linked) {
 }
 ?>
 <style>
-.pfb-sim-tuples {
-	margin-bottom: 10px;
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 8px 14px;
-}
-.pfb-sim-tuple {
-	font-size: 13px;
-	padding: 3px 7px;
-}
-.pfb-sim-translated {
-	font-size: 12px;
-	opacity: 0.78;
-}
 .pfb-sim-meta {
 	display: flex;
 	flex-wrap: wrap;

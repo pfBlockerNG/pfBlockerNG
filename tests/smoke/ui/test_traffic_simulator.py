@@ -392,6 +392,9 @@ def test_each_row_has_a_label_and_the_result_can_be_read_in_both_themes(
     page.locator("#pfb-sim-result").wait_for(timeout=JS_TIMEOUT_MS * 6)
     # The result says what happens and why, and gives no advice
     assert page.locator("#pfb-sim-result h3").all_inner_texts() == ["Steps"]
+    # A connection to the Internet leaves from an address of the firewall
+    fields = page.locator(".pfb-sim-meta dt").all_text_contents()
+    assert fields == ["Target", "Client", "Time (Group Policy Schedules)", "Query Type", "Connection", "Translated"]
     size = "element => parseFloat(getComputedStyle(element).fontSize)"
     panel, heading, phase = (
         page.locator(f"#pfb-sim-result {part}").first.evaluate(size) for part in (".panel-title", "h3", "h4")
@@ -401,8 +404,8 @@ def test_each_row_has_a_label_and_the_result_can_be_read_in_both_themes(
         if theme == "dark":
             page.evaluate(DARK_THEME)
         _shot(page, screenshot_dir, f"traffic_simulator_result_{theme}")
-        for part, least in (("#sim_clear i", 3), ("#pfb-sim-report", 4.5), (".pfb-sim-tuple", 4.5)):
-            contrast = page.locator(part).evaluate(CONTRAST)
+        for part, least in (("#sim_clear i", 3), ("#pfb-sim-report", 4.5), (".pfb-sim-meta dd", 4.5)):
+            contrast = page.locator(part).first.evaluate(CONTRAST)
             assert contrast >= least, (theme, part, contrast)
 
     # A heading stands right above its cells

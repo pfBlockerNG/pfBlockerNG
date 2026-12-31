@@ -76,7 +76,8 @@ final class PfbSimulatorUiImprovementsTest extends TestCase
 		$domainSim = $this->simulate(self::answer([self::lists(['198.51.100.7' => ['pass', 'no_match']])]), [self::firewall(1)]);
 		$domainHtml = pfb_simulator_html($domainSim);
 		$this->assertStringContainsString('<dl class="pfb-sim-meta">', $domainHtml);
-		$this->assertStringContainsString('<code class="pfb-sim-tuple">', $domainHtml);
+		$this->assertSame(['Target', 'Client', 'Time (Group Policy Schedules)', 'Query Type', 'Connection'], self::labels($domainHtml), 'nothing was translated');
+		$this->assertStringNotContainsString(' → ads.example', $domainHtml, 'the fields say it, and nothing says it again');
 		$this->assertStringNotContainsString(' · ', $domainHtml);
 		$this->assertStringContainsString('Query Type: A', pfb_simulator_report($domainSim));
 
@@ -87,6 +88,25 @@ final class PfbSimulatorUiImprovementsTest extends TestCase
 		);
 		$this->assertStringNotContainsString('Query Type', pfb_simulator_report($ipSim));
 		$this->assertStringNotContainsString('Query Type', pfb_simulator_html($ipSim));
+	}
+
+	/** The labels of the fields above the verdict. */
+	private static function labels(string $html): array
+	{
+		preg_match_all('~<dt>(.*?)</dt>~', $html, $found);
+		return $found[1];
+	}
+
+	/** The copied report has the translation in the firewall's step, and only there. */
+	public function testATranslationIsAFieldOfThePage(): void
+	{
+		$after = self::firewall(1)['After'];
+		$after['Src']['Addr'] = '203.0.113.2';
+		$sim = $this->simulate(self::answer([self::lists(['198.51.100.7' => ['pass', 'no_match']])]), [self::firewall(1, ['Kind' => 1, 'Rule' => 'nat/8'], $after)]);
+		$html = pfb_simulator_html($sim);
+		$this->assertSame(['Connection', 'Translated'], array_slice(self::labels($html), -2));
+		$this->assertStringContainsString('<dt>Translated</dt><dd>203.0.113.2 → 198.51.100.7:443</dd>', $html);
+		$this->assertSame(1, substr_count(pfb_simulator_report($sim), '203.0.113.2 → 198.51.100.7:443'));
 	}
 
 	public function testClientStepShowsActivePoliciesInlineWithoutRedundantCopy(): void

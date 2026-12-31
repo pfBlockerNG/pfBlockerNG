@@ -241,7 +241,7 @@ function pfb_simulator_behind(string $client): string {
  * @param array{proto: string, port: int, interface: string, from: string} $traffic
  * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
  * @param callable(): array<int|string, string> $rules the descriptions of pf's rules, by number (pfb_simulator_rules())
- * @return array{error: string}|array{input: list<string>, meta: array{tuple: string, final_tuple: string, items: list<array{label: string, value: string}>},
+ * @return array{error: string}|array{input: list<string>, fields: list<array{label: string, value: string}>,
  *   status: string, verdict: string, findings: list<string>, omit_findings: bool,
  *   steps: list<array{phase: string, id: string, title: string, status: string, text: string, tables: list<list<array<string, string>>>}>}
  */
@@ -304,16 +304,13 @@ function pfb_simulate(array $params, array $traffic, callable $call, callable $r
 	$items[] = ['label' => pfb_text('diagnostics.simulator.field.connection'), 'value' => $connValue];
 
 	$asked = array_map(static fn (array $item): string => "{$item['label']}: {$item['value']}", $items);
-	$src = isset($input['client']) && $input['client'] !== '' ? (string) $input['client'] : '';
-	$dst = (string) $input['target'];
-	if ($traffic['proto'] !== 'icmp') {
-		$dst = (is_ipaddrv6($dst) ? "[{$dst}]" : $dst) . ":{$traffic['port']}";
+	if ($finalTuple !== '') {	// not in the report, whose firewall step has it
+		$items[] = ['label' => pfb_text('diagnostics.simulator.result.translated'), 'value' => $finalTuple];
 	}
-	$tuple = strtoupper($traffic['proto']) . ' ' . ($src !== '' ? "{$src} → {$dst}" : $dst);
 
 	return [
 		'input' => $asked,
-		'meta' => ['tuple' => $tuple, 'final_tuple' => $finalTuple, 'items' => $items],
+		'fields' => $items,
 		'status' => $status,
 		'verdict' => $verdict,
 		'findings' => $findings,
@@ -1006,20 +1003,16 @@ function pfb_simulator_html(array $sim): string {
 		    . '<ol class="pfb-sim-steps">' . $itemsHtml . "</ol></section>\n";
 	}
 
-	$meta = $sim['meta'];
 	$metaItems = '';
-	foreach ($meta['items'] as $item) {
+	foreach ($sim['fields'] as $item) {
 		$metaItems .= '<div class="pfb-sim-meta-item"><dt>' . $h($item['label']) . '</dt><dd>' . $h($item['value']) . '</dd></div>';
 	}
-	$tupleHtml = '<div class="pfb-sim-tuples"><code class="pfb-sim-tuple">' . $h($meta['tuple']) . '</code>'
-	    . ($meta['final_tuple'] === '' ? '' : ' <span class="pfb-sim-translated">' . $h(pfb_text('diagnostics.simulator.result.translated')) . ' <code>' . $h($meta['final_tuple']) . '</code></span>')
-	    . '</div>';
 
 	$class = ['pass' => 'success', 'blocked' => 'danger'][$sim['status']] ?? 'warning';
 	$findingsHtml = !empty($sim['omit_findings']) || $sim['findings'] === [] ? ''
 	    : '<ul>' . implode('', array_map(static fn (string $finding): string => '<li>' . $h($finding) . '</li>', $sim['findings'])) . '</ul>';
 	return '<div class="panel panel-default" id="pfb-sim-result"><div class="panel-heading"><h2 class="panel-title">' . $h(pfb_text('diagnostics.simulator.result.title')) . "</h2></div>\n"
-	    . "<div class=\"panel-body\" style=\"padding: 12px;\">{$tupleHtml}\n"
+	    . "<div class=\"panel-body\" style=\"padding: 12px;\">\n"
 	    . "<dl class=\"pfb-sim-meta\">{$metaItems}</dl>\n"
 	    . "<div class=\"alert alert-{$class}\" id=\"pfb-sim-verdict\"><strong>" . $h($sim['verdict']) . "</strong>{$findingsHtml}</div>\n"
 	    . '<h3>' . $h(pfb_text('diagnostics.simulator.result.steps')) . "</h3><div id=\"pfb-sim-steps\">{$phasesHtml}</div>\n"

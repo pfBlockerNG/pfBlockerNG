@@ -497,7 +497,7 @@
 	"diagnostics.simulator.result.report": "Rapport",
 	"diagnostics.simulator.result.steps": "Étapes",
 	"diagnostics.simulator.result.title": "Résultat de la simulation",
-	"diagnostics.simulator.result.translated": "Traduit :",
+	"diagnostics.simulator.result.translated": "Traduit",
 	"diagnostics.simulator.section.title": "Simulateur de trafic",
 	"diagnostics.simulator.set.exempt": "Exclu du blocage par un groupe dont l'action est Exempter",
 	"diagnostics.simulator.set.pending": "Une liste plus récente attend d'être appliquée",

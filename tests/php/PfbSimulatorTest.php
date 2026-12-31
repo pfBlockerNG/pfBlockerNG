@@ -1088,7 +1088,7 @@ final class PfbSimulatorTest extends TestCase
 			REPORT;
 		$this->assertSame($report, pfb_simulator_report($sim));
 		$page = html_entity_decode(strip_tags(preg_replace('~<textarea.*</textarea>~s', '', pfb_simulator_html($sim))), ENT_QUOTES);
-		foreach ([$sim['verdict'], ...array_column($sim['meta']['items'], 'value'), ...$sim['findings']] as $line) {
+		foreach ([$sim['verdict'], ...array_column($sim['fields'], 'value'), ...$sim['findings']] as $line) {
 			$this->assertStringContainsString($line, $page);
 		}
 		$html = pfb_simulator_html($sim);
@@ -1144,8 +1144,8 @@ final class PfbSimulatorTest extends TestCase
 		}
 	}
 
-	/** Bypassed/mac_unknown client steps still list their policies in Details, and port-range-only NAT does not emit a duplicate Translated tuple. */
-	public function testBypassedClientListsPoliciesAndPortRangeNatOmitsDuplicateTuple(): void
+	/** Bypassed/mac_unknown client steps still list their policies in Details, and port-range-only NAT is no translation. */
+	public function testBypassedClientListsPoliciesAndPortRangeNatIsNoTranslation(): void
 	{
 		$after = ['FromFirewall' => FALSE, 'In' => 'igb1', 'Proto' => 6,
 			'Src' => ['Addr' => '192.0.2.8', 'Among' => NULL, 'Port' => ['First' => 1024, 'Last' => 65535]],
@@ -1157,7 +1157,6 @@ final class PfbSimulatorTest extends TestCase
 			self::lists(['198.51.100.7' => ['pass', 'no_match']]),
 		]), [$fw]);
 		$this->assertSame([[['Policies' => 'p.kids → Baseline']]], $this->step($sim, 'Client')['tables']);
-		$this->assertSame('', $sim['meta']['final_tuple']);
-		$this->assertStringNotContainsString('Translated:', pfb_simulator_html($sim));
+		$this->assertNotContains('Translated', array_column($sim['fields'], 'label'));
 	}
 }
