@@ -394,9 +394,9 @@ def test_the_box_with_the_notes_of_a_feed_fits_the_window(
                     page.screenshot(path=str(screenshot_dir / f"feeds_info_longest_{width}_{language}.png"))
                 page.set_viewport_size({"width": height, "height": width})  # the phone is turned
                 button.scroll_into_view_if_needed()
-                # The browser moves the box in the frame after the scroll.
+                # The browser moves the box in the frame after the scroll. It leaves a box above that still fits there.
                 page.wait_for_function(
-                    f"box => (({measure})(box)).inside && !(({measure})(box)).cut",
+                    f"box => {{ const now = ({measure})(box); return now.inside && !now.covers && !now.cut; }}",
                     arg=box.element_handle(),
                     timeout=JS_TIMEOUT_MS,
                 )

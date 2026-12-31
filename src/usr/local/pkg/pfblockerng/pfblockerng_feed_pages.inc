@@ -972,12 +972,6 @@ function pfb_feed_info_html(string $id, string $title, string $name, array $feed
 		. "<div popover id=\"{$id}\" class=\"alert alert-info pfb-info\"><ul><li>" . implode('</li><li>', $items) . '</li></ul></div>';
 }
 
-/** The name that the pages show for the stored feed $feed: the catalog's for a feed of it, with the user's own after it for an own version of one. */
-function pfb_feed_shown_name(array $feed, array $catalog): string {
-	[$name, $of] = [(string) ($feed['name'] ?? ''), $catalog[$feed['catalog_feed'] ?? '']['feed'] ?? ''];
-	return ($catalog[$feed['id']]['feed'] ?? '') ?: (in_array($of, ['', $name], TRUE) ? $name : "{$of} ({$name})");
-}
-
 /** The Feeds page's rows of the stored feeds of $gtype: what each is, where it is used, and its two actions. */
 function pfb_feeds_rows_html(string $gtype): string {
 	$catalog = pfb_catalog_feeds($gtype);

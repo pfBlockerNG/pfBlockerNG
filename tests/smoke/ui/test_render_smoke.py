@@ -2379,7 +2379,7 @@ def test_feed_that_needs_a_script_names_it(webui: WebUI, php_error_log_guard: Ph
     result = evaluate_render(path, resp.status_code, resp.text, ("Predefined Feeds",))
     assert result.ok, f"Feeds render oracle failed: {result.detail}"
     row = row_containing(resp.text, f'href="{html.escape(catalog_feed("ipv4", "honeypot_ips")["url"])}"')
-    assert "Pre-Process Script: ip_pre_pfB_ProjectHoneyPot.star" in row, row
+    assert "<strong>Pre-Process Script:</strong> ip_pre_pfB_ProjectHoneyPot.star</li>" in row, row
 
 
 @pytest.mark.parametrize(
@@ -2410,7 +2410,7 @@ def test_feeds_tab_lists_qfeeds_under_its_category(
     assert f'href="{html.escape(registration_page("qfeeds"))}"' in row, (
         f"{header} row lacks the registration link: {row}"
     )
-    assert f">{header}</code>" in row, f"{header} row lacks its header: {row}"
+    assert f"<strong>Short Name:</strong> {header}</li>" in row, f"{header} row lacks its short name: {row}"
 
 
 def test_feeds_dnsbl_tab_drops_the_decommissioned_antisocial_feed(
