@@ -18,6 +18,7 @@ use PHPUnit\Framework\TestCase;
  */
 #[CoversFunction('pfb_reported_cidr_net')]
 #[CoversFunction('pfb_reported_cidr_has')]
+#[CoversFunction('pfb_match_reported_cidr')]
 final class ReportedCidrNetTest extends TestCase
 {
 	/** Run $call with every warning turned into an exception. */
@@ -76,6 +77,33 @@ final class ReportedCidrNetTest extends TestCase
 		$this->assertTrue(pfb_reported_cidr_has($net, '2001:db8:1::9'));
 		$this->assertTrue(pfb_reported_cidr_has($net, '2001:db8:1:ffff::1'));
 		$this->assertFalse(pfb_reported_cidr_has($net, '2001:db8:2::1'));
+	}
+
+	/** @return array<string, array{string, string, bool}> list line network, address looked up, found */
+	public static function ipv6Lookups(): array
+	{
+		return [
+			'inside'                               => ['2001:db8::/32', '2001:db8::7', TRUE],
+			'outside, the same first group'        => ['2001:db8::/32', '2001:db9::7', FALSE],
+			'inside, the length ends in a group'   => ['2a00::/12', '2a0f::7', TRUE],
+			'outside, the length ends in a group'  => ['2a00::/12', '2a10::7', FALSE],
+		];
+	}
+
+	/**
+	 * Issue #6741: pfSense 26.10 has no PEAR class Net_IPv6, so a lookup that used it ended the Update.
+	 * Given that the class does not exist,
+	 * When the line that covers an IPv6 address is looked up in an IPv6 network,
+	 * Then the network is found for an address inside it, and no line for an address outside it.
+	 */
+	#[DataProvider('ipv6Lookups')]
+	public function testAnIpv6AddressIsLookedUpWithoutNetIpv6(string $network, string $ip, bool $found): void
+	{
+		$this->assertFalse(class_exists('Net_IPv6'), 'the class must be absent, as on pfSense 26.10');
+
+		$match = pfb_match_reported_cidr(["/var/db/pfblockerng/deny/Feed.txt:{$network}"], $ip, FALSE);
+
+		$this->assertSame($found ? ['Feed', $network] : NULL, $match);
 	}
 
 	/** @return array<string, array{string, bool}> */

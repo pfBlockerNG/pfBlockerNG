@@ -115,8 +115,7 @@ function pfb_fixture_check_ipv6(string $ip): bool {
 /*
  * gen_subnetv6() and text_to_compressed_ip6() as util.inc has them, over the Net_IPv6 1.3.0b4 methods below (issue
  * #5650). Net_IPv6 reads an address the way ip6_to_bin() does: Uncompress(), then base_convert() of each ':'-separated
- * part, so a dotted IPv4 tail is read as one hex group. isInNetmask() compares the first bits of the two strings it
- * gets, so an address or a network written with a dotted tail does not match its hex spelling.
+ * part, so a dotted IPv4 tail is read as one hex group.
  */
 function gen_subnetv6($ipaddr, $bits) {
 	if (is_ipaddrv6($ipaddr) && is_numericint($bits) && $bits <= 128) {
@@ -129,28 +128,11 @@ function text_to_compressed_ip6($text) {
 	return Net_IPv6::compress($text, true);
 }
 
-/* The Net_IPv6 1.3.0b4 methods that gen_subnetv6() and isInNetmask() use, for an address without a prefix length. */
+/*
+ * The Net_IPv6 1.3.0b4 methods that the pfSense functions here use, for an address without a prefix length. The package
+ * itself must not use the class: pfSense 26.10 does not have it (issue #6741).
+ */
 class Net_IPv6 {
-	public static function isInNetmask($ip, $netmask, $bits = null) {
-		if (null == $bits) {
-			$elements = explode('/', $ip);
-			if (2 == count($elements)) {
-				[$ip, $bits] = $elements;
-			} else {
-				$elements = explode('/', $netmask);
-				if (2 == count($elements)) {
-					[$netmask, $bits] = $elements;
-				}
-				if (null == $bits) {
-					return false;
-				}
-			}
-		}
-		$binIp = self::_ip2Bin(self::removeNetmaskSpec($ip));
-		$binNetmask = self::_ip2Bin(self::removeNetmaskSpec($netmask));
-		return null != $bits && '' != $bits && 0 == strncmp($binNetmask, $binIp, (int) $bits);
-	}
-
 	public static function getNetmask($ip, $bits) {
 		$binNetmask = str_repeat('1', (int) $bits) . str_repeat('0', 128 - (int) $bits);
 		return self::_bin2Ip(self::_ip2Bin(self::uncompress($ip)) & $binNetmask);

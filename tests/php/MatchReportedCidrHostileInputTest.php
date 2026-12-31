@@ -12,8 +12,8 @@ use PHPUnit\Framework\TestCase;
  * (semi-trusted external input) and are shape-checked only via strpos('/') before this
  * test's fix. A malformed mask/length (empty, non-numeric, oversized, negative-looking)
  * reaches raw arithmetic ("32 - $mask" / a left shift) and either fatals (TypeError,
- * ArithmeticError) or -- on the v6 side, via the off-appliance gen_subnetv6()/Net_IPv6
- * doubles -- returns a false-positive match. A malformed candidate must be silently
+ * ArithmeticError) or -- on the v6 side, via the off-appliance gen_subnetv6()
+ * double -- returns a false-positive match. A malformed candidate must be silently
  * skipped (issue #843's existing skip pattern), never fatal, never a false match, and
  * never abort the scan of the remaining candidates.
  *
@@ -46,7 +46,7 @@ use PHPUnit\Framework\TestCase;
  *   Scenario: v6 malformed lengths
  *     empty length and non-numeric length are the false-positive-producing rows this
  *     issue names (pre-fix they return a spurious match against the off-appliance
- *     gen_subnetv6()/Net_IPv6 doubles). An oversized length (>200) was already rejected
+ *     gen_subnetv6() double). An oversized length (>200) was already rejected
  *     pre-fix by gen_subnetv6()'s own bits>128 check -- preserved behaviour, now
  *     guaranteed by the guard instead of the double's internals.
  *
