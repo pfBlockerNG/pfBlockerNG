@@ -4208,14 +4208,17 @@ function find_reported_header($ip, $pfbfolder, $geoip=FALSE) {
 					$validate = ((ip2long($ip) & $mask) == (ip2long($addr) & $mask));
 				}
 				else {
-					/* Normalize IPv6 prefix to its start address to avoid PHP errors
-					 * https://redmine.pfsense.org/issues/14256
+					/* Issue #6741: pfSense 26.10 has no PEAR IPv6 class, and ip_in_subnet() of older versions
+					 * misreads a dotted IPv4 tail and ends in an error on a row with too many groups.
 					 */
-					list($prefix, $length) = explode('/', $line[1]);
-					$prefix = gen_subnetv6($prefix, $length);
-					$subnet = "{$prefix}/{$length}";
-
-					$validate = (Net_IPv6::isInNetmask($ip, $subnet));
+					list($prefix, $length) = explode('/', $line[1], 2);
+					$ip_bin		= @inet_pton(strstr("{$ip}%", '%', TRUE));	// Without a zone suffix
+					$prefix_bin	= @inet_pton($prefix);
+					if ($ip_bin !== FALSE && $prefix_bin !== FALSE && ctype_digit($length) && $length <= 128) {
+						$mask		= str_repeat("\xff", $length >> 3) . chr((0xff00 >> ($length & 7)) & 0xff);
+						$mask		= str_pad($mask, 16, "\0");
+						$validate	= (($ip_bin & $mask) === ($prefix_bin & $mask));
+					}
 				}
 
 				// Return header on CIDR match
