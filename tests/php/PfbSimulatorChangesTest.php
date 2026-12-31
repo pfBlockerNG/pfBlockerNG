@@ -42,9 +42,9 @@ final class PfbSimulatorChangesTest extends TestCase
 			$rule('lan', 'pass', 'LAN to any', '14'),
 			$rule('lan', 'block', 'Floating', '15', ['floating' => 'yes'])]]];
 		$section = static fn (string $name, array $rows): mixed => config_set_path("installedpackages/{$name}/config", $rows);
-		$section('pfblockerngfeedsdnsbl', [['id' => self::YES, 'header' => 'Kids <allowed>', 'text' => ''], ['id' => self::NO, 'header' => 'Blocked', 'text' => '']]);
+		$section('pfblockerngfeedsdnsbl', [['id' => self::YES, 'name' => 'Kids <allowed>', 'text' => ''], ['id' => self::NO, 'name' => 'Blocked', 'text' => '']]);
 		$section('pfblockernggroupsdnsbl', [['aliasname' => 'All', 'action' => 'unbound'], ['aliasname' => 'Kids_Ads', 'action' => 'unbound']]);
-		$section('pfblockerngfeedsv4', [['id' => self::MINE, 'header' => 'Mine', 'text' => '']]);
+		$section('pfblockerngfeedsv4', [['id' => self::MINE, 'name' => 'Mine', 'text' => '']]);
 		$section('pfblockernggroupsv4', [['aliasname' => 'Abuse', 'action' => 'Deny_Both'], ['aliasname' => 'Mine', 'action' => 'Deny_Outbound']]);
 		$policy = static fn (string $id, string $name): array => ['id' => $id, 'name' => $name, 'description' => '', 'enabled' => TRUE, 'userGroups' => [], 'schedule' => '', 'scheduleLabel' => '',
 			'bypassAll' => FALSE, 'dnsblGroups' => [], 'tldExclusions' => [], 'tldAllowList' => [], 'top1mCount' => 1000, 'top1mInclusions' => [], 'idnBlockMalicious' => FALSE, 'idnEscalateSuspicious' => FALSE,

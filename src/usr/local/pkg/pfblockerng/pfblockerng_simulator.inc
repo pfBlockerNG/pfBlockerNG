@@ -1040,7 +1040,7 @@ function pfb_simulator_change_html(array $change): string {
 			: $link(PFB_GROUP_POLICIES_PAGE . '?act=policy&id=' . rawurlencode($policy), pfb_policy_names()[$policy] ?? $policy)]);
 	}
 	if (($change['list'] ?? '') !== '') {
-		$name = array_column(array_filter(pfb_shared_feeds_stored("feeds/{$gtype}", 0), 'is_array'), 'header', 'id')[$change['list']] ?? NULL;
+		$name = array_column(array_filter(pfb_shared_feeds_stored("feeds/{$gtype}", 0), 'is_array'), 'name', 'id')[$change['list']] ?? NULL;
 		if ($name === NULL) {
 			return '';
 		}

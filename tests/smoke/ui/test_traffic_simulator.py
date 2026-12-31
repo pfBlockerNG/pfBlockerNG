@@ -26,6 +26,7 @@ from __future__ import annotations
 import html
 import re
 import subprocess
+import uuid
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -93,6 +94,7 @@ def names(deployed_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[Names]:
     for name in names:
         stub_dns.set_records(name, a=(FREE_IP,))
     helpers.unblock_egress()
+    own = f"smoke4301{uuid.uuid4().hex[:8]}"  # Core keeps what it has of a feed until a day has passed
     other = [helpers.unique_domain("sim4301other")]
     kids = helpers.policy_group_php(
         "Kids_Ads", [("Permit", other), ("Deny", [names.denied])], names=("Kids_Allowed", "Kids_Blocked")
@@ -106,8 +108,8 @@ def names(deployed_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[Names]:
             vm,
             helpers.DnsblCase(
                 aliasname="smoke4301",
-                feed_url=helpers.write_local_feed(vm, "smoke4301_dnsbl.txt", f"{names.listed}\n"),
-                header="smoke4301dns",
+                feed_url=helpers.write_local_feed(vm, f"{own}.txt", f"{names.listed}\n"),
+                header=own,
             ),
         )
         feed = helpers.write_local_feed(vm, "smoke4301_ip.txt", f"{BLOCKED_IP}\n")
