@@ -53,7 +53,6 @@ final class SourceScanningWiringPolicyTest extends TestCase
 		'GeoipContinentUndefinedBucketTest.php',
 		'HooksSanitizeIngestionTest.php',
 		'InstallGeneralToIpMigrationTest.php',
-		'InstallGrandfatherChokepointTest.php',
 		'IpArrayFieldIngressGuardTest.php',
 		'IpSettingsAdvAliasValidationTest.php',
 		'Issue1792SinkholeLabelTest.php',
