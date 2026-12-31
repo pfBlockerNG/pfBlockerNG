@@ -243,7 +243,7 @@ function pfb_core_why_text(array $told, string $words): string {
 
 /**
  * Why Core refuses a setting or a request, in the language of the UI, for a page: the text for the code of a field error, or for a `reasonCode`
- * (docs/misc/core-api-protocol.md, "Codes of the settings checks"). A code that no save of a page causes, or one of a newer Core, is
+ * (docs/misc/core-api-protocol.md, "Codes of the settings checks"). A code that no page can meet, or one of a newer Core, is
  * told in Core's own words.
  *
  * @param array<mixed> $fault
@@ -281,7 +281,7 @@ function pfb_core_reason_text(array $fault): string {
 		'identifiers_required'   => pfb_text('core.reason.identifiers_required'),
 		'invalid_identifier'     => pfb_text('core.reason.invalid_identifier'),
 		'invalid_network'        => pfb_text('core.reason.invalid_network'),
-		'ip_unlock_kept'         => pfb_text('core.reason.ip_unlock_kept'),
+		'ip_unlock_kept'         => pfb_text('core.reason.ip_unlock_kept', ['address' => $param('address'), 'table' => $param('table')]),
 		'ip_unlock_not_blocked'  => pfb_text('core.reason.ip_unlock_not_blocked'),
 		'local_feed_unreadable'  => pfb_text('core.reason.local_feed_unreadable'),
 		'name_taken'             => pfb_text('core.reason.name_taken'),

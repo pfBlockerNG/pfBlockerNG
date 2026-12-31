@@ -225,7 +225,7 @@ func TestAnUnlockItsCustomListBlocksCannotBeExtended(t *testing.T) {
 		t.Fatal(err)
 	}
 	keepIn(t, store, "ip-set/Abuse/ipv4", "deny") // Spam and the aggregate still list it through a feed alone
-	if err := set(end.Add(time.Minute)); !errors.Is(err, errIPKept) {
+	if err := set(end.Add(time.Minute)); !errors.As(err, new(ipKeptError)) {
 		t.Errorf("a later end = %v, want it refused for the Custom Source", err)
 	}
 	if got := storedHoles(t, store); !slices.Equal(got, append(fromTables(end, "pfB_Abuse_v4"), other)) {
@@ -428,7 +428,7 @@ func TestASetThatExtendsAnUnlockTheUpdateEndedIsAnsweredConflict(t *testing.T) {
 	h := newIPHoles(store, filepath.Join(t.TempDir(), "ip-unlocks.pending"), t.Logf)
 	h.job = (&fakeTables{}).job
 	err := setWithTheCheck(t, h, store, ipUnlockRequest{Unlocks: fromTables(now.Add(2*time.Hour), "pfB_Abuse_v4")}, func() { lapse(t, store) })
-	if !errors.Is(err, errIPKept) {
+	if !errors.As(err, new(ipKeptError)) {
 		t.Errorf("set = %v, want it refused for the Custom Source", err)
 	}
 	if got := storedHoles(t, store); len(got) != 0 {

@@ -45,13 +45,16 @@ var (
 	errIPHoleRefused = errors.New("the Outpost refused the job")
 	// errIPNotBlocked refuses an Unlock of an address the table's set does not hold (#1470): there is nothing to unlock.
 	errIPNotBlocked = errors.New("nothing to unlock")
-	// errIPKept refuses an Unlock from a table that lists the address through GeoIP or a Custom Source (#4716): it would go on
-	// blocking it, as it does an exempt address.
-	errIPKept = errors.New("an Unlock covers the entries of feeds only")
 
 	ipUnlockNotBlocked = reason.New("ip_unlock_not_blocked", "nothing to unlock: the address has no block that an Unlock lifts")
-	ipUnlockKept       = reason.New("ip_unlock_kept", "an Unlock covers the entries of feeds only: GeoIP or a Custom Source blocks the address")
+	ipUnlockKept       = reason.New("ip_unlock_kept", "an Unlock covers the entries of feeds only: GeoIP or a Custom Source blocks %s, so it is not unlocked from %s", "address", "table")
 )
+
+// ipKeptError refuses an Unlock of address from table when GeoIP or a Custom Source lists the address (#4716): it would go on
+// blocking it, as it does an exempt address.
+type ipKeptError struct{ address, table string }
+
+func (e ipKeptError) Error() string { return ipUnlockKept.With(e.address, e.table).Message }
 
 // ipUnlockExpiresMessage refuses an expiry. One already past is none of these: its unlock has ended and is left out (ipHoles.set).
 const ipUnlockExpiresMessage = "is not a time, in Unix seconds, at most a day ahead"
@@ -272,7 +275,7 @@ func (h *ipHoles) set(req ipUnlockRequest) (queued bool, err error) {
 		if !slices.ContainsFunc(read, asLong) { // new, or longer than what the page read
 			kept, err := update.Kept(h.store, w.Table, w.Address)
 			if kept {
-				err = fmt.Errorf("%w: GeoIP or a Custom Source in %s blocks %s", errIPKept, w.Table, w.Address)
+				err = ipKeptError{w.Address, w.Table}
 			}
 			covers := !fresh // no table need hold the address of one the page read: a feed can bring it back
 			if err == nil && fresh {
@@ -342,7 +345,7 @@ func sameHole(a, b update.IPHole) bool { return a.Address == b.Address && a.Tabl
 //
 // With built, an Update ended since the last try: a wanted unlock that lifts nothing any more (update.Lapsed) ends as if the Set
 // did not name it. One Core does not hold is checked always, since Core may have ended it after set checked the Set, and is left
-// out. The reply names, with errIPKept, only one that the Set gives a later end than Core holds; the rest is logged.
+// out. The reply names, with an ipKeptError, only one that the Set gives a later end than Core holds; the rest is logged.
 func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest, built bool) error {
 	return h.temp.hold(func() error {
 		held, err := update.IPHoles(h.store)
@@ -364,7 +367,7 @@ func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest, built bool) er
 			if lapsed && i < 0 {
 				h.logf("the temporary IP unlock of %s from %s is not carried out: only GeoIP or a Custom Source blocks the address now", w.Address, w.Table)
 			} else if lapsed && live[i].Expires < w.Expires {
-				errs = append(errs, fmt.Errorf("%w: only GeoIP or a Custom Source blocks %s now, so it is not unlocked from %s", errIPKept, w.Address, w.Table))
+				errs = append(errs, ipKeptError{w.Address, w.Table})
 			}
 			return lapsed
 		})
@@ -710,13 +713,12 @@ func ipUnlockMethods(h *ipHoles) map[string]method {
 			if errors.Is(err, errIPNotBlocked) {
 				return nil, newError(codeConflict, err.Error()).because(ipUnlockNotBlocked)
 			}
-			if errors.Is(err, errIPKept) {
+			if kept := (ipKeptError{}); errors.As(err, &kept) {
 				refused := newError(codeConflict, err.Error())
-				var causes interface{ Unwrap() []error }
-				if errors.As(err, &causes) && slices.ContainsFunc(causes.Unwrap(), func(e error) bool { return !errors.Is(e, errIPKept) }) {
-					return nil, refused // a page shows the message, which names the other failure too
+				if all, joined := err.(interface{ Unwrap() []error }); joined && len(all.Unwrap()) > 1 {
+					return nil, refused // a page shows the message, which names the other failures too
 				}
-				return nil, refused.because(ipUnlockKept)
+				return nil, refused.because(ipUnlockKept, kept.address, kept.table)
 			}
 			if err != nil {
 				return nil, newError(codeUnavailable, err.Error())

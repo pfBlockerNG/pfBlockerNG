@@ -71,7 +71,7 @@ func (c *statusView) degraded() []statusDegraded {
 		}
 	}
 	for part, why := range c.lost {
-		lose(part, why, reason.Why{}) // a flag that does not go with another, which only a client's mistake can cause
+		lose(part, why, reason.Why{}) // a flag with a bad value or beside one it does not go with, which only a client's mistake can cause
 	}
 	for _, p := range c.frontend.Degraded() {
 		lose(p.Part, p.Reason, p.Why)

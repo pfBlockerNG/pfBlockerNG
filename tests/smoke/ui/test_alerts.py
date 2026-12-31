@@ -1981,7 +1981,7 @@ def test_ip_unlock_lifts_the_block_of_every_feed(
         resp = _ip_post(
             webui, vm, {"ip_remove": "unlock", "ip": target, "table": custom.alias, "unlock_duration": "3600"}
         )
-        assert "GeoIP or a Custom Source blocks it, and an unlock does not change that" in resp.text, (
+        assert f"blocks {target}, so it cannot be unlocked from the table {custom.alias}" in resp.text, (
             "the page does not say why it refused the Unlock"
         )
         assert target not in _ip_unlock_hosts(vm), f"Core holds an unlock of {target} after the refused one"

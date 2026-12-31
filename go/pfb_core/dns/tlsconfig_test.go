@@ -77,8 +77,11 @@ func TestAnUnusableCertificateAtStartLeavesTheStoreEmptyWithTheReason(t *testing
 		t.Run(c.name, func(t *testing.T) {
 			logs := &capture{}
 			store := newCertStore(c.content, c.why, logs.logf)
-			if store.cert.Load() != nil || !strings.HasPrefix(store.missing.Message, "TLS certificate not loaded: ") || !strings.Contains(store.missing.Message, c.want) {
-				t.Fatalf("the store serves %v and says %q, want nothing and a reason with %q", store.cert.Load(), store.missing.Message, c.want)
+			if store.cert.Load() != nil {
+				t.Fatal("the store serves a certificate, want none")
+			}
+			if !strings.HasPrefix(store.missing.Message, "TLS certificate not loaded: ") || !strings.Contains(store.missing.Message, c.want) {
+				t.Fatalf("the store says %q, want a reason with %q", store.missing.Message, c.want)
 			}
 			if logs.text() != store.missing.Message {
 				t.Fatalf("logged %q, want the reason once", logs.text())

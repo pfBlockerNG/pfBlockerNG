@@ -102,7 +102,7 @@
 	"core.reason.identifiers_required": "é necessário pelo menos um endereço IP, uma rede ou um endereço MAC",
 	"core.reason.invalid_identifier": "não pode ser o endereço de um cliente. Escreva um endereço IPv4 como 192.0.2.1, não como IPv6. Um endereço MAC deve ser o de um único dispositivo.",
 	"core.reason.invalid_network": "é um endereço ou uma rede IPv4 escrito como IPv6. Escreva como 192.0.2.1 ou 192.0.2.0/24.",
-	"core.reason.ip_unlock_kept": "ele é bloqueado pelo GeoIP ou por uma fonte personalizada, e o desbloqueio não muda isso",
+	"core.reason.ip_unlock_kept": "o endereço {address} é bloqueado pelo GeoIP ou por uma fonte personalizada e por isso não pode ser desbloqueado na tabela {table}",
 	"core.reason.ip_unlock_not_blocked": "não há nada para desbloquear no momento",
 	"core.reason.local_feed_unreadable": "não foi possível ler este arquivo. Ele deve ser um arquivo comum, diretamente em uma pasta permitida pelo pfBlockerNG, por exemplo /var/db/pfblockerng.",
 	"core.reason.name_taken": "já está em uso",

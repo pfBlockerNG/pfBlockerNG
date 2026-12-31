@@ -734,7 +734,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `invalid_identifier` | | `must be an IP address, a network without host bits or a MAC address, in lower case and its shortest form` |
 | `invalid_network` | | `must be an IP address or a network without host bits, in lower case and its shortest form` |
 | `invalid_proxy_url` | | `must use http, https, socks5 or socks5h with a port from 1 to 65535 and no credentials, path or query` |
-| `ip_unlock_kept` | | `an Unlock covers the entries of feeds only: GeoIP or a Custom Source blocks the address` |
+| `ip_unlock_kept` | `address` (string), `table` (string) | `an Unlock covers the entries of feeds only: GeoIP or a Custom Source blocks {address}, so it is not unlocked from {table}` |
 | `ip_unlock_not_blocked` | | `nothing to unlock: the address has no block that an Unlock lifts` |
 | `left_out_empty` | `projection` (string), `field` (string), `value` (string) | `{projection}: the {field} "{value}" is left out: nothing is left of it once the characters that are no letter, digit or underscore are removed` |
 | `left_out_taken` | `projection` (string), `field` (string), `value` (string), `becomes` (string) | `{projection}: the {field} "{value}" is left out: it becomes "{becomes}", which another one holds` |
