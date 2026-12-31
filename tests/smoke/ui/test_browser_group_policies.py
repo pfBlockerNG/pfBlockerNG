@@ -125,8 +125,27 @@ def test_the_actions_of_the_rows_line_up(
             # a solid icon in another weight is an empty box
             drawn = page.locator(f"#{table} td:last-child .fa-solid")
             assert set(drawn.evaluate_all("icons => icons.map(i => getComputedStyle(i).fontWeight)")) == {"900"}
+            # each icon is level with the first line of its row's text
+            for row in page.locator(f"#{table} tbody tr").all():
+                off = row.evaluate(
+                    """row => {
+                        const text = document.createRange();
+                        text.selectNodeContents(row.cells[0]);
+                        const line = text.getClientRects()[0];
+                        const icon = row.querySelector('td:last-child .fa-solid').getBoundingClientRect();
+                        return Math.abs((line.top + line.bottom) / 2 - (icon.top + icon.bottom) / 2);
+                    }"""
+                )
+                assert off <= 2, (table, off)
+            drawn.first.hover()
+            assert drawn.first.evaluate("icon => getComputedStyle(icon).textDecorationLine") == "none"
             cells = page.locator(f"#{table} tbody td:last-child").all_inner_texts()
             assert not "".join(cells).strip(), cells
+
+    _open(page, webui, POLICIES)
+    gaps = page.locator("#policies td:last-child span[aria-hidden]")
+    cursors = gaps.evaluate_all("gaps => gaps.map(gap => getComputedStyle(gap).cursor)")
+    assert len(cursors) == 5 and "pointer" not in cursors, cursors
 
     asked: list[str] = []
 
