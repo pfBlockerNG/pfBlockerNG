@@ -731,14 +731,27 @@ function pfb_policy_display_tabs(string $active): void {
 }
 
 /**
- * The buttons of one row: Edit, which opens $page with ?act=$act&id=$id, the $more given, and Delete, which posts `delete` (a kind of
- * PFB_POLICY_KINDS) and `id`.
+ * One action of a row, as an icon: a link when $does is an href, else a button that posts $does. $title is its tooltip and its accessible
+ * name. Without one, the row lacks the action and keeps the gap, so that each action has the same place in every row.
  */
-function pfb_policy_row_buttons(string $page, string $act, string $kind, string $id, string $name, string $more = ''): string {
+function pfb_policy_row_icon(string $icon = '', string $title = '', string $does = ''): string {
+	$size = 'style="width:30px;height:30px;padding:0;font-size:18px;line-height:28px"';
+	if ($title === '') {
+		return "<span class=\"btn\" {$size} aria-hidden=\"true\"></span>";
+	}
+	$tag = str_starts_with($does, 'href=') ? 'a' : 'button type="submit"';
+	return "<{$tag} {$does} class=\"btn btn-link fa-solid {$icon}\" {$size} title=\"{$title}\" aria-label=\"{$title}\"></" . strtok($tag, ' ') . '>';
+}
+
+/**
+ * The actions of one row: $moves, Edit, which opens $page with ?act=$act&id=$id, and Delete, which posts `delete` (a kind of
+ * PFB_POLICY_KINDS) and `id`. pfSense's own script asks before a button with a trash icon posts.
+ */
+function pfb_policy_row_buttons(string $page, string $act, string $kind, string $id, string $name, string $moves = ''): string {
 	$edit = htmlspecialchars("{$page}?act={$act}&id=" . urlencode($id));
-	return "<form action=\"{$page}\" method=\"post\"><input type=\"hidden\" name=\"id\" value=\"" . htmlspecialchars($id) . "\" />{$more}"
-		. "<a class=\"btn btn-xs btn-info\" href=\"{$edit}\" aria-label=\"" . pfb_text_html('policy.edit.aria', ['name' => $name]) . '"><i class="fa-solid fa-pencil icon-embed-btn" aria-hidden="true"></i>' . pfb_text_html('common.edit') . '</a> '
-		. "<button type=\"submit\" name=\"delete\" value=\"{$kind}\" class=\"btn btn-xs btn-danger\" aria-label=\"" . pfb_text_html('policy.delete.aria', ['name' => $name]) . '"><i class="fa-solid fa-trash-can icon-embed-btn no-confirm" aria-hidden="true"></i>' . pfb_text_html('common.delete') . '</button></form>';
+	return "<form class=\"text-nowrap\" action=\"{$page}\" method=\"post\"><input type=\"hidden\" name=\"id\" value=\"" . htmlspecialchars($id) . "\" />{$moves}"
+		. pfb_policy_row_icon('fa-pencil', pfb_text_html('policy.edit.aria', ['name' => $name]), "href=\"{$edit}\"")
+		. pfb_policy_row_icon('fa-trash-can', pfb_text_html('policy.delete.aria', ['name' => $name]), "name=\"delete\" value=\"{$kind}\"") . '</form>';
 }
 
 /** Where a page goes once it stored a change, with what it did. */
