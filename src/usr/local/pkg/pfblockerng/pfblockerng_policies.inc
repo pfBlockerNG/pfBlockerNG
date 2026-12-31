@@ -735,7 +735,7 @@ function pfb_policy_display_tabs(string $active): void {
  * name. Without one, the row lacks the action and keeps the gap, so that each action has the same place in every row.
  */
 function pfb_policy_row_icon(string $icon = '', string $title = '', string $does = ''): string {
-	$size = 'style="width:30px;height:30px;padding:0;font-size:18px;line-height:28px"';
+	$size = 'style="width:30px;height:30px;margin:0;padding:0;font-size:18px;line-height:28px"';
 	if ($title === '') {
 		return "<span class=\"btn\" {$size} aria-hidden=\"true\"></span>";
 	}
