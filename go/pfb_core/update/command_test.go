@@ -24,9 +24,7 @@ func program(t *testing.T, body string) (*Command, string) {
 	t.Helper()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "update.sh")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\nD='"+dir+"'\n"+body+"\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	executable(t, path, "#!/bin/sh\nD='"+dir+"'\n"+body+"\n")
 	return &Command{Path: path}, dir
 }
 
@@ -111,6 +109,7 @@ func awaitFile(t *testing.T, path string) {
 }
 
 func TestTheProgramReadsTheRequestOnStdinAsOneVersion1Object(t *testing.T) {
+	t.Parallel()
 	var feeds []string
 	var wantFeeds []any
 	for i := range 5000 { // well over a pipe buffer
@@ -152,6 +151,7 @@ func TestTheProgramReadsTheRequestOnStdinAsOneVersion1Object(t *testing.T) {
 }
 
 func TestStdoutAndStderrBothLandInTheLogAfterWhatIsThere(t *testing.T) {
+	t.Parallel()
 	p, _ := program(t, `echo to-stdout; echo to-stderr >&2`)
 	log := newLog(t)
 	if _, err := log.WriteString("before\n"); err != nil {
@@ -167,6 +167,7 @@ func TestStdoutAndStderrBothLandInTheLogAfterWhatIsThere(t *testing.T) {
 }
 
 func TestStdoutStderrAndTheResultFdAreRegularFilesNeverPipes(t *testing.T) {
+	t.Parallel()
 	p, dir := program(t, `echo ran > "$D/ran"; for fd in 1 2 3; do [ -f /dev/fd/$fd ] || echo "fd $fd" >> "$D/notfile"; done`)
 	if _, err := runCmd(t, p, Request{Trigger: "manual"}, newLog(t)); err != nil {
 		t.Fatalf("Run = %v", err)
@@ -180,6 +181,7 @@ func TestStdoutStderrAndTheResultFdAreRegularFilesNeverPipes(t *testing.T) {
 }
 
 func TestAValidResultOnFd3IsReturned(t *testing.T) {
+	t.Parallel()
 	yes, no := true, false
 	for _, c := range []struct {
 		name, payload string
@@ -203,6 +205,7 @@ func TestAValidResultOnFd3IsReturned(t *testing.T) {
 }
 
 func TestAHostileResultFailsTheRunWithNothingReturned(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, payload, want string
 	}{
@@ -232,6 +235,7 @@ func TestAHostileResultFailsTheRunWithNothingReturned(t *testing.T) {
 }
 
 func TestANonZeroExitIsAnErrorNamingTheStatusAndStillReturnsAValidResult(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, payload string
 		want          Result
@@ -256,6 +260,7 @@ func TestANonZeroExitIsAnErrorNamingTheStatusAndStillReturnsAValidResult(t *test
 // issue #4002: the program reports each outcome as a line of its own as it finishes, so a program that dies mid-pass still
 // reports what it finished; a last line its death cut short is dropped, with an error.
 func TestTheOutcomesOfAProgramKilledMidPassAreStillReturned(t *testing.T) {
+	t.Parallel()
 	p, _ := program(t, `printf '{"version":1,"outcomes":{"ipv4:a_v4":"success"}}\n' >&3
 printf '{"version":1,"outcomes":{"dnsbl:b":"retry-cap-reached"}}\n' >&3
 printf '{"version":1,"outc' >&3
@@ -274,6 +279,7 @@ sleep 60`)
 // The lines of a result add up: every line's outcomes (the first for an id stands), and the attempted ids and GeoIP readiness
 // of the last line that has them. A complete line that is not a result fails the whole result.
 func TestResultLinesAddUp(t *testing.T) {
+	t.Parallel()
 	yes, no := true, false
 	for _, c := range []struct {
 		name, payload string
@@ -304,6 +310,7 @@ func TestResultLinesAddUp(t *testing.T) {
 }
 
 func TestACanceledContextStartsNothing(t *testing.T) {
+	t.Parallel()
 	p, dir := program(t, `echo ran > "$D/ran"`)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -316,6 +323,7 @@ func TestACanceledContextStartsNothing(t *testing.T) {
 }
 
 func TestANormalExitLeavesAChildOfTheProgramRunning(t *testing.T) {
+	t.Parallel()
 	p, dir := program(t, `sleep 60 >/dev/null 2>&1 </dev/null & echo $! > "$D/child"`)
 	if _, err := runCmd(t, p, Request{Trigger: "manual"}, newLog(t)); err != nil {
 		t.Fatalf("Run = %v", err)
@@ -326,6 +334,7 @@ func TestANormalExitLeavesAChildOfTheProgramRunning(t *testing.T) {
 }
 
 func TestAGrandchildHoldingTheLogAndTheResultFdDoesNotDelayRun(t *testing.T) {
+	t.Parallel()
 	p, dir := program(t, `printf '{"version":1,"attempted":["ipv4:a_v4"]}' >&3; sleep 60 & echo $! > "$D/child"`)
 	res, err := runCmd(t, p, Request{Trigger: "manual"}, newLog(t))
 	if err != nil || !reflect.DeepEqual(res, Result{Attempted: []string{"ipv4:a_v4"}}) {
@@ -337,6 +346,7 @@ func TestAGrandchildHoldingTheLogAndTheResultFdDoesNotDelayRun(t *testing.T) {
 }
 
 func TestResultFilePersistsAndIsReplacedOnNextAdmission(t *testing.T) {
+	t.Parallel()
 	first, _ := program(t, `printf '{"version":1,"attempted":["ipv4:first"]}\n' >&3`)
 	second, _ := program(t, `printf '{"version":1,"attempted":["ipv4:second"]}\n' >&3`)
 	log := newLog(t)
@@ -377,6 +387,7 @@ func TestResultFilePersistsAndIsReplacedOnNextAdmission(t *testing.T) {
 }
 
 func TestTheGateRunsTheCommandFromStartToTheRecordedResult(t *testing.T) {
+	t.Parallel()
 	p, _ := program(t, `cat; echo working; printf '{"version":1,"outcomes":{"ipv4:a_v4":"success"},"attempted":["ipv4:a_v4"]}' >&3`)
 	type ended struct {
 		res Result

@@ -30,7 +30,7 @@ func (fx *loopFixture) killStates(t *testing.T) *killer {
 	k := &killer{}
 	fx.settings["policy/ip"]["killStates"] = true
 	fx.reply(t)
-	process.SetLink(linktest.Outpost(t, func(j link.Job, ctrl *net.UnixConn, files []*os.File) link.Outcome {
+	fx.link = process.NewLink(linktest.Outpost(t, func(j link.Job, ctrl *net.UnixConn, files []*os.File) link.Outcome {
 		if j.Name != link.Tables {
 			return fx.serveHook(j, ctrl, files)
 		}
@@ -97,6 +97,7 @@ func (fx *loopFixture) groupOf(t *testing.T, id, name string) map[string]any {
 
 // The addresses of the Exempt groups end no connection, whatever the filter for private and reserved addresses is (issue #6162).
 func TestTheExemptGroupsEndNoConnection(t *testing.T) {
+	t.Parallel()
 	for _, on := range []bool{true, false} {
 		fx := newLoopFixture(t)
 		fx.everySetKind(t)
@@ -123,6 +124,7 @@ func TestTheExemptGroupsEndNoConnection(t *testing.T) {
 // list does not have States Removal off, and to leave out the private and similar ranges, the Exempt groups and the Permit
 // lists' own entries.
 func TestAnUpdateAsksForTheConnectionsOfItsDenySets(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.everySetKind(t)
 	cc := filepath.Join(fx.geoip, "cc")
@@ -176,6 +178,7 @@ func TestAnUpdateAsksForTheConnectionsOfItsDenySets(t *testing.T) {
 
 // #4931: a row of a Permit list that the apply would not load is not exempt, and does not spoil the request.
 func TestOnlyWhatThePermitSetHoldsIsExempt(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.settings["feeds/ipv4"]["groups"] = append(fx.settings["feeds/ipv4"]["groups"].([]any), map[string]any{"name": "Good", "action": "Permit_Both",
 		"listClass": "permit", "updateFrequency": "01hour", "customList": "93.184.218.9"})
@@ -196,6 +199,7 @@ func TestOnlyWhatThePermitSetHoldsIsExempt(t *testing.T) {
 
 // #4931: WHEN an Update loaded no set THEN it asks for no connections; one that loaded DNSBLIP's alone asks for those.
 func TestOnlyAnUpdateThatLoadedSetsAsksForConnections(t *testing.T) {
+	t.Parallel()
 	dnsblip := []string{"ip-set/DNSBLIP/ipv4", "ip-set/DNSBLIP/ipv6"}
 	both := append([]string{"ip-set/Abuse/ipv4"}, dnsblip...)
 	for _, tc := range []struct {
@@ -239,6 +243,7 @@ func TestOnlyAnUpdateThatLoadedSetsAsksForConnections(t *testing.T) {
 
 // #4931: an Update with nothing to apply asks for nothing, and the one that loads what a failed apply left asks for it.
 func TestTheRetryOfAFailedApplyAsksForConnections(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	k := fx.killStates(t)
 	touch(t, filepath.Join(fx.applyDir, "exit"), "1")
@@ -271,7 +276,7 @@ func TestAFailedKillStatesIsLoggedAndFailsNoUpdate(t *testing.T) {
 			"Kill States failed, ended 2 connections of listed addresses: cannot test the set pfB_A_v4; nor pfB_B_v4\n"},
 		"the Outpost refuses": {func(_ *testing.T, _ *loopFixture, k *killer) { k.answer = link.TablesAnswer{Err: "refused: a line"} },
 			"Kill States failed, ended 0 connections of listed addresses: refused: a line\n"},
-		"no Outpost": {func(*testing.T, *loopFixture, *killer) { process.SetLink(nil) }, "Kill States failed, the number of connections ended is not known: "},
+		"no Outpost": {func(_ *testing.T, fx *loopFixture, _ *killer) { *fx.link = process.Link{} }, "Kill States failed, the number of connections ended is not known: "},
 		"it does not answer": {func(t *testing.T, _ *loopFixture, k *killer) {
 			ctx, cancel := context.WithCancel(t.Context())
 			k.hang = cancel

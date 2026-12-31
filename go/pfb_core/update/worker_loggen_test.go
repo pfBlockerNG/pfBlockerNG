@@ -17,6 +17,7 @@ func workerStateWithLogGen(logGen int64) workerState {
 }
 
 func TestAdmissionCursorGenerationWrapsAtMask(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o700); err != nil {
 		t.Fatal(err)

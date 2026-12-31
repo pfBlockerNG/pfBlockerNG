@@ -16,6 +16,7 @@ import (
 // WHEN a manual Update of scope dnsbl runs
 // THEN ip-set/DNSBLIP/ipv4 stays published at its generation and is not listed as removed: the group owns it, not DNSBLIP.
 func TestADNSBLUpdateKeepsAUserGroupsSetNamedDNSBLIP(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.settings["policy/dnsbl"]["dnsblIpAction"] = "Disabled"
 	touch(t, filepath.Join(fx.src, "C.txt"), "93.184.218.1\n")
@@ -48,6 +49,7 @@ func TestADNSBLUpdateKeepsAUserGroupsSetNamedDNSBLIP(t *testing.T) {
 // WHEN the DNSBL feed changes and a manual Update of scope dnsbl publishes and applies DNSBLIP's set
 // THEN updater.json records DNSBLIP's new generation and still records the removal of ip-set/Abuse/ipv4.
 func TestADNSBLApplyKeepsTheOtherAppliesRecords(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)
@@ -102,6 +104,7 @@ func dnsblUpdate() Request { return Request{Trigger: "manual", Scope: "dnsbl", F
 // THEN ip-set/DNSBLIP/ipv4 holds both of the DNSBL feed's addresses: a dnsbl Update applies no IP group's set, so DNSBLIP's
 // coverage does not rest on one.
 func TestADNSBLUpdateKeepsInDNSBLIPAnAddressAnIPGroupHolds(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	touch(t, filepath.Join(fx.src, "A.txt"), "93.184.216.1\n151.101.1.7\n")
 	if _, err := fx.run(t, manual()); err != nil {
@@ -128,6 +131,7 @@ func TestADNSBLUpdateKeepsInDNSBLIPAnAddressAnIPGroupHolds(t *testing.T) {
 // WHEN the DNSBL feed changes and a dnsbl Update runs
 // THEN ip-set/DNSBLIP/ipv4 holds the DNSBL feed's address alone: none of Abuse's rows reaches it.
 func TestADNSBLUpdatePutsNoIPGroupsRowInDNSBLIP(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.settings["policy/ip"] = map[string]any{}
 	fx.reply(t)
@@ -157,6 +161,7 @@ func TestADNSBLUpdatePutsNoIPGroupsRowInDNSBLIP(t *testing.T) {
 // THEN ip-set/DNSBLIP/ipv4 holds both of the DNSBL feed's addresses, and the continent's list and baseline are as the
 // Update of scope both left them.
 func TestADNSBLUpdateBuildsNoContinent(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	cc := filepath.Join(fx.geoip, "cc")
 	mkdirs(t, cc)
@@ -196,6 +201,7 @@ func TestADNSBLUpdateBuildsNoContinent(t *testing.T) {
 // Update runs, which publishes no Abuse set
 // THEN ip-set/DNSBLIP/ipv4 holds both of the DNSBL feed's addresses.
 func TestADNSBLUpdateMovesNoDNSBLAddressIntoAnIPGroup(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.settings["policy/ip"] = map[string]any{"dedup": true, "pMax": true, "pMaxLimit": 2}
 	touch(t, filepath.Join(fx.src, "A.txt"), "93.184.216.1\n151.101.1.1\n")
@@ -224,6 +230,7 @@ func TestADNSBLUpdateMovesNoDNSBLAddressIntoAnIPGroup(t *testing.T) {
 // THEN every IP list, original and the pipeline's ipsets.state are as the Update of scope both left them, B's list included,
 // and the geo-catalog stays at its generation though the catalog changed.
 func TestADNSBLUpdateWritesNothingOfTheIPSide(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.settings["policy/ip"] = map[string]any{"dedup": true, "pMax": true, "pMaxLimit": 2,
 		"aggregates": []any{map[string]any{"class": "deny"}}}
@@ -262,6 +269,7 @@ func TestADNSBLUpdateWritesNothingOfTheIPSide(t *testing.T) {
 // WHEN the DNSBL feed changes and a manual Update of scope dnsbl runs
 // THEN it publishes DNSBLIP's new set: it reads no IP feed's list.
 func TestADNSBLUpdateReadsNoIPFeedsList(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)
@@ -289,6 +297,7 @@ func TestADNSBLUpdateReadsNoIPFeedsList(t *testing.T) {
 // THEN ip-set/Abuse/ipv4 holds 151.101.1.0/24, though DNSBLIP_v4 comes before Spam_v4 in byte order: no IP group's coverage
 // rests on DNSBLIP's set. The lists' digest follows DNSBLIP's new list.
 func TestADNSBLUpdateLeavesNoHoleWherePMaxCollapsedAnIPGroup(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.settings["policy/ip"] = map[string]any{"dedup": true, "dMax": true, "dMaxLimit": 2, "pMax": true, "pMaxLimit": 2}
 	fx.settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["feeds"].([]any)[0].(map[string]any)["header"] = "Spam"
@@ -334,6 +343,7 @@ const baseIPState = `{"order":["Spam_v4","B_v4","DNSBLIP_v4","DNSBLIP_v6"],"inpu
 // WHEN an Update of scope both runs with no feed, order or policy changed, then one of scope dnsbl
 // THEN ip-set/Abuse/ipv4 holds 151.101.1.0/24: its coverage does not rest on the set the dnsbl Update rebuilds.
 func TestAnUpgradeMovesPMaxsCollapsedRowOffDNSBLIP(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.settings["policy/ip"] = map[string]any{"dedup": true, "dMax": true, "dMaxLimit": 2, "pMax": true, "pMaxLimit": 2}
 	fx.settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["feeds"].([]any)[0].(map[string]any)["header"] = "Spam"
@@ -360,6 +370,7 @@ func TestAnUpgradeMovesPMaxsCollapsedRowOffDNSBLIP(t *testing.T) {
 // WHEN DNSBLIP's action is turned on and a dnsbl Update runs
 // THEN the id holds DNSBLIP's addresses, as after an Update of scope both, and the request carries set_id_taken for it.
 func TestADNSBLUpdateReportsThatDNSBLIPTakesAStoredGroupsID(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.settings["policy/dnsbl"]["dnsblIpAction"] = "Disabled"
 	touch(t, filepath.Join(fx.src, "C.txt"), "93.184.218.1\n")

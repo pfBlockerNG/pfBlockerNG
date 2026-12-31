@@ -149,6 +149,7 @@ func convertedReply(t *testing.T, reply string) string {
 // GIVEN settings as earlier versions stored them
 // THEN the names of the fixture and the IDs of the converted settings are those of the same feeds.
 func TestTheFixtureNamesTheFeedsItConverted(t *testing.T) {
+	t.Parallel()
 	fx := &loopFixture{db: "/db", settings: map[string]map[string]any{"feeds/ipv4": {"groups": []any{map[string]any{"name": "G",
 		"feeds": []any{map[string]any{"header": "A"}}, "customList": "1.1.1.1"}}}}}
 	converted(t, fx.settings)

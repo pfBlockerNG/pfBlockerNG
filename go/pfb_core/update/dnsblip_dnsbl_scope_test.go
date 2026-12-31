@@ -23,6 +23,7 @@ var dnsblipIDs = []string{"ip-set/DNSBLIP/ipv4", "ip-set/DNSBLIP/ipv6"}
 // publishes them; the apply's request lists those two alone, with their action and direction, and the IP group Abuse and
 // the aggregates are neither published nor requested.
 func TestADNSBLUpdatePublishesAndAppliesTheDNSBLIPSetsAlone(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.settings["policy/ip"]["aggregates"] = []any{map[string]any{"class": "deny"}}
 	fx.reply(t)
@@ -59,6 +60,7 @@ func TestADNSBLUpdatePublishesAndAppliesTheDNSBLIPSetsAlone(t *testing.T) {
 // THEN ip-set/DNSBLIP/ipv4 holds 151.101.2.9 alone: the exempt address is left out, as an Update of scope both leaves
 // it out.
 func TestADNSBLUpdateOpensTheDNSBLIPSetForTheExemptGroups(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	touch(t, filepath.Join(fx.src, "D.txt"), "ads.example\n151.101.1.7\n151.101.2.9\n")
 	fx.exempt("feeds/ipv4", "151.101.1.0/24")
@@ -77,6 +79,7 @@ func TestADNSBLUpdateOpensTheDNSBLIPSetForTheExemptGroups(t *testing.T) {
 // WHEN the Custom Source has 151.101.2.9 instead and a manual Update of scope dnsbl runs
 // THEN ip-set/DNSBLIP/ipv4 holds 151.101.1.7 alone.
 func TestADNSBLUpdateReadsTheExemptAddressesFromTheSettings(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	touch(t, filepath.Join(fx.src, "D.txt"), "ads.example\n151.101.1.7\n151.101.2.9\n")
 	fx.exempt("feeds/ipv4", "151.101.1.7")
@@ -99,6 +102,7 @@ func TestADNSBLUpdateReadsTheExemptAddressesFromTheSettings(t *testing.T) {
 // WHEN DNSBLIP's action becomes Disabled and a manual Update of scope dnsbl runs
 // THEN DNSBLIP's sets are removed and the request lists those removals alone; ip-set/Abuse/ipv4 keeps its generation.
 func TestADNSBLUpdateRemovesTheDNSBLIPSetsOnceDNSBLIPIsOff(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)
@@ -138,6 +142,7 @@ func TestADNSBLUpdateRemovesTheDNSBLIPSetsOnceDNSBLIPIsOff(t *testing.T) {
 // WHEN a scheduled Update with nothing due runs
 // THEN the apply does not run: the store holds no generation that an apply did not take, of DNSBLIP or of the IP groups.
 func TestADNSBLApplyIsRecordedBesideTheIPSidesRecords(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)

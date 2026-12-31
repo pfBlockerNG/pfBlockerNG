@@ -139,6 +139,7 @@ func TestAnUnlockedIPInsideAZeroPaddedRangeLeavesTheRestOfTheRangeInTheSet(t *te
 
 // Scenario: an IPv6 unlock is carved out of the IPv6 range that holds it, and other rows stay as they are.
 func TestAnIPv6UnlockIsCarvedOutOfItsRange(t *testing.T) {
+	t.Parallel()
 	got, carved := punch([]string{"2001:db8::/126", "2001:db8::10"}, "ipv6", []netip.Addr{netip.MustParseAddr("2001:db8::1")})
 	if want := []string{"2001:db8::/128", "2001:db8::2/127", "2001:db8::10"}; !slices.Equal(got, want) {
 		t.Errorf("punch = %v, want %v", got, want)
@@ -204,6 +205,7 @@ func TestAnExpiryAddsNothingWhenTheFeedDroppedTheAddress(t *testing.T) {
 
 // Scenario: TableID maps a table back to the resource it is applied from, and refuses any other name.
 func TestTableIDIsTheResourceOfATable(t *testing.T) {
+	t.Parallel()
 	for table, want := range map[string]string{
 		"pfB_Abuse_v4":            "ip-set/Abuse/ipv4",
 		"pfB_Abuse_v6":            "ip-set/Abuse/ipv6",

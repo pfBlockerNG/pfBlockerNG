@@ -10,6 +10,7 @@ import (
 )
 
 func TestAdmissionFailureNeverTruncatesExistingLog(t *testing.T) {
+	t.Parallel()
 	log := independentLog(t)
 	if _, err := log.WriteString("previous-update\n"); err != nil {
 		t.Fatal(err)
@@ -27,6 +28,7 @@ func TestAdmissionFailureNeverTruncatesExistingLog(t *testing.T) {
 }
 
 func TestAdmissionRefusesOrphanArtifactsAndReleasesItsLease(t *testing.T) {
+	t.Parallel()
 	log := independentLog(t)
 	request := log.Name() + ".request"
 	if err := os.Mkdir(request, 0o700); err != nil {
@@ -50,6 +52,7 @@ func TestAdmissionRefusesOrphanArtifactsAndReleasesItsLease(t *testing.T) {
 }
 
 func TestLaunchFailureAfterValidAdmissionReleasesItsLease(t *testing.T) {
+	t.Parallel()
 	log := independentLog(t)
 	lease, err := (&Command{Path: "/bin/true"}).Admit(log.Name())
 	if err != nil {
@@ -74,6 +77,7 @@ func TestLaunchFailureAfterValidAdmissionReleasesItsLease(t *testing.T) {
 }
 
 func TestAdmissionLaunchTransfersOwnershipAndParentCloseDoesNotUnlock(t *testing.T) {
+	t.Parallel()
 	p, dir := independentProgram(t)
 	log := independentLog(t)
 	lease, err := (&Command{Path: p.Path}).Admit(log.Name())

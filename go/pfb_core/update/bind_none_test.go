@@ -10,6 +10,7 @@ import (
 // WHEN a forced download runs with the address that binds nothing, which pfSense sends for such an interface
 // THEN both downloads fail for that reason, and the group's set is as before.
 func TestAFeedWhoseInterfaceHasNoAddressKeepsItsList(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.useShared(t)
 	if _, err := fx.run(t, manual()); err != nil {

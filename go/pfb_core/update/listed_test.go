@@ -9,6 +9,7 @@ import (
 // Scenario (#4300): a list is told by what the settings say of its name, and by the name for one that they have no more: only an earlier
 // version published a list <group>_custom_v4 of what is typed, and a feed can have such a name too.
 func TestListKind(t *testing.T) {
+	t.Parallel()
 	kind := ListKind(map[string]map[string]any{"feeds/ipv4": {"feeds": []any{sharedFeed("id-a", "A"), sharedFeed("id-c", "C_custom"), typedFeed("id-m", "Mine", "192.0.2.1"), typedFeed("id-n", "Names", "www.example.com")},
 		"groups": []any{uses("Off", "Disabled", "deny", "id-a", local("country", "NL", "Holland"), local("asn", "AS64500", "Example"))}}})
 	for name, want := range map[string]string{"A_v4": KindFeed, "C_custom_v4": KindFeed, "Mine_v4": KindCustom, "Names_v4": KindResolved, "Holland_v4": KindGeoIP, "Example_v4": KindFeed,
@@ -22,6 +23,7 @@ func TestListKind(t *testing.T) {
 // GIVEN a feed with a wide network in a group whose CIDR limit cuts it WHEN an address outside of what is left is exempt
 // THEN the feed is not said to have it.
 func TestTheExemptListsKnowTheCIDRLimit(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	touch(t, filepath.Join(dir, "id-a.parsed.ip"), "10.0.0.0/8\n")
 	for limit, want := range map[int64]int{0: 1, 24: 0} {

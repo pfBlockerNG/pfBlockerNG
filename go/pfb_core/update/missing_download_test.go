@@ -41,6 +41,7 @@ func days(t *testing.T) (next func()) {
 // Scenario Outline: the saved download of a feed of each kind is gone
 // THEN it is missing until the retry Update downloaded it.
 func TestADownloadIsMissingInTheFolderOfItsKind(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.mustRun(t, Request{Trigger: "manual", Scope: "both", Force: "none"})
 	for _, file := range []string{"original/A_v4.orig", "dnsbl/D.orig"} {
@@ -146,6 +147,7 @@ func TestALaterDownloadEndsTheWaitOfTheDay(t *testing.T) {
 // Scenario: the failed downloads are cleared while an Update runs that read a feed as tried today
 // THEN no later save of that Update brings that back.
 func TestAResetDuringAnUpdateStandsForAFeedTriedToday(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	touch(t, filepath.Join(dir, updaterStateName), `{"pendingFeeds":[],"failuresDay":"2026-11-26","unmade":["ipv4:A_v4"]}`)
 	u := &updater{stateDir: dir, state: readUpdaterState(dir)}

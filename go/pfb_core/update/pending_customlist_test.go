@@ -59,6 +59,7 @@ func (fx *loopFixture) published(t *testing.T, folder, name string) string {
 // WHEN its text changes, or it is no longer a Domain/AS list, and a Reload of both scopes runs
 // THEN its published entries are those of the new text, and the apply carries the token of the change.
 func TestAReloadBuildsAChangedTypedCustomList(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, kind, folder, list string
 		before                   string
@@ -92,6 +93,7 @@ func TestAReloadBuildsAChangedTypedCustomList(t *testing.T) {
 
 // WHEN a Reload of one scope runs THEN it builds the text that the settings have and settles nothing: the change may be of the other scope too.
 func TestAOneScopeReloadBuildsAChangedCustomListAndSettlesNothing(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.group("ipv4")["customList"] = "198.51.100.7"
 	fx.answer(t, "tok-A", true)
@@ -112,6 +114,7 @@ func TestAOneScopeReloadBuildsAChangedCustomListAndSettlesNothing(t *testing.T) 
 // WHEN a feed is added, the first one's source has new content, and an Update with force download or both runs
 // THEN the new feed is published, the first one stays as it was, and the apply carries the token.
 func TestAForcedDownloadBuildsANewFeedOfANeverList(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ kind, folder, first, second, old, added, addedList string }{
 		{"ipv4", "original", "A_v4.parsed.ip", "N_v4.parsed.ip", "93.184.216.1", "93.184.218.1", "93.184.218.1"},
 		{"dnsbl", "dnsbl", "D.parsed.ndjson", "N.parsed.ndjson", `["d","ads.example"]`, "new.example", `["d","new.example"]`},

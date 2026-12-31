@@ -11,6 +11,7 @@ import (
 // record is an install lifecycle's: an Update asked with a pkgOp alone hands the apply a request it takes, with no lifecycle,
 // so the apply never fails after the pre-hook ran.
 func TestAnUpdateWithAPkgOpAloneHandsTheApplyNoLifecycle(t *testing.T) {
+	t.Parallel()
 	u := &updater{req: Request{Trigger: "manual", Scope: "ip", Force: "none", PkgOp: "upgrade"}, off: true}
 	r, err := u.request()
 	if err != nil {
@@ -28,6 +29,7 @@ func TestAnUpdateWithAPkgOpAloneHandsTheApplyNoLifecycle(t *testing.T) {
 // to the apply's request, so the apply drops that record once it applies; without it Core would start an apply for it at every
 // quarter hour.
 func TestAnUpdateWithAnInstallLifecycleHandsItToTheApply(t *testing.T) {
+	t.Parallel()
 	u := &updater{req: Request{Trigger: "apply", Lifecycle: "install", PkgOp: "upgrade"}, off: true}
 	r, err := u.request()
 	if err != nil {

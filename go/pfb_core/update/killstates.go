@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 )
 
@@ -51,7 +50,7 @@ func (u *updater) killStates() error {
 		ctx, cancel := killContext()
 		defer cancel()
 		var a link.TablesAnswer
-		a, err = process.Tables(ctx, []string{"kill-listed"}, []byte(request.String()))
+		a, err = u.loop.link.Tables(ctx, []string{"kill-listed"}, []byte(request.String()))
 		ended = fmt.Sprintf("ended %d connections of listed addresses", a.Ended)
 		if err != nil && a.Err == "" { // no answer came: the Outpost may have ended some
 			ended = "the number of connections ended is not known"

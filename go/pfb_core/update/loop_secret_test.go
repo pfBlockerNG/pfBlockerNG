@@ -17,6 +17,7 @@ import (
 // address (127.0.0.1) is read as a local one, without its credentials, as today. None holds the password or the userinfo in any form the run
 // could write it in (raw, percent-encoded, or as the Basic authorization the feed server was sent) (issue #4038, 9j-2).
 func TestNoFileOfAnUpdateHoldsAFeedsCredentials(t *testing.T) {
+	t.Parallel()
 	const user, password = "e2e-feed-user", "Hunter2-Secret.9q"
 	userinfo := user + ":" + password
 	basic := base64.StdEncoding.EncodeToString([]byte(userinfo))

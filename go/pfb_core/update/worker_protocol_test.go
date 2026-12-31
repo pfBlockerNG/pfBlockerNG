@@ -16,6 +16,7 @@ import (
 )
 
 func TestWorkerTerminalStatusesPreserveActualProgramDisposition(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, body, message string
 		exit, signal        int
@@ -61,6 +62,7 @@ func TestWorkerTerminalRecordPreservesCoreDumpAsData(t *testing.T) {
 }
 
 func TestWorkerSpawnFailurePublishesFailureAndReleasesOwnership(t *testing.T) {
+	t.Parallel()
 	log := independentLog(t)
 	_, err := (&Command{Path: filepath.Join(t.TempDir(), "missing")}).Run(context.Background(), Request{Trigger: "apply"}, log)
 	if err == nil {
@@ -73,6 +75,7 @@ func TestWorkerSpawnFailurePublishesFailureAndReleasesOwnership(t *testing.T) {
 }
 
 func TestWorkerRequiresValidReleaseAndRequestBeforeLaunchingProgram(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"EOF", "wrong byte", "malformed request", "missing descriptors"} {
 		t.Run(mode, func(t *testing.T) {
 			p, dir := program(t, `echo unadmitted > "$D/started"`)
@@ -160,6 +163,7 @@ func TestWorkerRequiresValidReleaseAndRequestBeforeLaunchingProgram(t *testing.T
 }
 
 func TestWorkerControlDescriptorsDoNotKeepLockInSurvivingService(t *testing.T) {
+	t.Parallel()
 	p, dir := program(t, `sh -c 'exec 4<> "$D/service"; echo ready > "$D/service-ready"; read release <&4; echo done > "$D/service-done"' &
 while [ ! -f "$D/service-ready" ]; do :; done
 printf '{"version":1}\n' >&3`)
@@ -168,9 +172,7 @@ printf '{"version":1}\n' >&3`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(p.Path, []byte(strings.Replace(string(body), "D='", "export D='", 1)), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	executable(t, p.Path, strings.Replace(string(body), "D='", "export D='", 1))
 	if err := syscall.Mkfifo(filepath.Join(dir, "service"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -197,6 +199,7 @@ printf '{"version":1}\n' >&3`)
 }
 
 func TestWorkerRetainsFinalOutputAfterObserverLeaves(t *testing.T) {
+	t.Parallel()
 	p, dir := program(t, `exec 4<> "$D/release"
 printf 'early-output\n'
 echo ready > "$D/ready"

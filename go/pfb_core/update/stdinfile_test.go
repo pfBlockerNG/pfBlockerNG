@@ -7,6 +7,7 @@ import (
 )
 
 func TestTheProgramsStdinIsARegularFileNeverAPipe(t *testing.T) {
+	t.Parallel()
 	p, dir := program(t, `echo ran > "$D/ran"; [ -f /dev/fd/0 ] || echo "fd 0" > "$D/notfile"`)
 	if _, err := runCmd(t, p, Request{Trigger: "manual"}, newLog(t)); err != nil {
 		t.Fatalf("Run = %v", err)

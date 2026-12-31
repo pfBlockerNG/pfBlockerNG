@@ -20,6 +20,7 @@ import (
 // WHEN a scheduled Update runs that names one feed only
 // THEN the feeds it does not fetch keep their last lists too.
 func TestAnUpdateOfOneFeedAfterARebootKeepsTheOthersLists(t *testing.T) {
+	t.Parallel()
 	fx := newLostListsFixture(t)
 	fx.update(t, manual())
 	fx.reboot(t)
@@ -34,6 +35,7 @@ func TestAnUpdateOfOneFeedAfterARebootKeepsTheOthersLists(t *testing.T) {
 // The copies are on the disk a RAM-disk box spares: WHEN no list changed THEN an Update writes none again, and WHEN one did THEN
 // it writes that one.
 func TestOnlyAChangedListIsCopiedAgain(t *testing.T) {
+	t.Parallel()
 	fx := newLostListsFixture(t)
 	fx.update(t, manual())
 	stat := func(list string) os.FileInfo {
@@ -68,6 +70,7 @@ func TestOnlyAChangedListIsCopiedAgain(t *testing.T) {
 
 // WHEN the copies cannot be written THEN the Update publishes the lists all the same, and reports it for each kind.
 func TestListsThatCannotBeKeptAreReportedAndTheUpdateGoesOn(t *testing.T) {
+	t.Parallel()
 	fx := newLostListsFixture(t)
 	touch(t, filepath.Join(fx.state, "lists"), "a file, so no folder can be made")
 	fx.update(t, manual())
@@ -85,6 +88,7 @@ func TestListsThatCannotBeKeptAreReportedAndTheUpdateGoesOn(t *testing.T) {
 // WHEN a feed is fetched again but holds no domain (an error page)
 // THEN its last rows stay, as they do while its files are there, and so does their copy.
 func TestAFeedFetchedWithNoDomainAfterARebootKeepsItsLastRows(t *testing.T) {
+	t.Parallel()
 	fx := newLostListsFixture(t)
 	fx.update(t, manual())
 	for range 2 {
@@ -97,6 +101,7 @@ func TestAFeedFetchedWithNoDomainAfterARebootKeepsItsLastRows(t *testing.T) {
 
 // WHEN the copy of a feed that cannot be fetched is damaged THEN that feed alone is missing, and it is reported.
 func TestADamagedCopyCostsItsOwnFeedAlone(t *testing.T) {
+	t.Parallel()
 	fx := newLostListsFixture(t)
 	fx.update(t, manual())
 	for _, list := range []string{"dnsbl/D.parsed.ndjson", "ip/A_v4.parsed.ip"} {
@@ -118,6 +123,7 @@ func TestADamagedCopyCostsItsOwnFeedAlone(t *testing.T) {
 // GIVEN a feed at the retry cap of failed downloads, which leaves no fail marker, after a reboot took its files
 // WHEN its server is back THEN the next manual Update fetches it: a list put back from its copy is no fetched feed.
 func TestAFeedPastTheRetryCapIsFetchedAgainOnceItsServerIsBack(t *testing.T) {
+	t.Parallel()
 	fx := newLostListsFixture(t)
 	fx.settings["ingest"]["skipFeedLimit"] = 1
 	fx.reply(t)
@@ -140,6 +146,7 @@ func TestAFeedPastTheRetryCapIsFetchedAgainOnceItsServerIsBack(t *testing.T) {
 // GIVEN a reboot that took the database folder
 // WHEN an Update of the IP lists alone runs THEN DNSBLIP, which only a DNSBL build makes, is what the last one made.
 func TestAnIPUpdateAfterARebootKeepsDNSBLIP(t *testing.T) {
+	t.Parallel()
 	fx := newLostListsFixture(t)
 	fx.update(t, manual())
 	fx.reboot(t)
@@ -153,6 +160,7 @@ func TestAnIPUpdateAfterARebootKeepsDNSBLIP(t *testing.T) {
 
 // DNSBLIP's IPv6 addresses come from a list of their own, which is kept as the others are.
 func TestAFeedsIPv6AddressesStayInDNSBLIPAfterAReboot(t *testing.T) {
+	t.Parallel()
 	fx := newLostListsFixture(t)
 	fx.serve("D", "ads.example\n2606:4700::5\n")
 	fx.update(t, manual())
@@ -167,6 +175,7 @@ func TestAFeedsIPv6AddressesStayInDNSBLIPAfterAReboot(t *testing.T) {
 // WHEN an Update runs that does not build that list
 // THEN the connections to its addresses are still left alone.
 func TestAPermitListIsExemptFromKillStatesAfterAReboot(t *testing.T) {
+	t.Parallel()
 	for name, req := range map[string]Request{
 		"one feed": {Trigger: "scheduled", Feeds: []string{"ipv4:B_v4"}},
 		"DNSBL":    {Trigger: "manual", Scope: "dnsbl"},
@@ -194,6 +203,7 @@ func TestAPermitListIsExemptFromKillStatesAfterAReboot(t *testing.T) {
 
 // WHEN an Update was stopped while it wrote a copy THEN the next one removes what it left.
 func TestAHalfWrittenCopyIsRemoved(t *testing.T) {
+	t.Parallel()
 	fx := newLostListsFixture(t)
 	fx.update(t, manual())
 	left := filepath.Join(fx.state, "lists", "ip", ".kept-123")
@@ -208,6 +218,7 @@ func TestAHalfWrittenCopyIsRemoved(t *testing.T) {
 // WHEN it is removed, and configured again while its server is still down
 // THEN nothing of its old list comes back, as without the reboot.
 func TestAFeedRemovedAfterItWasPutBackLeavesNoList(t *testing.T) {
+	t.Parallel()
 	fx := newLostListsFixture(t)
 	fx.update(t, manual())
 	fx.reboot(t)
@@ -226,6 +237,7 @@ func TestAFeedRemovedAfterItWasPutBackLeavesNoList(t *testing.T) {
 
 // GIVEN feeds put back by an Update that did not run them THEN an apply fetches them, as it does a feed that has no list.
 func TestAnApplyFetchesAFeedPutBack(t *testing.T) {
+	t.Parallel()
 	fx := newLostListsFixture(t)
 	fx.update(t, manual())
 	fx.reboot(t)
@@ -241,6 +253,7 @@ func TestAnApplyFetchesAFeedPutBack(t *testing.T) {
 
 // A Blacklist category is read from the database folder, so a reboot takes its source too.
 func TestACategoryKeepsItsListAfterAReboot(t *testing.T) {
+	t.Parallel()
 	fx := newLostListsFixture(t)
 	fx.settings["schedule"] = map[string]any{"categoryUpdates": true, "categoryProviders": []any{
 		map[string]any{"id": "UT1", "title": "UT1", "selected": true, "categories": "games"}}}
@@ -256,6 +269,7 @@ func TestACategoryKeepsItsListAfterAReboot(t *testing.T) {
 
 // An Update can be stopped while it fetches the IP feeds: the DNSBL lists it has published by then are kept already.
 func TestTheDNSBLListsAreKeptBeforeTheIPFeedsRun(t *testing.T) {
+	t.Parallel()
 	fx := newLostListsFixture(t)
 	var kept error
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -276,6 +290,7 @@ func TestTheDNSBLListsAreKeptBeforeTheIPFeedsRun(t *testing.T) {
 // WHEN a feed is disabled and another cannot be fetched after a reboot
 // THEN the disabled one leaves the blocklists and its copy goes, while the failed one stays.
 func TestADisabledFeedIsNotPutBack(t *testing.T) {
+	t.Parallel()
 	fx := newLostListsFixture(t)
 	fx.update(t, manual())
 	for _, id := range []string{"feeds/ipv4", "feeds/dnsbl"} {
@@ -299,6 +314,7 @@ func TestADisabledFeedIsNotPutBack(t *testing.T) {
 // WHEN a feed put back after a reboot cannot be fetched
 // THEN the closing report dates it by its list, and does not say that it has none yet.
 func TestTheClosingReportDatesAFeedPutBack(t *testing.T) {
+	t.Parallel()
 	fx := newLostListsFixture(t)
 	fx.update(t, manual())
 	when := time.Unix(1_000_000_000, 0)

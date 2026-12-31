@@ -15,6 +15,7 @@ import (
 // WHEN the sources change again THEN no Update but a forced download of all feeds follows them;
 // WHEN that one fails THEN the lists stay, and no retry is asked for.
 func TestAFeedDownloadedOnceIsDownloadedOnceMoreAfterItsFolderWasLost(t *testing.T) {
+	t.Parallel()
 	manualWith := func(force string) Request { return Request{Trigger: "manual", Scope: "both", Force: force} }
 	updates := map[string]Request{"an Update": manual(), "an apply": {Trigger: "apply"}, "a Reload": manualWith("parse"),
 		"a forced download": manualWith("download")}

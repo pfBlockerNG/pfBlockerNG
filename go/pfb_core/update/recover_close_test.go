@@ -13,6 +13,7 @@ import (
 // recovery records it as a failed Update and closes its receipt, so GetUpdate's view reads that failure instead of answering
 // unavailable until the next Update starts (issue #4519).
 func TestRecoveryClosesAReceiptWhoseWorkerDiedBeforeReportingAnything(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		result *string // nil: no result file
@@ -53,6 +54,7 @@ func TestRecoveryClosesAReceiptWhoseWorkerDiedBeforeReportingAnything(t *testing
 // its receipt still reads and recovery records the Update's result: a clock step never makes a completion unreadable, which
 // would refuse every later poll and admission until the receipt is removed by hand (issue #4519).
 func TestAnUpdateEndingBeforeItsRecordedStartIsStillRecorded(t *testing.T) {
+	t.Parallel()
 	log := independentLog(t)
 	c := withResult(t, `{"version":1,"outcomes":{"ipv4:a":"success"}}`+"\n", 0)
 	a, err := c.Admit(log.Name())
@@ -78,6 +80,7 @@ func TestAnUpdateEndingBeforeItsRecordedStartIsStillRecorded(t *testing.T) {
 // WHEN the clock stepped back and a worker that reported a result died before publishing completion THEN recovery still
 // records what it reported: the receipt it salvages stays readable (issue #4519).
 func TestASalvagedResultIsRecordedAfterTheClockSteppedBack(t *testing.T) {
+	t.Parallel()
 	log := independentLog(t)
 	ahead := `"startedAt":` + strconv.FormatInt(time.Now().Unix()+3600, 10)
 	if err := os.WriteFile(log.Name()+".status", []byte(strings.Replace(validWorkerJSON(t), `"startedAt":100`, ahead, 1)), 0o600); err != nil {
@@ -100,6 +103,7 @@ func TestASalvagedResultIsRecordedAfterTheClockSteppedBack(t *testing.T) {
 // WHEN the clock stepped back and a worker died before it reported anything THEN the receipt recovery closes stays readable:
 // a clock step never makes it refuse every later poll and admission (issue #4519).
 func TestAReceiptClosedAfterTheClockSteppedBackStaysReadable(t *testing.T) {
+	t.Parallel()
 	log := independentLog(t)
 	started := time.Now().Unix() + 3600
 	ahead := `"startedAt":` + strconv.FormatInt(started, 10)

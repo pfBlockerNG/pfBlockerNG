@@ -71,6 +71,7 @@ func TestADownloadThatConvertedIsNotConvertedAgainForTheLocale(t *testing.T) {
 
 // The loop gives stage 5 the locale the snapshot configures.
 func TestTheLoopGivesTheExtrasTheConfiguredLocale(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.settings["extras"] = map[string]any{"maxmindLocale": "pt-BR"}
 	fx.reply(t)

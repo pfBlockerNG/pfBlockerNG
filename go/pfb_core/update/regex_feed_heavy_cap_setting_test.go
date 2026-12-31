@@ -11,6 +11,7 @@ import (
 // on: a feed of 1,001 rules of more than 200 characters (and few instructions, within the feed's ceiling) is warned of
 // with the cap off, and not with it on, which serves none of them.
 func TestTheRegexCostWarningFollowsTheLengthCapSetting(t *testing.T) {
+	t.Parallel()
 	for _, capped := range []bool{false, true} {
 		s := dnsblTree(t)
 		long := make([]string, 1001)

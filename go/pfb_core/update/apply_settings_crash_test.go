@@ -18,6 +18,7 @@ import (
 //	When the next apply runs
 //	Then the store serves what one uninterrupted apply publishes, no source was asked, and nothing is owed or pending.
 func TestAKilledApplyOfAChangedSettingIsFollowedByTheNext(t *testing.T) {
+	t.Parallel()
 	c := e2eCaseNamed(t, "both_first_run_then_unchanged_then_changed")
 	const first, apply = 0, 1
 	c.Serve = maps.Clone(c.Serve)

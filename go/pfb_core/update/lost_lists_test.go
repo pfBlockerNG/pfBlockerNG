@@ -125,6 +125,7 @@ func (fx *lostListsFixture) want(t *testing.T, id string, want ...string) {
 // WHEN the server is back and the retry runs
 // THEN the feeds are fetched again and their new lists replace the kept ones.
 func TestAFeedThatCannotBeFetchedAfterARAMDiskRebootKeepsItsLastList(t *testing.T) {
+	t.Parallel()
 	fx := newLostListsFixture(t)
 	fx.update(t, manual())
 	before := fx.snapshotFile(t)
@@ -168,6 +169,7 @@ func TestAFeedThatCannotBeFetchedAfterARAMDiskRebootKeepsItsLastList(t *testing.
 // WHEN the removed feeds are configured again while their server is down
 // THEN nothing of their old lists comes back.
 func TestARemovedFeedLeavesTheBlocklistsThoughAnotherFeedFails(t *testing.T) {
+	t.Parallel()
 	fx := newLostListsFixture(t)
 	fx.update(t, manual())
 	fx.reboot(t)
@@ -190,6 +192,7 @@ func TestARemovedFeedLeavesTheBlocklistsThoughAnotherFeedFails(t *testing.T) {
 
 // WHEN a feed has never been fetched and its download fails THEN the other feeds are built and published.
 func TestAFeedNeverFetchedDoesNotStopTheOthers(t *testing.T) {
+	t.Parallel()
 	fx := newLostListsFixture(t)
 	fx.down("A", "D")
 	fx.update(t, manual())

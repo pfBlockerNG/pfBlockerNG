@@ -32,6 +32,7 @@ func (fx *loopFixture) listScript(t *testing.T, name, body string) {
 // GIVEN a variant that is never updated, with the address of its feed and a pre-script of its own
 // WHEN a group takes it in place of its feed THEN its list is what its script makes of the feed's saved copy: no later check would.
 func TestAVariantThatIsNeverUpdatedRunsItsOwnScript(t *testing.T) {
+	t.Parallel()
 	fx := sharedFixture(t)
 	fx.listScript(t, "ip_pre_x.sh", "echo 93.184.240.1 > \"$1\"")
 	touch(t, filepath.Join(fx.src, "A.txt"), "93.184.250.1\n")
@@ -48,6 +49,7 @@ func TestAVariantThatIsNeverUpdatedRunsItsOwnScript(t *testing.T) {
 
 // Scenario Outline: what a variant that takes the place of its feed starts with; the sources of both have changed since
 func TestWhatAVariantStartsWith(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, state, script, own, want string }{
 		{name: "on, with its own address: the list of the feed, until it is due", state: "enabled", own: "V", want: "93.184.216.1"},
 		{name: "on Hold, with a script of its own: what that makes of the saved copy", state: "hold", script: "ip_pre_x.sh", own: "A", want: "93.184.240.1"},
@@ -143,6 +145,7 @@ func TestThePostHookIsToldOfTheGroupsOfAnUpdateThatWasCutOff(t *testing.T) {
 
 // GIVEN nothing that is due WHEN the DNSBL manifest is gone THEN a scheduled Update makes it again.
 func TestALostManifestOfSharedFeedsIsMadeAgain(t *testing.T) {
+	t.Parallel()
 	fx := sharedFixture(t)
 	if err := fx.storeOf().Remove(dnsbl.ManifestID); err != nil {
 		t.Fatal(err)
@@ -155,6 +158,7 @@ func TestALostManifestOfSharedFeedsIsMadeAgain(t *testing.T) {
 
 // Scenario (#4986): a DNSBL snapshot that pfB-DNS cannot load is built again by the next scheduled Update, with no feed due.
 func TestADamagedSnapshotIsMadeAgain(t *testing.T) {
+	t.Parallel()
 	fx := sharedFixture(t)
 	path := filepath.Join(fx.state, "dnsbl.snapshot")
 	good, err := os.ReadFile(path)
@@ -173,6 +177,7 @@ func TestADamagedSnapshotIsMadeAgain(t *testing.T) {
 // GIVEN a feed on Hold and one that is not WHEN both are due THEN the schedule is told of both, and that the second alone was checked.
 // A forced download that reaches the feeds on Hold downloads the first too.
 func TestTheScheduleIsToldOfEachDueFeed(t *testing.T) {
+	t.Parallel()
 	fx := sharedFixture(t)
 	rows(fx.settings["feeds/ipv4"]["feeds"])[0]["state"] = "hold"
 	fx.reply(t)
@@ -191,6 +196,7 @@ func TestTheScheduleIsToldOfEachDueFeed(t *testing.T) {
 
 // GIVEN a folder of the lists that cannot be recovered THEN each feed in it has a failure that says so.
 func TestAFolderThatCannotBeRecoveredIsAFailureOfItsFeeds(t *testing.T) {
+	t.Parallel()
 	fx := sharedFixture(t)
 	original := filepath.Join(fx.db, "original")
 	if err := os.Rename(original, original+"2"); err != nil {
@@ -210,6 +216,7 @@ func TestAFolderThatCannotBeRecoveredIsAFailureOfItsFeeds(t *testing.T) {
 // THEN the failure is of the parse and says how many lines could not be read; a Reload of the copy of before, which works, leaves it open,
 // and so does no later good download.
 func TestAFailedParseOfANewDownloadOutlivesAReload(t *testing.T) {
+	t.Parallel()
 	fx := sharedFixture(t)
 	touch(t, filepath.Join(fx.src, "A.txt"), "no list\nat all\n")
 	due := scheduled("ipv4:" + feedID("ipv4", "A"))
@@ -227,6 +234,7 @@ func TestAFailedParseOfANewDownloadOutlivesAReload(t *testing.T) {
 
 // GIVEN a page in place of a list, and the setting that wants a script for it THEN the failure names what the download is.
 func TestAFailureNamesWhatTheDownloadIs(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.settings["ingest"]["requireConverterScripts"] = true
 	touch(t, filepath.Join(fx.src, "A.txt"), "<!DOCTYPE html>\n<html><body>93.184.216.1</body></html>\n")
@@ -240,6 +248,7 @@ func TestAFailureNamesWhatTheDownloadIs(t *testing.T) {
 
 // GIVEN a CSV list that has a shipped script, and a feed without one THEN the failure names the script, also with that setting off.
 func TestAFailureNamesTheScriptOfACSVList(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.settings["ingest"]["requireConverterScripts"] = false
 	touch(t, filepath.Join(fx.src, "D.txt"), "domain, category, score\na.example.com,1,99\n")
@@ -254,6 +263,7 @@ func TestAFailureNamesTheScriptOfACSVList(t *testing.T) {
 
 // GIVEN an AS number in a group WHEN the ASN data is new and nothing is due THEN the quarter hour takes its networks.
 func TestTheQuarterHourTakesNewASNData(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.asns(t, "7")
 	fx.group("ipv4")["feeds"] = []any{map[string]any{"header": "Example", "state": "enabled", "format": "asn", "url": "AS64500"}}
@@ -273,6 +283,7 @@ func TestTheQuarterHourTakesNewASNData(t *testing.T) {
 // The failure of a list has the name that the settings give it, though that ends as a family's lists do, and a category's has its provider;
 // what the build finds in a list is a failure of it too.
 func TestTheFailureOfAListNamesIt(t *testing.T) {
+	t.Parallel()
 	feed := &feedset.List{Kind: "ipv4", Stem: "x", Name: "X_v4", Origin: feedset.Download}
 	category := &feedset.List{Kind: "dnsbl", Stem: "category-ut1-games", Name: "UT1_games", Origin: feedset.Category, Ref: "ut1/games"}
 	set := feedset.Set{Lists: []*feedset.List{feed, category}, Groups: []feedset.Group{{Name: "G", Uses: []feedset.Use{{List: feed}}}, {Name: "H", Uses: []feedset.Use{{List: category}}}}}
@@ -290,6 +301,7 @@ func TestTheFailureOfAListNamesIt(t *testing.T) {
 
 // The stage of the lists has every setting that a parse reads, but the CIDR limit, which is a step of the groups, and the ICANN TLDs.
 func TestTheStageOfTheListsHasTheSettingsOfTheParse(t *testing.T) {
+	t.Parallel()
 	var ip, names strings.Builder
 	for _, on := range []bool{true, false} {
 		mode := map[bool]string{true: "strict", false: "tolerant"}[on]

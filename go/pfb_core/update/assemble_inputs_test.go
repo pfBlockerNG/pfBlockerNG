@@ -27,6 +27,7 @@ func (fx *loopFixture) replyPending(t *testing.T, pending bool) {
 // WHEN the loop builds its stage
 // THEN the fetcher every per-feed stage uses runs the ADR-49 sanity scan exactly when the switch is on.
 func TestTheFeedSanitySwitchReachesTheFetcher(t *testing.T) {
+	t.Parallel()
 	for _, on := range []bool{true, false} {
 		fx := newLoopFixture(t)
 		fx.settings["ingest"]["feedSanity"] = on
@@ -48,6 +49,7 @@ func TestTheFeedSanitySwitchReachesTheFetcher(t *testing.T) {
 // WHEN the loop builds its stage
 // THEN the DNSBL stage parses with that mode and with the PSL's ICANN TLDs, which an Adblock feed's hostnames need (#4273).
 func TestTheParseModeAndTheICANNTLDsReachTheDNSBLStage(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"strict", "ports", "lenient"} {
 		fx := newLoopFixture(t)
 		fx.settings["ingest"]["dnsblParseMode"] = mode
@@ -71,6 +73,7 @@ func TestTheParseModeAndTheICANNTLDsReachTheDNSBLStage(t *testing.T) {
 // WHEN the loop builds its stage
 // THEN the DNSBL stage has no ICANN TLDs (an Adblock feed keeps no hostname) and the log says why, with the read error.
 func TestAnUnreadablePSLIsLoggedWithItsError(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.reply(t)
 	os.Remove(filepath.Join(fx.share, "dnsbl_psl"))

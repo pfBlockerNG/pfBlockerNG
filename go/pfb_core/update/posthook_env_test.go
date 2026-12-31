@@ -11,6 +11,7 @@ import (
 // pass appended the group's DNSBL_<group> alias; the hook page's help says "DNSBL_* groups"). The apply request keeps the
 // settings' names (dnsblset.go): only the hook's spelling is the alias.
 func TestThePostHookNamesTheChangedDNSBLGroupsAsDNSBLAliases(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	c := &Command{Path: fx.applyDir + "/apply.sh", Loop: fx.loop()}
 	if _, err := c.Run(context.Background(), manual(), fx.log); err != nil {
@@ -33,6 +34,7 @@ func TestThePostHookNamesTheChangedDNSBLGroupsAsDNSBLAliases(t *testing.T) {
 // PFB_DNSBL_CHANGED is 1 when the Core Updater published a changed DNSBL build, even when the apply reports no DNSBL change
 // of its own: pfB-DNS takes the build from Core, not from the apply.
 func TestThePostHookSaysDNSBLChangedWhenCorePublishedAChangedBuild(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	touch(t, fx.applyDir+"/dnsbl-unchanged", "")
 	c := &Command{Path: fx.applyDir + "/apply.sh", Loop: fx.loop()}

@@ -318,8 +318,8 @@ func (u *updater) lineWriter() io.Writer {
 // files; a Blacklist provider's folder is a local folder its categories are read from.
 func (l *Loop) FeedPolicy(ingest, schedule map[string]any) feedfetch.Policy {
 	p := feedfetch.Policy{NoFilter: !flag(ingest, "feedHostFilter"), LocalDirs: []string{l.ccDir()}}
-	if process.Linked() {
-		p.Local = localFeed
+	if l.link.Linked() {
+		p.Local = l.localFeed
 	}
 	for _, r := range rows(schedule["categoryProviders"]) {
 		if id := str(r, "id"); id != "" && !strings.ContainsAny(id, "/.") {
@@ -343,11 +343,11 @@ func (l *Loop) FeedPolicy(ingest, schedule map[string]any) feedfetch.Policy {
 
 // localFeed has the Outpost's localfeed job write the bytes of the local feed url names to w (#4454): the driver holds the
 // folders a local feed may sit in and reads no file that Core could not. The error is the job's own reason when it gave one.
-func localFeed(ctx context.Context, url string, w io.Writer) error {
+func (l *Loop) localFeed(ctx context.Context, url string, w io.Writer) error {
 	var stderr bytes.Buffer
 	cmd := process.CommandContext(ctx, process.JobPrefix+"localfeed", url)
 	cmd.Stdout, cmd.Stderr = w, &stderr
-	defer process.WithLink(cmd)()
+	defer l.link.WithLink(cmd)()
 	if err := cmd.Run(); err != nil {
 		if reason := process.JobReason(stderr.String()); reason != "" {
 			return errors.New(reason)
@@ -427,12 +427,12 @@ func (u *updater) hookTrigger() string {
 }
 
 func (u *updater) hooks(ctx context.Context, when string, vars map[string]string) {
-	if !process.Linked() { // the Outpost runs the shell and Python ones, from its own hook folder (#4452)
+	if !u.loop.link.Linked() { // the Outpost runs the shell and Python ones, from its own hook folder (#4452)
 		return
 	}
 	vars["TRIGGER"] = u.hookTrigger()
 	runner := hooks.Runner{Dir: u.loop.HookDir, Log: u.sinks.Log, Errors: u.errors, Transcript: u.sinks.Transcript,
-		Hold: u.lock, Credentials: hooks.Sets(u.snap["credentials"])}
+		Hold: u.lock, Credentials: hooks.Sets(u.snap["credentials"]), Link: u.loop.link}
 	runner.Run(ctx, when, hooks.Rows(u.snap["hooks"]), hooks.Context{Lifecycle: u.req.Lifecycle, PkgOp: u.req.PkgOp, Vars: vars})
 }
 
@@ -974,7 +974,7 @@ func (u *updater) applyStage() error {
 	}
 	defer result.Close()
 	var st workerState
-	if err := runNative(u.program, u.lock, result, in, u.log, &st); err != nil {
+	if err := runNative(u.loop.link, u.program, u.lock, result, in, u.log, &st); err != nil {
 		return err
 	}
 	status := -1

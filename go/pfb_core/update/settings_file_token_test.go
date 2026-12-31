@@ -106,6 +106,7 @@ func TestAPackageIsTakenDownWithoutARecordOfIt(t *testing.T) {
 
 // WHEN an Update that settles no token applies the file applied last THEN that file still does not wait.
 func TestTheFileAppliedLastWaitsForNoFurtherApply(t *testing.T) {
+	t.Parallel()
 	fx := newFileFixture(t)
 	if fx.place(t, `"tok-A"`); !fx.waits(t) {
 		t.Fatal("before any Update the change does not wait")
@@ -216,6 +217,7 @@ func TestASettingsFilesTokenWaitsUntilAnApplySucceeds(t *testing.T) {
 // WHEN an Update of one scope applies THEN the change still waits (issue #4621); any of both scopes settles it (issue #6095), and so does the apply of a switched-off package. The file
 // before it, placed again, waits after each of them.
 func TestOnlyAnUpdateOfBothScopesSettlesASettingsFilesToken(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		req   Request
@@ -275,6 +277,7 @@ func TestATokenPlacedWhileAnUpdateRunsStillWaits(t *testing.T) {
 // WHEN files follow one another, each applied THEN one waits exactly when its token is not the one applied last; a file without
 // a token waits for nothing, and once it is applied the file before it waits again; a token outside the rule waits until it is applied too.
 func TestASettingsFileWaitsWhileItsTokenIsNotTheOneAppliedLast(t *testing.T) {
+	t.Parallel()
 	fx := newFileFixture(t)
 	for i, step := range []struct {
 		token string

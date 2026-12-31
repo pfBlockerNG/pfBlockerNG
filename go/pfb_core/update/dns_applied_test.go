@@ -65,6 +65,7 @@ func TestAnUpdateRecordsTheDNSSettingsItStartedWith(t *testing.T) {
 
 // Scenario (#6100): the Update that turns pfBlockerNG off builds nothing, and its settings count as applied all the same.
 func TestTheApplyOfASwitchedOffPackageRecordsTheDNSSettings(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.settings["pfbdns"] = map[string]any{"ztaMode": "monitor", "ztaInterfaces": "lan"}
 	switchedOff(t, fx)

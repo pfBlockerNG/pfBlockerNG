@@ -10,6 +10,7 @@ import (
 
 // The ASN conversion that Core runs of a new database writes an unreadable one to the same error log the Update writes.
 func TestTheASNConversionLogsAnUnreadableFileToTheErrorLog(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	db := filepath.Join(root, "asn.mmdb")
 	var errlog strings.Builder

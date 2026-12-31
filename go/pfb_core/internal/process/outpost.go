@@ -29,19 +29,35 @@ const jobArg = "--outpost-job"
 // linkEnv tells a pfb-core child which descriptor is its copy of the link (WithLink).
 const linkEnv = "OUTPOST_LINK_FD"
 
-// outpost is this process's end of the Outpost link: Core's own (SetLink), or the copy a pfb-core child got from WithLink.
-var outpost *os.File
+// Link is a way to the Outpost. A nil one is this process's own, which the functions of the same names use; the zero one is none.
+// Only a test makes another, so that it shares none with the tests that run beside it (#6669).
+type Link struct {
+	// outpost is an end of the Outpost link: Core's own (SetLink), or the copy a pfb-core child got from WithLink.
+	outpost *os.File
+	// socket, when set, is how Core reaches the Outpost instead (SetSocket): each request, and each pfb-core child, gets a
+	// connection of its own to the Unix socket there, so an Outpost that restarts, or starts after Core, is found by the next one (#4759).
+	socket string
+}
 
-// jobsSocket, when set, is how Core reaches the Outpost instead (SetSocket): each request, and each pfb-core child, gets a
-// connection of its own to the Unix socket there, so an Outpost that restarts, or starts after Core, is found by the next one (#4759).
-var jobsSocket string
+// own is this process's own link.
+var own Link
+
+// NewLink is the link whose Core end is f.
+func NewLink(f *os.File) *Link { return &Link{outpost: f} }
+
+func (l *Link) orOwn() *Link {
+	if l == nil {
+		return &own
+	}
+	return l
+}
 
 func init() {
 	if v, ok := os.LookupEnv(linkEnv); ok {
 		_ = os.Unsetenv(linkEnv) // nothing this process starts inherits it unasked
 		if fd, err := strconv.Atoi(v); err == nil && fd > 2 {
 			syscall.CloseOnExec(fd)
-			outpost = os.NewFile(uintptr(fd), "outpost")
+			own.outpost = os.NewFile(uintptr(fd), "outpost")
 		}
 	}
 	if len(os.Args) > 1 && os.Args[1] == jobArg {
@@ -54,13 +70,19 @@ func init() {
 var ErrUnreachable = errors.New("cannot reach the Outpost")
 
 // SetLink makes f this process's end of the Outpost link; nil is none, as Core without the Outpost.
-func SetLink(f *os.File) { outpost = f }
+func SetLink(f *os.File) { own.outpost = f }
 
 // SetSocket has this process connect to the Outpost's SOCK_SEQPACKET socket at path for each request; "" is none.
-func SetSocket(path string) { jobsSocket = path }
+func SetSocket(path string) { own.socket = path }
 
 // Linked is whether this process has the Outpost link: an end of it, or the socket to connect to, whether or not the Outpost listens.
-func Linked() bool { return outpost != nil || jobsSocket != "" }
+func Linked() bool { return own.Linked() }
+
+// Linked is Linked for l.
+func (l *Link) Linked() bool {
+	l = l.orOwn()
+	return l.outpost != nil || l.socket != ""
+}
 
 // Command is exec.Command for program, or for the stand-in of the Outpost job program names (JobPrefix). A caller sets the
 // command up as usual and calls WithLink once its Env and the ExtraFiles meant for the job are final.
@@ -97,15 +119,19 @@ func resolve(program string, args []string) (string, []string, error) {
 // last extra file. Any other program never gets it. A descriptor the caller appends after it stays with a stand-in: its job never
 // gets one. With a socket the link is a connection made for cmd; one that cannot be made is cmd's error, which it returns instead of
 // starting. The caller calls done once cmd started or will not: it closes this process's copy of that connection.
-func WithLink(cmd *exec.Cmd) (done func()) {
+func WithLink(cmd *exec.Cmd) (done func()) { return own.WithLink(cmd) }
+
+// WithLink is WithLink for l.
+func (l *Link) WithLink(cmd *exec.Cmd) (done func()) {
+	l = l.orOwn()
 	done = func() {}
 	self, err := os.Executable()
-	if !Linked() || err != nil || cmd.Path != self {
+	if !l.Linked() || err != nil || cmd.Path != self {
 		return done
 	}
-	end := outpost
-	if jobsSocket != "" {
-		c, err := conn()
+	end := l.outpost
+	if l.socket != "" {
+		c, err := l.conn()
 		if err == nil {
 			end, err = c.File()
 			_ = c.Close()
@@ -137,21 +163,21 @@ func standIn(argv []string) int {
 	}
 	term := make(chan os.Signal, 1) // from the start: a TERM that comes while the request is sent still reaches the job
 	signal.Notify(term, syscall.SIGTERM)
-	if outpost == nil {
+	if own.outpost == nil {
 		return fail(127, "no Outpost link to run it on")
 	}
 	// os.Stdin, os.Stdout and os.Stderr themselves: a second *os.File on fd 2 would close it when collected
 	files := []*os.File{os.Stdin, os.Stdout, os.Stderr}
-	for fd := 3; fd < int(outpost.Fd()); fd++ {
+	for fd := 3; fd < int(own.outpost.Fd()); fd++ {
 		files = append(files, os.NewFile(uintptr(fd), "job"))
 	}
 	var env []string // only the hook job takes any
 	if argv[0] == "hook" {
 		env = slices.DeleteFunc(os.Environ(), func(e string) bool { return !strings.HasPrefix(e, "PFB_") })
 	}
-	skipped := outpost.Fd() + 1
-	c, err := net.FileConn(outpost)
-	_ = outpost.Close()
+	skipped := own.outpost.Fd() + 1
+	c, err := net.FileConn(own.outpost)
+	_ = own.outpost.Close()
 	if err != nil {
 		return fail(126, "%v", err)
 	}
@@ -193,7 +219,7 @@ func JobReason(out string) string {
 // Listeners asks the Outpost for the listener request name (link.Listeners, link.ListenersUp or link.ListenersDown, #4303)
 // and returns its answer and the sockets it hands over, waiting until deadline at the latest (zero: no deadline).
 func Listeners(ctx context.Context, name string) (link.Bound, []*os.File, error) {
-	c, err := conn()
+	c, err := own.conn()
 	if err != nil {
 		return link.Bound{}, nil, err
 	}
@@ -203,7 +229,12 @@ func Listeners(ctx context.Context, name string) (link.Bound, []*os.File, error)
 
 // Tables asks the Outpost for the tables request args (link.AskTables, #4303), with list as its fd 0 unless it is nil.
 func Tables(ctx context.Context, args []string, list []byte) (link.TablesAnswer, error) {
-	c, err := conn()
+	return own.Tables(ctx, args, list)
+}
+
+// Tables is Tables for l.
+func (l *Link) Tables(ctx context.Context, args []string, list []byte) (link.TablesAnswer, error) {
+	c, err := l.conn()
 	if err != nil {
 		return link.TablesAnswer{}, err
 	}
@@ -213,7 +244,7 @@ func Tables(ctx context.Context, args []string, list []byte) (link.TablesAnswer,
 
 // Platform asks the Outpost for the platform document (link.AskPlatform, #4448).
 func Platform(ctx context.Context) (json.RawMessage, error) {
-	c, err := conn()
+	c, err := own.conn()
 	if err != nil {
 		return nil, err
 	}
@@ -223,7 +254,7 @@ func Platform(ctx context.Context) (json.RawMessage, error) {
 
 // Neighbours asks the Outpost for the platform's neighbour table (link.AskNeighbours, #1621).
 func Neighbours(ctx context.Context) (map[netip.Addr]link.Neighbour, error) {
-	c, err := conn()
+	c, err := own.conn()
 	if err != nil {
 		return nil, err
 	}
@@ -233,7 +264,7 @@ func Neighbours(ctx context.Context) (map[netip.Addr]link.Neighbour, error) {
 
 // Pinholes asks the Outpost for op on pfB-ZTA's pinholes (link.AskPinholes, #5744).
 func Pinholes(ctx context.Context, op string, c link.PinholeChange) ([]link.Pinhole, error) {
-	l, err := conn()
+	l, err := own.conn()
 	if err != nil {
 		return nil, err
 	}
@@ -244,7 +275,7 @@ func Pinholes(ctx context.Context, op string, c link.PinholeChange) ([]link.Pinh
 // OnHangup runs f once the Outpost's end of the link is gone: the Outpost stopped, or it hung up in safe mode (#4451). Without
 // the link it never runs f. The Outpost writes nothing on the link, so the read that waits for the hangup takes nobody's message.
 func OnHangup(f func()) {
-	c, err := conn()
+	c, err := own.conn()
 	if err != nil {
 		return
 	}
@@ -259,20 +290,21 @@ func OnHangup(f func()) {
 	}()
 }
 
-// conn is a connection on this process's end of the Outpost link, or a new one to its socket. That never waits: connect(2) on a
+// conn is a connection on l's end of the Outpost link, or a new one to its socket. That never waits: connect(2) on a
 // non-blocking Unix socket fails at once when the Outpost does not listen or its backlog is full.
-func conn() (*net.UnixConn, error) {
-	if jobsSocket != "" {
-		c, err := net.DialUnix("unixpacket", nil, &net.UnixAddr{Name: jobsSocket, Net: "unixpacket"})
+func (l *Link) conn() (*net.UnixConn, error) {
+	l = l.orOwn()
+	if l.socket != "" {
+		c, err := net.DialUnix("unixpacket", nil, &net.UnixAddr{Name: l.socket, Net: "unixpacket"})
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrUnreachable, err) // err names the socket
 		}
 		return c, nil
 	}
-	if outpost == nil {
+	if l.outpost == nil {
 		return nil, errors.New("no Outpost link")
 	}
-	c, err := net.FileConn(outpost)
+	c, err := net.FileConn(l.outpost)
 	if err != nil {
 		return nil, err
 	}

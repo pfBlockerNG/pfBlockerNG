@@ -509,7 +509,11 @@ func (a *Admission) Launch(ctx context.Context, c *Command, req Request, log *os
 		cmd.ExtraFiles = append(cmd.ExtraFiles, os.Stderr) // the worker's fd 9: its own stderr is the Update log
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	defer process.WithLink(cmd)() // the settings and the apply are Outpost jobs (#4303)
+	var outpost *process.Link
+	if c.Loop != nil {
+		outpost = c.Loop.link
+	}
+	defer outpost.WithLink(cmd)() // the settings and the apply are Outpost jobs (#4303)
 	if err := cmd.Start(); err != nil {
 		fmt.Fprintf(log, "the worker could not start: %v\n", err)
 		// the receipt says why too, so the recovery that settles this Update does not record an interrupted worker
@@ -638,7 +642,7 @@ func runProgram(logPath string, state *workerState, lock, result, log *os.File) 
 		_, err = in.Seek(0, io.SeekStart)
 	}
 	if err == nil {
-		err = runNative(state.Path, lock, result, in, log, state)
+		err = runNative(nil, state.Path, lock, result, in, log, state)
 		if err != nil {
 			state.Failure = err.Error()
 		}
@@ -661,7 +665,7 @@ type holdReport struct {
 // runNative starts program and waits for it. A separate holder inherits the lifetime lock and
 // exits only after program does, so killing this worker does not admit another Update early.
 // The program itself must not receive the lock file (TestInheritedDescriptorsDoNotKeepTheLifetimeLock).
-func runNative(program string, lock, result, in, log *os.File, state *workerState) error {
+func runNative(outpost *process.Link, program string, lock, result, in, log *os.File, state *workerState) error {
 	statusR, statusW, err := os.Pipe()
 	if err != nil {
 		return err
@@ -674,7 +678,7 @@ func runNative(program string, lock, result, in, log *os.File, state *workerStat
 	}
 	hold := exec.Command(self, holdArg, program)
 	hold.ExtraFiles = []*os.File{lock, result, in, log, statusW}
-	defer process.WithLink(hold)()
+	defer outpost.WithLink(hold)()
 	runErr := hold.Start()
 	statusW.Close()
 	if runErr != nil {

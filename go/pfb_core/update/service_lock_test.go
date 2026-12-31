@@ -11,6 +11,7 @@ import (
 )
 
 func TestLifetimeLockIsFreeWhileADetachedServiceStillLives(t *testing.T) {
+	t.Parallel()
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -32,9 +33,7 @@ func TestLifetimeLockIsFreeWhileADetachedServiceStillLives(t *testing.T) {
 	body := "#!/bin/sh\nexport PFB_INHERIT_HELPER=1 PFB_INHERIT_MARKER='" + dir + "/alive' PFB_INHERIT_HOLD='" + dir + "/hold' PFB_INHERIT_PID='" + dir + "/child'\n" +
 		"setsid " + self + " -test.run=^$ >/dev/null 2>&1 &\nexit 0\n"
 	path := filepath.Join(dir, "update.sh")
-	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	executable(t, path, body)
 	log := independentLog(t)
 	if _, err := (&Command{Path: path}).Run(context.Background(), Request{Trigger: "apply"}, log); err != nil {
 		t.Fatalf("%v\n%s", err, logText(t, log))

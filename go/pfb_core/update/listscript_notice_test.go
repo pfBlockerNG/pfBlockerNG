@@ -16,6 +16,7 @@ import (
 // list_script_refused issue, of the set of the feed's first group when it has one, and one failure; WHEN a feed's script is accepted THEN it
 // has none.
 func TestARefusedListScriptRaisesOneIssuePerFeedAndScript(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "ip_pre_ok.sh"), []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)

@@ -21,6 +21,7 @@ import (
 //	When an Update downloads a feed, or asks its source and finds it unchanged, whatever its trigger
 //	Then it reports the feed as checked, as a forced one does a Custom Source, and not one whose download failed or whose source it did not ask
 func TestAnUpdateReportsTheFeedsWhoseSourceAnswered(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.group("ipv4")["customList"] = "93.184.218.1\n"
 	fx.reply(t)
@@ -60,6 +61,7 @@ func TestAnUpdateReportsTheFeedsWhoseSourceAnswered(t *testing.T) {
 
 // WHEN a scheduled Update names a feed on Hold that has its list THEN the occurrence is a success, though no source was asked.
 func TestAHeldFeedThatIsDueSucceedsWithoutACheck(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.reply(t)
 	if _, err := fx.run(t, Request{Trigger: "manual", Scope: "both"}); err != nil {
@@ -81,6 +83,7 @@ func TestAHeldFeedThatIsDueSucceedsWithoutACheck(t *testing.T) {
 // WHEN a scheduled check finds a feed changed on its server, and the feed is built from the answer of that check
 // THEN the feed is reported as checked, and its server was asked once.
 func TestAChangeFoundByItsCheckIsReportedAsChecked(t *testing.T) {
+	t.Parallel()
 	c := e2eCaseNamed(t, "both_first_run_then_unchanged_then_changed")
 	const first, changed = 0, 2
 	c.Steps[changed].Request = Request{Trigger: "scheduled", Feeds: []string{"ipv4:E2E1A_v4"}}
@@ -102,6 +105,7 @@ func TestAChangeFoundByItsCheckIsReportedAsChecked(t *testing.T) {
 
 // WHEN the apply of an Update defers THEN the worker's receipt keeps what the Update checked, and nothing else it reported.
 func TestADeferredReceiptKeepsTheChecksAlone(t *testing.T) {
+	t.Parallel()
 	code := deferredStatus
 	finished := int64(2)
 	kept := workerState{FinishedAt: &finished, ExitCode: &code, Result: Result{Checked: []string{"extra:dcc"},
@@ -114,6 +118,7 @@ func TestADeferredReceiptKeepsTheChecksAlone(t *testing.T) {
 
 // WHEN a worker that reported a check alone died before publishing completion THEN recovery records the check.
 func TestASalvagedCheckIsRecorded(t *testing.T) {
+	t.Parallel()
 	log := independentLog(t)
 	touch(t, log.Name()+".status", validWorkerJSON(t))
 	touch(t, log.Name()+".result", `{"version":1,"outcomes":{},"checked":["extra:dcc"]}`+"\n")
@@ -128,6 +133,7 @@ func TestASalvagedCheckIsRecorded(t *testing.T) {
 
 // WHEN a run answers THEN the check of a download and of a Custom Source is reported, and none of what is made of data that Core has.
 func TestOnlyWhatIsDueByItselfIsReportedAsChecked(t *testing.T) {
+	t.Parallel()
 	for origin, want := range map[feedset.Origin]bool{feedset.Download: true, feedset.Typed: true, feedset.Category: false, feedset.Country: false, feedset.ASN: false} {
 		line := Result{Outcomes: map[string]string{}}
 		(&updater{}).ranList(feedplan.Item{List: &feedset.List{Kind: "ipv4", Stem: "a", Origin: origin}}, feedrun.Result{Answered: true}, &line)

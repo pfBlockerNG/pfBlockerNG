@@ -316,6 +316,7 @@ func TestACountryWithoutDataIsTriedOnce(t *testing.T) {
 // GIVEN lists that an Update made, the RAM disk's folders gone and no source that answers
 // THEN the Update after the restart publishes the same sets, and the downloads are owed.
 func TestAfterARestartTheKeptListsServeTheGroups(t *testing.T) {
+	t.Parallel()
 	fx := sharedFixture(t)
 	want := fx.result(t)
 	for _, dir := range []string{"original", "dnsbl", "deny"} {
@@ -347,6 +348,7 @@ func TestAfterARestartTheKeptListsServeTheGroups(t *testing.T) {
 
 // GIVEN a feed that names a credential set that does not exist THEN no Update asks its source, and each says what is missing.
 func TestASharedFeedWithoutItsCredentialSetSaysSo(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.useShared(t)
 	feed := rows(fx.settings["feeds/ipv4"]["feeds"])[0]
@@ -365,6 +367,7 @@ func TestASharedFeedWithoutItsCredentialSetSaysSo(t *testing.T) {
 
 // GIVEN a feed whose pre-script is no list script THEN the one failure of it names the slot and the script, on each kind of Update.
 func TestASharedFeedWithARefusedScriptSaysSo(t *testing.T) {
+	t.Parallel()
 	fx := sharedFixture(t)
 	rows(fx.settings["feeds/ipv4"]["feeds"])[0]["preScript"] = "gone.sh"
 	fx.reply(t)
@@ -385,6 +388,7 @@ func TestASharedFeedWithARefusedScriptSaysSo(t *testing.T) {
 // GIVEN a feed whose saved copy is gone, and scheduled updates or scheduled work off
 // THEN no quarter hour downloads it, an Update that an Extra starts neither.
 func TestALostCopyOfASharedFeedWaitsWhileScheduledUpdatesAreOff(t *testing.T) {
+	t.Parallel()
 	fx := sharedFixture(t)
 	copyOfA := "original/" + feedID("ipv4", "A") + ".orig"
 	fx.lose(t, copyOfA)
@@ -560,6 +564,7 @@ func (fx *loopFixture) moved(t *testing.T, ids map[string]any) {
 
 // A list that was kept for a restart moves too, and files that the list of the new name has already are not replaced.
 func TestTheFilesOfAFeedMoveOnce(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	file := func(name string) string { b, _ := os.ReadFile(filepath.Join(dir, name)); return string(b) }
 	for name, text := range map[string]string{"A_v4.parsed.ip": "a", "A_v4.orig": "a", "A_v4.fail": "", "AB_v4.orig": "ab", "u.parsed.ip": "u", "x.orig": "x", "Y.orig": "y"} {
@@ -592,6 +597,7 @@ func TestTheFilesOfAFeedMoveOnce(t *testing.T) {
 // WHEN the group has a variant of it instead, on Hold, with another name and format
 // THEN the next apply asks no source: the group has the list of before, and the variant files of its own.
 func TestAVariantStartsWithTheFilesOfItsFeed(t *testing.T) {
+	t.Parallel()
 	fx := sharedFixture(t)
 	touch(t, filepath.Join(fx.src, "A.txt"), "93.184.250.1\n")
 	feeds := fx.settings["feeds/ipv4"]["feeds"].([]any)
@@ -610,6 +616,7 @@ func TestAVariantStartsWithTheFilesOfItsFeed(t *testing.T) {
 
 // GIVEN files that no list has, whose name is that of a feed now THEN they are removed and no failure of that feed is open.
 func TestTheRemovalOfUnknownFilesIsNoFailureOfAFeed(t *testing.T) {
+	t.Parallel()
 	fx := sharedFixture(t)
 	left := filepath.Join(fx.db, "dnsbl", "D.parsed.ndjson")
 	touch(t, left, "")
@@ -624,6 +631,7 @@ func TestTheRemovalOfUnknownFilesIsNoFailureOfAFeed(t *testing.T) {
 // GIVEN a DNSBL feed on Hold whose saved copy is still in PHP's folder, and whose source changed since
 // WHEN the box goes straight to shared feeds THEN the first Update serves the copy and downloads nothing.
 func TestTheUpgradeTakesPHPsCopies(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.group("dnsbl")["feeds"].([]any)[0].(map[string]any)["state"] = "hold"
 	touch(t, filepath.Join(fx.src, "D.txt"), "changed.example\n")
@@ -639,6 +647,7 @@ func TestTheUpgradeTakesPHPsCopies(t *testing.T) {
 
 // GIVEN a Custom Source with an open failure WHEN the upgrade makes a Custom Source of it THEN the failure is that source's, open since it began.
 func TestTheFailureOfACustomListMovesToItsCustomSource(t *testing.T) {
+	t.Parallel()
 	const id = "0f5e2c1a-1111-4111-8111-111111111111"
 	for kind, header := range map[string]string{"ipv4": "G_custom", "ipv6": "G_custom", "dnsbl": "G_custom"} {
 		moves := feedset.Moves(map[string][][2]string{kind: {{header, id}}}, map[string]map[string]any{"feeds/" + kind: {"feeds": []any{map[string]any{"id": id}}}})
@@ -653,6 +662,7 @@ func TestTheFailureOfACustomListMovesToItsCustomSource(t *testing.T) {
 // GIVEN a variant whose files were cut off after its list and before its saved copy WHEN the next Update comes THEN it takes the rest and asks no
 // source.
 func TestAVariantThatWasCutOffTakesTheRestOfItsFiles(t *testing.T) {
+	t.Parallel()
 	fx := sharedFixture(t)
 	touch(t, filepath.Join(fx.src, "A.txt"), "93.184.250.1\n")
 	feeds := fx.settings["feeds/ipv4"]["feeds"].([]any)
@@ -672,6 +682,7 @@ func TestAVariantThatWasCutOffTakesTheRestOfItsFiles(t *testing.T) {
 // GIVEN a feed on Hold and one that is not WHEN the last group that uses them leaves them, and later takes them back
 // THEN the one on Hold has its list of before without a download, and the other's files were removed.
 func TestAFeedOnHoldKeepsItsCopyWhileNoGroupUsesIt(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.useShared(t)
 	for _, kind := range []string{"ipv4", "dnsbl"} {
@@ -706,6 +717,7 @@ func TestAFeedOnHoldKeepsItsCopyWhileNoGroupUsesIt(t *testing.T) {
 // GIVEN a feed whose saved copy could not be parsed again with a changed setting, as its script failed
 // WHEN the script leaves the settings and the source does not answer THEN the copy is parsed, and only the failed download is open.
 func TestAFollowedFeedClosesTheFailureOfItsParse(t *testing.T) {
+	t.Parallel()
 	fx := sharedFixture(t)
 	scripts := filepath.Join(fx.root, "scripts")
 	mkdirs(t, scripts)
@@ -785,6 +797,7 @@ func TestTheNamesOfAllDueSourcesAreLookedUpTogether(t *testing.T) {
 
 // GIVEN a change that waits WHEN a quarter hour starts an Update for something else THEN the lists follow the change.
 func TestAScheduledUpdateFollowsAChangeThatWaits(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.group("ipv4")["customList"] = "93.184.219.1"
 	fx.useShared(t)
@@ -797,6 +810,7 @@ func TestAScheduledUpdateFollowsAChangeThatWaits(t *testing.T) {
 
 // GIVEN the run folder that a killed run of a shared DNSBL feed left WHEN the next Update comes THEN it removes it and runs.
 func TestTheRunFolderOfASharedDNSBLFeedStopsNoUpdate(t *testing.T) {
+	t.Parallel()
 	fx := sharedFixture(t)
 	left := filepath.Join(fx.db, "dnsbl", ".pfbrun-"+feedID("dnsbl", "D"))
 	mkdirs(t, left)
@@ -810,6 +824,7 @@ func TestTheRunFolderOfASharedDNSBLFeedStopsNoUpdate(t *testing.T) {
 // GIVEN a variant on Hold that is switched off in its group WHEN the group takes it in place of its feed later THEN it has that feed's list of
 // before, though the files of that feed are gone by then.
 func TestAVariantOnHoldGetsItsFilesBeforeItIsUsed(t *testing.T) {
+	t.Parallel()
 	fx := sharedFixture(t)
 	touch(t, filepath.Join(fx.src, "A.txt"), "93.184.250.1\n")
 	feeds := fx.settings["feeds/ipv4"]["feeds"].([]any)
@@ -829,6 +844,7 @@ func TestAVariantOnHoldGetsItsFilesBeforeItIsUsed(t *testing.T) {
 // GIVEN a variant with a source of its own, a restart, and that source gone WHEN the feed it was made from has its copy again
 // THEN the variant keeps its own list and does not take that copy.
 func TestAVariantWithAKeptListTakesNoFilesOfItsFeed(t *testing.T) {
+	t.Parallel()
 	fx := sharedFixture(t)
 	touch(t, filepath.Join(fx.src, "V.txt"), "93.184.230.1\n")
 	feeds := fx.settings["feeds/ipv4"]["feeds"].([]any)
@@ -869,6 +885,7 @@ func (fx *loopFixture) variantOf(t *testing.T, text string, more map[string]any)
 // GIVEN a variant that is never updated and has an address of its own WHEN a group takes it in place of its feed THEN it has the list of that
 // address: no later check would replace that of the feed.
 func TestAVariantThatIsNeverUpdatedIsDownloadedFromItsOwnAddress(t *testing.T) {
+	t.Parallel()
 	fx := sharedFixture(t)
 	variant := fx.variantOf(t, "93.184.230.1\n", map[string]any{"updateFrequency": "Never"})
 	rows(fx.group("ipv4")["entries"])[0]["ref"] = variant["id"]
@@ -880,6 +897,7 @@ func TestAVariantThatIsNeverUpdatedIsDownloadedFromItsOwnAddress(t *testing.T) {
 // GIVEN a variant on Hold with a list of its own that its group has switched off, and a restart
 // WHEN the feed it was made from has its copy again and leaves, and the variant is used THEN it is not given that feed's list.
 func TestAVariantOnHoldWithoutAUseKeepsItsOwnListOverARestart(t *testing.T) {
+	t.Parallel()
 	fx := sharedFixture(t)
 	variant := fx.variantOf(t, "93.184.230.1\n", nil)
 	fx.group("ipv4")["entries"] = append(fx.group("ipv4")["entries"].([]any), map[string]any{"ref": variant["id"]})

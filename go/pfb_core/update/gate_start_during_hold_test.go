@@ -15,6 +15,7 @@ import (
 // WHEN an Update is asked for
 // THEN Start waits for the Hold, and the Update then runs.
 func TestAnUpdateAskedForDuringAHoldStartsWhenItEnds(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		h := newHold()
 		g := newGate(t, h.run, nil)
@@ -50,6 +51,7 @@ func TestAnUpdateAskedForDuringAHoldStartsWhenItEnds(t *testing.T) {
 // WHEN Core stops
 // THEN the Update is refused with ErrStopped: it does not start as Core goes down.
 func TestAnUpdateWaitingForAHoldIsRefusedOnceTheGateStops(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		h := newHold()
 		g := newGate(t, h.run, nil)
@@ -75,6 +77,7 @@ func TestAnUpdateWaitingForAHoldIsRefusedOnceTheGateStops(t *testing.T) {
 // THEN each is refused by the time the Hold is holdWait old, not once per caller, with a reason that names no Update; one asked for after
 // the Hold starts.
 func TestAnUpdateDoesNotWaitLongerThanItsClientForAHold(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		h := newHold()
 		g := newGate(t, h.run, nil)
@@ -107,6 +110,7 @@ func TestAnUpdateDoesNotWaitLongerThanItsClientForAHold(t *testing.T) {
 // WHEN it is woken and the gate is held again, as when another Hold follows at once
 // THEN it goes on waiting.
 func TestAnUpdateWokenWhileAHoldRunsGoesOnWaiting(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		h := newHold()
 		g := newGate(t, h.run, nil)
@@ -138,6 +142,7 @@ func TestAnUpdateWokenWhileAHoldRunsGoesOnWaiting(t *testing.T) {
 // WHEN that Hold ends
 // THEN the Update is next, and the Hold that asks meanwhile is refused as while an Update runs.
 func TestAnUpdateThatWaitsComesBeforeTheNextHold(t *testing.T) {
+	t.Parallel()
 	for range 50 {
 		synctest.Test(t, func(t *testing.T) {
 			h := newHold()

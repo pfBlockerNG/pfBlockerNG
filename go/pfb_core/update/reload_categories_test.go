@@ -26,6 +26,7 @@ func adsBuilt(t *testing.T, fx *loopFixture) bool {
 //	When a manual Update with force parse runs
 //	Then it parses the saved download of ads, makes one that is gone, and reports one that fails; the apply Update builds the new download
 func TestAReloadLeavesANewDownloadToTheApplyUpdate(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		given func(t *testing.T, fx *loopFixture)
 		scope string
@@ -68,6 +69,7 @@ func TestAReloadLeavesANewDownloadToTheApplyUpdate(t *testing.T) {
 //	When a manual Update of both scopes runs with force download, or with force parse once no saved download is left
 //	Then it builds the new download
 func TestAForceThatReadsTheNewDownloadBuildsIt(t *testing.T) {
+	t.Parallel()
 	for _, force := range []string{"download", "both", "parse"} {
 		t.Run(force, func(t *testing.T) {
 			fx := newLoopFixture(t)

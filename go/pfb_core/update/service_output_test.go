@@ -298,6 +298,7 @@ func TestARecordThatIsNotWrittenIsAFailureInCoresOutput(t *testing.T) {
 // WHEN an Update runs
 // THEN the report has the original count alone with De-Duplication off, and the final count and the verdict with it on.
 func TestTheClosingReportHasAVerdictOnlyWhenTheCheckRan(t *testing.T) {
+	t.Parallel()
 	const head = "\n===[ FINAL Processing ]=====================================\n   [ Original IP count   ]  [ 3 ]\n"
 	for dedup, want := range map[bool]string{false: head + "\n===", true: head + "   [ Final IP Count  ]  [ 3 ]\nDatabase Sanity check [  PASSED  ]\n\n==="} {
 		t.Run(fmt.Sprintf("dedup %t", dedup), func(t *testing.T) {

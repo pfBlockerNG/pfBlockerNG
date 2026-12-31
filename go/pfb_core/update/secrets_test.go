@@ -64,6 +64,7 @@ func redactor(t *testing.T, changed map[string]map[string]any) func(text string)
 // without its host, a value under six bytes shows, as it does alone: path text is Core's too. Any other URL shows as it is stored: a key
 // typed into it is no known secret.
 func TestTheLinesHideTheKnownSecretsAndShowEachURLAsStored(t *testing.T) {
+	t.Parallel()
 	redact := redactor(t, map[string]map[string]any{"feeds/dnsbl": feedsOfAGroup([][2]string{
 		{"Typed", "https://h.example/9876543210987654/reputation/list.txt.gz?key=to%2Fken99"},
 		{"Module", "r.example::mod/folder/list"},
@@ -128,6 +129,7 @@ func TestTheLinesHideTheKnownSecretsAndShowEachURLAsStored(t *testing.T) {
 
 // With every feed of the Feeds page in the settings, Core's own words, folders and files, the names of the feeds and their URLs stay readable.
 func TestTheFeedsOfTheCatalogHideNoWordOfCore(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("../../../src/usr/local/pkg/pfblockerng/core/share/feeds.bundle")
 	if err != nil {
 		t.Fatal(err)

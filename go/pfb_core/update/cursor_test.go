@@ -17,6 +17,7 @@ func writes(_ context.Context, req Request, log *os.File) (Result, error) {
 
 // A cursor belongs to the Update that issued it: a longer new log must not be read from the old offset.
 func TestACursorOfAnEarlierUpdateReadsTheNewLogFromZeroEvenWhenTheNewLogIsLonger(t *testing.T) {
+	t.Parallel()
 	const first, second = "short\n", "a second log, longer than the first one's whole length\n"
 	g := newGate(t, writes, nil)
 	if err := g.Start(Request{Trigger: first}, nil); err != nil {
@@ -45,6 +46,7 @@ func TestACursorOfAnEarlierUpdateReadsTheNewLogFromZeroEvenWhenTheNewLogIsLonger
 
 // A chunk may end inside a rune only when the rune is whole in the log or the Update is over.
 func TestAViewHoldsBackARuneStillBeingWrittenAtTheEndOfARunningLog(t *testing.T) {
+	t.Parallel()
 	h := newHold()
 	g := newGate(t, h.run, nil)
 	if err := g.Start(Request{Trigger: "manual"}, nil); err != nil {
@@ -73,6 +75,7 @@ func TestAViewHoldsBackARuneStillBeingWrittenAtTheEndOfARunningLog(t *testing.T)
 }
 
 func TestAViewOfAFinishedLogDeliversATrailingHalfRuneAndReachesTheEnd(t *testing.T) {
+	t.Parallel()
 	g := newGate(t, writes, nil)
 	if err := g.Start(Request{Trigger: "x\xe2"}, nil); err != nil {
 		t.Fatal(err)
@@ -90,6 +93,7 @@ func TestAViewOfAFinishedLogDeliversATrailingHalfRuneAndReachesTheEnd(t *testing
 // An Update may leave a writer holding its log fd. A new admission replaces the inode so stale writes cannot alter the current
 // log or pad it with NULs; the old descriptor remains attached only to the previous inode.
 func TestAWriterHoldingAnEarlierUpdatesLogFdCannotChangeTheNewLog(t *testing.T) {
+	t.Parallel()
 	var stray *os.File
 	run := func(_ context.Context, req Request, log *os.File) (Result, error) {
 		if req.Trigger == "first" {
