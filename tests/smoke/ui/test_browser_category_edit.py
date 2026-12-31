@@ -446,9 +446,11 @@ def test_the_panel_says_what_can_be_added_and_fits_a_phone(
             assert cut == [], cut
             _no_sideways_scroll(page)
             _shot(page, screenshot_dir, f"add_source_{gtype}_{button.get_attribute('data-add')}_{name}")
-        _add_panel(page, "feed").locator("input").press_sequentially("OISD" if gtype == "dnsbl" else "Spamhaus")
+        term = "OISD" if gtype == "dnsbl" else "Spamhaus"
+        _add_panel(page, "feed").locator("input").press_sequentially(term)
         found = page.locator(".ui-autocomplete:visible .ui-menu-item")
-        expect(found.first).to_contain_text("Predefined", timeout=JS_TIMEOUT_MS)
+        expect(found.first).to_contain_text(term, timeout=JS_TIMEOUT_MS)
+        expect(found.first).to_contain_text("Predefined")
         assert re.search(r"^\w+, Predefined, ", found.first.get_attribute("aria-label") or "")
         _no_sideways_scroll(page)
         _shot(page, screenshot_dir, f"add_source_{gtype}_found_{name}")

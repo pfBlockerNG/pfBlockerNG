@@ -442,7 +442,7 @@ events.push(function() {
 		}
 	});
 	panel.find('input[type=search]').each(function() {
-		$(this).autocomplete({
+		const menu = $(this).autocomplete({
 			minLength: 0,
 			delay: 200,
 			classes: {'ui-autocomplete': 'pfb-add-menu'},
@@ -455,7 +455,9 @@ events.push(function() {
 			focus: function(event) { event.preventDefault(); }	// or the arrow keys put the entry's ID in the field
 		}).on('focus', function() {
 			$(this).autocomplete('search');
-		}).autocomplete('instance')._renderItem = function(list, item) {
+		}).autocomplete('instance');
+		menu._resizeMenu = function() { this.menu.element.outerWidth(this.element.outerWidth()); };	// or a long line makes it wider than a phone
+		menu._renderItem = function(list, item) {
 			const name = item.ref || item.name;
 			const line = $('<div>').append($('<span>').append($('<b>').text(name), ' ', $('<small>').text(item.info || '')), $('<span class="label label-default">').text(item.tag || item.kind));
 			if (item.warning) {
@@ -512,7 +514,7 @@ events.push(function() {
 .pfb-add-kinds { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
 .pfb-add-row { display: flex; gap: 10px; }
 .pfb-add-row > :first-child { flex: 1; }
-.pfb-add-kinds > .btn { margin: 0; }
+#pfb_add_panel .pfb-add-kinds > .btn { margin: 0; }
 .pfb-add-field { margin-bottom: 10px; }
 #pfb_add_panel .form-control { max-width: none; width: 100%; }
 #pfb_add_panel .help-block { margin-bottom: 10px; }
