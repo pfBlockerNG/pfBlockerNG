@@ -1468,7 +1468,7 @@
 	"feeds.updated.hour": "Toutes les heures",
 	"feeds.updated.hours": "Toutes les {count} heures",
 	"feeds.updated.irregular": "Irrégulière",
-	"feeds.updated.label": "Mise à jour",
+	"feeds.updated.label": "Fréquence de mise à jour",
 	"feeds.updated.minutes": "Toutes les {count} minutes",
 	"feeds.updated.month": "Tous les mois",
 	"feeds.updated.months": "Tous les {count} mois",

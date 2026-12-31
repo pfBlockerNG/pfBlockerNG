@@ -242,6 +242,13 @@ def test_the_catalog_is_searched_sorted_and_filtered(browser_page: Page, webui: 
         expect(rows.get_by_role("img", name=f"Commercial use: {words}", exact=True).first).to_be_visible()
 
     catalog.locator('[data-filter="commercial"]').select_option("")
+    catalog.locator('[data-filter="license"]').select_option("unknown")
+    unknown = rows.locator("td:nth-child(6)").get_by_role("img", name="Unknown", exact=True)
+    expect(unknown).to_have_count(rows.count())
+    expect(unknown.first).to_be_visible()
+    # A grey of its own is the color of a row under the mouse in pfSense's dark theme.
+    assert unknown.first.evaluate("icon => getComputedStyle(icon).color === getComputedStyle(icon.closest('td')).color")
+    catalog.locator('[data-filter="license"]').select_option("")
     find.fill("-")
     page.set_viewport_size({"width": 390, "height": 844})
     categories.first.locator("summary").click()

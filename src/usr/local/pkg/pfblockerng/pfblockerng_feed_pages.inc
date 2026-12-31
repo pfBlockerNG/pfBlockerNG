@@ -841,8 +841,18 @@ function pfb_feed_method_html(string $method): string {
 		'curated'   => pfb_text_html('feeds.method.curated'),
 		'automatic' => pfb_text_html('feeds.method.automatic'),
 		'compiled'  => pfb_text_html('feeds.method.compiled'),
-		default     => pfb_text_html('feeds.unknown'),
+		default     => pfb_feed_unknown_html(),
 	};
+}
+
+/** An icon in place of the words $words, which stay for a mouse and for a screen reader. */
+function pfb_feed_icon_html(string $icon, string $words): string {
+	return "<i class=\"fa-solid {$icon}\" role=\"img\" aria-label=\"{$words}\" title=\"{$words}\"></i>";
+}
+
+/** The icon of a fact that the catalog does not have. */
+function pfb_feed_unknown_html(): string {
+	return pfb_feed_icon_html('fa-question', pfb_text_html('feeds.unknown'));
 }
 
 /** How often a feed is updated, in words: $frequency is `irregular`, or a duration of ISO 8601 with one number and one unit. */
@@ -859,7 +869,7 @@ function pfb_feed_updates_html(string $frequency): string {
 		'PD'    => $one ? pfb_text_html('feeds.updated.day') : pfb_text_html('feeds.updated.days', ['count' => $count]),
 		'PW'    => $one ? pfb_text_html('feeds.updated.week') : pfb_text_html('feeds.updated.weeks', ['count' => $count]),
 		'PM'    => $one ? pfb_text_html('feeds.updated.month') : pfb_text_html('feeds.updated.months', ['count' => $count]),
-		default => pfb_text_html('feeds.unknown'),
+		default => pfb_feed_unknown_html(),
 	};
 }
 
@@ -868,15 +878,15 @@ function pfb_feed_commercial_html(array $feed): string {
 	[$icon, $words] = match ($feed['commercial_use'] ?? '') {
 		'yes'   => ['fa-check text-success', pfb_text_html('feeds.commercial.yes')],
 		'no'    => ['fa-times text-danger', pfb_text_html('feeds.commercial.no')],
-		default => ['fa-question text-muted', pfb_text_html('feeds.commercial.unknown')],
+		default => ['fa-question', pfb_text_html('feeds.commercial.unknown')],
 	};
-	return "<i class=\"fa-solid {$icon}\" role=\"img\" aria-label=\"{$words}\" title=\"{$words}\"></i>";
+	return pfb_feed_icon_html($icon, $words);
 }
 
 /** The license of a feed, as a link to it where the catalog has one. @param array<string, mixed> $feed */
 function pfb_feed_license_html(array $feed): string {
 	$name = match ($feed['license'] ?? 'unknown') {
-		'unknown' => pfb_text_html('feeds.unknown'),
+		'unknown' => pfb_feed_unknown_html(),
 		'custom'  => pfb_text_html('feeds.license.custom'),
 		default   => htmlspecialchars($feed['license']),
 	};
@@ -915,7 +925,7 @@ function pfb_feed_offer_html(string $gtype, array $feed, array $names, array $gr
 		. (isset($feed['donate']) ? ' ' . pfb_feed_link_html($feed['donate'], '<i class="fa-solid fa-cart-plus" role="img" aria-label="' . pfb_text_html('feeds.catalog.donate') . '" title="' . pfb_text_html('feeds.catalog.donate') . '"></i>') : '')
 		. ($notes === [] ? '' : '<div class="small text-muted pfb-notes">' . htmlspecialchars(implode("\n", $notes)) . '</div>')
 		. '</td><td>' . (isset($feed['credential']) ? htmlspecialchars($feed['header']) : pfb_feed_link_html($feed['url'], htmlspecialchars($feed['header']))) . '</td><td>' . pfb_feed_method_html($feed['method'] ?? '') . '</td><td>' . pfb_feed_updates_html($feed['update_frequency'] ?? '')
-		. '</td><td class="pfb-first">' . match (TRUE) { $first === '' => pfb_text_html('feeds.unknown'), isset($feed['first_published_url']) => pfb_feed_link_html($feed['first_published_url'], $first), default => $first }
+		. '</td><td class="pfb-first">' . match (TRUE) { $first === '' => pfb_feed_unknown_html(), isset($feed['first_published_url']) => pfb_feed_link_html($feed['first_published_url'], $first), default => $first }
 		. '</td><td>' . pfb_feed_license_html($feed) . '</td><td class="text-center">' . pfb_feed_commercial_html($feed) . '</td><td>'
 		. implode(', ', pfb_feed_use_links($gtype, pfb_feed_uses($feed['id'], $groups))) . '</td><td>'
 		. pfb_feeds_add_html($gtype, $feed['id'], $category, pfb_text_html('feeds.catalog.add', ['name' => $feed['header']])) . "</td></tr>\n";
