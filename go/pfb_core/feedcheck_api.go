@@ -51,7 +51,7 @@ func feedCheckMethods(st *settings.Store, loop *update.Loop) map[string]method {
 				Allowed bool   `json:"allowed"`
 				Reason  string `json:"reason,omitempty"`
 				reason.Why
-			}{refused == "", refused, feedRefusal(p.URL, refused)}, nil
+			}{refused == "", refused, feedRefusal(refused)}, nil
 		}},
 	}
 }
@@ -70,20 +70,15 @@ var feedRefusals = []reason.Kind{
 	reason.New("feed_ftp_path", "feed ftp path contains a control character"),
 	reason.New("feed_ftp_login", "feed ftp credentials contain a control character"),
 	reason.New("feed_ftp_no_file", "feed ftp URL names no file"),
+	reason.New("local_feed_unreadable", "not a regular file directly in a folder a local feed may sit in"), // the Outpost's, after its own words
 }
 
-// localFeedUnreadable is why the platform does not serve a local feed, in its own words.
-var localFeedUnreadable = reason.New("local_feed_unreadable", "%s", "detail")
-
-// feedRefusal is the code for refused, the gate's English for the source url; nothing for an accepted source.
-func feedRefusal(url, refused string) reason.Why {
+// feedRefusal is the code for refused, the gate's English; nothing for an accepted source, or for a job of the Outpost that failed.
+func feedRefusal(refused string) reason.Why {
 	for _, kind := range feedRefusals {
-		if why := kind.With(); why.Message == refused {
+		if why := kind.With(); strings.HasSuffix(refused, why.Message) {
 			return why.Why()
 		}
-	}
-	if refused != "" && strings.HasPrefix(strings.TrimSpace(url), "file://") {
-		return localFeedUnreadable.With(refused).Why()
 	}
 	return reason.Why{}
 }

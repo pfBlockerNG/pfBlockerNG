@@ -83,7 +83,7 @@ final class CoreReasonTextTest extends TestCase
 				config_set_path('system/language', $language);
 				$texts["{$code} {$language}"] = $text = pfb_core_reason_text($fault);
 				$this->assertStringNotContainsString('as Core says it', $text, $code);
-				foreach (array_diff($params, ['pattern', 'detail']) as $name) {	// a regular expression, and English words of the platform, say nothing to the user
+				foreach (array_diff($params, ['pattern']) as $name) {
 					$this->assertStringContainsString("<{$name}>", $text, $code);
 				}
 			}
@@ -141,7 +141,7 @@ final class CoreReasonTextTest extends TestCase
 				config_set_path('system/language', $language);
 				$body = ['reason' => 'as Core says it', 'reasonCode' => 'feed_host_unresolved'];
 				$this->assertSame(pfb_core_reason_text(['code' => 'feed_host_unresolved']), pfb_feed_url_core_refusal('https://a.example/l', 'auto'));
-				$body = ['reason' => 'as Core says it', 'reasonCode' => 'local_feed_unreadable', 'reasonParams' => ['detail' => 'as Core says it']];
+				$body = ['reason' => 'as Core says it', 'reasonCode' => 'local_feed_unreadable'];
 				$this->assertStringNotContainsString('as Core says it', (string) pfb_feed_url_core_refusal('/tmp/l', 'auto'));
 				$body = ['reason' => 'as Core says it'];
 				$this->assertSame(pfb_text('feed.error.address.not_allowed', ['reason' => 'as Core says it']), pfb_feed_url_core_refusal('https://a.example/l', 'auto'));
@@ -175,6 +175,7 @@ final class CoreReasonTextTest extends TestCase
 		$this->assertSame('conflict: as Core says it', pfb_update_core_failure(self::refused('as Core says it', 'update_running')()));
 		$this->assertSame(pfb_core_reason_text(['code' => 'no_dnsbl_build']), pfb_core_failure_text(self::refused('as Core says it', 'no_dnsbl_build')()));
 		$this->assertSame('conflict: as Core says it', pfb_core_failure_text(self::refused('as Core says it', 'of_a_newer_core')()));
+		$this->assertIsString(pfb_update_core_failure(['status' => 500, 'body' => ['error' => 'no object'], 'error' => NULL]), 'an answer that is not one of Core');
 	}
 
 	/** The server check: why no address of a server was asked. The reason of an address is that of the network, in Core's words. */

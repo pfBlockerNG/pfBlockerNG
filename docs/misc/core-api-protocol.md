@@ -286,7 +286,7 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
 | `SaveListScript` | `requestId`, `name`, `content`, `create` (optional, default false) | `{}`: the admin's script `name` holds `content` (a shell or Python script executable, a Starlark one only read), written whole; `invalid_argument` for a [reserved name](#list-scripts), and with `create` true `conflict` for a name the admin already has, which keeps its content |
 | `DeleteListScript` | `requestId`, `name` | `{}`: the admin's script is gone; `not_found` for none, `conflict` for a built-in |
 | `GetFeedCatalog` | `locale` (optional, such as `pt_BR`) | `{"version", "catalog", "categories", "texts": {key: text}, "waiting"}`: [the feeds bundle](#the-feeds-bundle) Core uses: its version, its catalog, the categories of its feeds (not there for a release without them), and every text that both name, in `locale` or else in its base language or English. The texts are plain text and the links come from a file, so a page escapes both. `waiting`, only when there is one, is the version of a newer bundle that waits for `AcceptFeedCatalog`. `unavailable` without a valid bundle. Read-only (issue #5692) |
-| `AcceptFeedCatalog` | `requestId`, `version` | `{"version"}`: Core uses the feeds bundle `version`, which waited. One already in use is accepted too; any other is a `conflict`. When its list scripts cannot be written, the call fails and it waits on (issue #5692) |
+| `AcceptFeedCatalog` | `requestId`, `version` | `{"version"}`: Core uses the feeds bundle `version`, which waited. One already in use is accepted too; any other is a `conflict` (`reasonCode` `catalog_not_waiting`). When its list scripts cannot be written, the call fails and it waits on (issue #5692) |
 | `CheckFeedURL` | `url`, `rsync` (optional boolean: the feed's format is rsync) | `{"allowed": bool, "reason", "reasonCode", "reasonParams"}`: whether a feed download would accept `url`, by the download's own gate (`feedfetch.Policy.Check`) over the `ingest` and `schedule` projections' feed-host policy; `reason`, only on a refusal, says why, and [`reasonCode`](#the-code-of-a-reason) is its code. Literal hosts are vetted as written, names are resolved by Core, for at most 4 seconds. Read-only; only in a Core started with `--update-loop` (issue #4510) |
 
 `GetVersion` is also the health check: a `200` with `status` `serving` means Core takes requests. `version` (issue #4978) is the
@@ -688,6 +688,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `bootstrap_timeout` | `host` (string) | `the check timed out before the bootstrap servers resolved {host}` |
 | `bootstrap_unresolved` | `host` (string) | `the bootstrap servers did not resolve {host}` |
 | `bypass_all_alone` | | `Bypass All permits every domain: the policy can hold nothing else that decides` |
+| `catalog_not_waiting` | `version` (string) | `the feeds catalog {version} does not wait to be accepted` |
 | `continents_incomplete` | `count` (number) | `must hold each of the {count} continents once` |
 | `core_busy` | | `Core is still finishing a change of its own, such as the end of a temporary unlock` |
 | `credential_field_in_host` | | `a credential field can stand only after the URL's host` |
@@ -730,7 +731,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `invalid_proxy_url` | | `must use http, https, socks5 or socks5h with a port from 1 to 65535 and no credentials, path or query` |
 | `left_out_empty` | `projection` (string), `field` (string), `value` (string) | `{projection}: the {field} "{value}" is left out: nothing is left of it once the characters that are no letter, digit or underscore are removed` |
 | `left_out_taken` | `projection` (string), `field` (string), `value` (string), `becomes` (string) | `{projection}: the {field} "{value}" is left out: it becomes "{becomes}", which another one holds` |
-| `local_feed_unreadable` | `detail` (string) | `{detail}` |
+| `local_feed_unreadable` | | `not a regular file directly in a folder a local feed may sit in` |
 | `local_path` | | `a local file is a file:// url` |
 | `lookup_frequency` | | `the text has a domain name, whose addresses change: it needs a frequency from hourly to weekly` |
 | `missing_alias` | `alias` (string) | `there is no Host or Network alias "{alias}"` |
@@ -1653,7 +1654,7 @@ in use are run, whatever the scope; with scope `ip` TOP1M is then only asked whe
 
 The reply is `{}` once the Update is admitted, not when it ends: read it with `GetUpdate`. A value the table does not allow
 (`scheduled` is not one) is `invalid_argument` with one field error per fault (`trigger`, `scope`, `forceParse`, `forceDownload`) and nothing
-starts. `conflict` means an Update is running, or that Core is still finishing work of its own (issue #6328): the message says which. `unavailable` means Core is stopping or runs no scheduler. A `retry` plans like
+starts. `conflict` means an Update is running, or that Core is still finishing work of its own (issue #6328): `reasonCode` says which (`update_running`, `core_busy`). `unavailable` means Core is stopping or runs no scheduler. A `retry` plans like
 a quarter-hour run, so one whose model cannot be built from the settings (not initialized, or a value the schedule refuses)
 starts nothing and is `unavailable` too, with the reason, as `GetSchedule` is; a `scheduled` one is logged and skipped. An
 `apply` plans nothing and needs no model.
@@ -3365,13 +3366,6 @@ Every error is the same envelope, with the HTTP status its code maps to:
 
 `fieldErrors` is present only when a named parameter is at fault. `message` is for people; a client decides on `code`.
 
-### The code of a reason
-
-`code` is one of the classes below. A refusal that a person can cause and mend says why with `reasonCode` too, and with the values of that text in `reasonParams`
-(issue #6462), so that a client can show a text of its own: `{"error": {"code": "conflict", "message": "an Update is running", "reasonCode": "update_running"}}`. An answer whose result
-holds a `reason`, such as `CheckFeedURL`'s, has the two beside it. Both are left out when Core has no code for the reason: an error of the network, of the
-operating system or of a program has none, and neither has a malformed call. The codes and their params are in the table of the
-[codes of the settings checks](#codes-of-the-settings-checks). The `message` may add to the text of the code what to do about it.
 The field error of a setting also has a `code` of its own, and `params` when that code has any ([Codes of the settings checks](#codes-of-the-settings-checks)).
 
 A refusal's `message` never quotes an id that is not a resource id (longer than 128 bytes, or of another shape). A
@@ -3388,6 +3382,14 @@ validated.
 | `payload_too_large` | 413 | Body over the limit |
 | `internal` | 500 | The method failed unexpectedly or ran past its deadline (logged); also any code a method returns that is not in this table |
 | `unavailable` | 503 | A repeat of a `requestId` whose first request still ran when the repeat's own deadline passed; the settings backend failed; Core runs no scheduler (no `--update-cmd`) or no resource store (no `--resource-dir`), or is stopping; the schedule cannot be computed ([Update and schedule](#update-and-schedule)); a DNSBL Control command while pfB-DNS serves without the DNSBL module; a DNS statistics database that cannot be read or cleared; a list `ClearFeedData` could not remove; `GetDNSStatus` while no Core runs (the Outpost's answer) |
+
+### The code of a reason
+
+`code` is one of the classes above. A refusal that a person can cause and mend says why with `reasonCode` too, and with the values of that text in `reasonParams`
+(issue #6462), so that a client can show a text of its own. `AcceptFeedCatalog`, `SetTemporaryUnlocks` and `StartUpdate` do: `{"error": {"code": "conflict", "message": "an Update is running", "reasonCode": "update_running"}}`. An answer whose result
+holds a `reason`, such as `CheckFeedURL`'s, has the two beside it. Both are left out when Core has no code for the reason: an error of the network, of the
+operating system or of a program has none, and neither has a malformed call. The codes and their params are in the table of the
+[codes of the settings checks](#codes-of-the-settings-checks). The `message` may add to the text of the code what to do about it.
 
 ## requestId and replay
 

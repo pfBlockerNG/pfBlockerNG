@@ -8,9 +8,13 @@ import (
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedbundle"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/contain"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/reason"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
 )
+
+// catalogNotWaiting: another catalog waits by now, or none does.
+var catalogNotWaiting = reason.New("catalog_not_waiting", "the feeds catalog %s does not wait to be accepted", "version")
 
 // feedCatalogMethods is GetFeedCatalog and AcceptFeedCatalog, over InUse and Accept of the feeds bundle Core keeps (#5692).
 func feedCatalogMethods(inUse func() (*feedbundle.Bundle, string), accept func(version string) error) map[string]method {
@@ -44,7 +48,7 @@ func feedCatalogMethods(inUse func() (*feedbundle.Bundle, string), accept func(v
 				return nil, err
 			}
 			if err := accept(p.Version); errors.Is(err, feedbundle.ErrNotWaiting) {
-				return nil, newError(codeConflict, "the feeds catalog "+p.Version+" does not wait to be accepted")
+				return nil, newError(codeConflict, catalogNotWaiting.With(p.Version).Message).because(catalogNotWaiting, p.Version)
 			} else if err != nil {
 				return nil, newError(codeUnavailable, err.Error())
 			}

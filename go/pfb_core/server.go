@@ -78,9 +78,9 @@ func newError(code, message string, fields ...fieldError) *apiError {
 	return &apiError{Code: code, Message: message, FieldErrors: fields}
 }
 
-// because is e with the reason why, for a program that shows its own text.
-func (e *apiError) because(why reason.Kind) *apiError {
-	e.Why = why.With().Why()
+// because is e with the reason why and its values, for a program that shows its own text.
+func (e *apiError) because(why reason.Kind, values ...any) *apiError {
+	e.Why = why.With(values...).Why()
 	return e
 }
 

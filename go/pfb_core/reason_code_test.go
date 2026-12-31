@@ -2,10 +2,8 @@ package main
 
 import (
 	"encoding/json"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"net/http"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -13,6 +11,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/scheduler"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
 )
@@ -72,44 +71,28 @@ func TestCheckFeedURLGivesACodeForItsReason(t *testing.T) {
 
 // Each English reason that the download's gate has for a source is one that CheckFeedURL has a code for, but for those that it cannot give.
 func TestEachReasonOfTheFeedURLGateHasACode(t *testing.T) {
-	never := map[string]string{
-		"feed host is empty":            "a URL without a host is no source that Core can download",
-		"feed host could not be pinned": "only a download pins the host",
+	coded := map[string]bool{
+		"feed host is empty":            true, // never given: a URL without a host is no source that Core can download
+		"feed host could not be pinned": true, // never given: only a download pins the host
 	}
-	texts := func(name string, see func(text string, call *ast.CallExpr)) {
-		f, err := parser.ParseFile(token.NewFileSet(), name, nil, 0)
+	for _, kind := range feedRefusals {
+		coded[kind.With().Message] = true
+	}
+	found := 0
+	for name, reasons := range map[string]string{
+		"feedfetch/vet.go": `"(feed host [^"]*)"`, "feedfetch/ftp.go": `"(feed ftp [^"]*)"`, "feedfetch/rsync_unix.go": `"(feed rsync [^"]*)"`,
+		"../internal/localfeed/localfeed.go": `"%s is (not a regular file [^"]*)"`,
+	} {
+		src, err := os.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
 		}
-		ast.Inspect(f, func(n ast.Node) bool {
-			switch n := n.(type) {
-			case *ast.CallExpr:
-				if fn, ok := n.Fun.(*ast.SelectorExpr); ok && fn.Sel.Name == "New" && len(n.Args) == 2 {
-					if lit, ok := n.Args[1].(*ast.BasicLit); ok {
-						text, _ := strconv.Unquote(lit.Value)
-						see(text, n)
-					}
-				}
-			case *ast.BasicLit:
-				if text, err := strconv.Unquote(n.Value); err == nil && n.Kind == token.STRING {
-					see(text, nil)
-				}
+		for _, m := range regexp.MustCompile(reasons).FindAllStringSubmatch(string(src), -1) {
+			found++
+			if !coded[m[1]] {
+				t.Errorf("%s: CheckFeedURL has no code for %q", name, m[1])
 			}
-			return true
-		})
-	}
-	coded := map[string]bool{}
-	texts("feedcheck_api.go", func(text string, call *ast.CallExpr) { coded[text] = coded[text] || call != nil })
-	about, found := regexp.MustCompile(`^feed (host|ftp|rsync) `), 0
-	for _, name := range []string{"vet.go", "ftp.go", "rsync_unix.go"} {
-		texts(filepath.Join("feedfetch", name), func(text string, _ *ast.CallExpr) {
-			if about.MatchString(text) && never[text] == "" {
-				found++
-				if !coded[text] {
-					t.Errorf("%s: CheckFeedURL has no code for %q", name, text)
-				}
-			}
-		})
+		}
 	}
 	if found < 10 {
 		t.Errorf("found %d reasons, so this test reads the wrong words", found)
@@ -145,10 +128,11 @@ func TestAnUnlockWithoutADNSBLBuildSaysSoWithACode(t *testing.T) {
 	}
 }
 
-// Core refuses an Update for long work of its own too (issue #6328): its code is not that of an Update that runs.
-func TestAnUpdateRefusedForCoresOwnWorkHasACodeOfItsOwn(t *testing.T) {
+// Core refuses an Update and an unlock for long work of its own too (issue #6328): the code is not that of an Update that runs.
+func TestARefusalForCoresOwnWorkHasACodeOfItsOwn(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		dir := t.TempDir()
+		store := resources.Open(t.TempDir())
 		gate := update.New(filepath.Join(dir, "update.log"), nil, nil)
 		sched := scheduler.New(scheduler.Config{StatePath: filepath.Join(dir, "state.json"), Logf: t.Logf})
 		sched.Bind(func(req update.Request, commit func() (map[string]int64, error)) error {
@@ -157,18 +141,21 @@ func TestAnUpdateRefusedForCoresOwnWorkHasACodeOfItsOwn(t *testing.T) {
 		held, end := make(chan struct{}), make(chan struct{})
 		go func() { _ = gate.Hold(func() error { close(held); <-end; return nil }) }()
 		<-held
-		_, err := updateMethods(dir, sched, gate)["StartUpdate"].call(t.Context(), []byte(`{"requestId":"s1","trigger":"manual"}`))
+		_, start := updateMethods(dir, sched, gate)["StartUpdate"].call(t.Context(), []byte(`{"requestId":"s1","trigger":"manual"}`))
+		_, unlock := unlockMethods(store, newLedger(store, gate, nil, t.Logf))["SetTemporaryUnlocks"].call(t.Context(), []byte(`{"requestId":"u1","unlocks":[]}`))
 		close(end)
 		synctest.Wait()
-		body, _ := json.Marshal(err)
-		var got struct {
-			Code    string `json:"code"`
-			Message string `json:"message"`
-			because
-		}
-		if json.Unmarshal(body, &got) != nil || got.Code != codeConflict || got.ReasonCode != "core_busy" ||
-			!strings.HasPrefix(got.Message, "Core is still finishing a change of its own") {
-			t.Errorf("%s; want conflict, core_busy and the message as it was", body)
+		for method, err := range map[string]error{"StartUpdate": start, "SetTemporaryUnlocks": unlock} {
+			body, _ := json.Marshal(err)
+			var got struct {
+				Code    string `json:"code"`
+				Message string `json:"message"`
+				because
+			}
+			if json.Unmarshal(body, &got) != nil || got.Code != codeConflict || got.ReasonCode != "core_busy" ||
+				!strings.HasPrefix(got.Message, "Core is still finishing a change of its own") {
+				t.Errorf("%s: %s; want conflict, core_busy and a message that names no Update", method, body)
+			}
 		}
 	})
 }

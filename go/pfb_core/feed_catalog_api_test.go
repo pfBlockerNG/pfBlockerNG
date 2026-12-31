@@ -179,8 +179,9 @@ func TestAcceptFeedCatalogPutsTheBundleThatWaitsInUse(t *testing.T) {
 	if got := c.post("GetFeedCatalog", `{}`); got.status == http.StatusOK {
 		t.Errorf("a bundle nobody accepted is served: %.200s", got.body)
 	}
-	if got := c.post("AcceptFeedCatalog", `{"requestId":"1","version":"v2026-01-01.1.aaaaaaa"}`); got.status != http.StatusConflict {
-		t.Errorf("AcceptFeedCatalog of another version = %d %s, want a conflict", got.status, got.body)
+	if got := c.post("AcceptFeedCatalog", `{"requestId":"1","version":"v2026-01-01.1.aaaaaaa"}`); got.status != http.StatusConflict ||
+		!strings.Contains(string(got.body), `"reasonCode":"catalog_not_waiting","reasonParams":{"version":"v2026-01-01.1.aaaaaaa"}`) {
+		t.Errorf("AcceptFeedCatalog of another version = %d %s, want a conflict with the code catalog_not_waiting", got.status, got.body)
 	}
 	for _, id := range []string{"2", "3"} { // a second click
 		if got := c.post("AcceptFeedCatalog", `{"requestId":"`+id+`","version":"`+version+`"}`); got.status != http.StatusOK {

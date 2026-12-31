@@ -373,7 +373,7 @@ func TestASecondStartWhileAnUpdateRunsIsAConflictAndARepeatedRequestIDReplays(t 
 
 	refused := c.post("StartUpdate", `{"requestId":"s2","trigger":"manual"}`)
 	wantError(t, refused, http.StatusConflict, codeConflict)
-	if !bytes.Contains(refused.body, []byte(`"an Update is running"`)) { // the whole message: the Outpost compares it (PFB_UPDATE_RUNNING)
+	if !bytes.Contains(refused.body, []byte(`"an Update is running"`)) { // the whole message: other clients may compare it
 		t.Errorf("the refusal = %s, want its message to be: an Update is running", refused.body)
 	}
 	// the first request's own answer, not the 409 a second run of the method would give

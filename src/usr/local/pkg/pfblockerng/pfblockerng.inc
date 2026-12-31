@@ -207,7 +207,9 @@ function pfb_lint_response(array $server, array $post, callable $allowed, callab
  * @param array{status: int, body: ?array, error: ?string, say?: Closure(): string} $answer pfb_core_call()'s answer
  */
 function pfb_update_core_failure(array $answer): ?string {
-	unset($answer['body']['error']['reasonCode']);	// a log, and the CLI that reads the class off the line, keep Core's own words
+	if (is_array($answer['body']['error'] ?? NULL)) {
+		unset($answer['body']['error']['reasonCode']);	// a log, and the CLI that reads the class off the line, keep Core's own words
+	}
 	return pfb_text_english(static fn(): ?string => pfb_core_failure_text($answer));
 }
 
@@ -253,6 +255,7 @@ function pfb_core_reason_text(array $fault): string {
 		'bootstrap_timeout'      => pfb_text('core.reason.bootstrap_timeout', ['host' => $param('host')]),
 		'bootstrap_unresolved'   => pfb_text('core.reason.bootstrap_unresolved', ['host' => $param('host')]),
 		'bypass_all_alone'       => pfb_text('core.reason.bypass_all_alone'),
+		'catalog_not_waiting'    => pfb_text('core.reason.catalog_not_waiting', ['version' => $param('version')]),
 		'core_busy'              => pfb_text('core.reason.core_busy'),
 		'dnsbl_group_in_use'     => pfb_text('core.reason.dnsbl_group_in_use', ['policy' => $param('policy'), 'group' => $param('group')]),
 		'doh_server_required'    => pfb_text('core.reason.doh_server_required'),

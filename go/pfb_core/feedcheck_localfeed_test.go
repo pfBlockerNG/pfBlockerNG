@@ -27,15 +27,18 @@ func TestCheckFeedURLAsksTheOutpostWhetherItServesALocalFeed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const served, refused = "file:///var/db/pfblockerng/served.txt", "file:///etc/master.passwd"
+	const served, refused, failed = "file:///var/db/pfblockerng/served.txt", "file:///etc/master.passwd", "file:///var/db/pfblockerng/failed.txt"
 	asked := make(chan string, 4)
 	process.SetLink(linktest.Outpost(t, func(j link.Job, _ *net.UnixConn, files []*os.File) link.Outcome {
 		if j.Name != "localfeed" || len(j.Args) != 1 {
 			return link.Outcome{Exit: 126, Err: "refused: not the localfeed job"}
 		}
 		asked <- j.Args[0]
-		if j.Args[0] != served {
-			return link.Outcome{Exit: 126, Err: "refused: not a regular file directly in a folder a local feed may sit in"}
+		switch j.Args[0] {
+		case refused:
+			return link.Outcome{Exit: 126, Err: "refused: " + refused + " is not a regular file directly in a folder a local feed may sit in"}
+		case failed:
+			return link.Outcome{Exit: 126, Err: "refused: the localfeed job does not run in safe mode"}
 		}
 		_, _ = files[1].Write([]byte("192.0.2.1\n"))
 		return link.Outcome{}
@@ -52,11 +55,14 @@ func TestCheckFeedURLAsksTheOutpostWhetherItServesALocalFeed(t *testing.T) {
 	}
 	if got := checkFeed(t, h, refused, false); got.Allowed || !strings.Contains(got.Reason, "a folder a local feed may sit in") {
 		t.Errorf("CheckFeedURL %s = %+v, want refused with the Outpost's reason", refused, got)
-	} else if got.ReasonCode != "local_feed_unreadable" || got.ReasonParams["detail"] != got.Reason { // issue #6462
-		t.Errorf("CheckFeedURL %s = %+v, want the code local_feed_unreadable, and the Outpost's reason as its detail", refused, got)
+	} else if got.ReasonCode != "local_feed_unreadable" { // issue #6462
+		t.Errorf("CheckFeedURL %s = %+v, want the code local_feed_unreadable", refused, got)
+	}
+	if got := checkFeed(t, h, failed, false); got.Allowed || !strings.Contains(got.Reason, "safe mode") || got.ReasonCode != "" {
+		t.Errorf("CheckFeedURL %s = %+v, want the reason of a job that failed without a code: the file may be good", failed, got)
 	}
 	// each job is answered before CheckFeedURL answers, so whatever the Outpost was asked is already here
-	for _, want := range []string{served, refused} {
+	for _, want := range []string{served, refused, failed} {
 		select {
 		case got := <-asked:
 			if got != want {

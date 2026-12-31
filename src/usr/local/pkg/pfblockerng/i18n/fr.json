@@ -76,6 +76,7 @@
 	"core.reason.bootstrap_timeout": "La vérification s'est terminée avant que l'adresse de {host} ne soit trouvée.",
 	"core.reason.bootstrap_unresolved": "L'adresse de {host} est introuvable.",
 	"core.reason.bypass_all_alone": "L'option Tout contourner est incompatible avec un autre réglage de cette politique. Vérifiez les groupes DNSBL sélectionnés, les réglages Zero Trust et les fonctions.",
+	"core.reason.catalog_not_waiting": "la version {version} n'est plus proposée. Rechargez la page.",
 	"core.reason.core_busy": "pfBlockerNG n'a pas encore terminé une autre modification",
 	"core.reason.dnsbl_group_in_use": "La politique de groupe {policy} nécessite que le groupe DNSBL {group} existe et soit activé.",
 	"core.reason.doh_server_required": "Sélectionnez au moins un serveur DNS sur HTTPS à bloquer.",

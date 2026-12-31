@@ -76,6 +76,7 @@
 	"core.reason.bootstrap_timeout": "A verificação terminou antes de o endereço de {host} ser encontrado.",
 	"core.reason.bootstrap_unresolved": "Não foi possível encontrar o endereço de {host}.",
 	"core.reason.bypass_all_alone": "A opção Bypass total é incompatível com outra configuração desta política. Verifique os grupos DNSBL selecionados, as configurações do Zero Trust e os recursos.",
+	"core.reason.catalog_not_waiting": "a versão {version} não está mais disponível. Recarregue a página.",
 	"core.reason.core_busy": "o pfBlockerNG ainda está concluindo outra alteração",
 	"core.reason.dnsbl_group_in_use": "A política de grupo {policy} exige que o grupo DNSBL {group} exista e esteja habilitado.",
 	"core.reason.doh_server_required": "Selecione pelo menos um servidor DNS sobre HTTPS para bloquear.",
