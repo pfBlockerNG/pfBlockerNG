@@ -313,7 +313,9 @@ type moduleQstate struct {
 	layers []queryLayer
 	by     decidedBy
 	over   *outranked // nil where the reply is not that of an allowed name which DNSBL would block
-	logged bool       // getDetailsReply took its reply: counted unless the firewall itself asked, and in dns_reply.log where that is on
+	logged bool       // getDetailsReply took its reply, which is in dns_reply.log where that is on
+	// counted is whether the query is in the totalqueries counter.
+	counted bool
 }
 
 // decidedBy is the Group Policy that decided a query whose reply is not a block's ("" for Baseline), what it did and by which of its rules.

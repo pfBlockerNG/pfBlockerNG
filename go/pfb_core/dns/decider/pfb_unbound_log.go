@@ -302,6 +302,21 @@ func (m *pfbUnbound) seen(event dnsblEvent) bool {
 	return duplicate
 }
 
+// countQuery increments the totalqueries counter, once for a query whatever rows it has (#6634).
+func (m *pfbUnbound) countQuery(qinfo *queryInfo, qstate *moduleQstate, qType, transport, listenerIP, listenerInterface, qIP string) {
+	if !m.sqlite3ResolverCon.Load() || qstate != nil && qstate.counted {
+		return
+	}
+	if qstate != nil {
+		qstate.counted = true
+	}
+	client, clientEpoch := m.metricClient(dbResolver, qIP)
+	m.dbEnqueue(dbEvent{
+		qtype: metricQtype(qstate, qinfo, qType), transport: metricTransport(transport), listenerIP: listenerIP, listenerInterface: listenerInterface,
+		client: client, clientEpoch: clientEpoch,
+	})
+}
+
 // getDetailsDnsbl logs the block `dnsbl` that operate() served for the query, unless the block is silent (log type
 // 2, 4 or 6). A nil dnsbl is UNSET, a defensive no-op. groupEpoch is the group's counter
 // authority from the query's snapshot: the group counter is enqueued, silent or not, only under it.
@@ -321,14 +336,7 @@ func (m *pfbUnbound) getDetailsDnsbl(mType string, qinfo *queryInfo, qstate *mod
 	listenerIP, listenerInterface := getQListener(qstate, kwargs)
 	qIP := getQIpComm(kwargs)
 
-	// Increment the totalqueries counter.
-	if m.sqlite3ResolverCon.Load() {
-		client, clientEpoch := m.metricClient(dbResolver, qIP)
-		m.dbEnqueue(dbEvent{
-			qtype: metricQtype(qstate, qinfo, qType), transport: metricTransport(transport), listenerIP: listenerIP, listenerInterface: listenerInterface,
-			client: client, clientEpoch: clientEpoch,
-		})
-	}
+	m.countQuery(qinfo, qstate, qType, transport, listenerIP, listenerInterface, qIP)
 
 	// The served verdict rides in by value from operate(): never re-read the shared decisionDB memo (issue #1094).
 	if dnsbl == nil || !dnsbl.isFound || dnsbl.inWhitelist {
@@ -458,13 +466,8 @@ func (m *pfbUnbound) getDetailsReply(mType string, qinfo *queryInfo, qstate *mod
 		qstate.logged = true
 	}
 
-	// Increment the totalqueries counter (the Resolver's own DNS requests are not included).
-	if m.sqlite3ResolverCon.Load() && mType != replyOfFirewall {
-		client, clientEpoch := m.metricClient(dbResolver, qIP)
-		m.dbEnqueue(dbEvent{
-			qtype: metricQtype(qstate, qinfo, oType), transport: metricTransport(transport), listenerIP: listenerIP, listenerInterface: listenerInterface,
-			client: client, clientEpoch: clientEpoch,
-		})
+	if mType != replyOfFirewall { // the Resolver's own DNS requests are not included
+		m.countQuery(qinfo, qstate, oType, transport, listenerIP, listenerInterface, qIP)
 	}
 
 	// Do not log Replies, if disabled.
