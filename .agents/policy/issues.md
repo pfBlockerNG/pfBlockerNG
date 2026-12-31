@@ -19,8 +19,8 @@ owns it from there.
 
 ## Scanner/audit finding gate
 
-Scanner, audit, or review finding **actionable** and may become GitHub issue only when
-executed evidence proves at least one:
+Scanner, audit, or review finding **actionable** and may become GitHub issue only when it
+passes "Before building a fix" in `AGENTS.md` and executed evidence proves at least one:
 
 1. Supported producer (GUI, API, import, upgrade, persisted configuration, or external
    data) can generate it without modifying request outside that producer.

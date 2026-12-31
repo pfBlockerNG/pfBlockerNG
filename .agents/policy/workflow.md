@@ -128,14 +128,14 @@ Fresh session re-claims ticket, reads packet + latest checkpoint + its Continue-
 | waiting on PR | open PR with a `Fixes #N` closing reference | worker |
 | blocked | open blocked-by relation | whoever discovers the dependency |
 | done | closed + resolution comment | worker after landing |
-| cancelled | closed + comment stating why and what is NOT done | human (or worker on explicit human instruction) |
+| cancelled | closed + comment stating why and what is NOT done | human (or worker on explicit human instruction, or under `AGENTS.md` "Before building a fix") |
 
 Native signals replaced `WIP`/`Waiting PR` labels
 ([#1388](https://github.com/pfBlockerNG/pfBlockerNG/issues/1388), adopted 2026-07-17;
 scheme in `.agents/policy/issues.md` "Issue state (lifecycle)"). Old issues keep legacy
 labels — no bulk migration. Clear one when a transition you perform would have cleared it.
 
-Worker may move its claimed ticket between agent states. Never cancels without human.
+Worker may move its claimed ticket between agent states. Never cancels without human, except under `AGENTS.md` "Before building a fix".
 Never overrides human-set `needs-info`/`ready-for-human` routing.
 
 ## Risk triggers
