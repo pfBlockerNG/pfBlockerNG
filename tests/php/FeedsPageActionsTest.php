@@ -8,6 +8,7 @@ use PHPUnit\Framework\TestCase;
 
 /** Issue #6676 -- the actions of a row of the Feeds page are plain icons, with their words for a mouse and for a screen reader. */
 #[CoversFunction('pfb_feeds_rows_html')]
+#[CoversFunction('pfb_feed_address_html')]
 #[CoversFunction('pfb_feeds_add_html')]
 #[CoversFunction('pfb_feeds_finder_html')]
 final class FeedsPageActionsTest extends TestCase
@@ -40,9 +41,11 @@ final class FeedsPageActionsTest extends TestCase
 
 	/** One icon stands for the address: a link when the browser can open it, else a plain icon that names it. */
 	#[TestWith(['https://mine.example/l?a=1&b=2', '', 'a', 'pfb-action fa-solid fa-globe', 'Open https://mine.example/l?a=1&b=2'])]
+	#[TestWith(['http://mine.example/l', '', 'a', 'pfb-action fa-solid fa-globe', 'Open http://mine.example/l'])]
 	#[TestWith(['https://mine.example/{token}', 'paid', 'i', 'pfb-action fa-solid fa-lock', 'Account needed: https://mine.example/{token}'])]
 	#[TestWith(['/var/db/pfblockerng/list.txt', '', 'i', 'pfb-action fa-solid fa-file-lines', '/var/db/pfblockerng/list.txt'])]
 	#[TestWith(['file:///var/db/list.txt', '', 'i', 'pfb-action fa-solid fa-file-lines', 'file:///var/db/list.txt'])]
+	#[TestWith(['ftp://mirror.example/l', '', 'i', 'pfb-action fa-solid fa-server', 'ftp://mirror.example/l'])]
 	#[TestWith(['rsync://mirror.example/lists/l', '', 'i', 'pfb-action fa-solid fa-server', 'rsync://mirror.example/lists/l'])]
 	#[TestWith(['mirror.example::lists/l', '', 'i', 'pfb-action fa-solid fa-server', 'mirror.example::lists/l'])]
 	public function testTheAddressIsAnIconThatNamesIt(string $url, string $credential, string $tag, string $class, string $words): void
