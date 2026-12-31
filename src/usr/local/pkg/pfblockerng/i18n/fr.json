@@ -127,7 +127,6 @@
 	"credentials.error.in_use": "Le jeu d'identifiants {name} n'a pas été supprimé car il est utilisé par : {uses}",
 	"credentials.error.invalid": "Valeur non valide envoyée.",
 	"credentials.error.missing": "Ce jeu d'identifiants n'existe pas.",
-	"credentials.error.no_catalog": "Le jeu d'identifiants {name} n'a pas été supprimé. Le service pfBlockerNG n'a pas fourni le catalogue des listes. Il est donc impossible de savoir quelles listes utilisent ce jeu.",
 	"credentials.error.not_written": "Identifiants : impossible d'écrire la configuration. Rien n'a été enregistré. Réessayez dans un instant.",
 	"credentials.error.removed": "Un autre enregistrement a supprimé le jeu d'identifiants {name}.",
 	"credentials.field.add": "Ajouter un champ",
