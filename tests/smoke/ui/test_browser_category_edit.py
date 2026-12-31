@@ -378,6 +378,35 @@ def test_a_found_feed_starts_with_its_action(browser_page: Page, webui: WebUI) -
     assert served == {"OISD": "Deny", "AdGuard_DNS_Filter": "Deny"}, "what the server itself said"
 
 
+def test_enter_never_adds_an_entry_of_an_older_search(browser_page: Page, webui: WebUI) -> None:
+    """Issue #6714: the menu shows what was found for the text in the field, and nothing while that is being looked up.
+
+    Given: the menu with every feed, one of them highlighted
+    When:  the user types on and presses Enter before the server has answered
+    Then:  the older menu is gone and Enter adds nothing; the answer then holds only what was typed
+    """
+    page = browser_page
+    _open(page, webui, f"{CATEGORY_PAGE}?type=ipv4&rowid=9999")
+    field = _add_panel(page, "feed").locator("input")
+    field.click()
+    found = page.locator(".ui-autocomplete:visible .ui-menu-item")
+    expect(found.nth(5)).to_be_visible(timeout=JS_TIMEOUT_MS)
+    field.press("ArrowDown")
+    held: list[Route] = []
+    page.route(re.compile(r"[?&]term="), held.append)
+    short = catalog_feed("ipv4", FOUND_FEED["ipv4"])["header"]
+    field.press_sequentially(short)
+    expect(found).to_have_count(0)
+    field.press("Enter")
+    expect(page.locator("#pfb_entries tr.pfb-entry")).to_have_count(0)
+    page.wait_for_timeout(500)  # longer than the menu waits before it asks the server
+    page.unroute(re.compile(r"[?&]term="))
+    for route in held:
+        route.continue_()
+    expect(found.first).to_be_visible(timeout=JS_TIMEOUT_MS)
+    assert all(short in text for text in found.all_inner_texts()), found.all_inner_texts()
+
+
 def test_enter_in_the_panel_does_not_save(browser_page: Page, webui: WebUI) -> None:
     page = browser_page
     _open(page, webui, f"{CATEGORY_PAGE}?type=dnsbl&rowid=9999")
