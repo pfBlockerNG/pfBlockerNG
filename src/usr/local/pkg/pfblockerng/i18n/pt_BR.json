@@ -1440,7 +1440,6 @@
 	"feeds.alternative": "Alternativa",
 	"feeds.catalog.add": "Adicionar {name} a um grupo",
 	"feeds.catalog.donate": "Doar",
-	"feeds.catalog.download": "Download",
 	"feeds.catalog.error.accept": "O novo catálogo de feeds não está em uso: {reason}",
 	"feeds.catalog.error.not_written": "Feeds: a configuração não pôde ser gravada, então estas configurações não foram salvas. Salve de novo em instantes.",
 	"feeds.catalog.error.read_only": "Sua conta tem o privilégio \"Negar escrita de configurações\" e não pode alterar o catálogo de feeds.",

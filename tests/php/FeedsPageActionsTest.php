@@ -8,6 +8,8 @@ use PHPUnit\Framework\TestCase;
 
 /** Issue #6676 -- the actions of a row of the Feeds page are plain icons, with their words for a mouse and for a screen reader. */
 #[CoversFunction('pfb_feeds_rows_html')]
+#[CoversFunction('pfb_feed_title')]
+#[CoversFunction('pfb_feed_name_line_html')]
 #[CoversFunction('pfb_feed_account_html')]
 #[CoversFunction('pfb_feed_address_html')]
 #[CoversFunction('pfb_feeds_add_html')]
@@ -88,6 +90,21 @@ final class FeedsPageActionsTest extends TestCase
 	{
 		$this->assertSame([['globe', 'https://key.example/?k=_API_KEY_', 'Open https://key.example/?k=_API_KEY_'], ['user', 'https://key.example/register', 'Get an account: https://key.example/register']],
 			self::address(['id' => self::KEY, 'url' => 'https://key.example/?k=secret']));
+	}
+
+	/** A feed of the catalog, and an own version of one, has the provider's name before the stored name; both are in the words of its actions. */
+	public function testAStoredFeedHasItsProvidersNameToo(): void
+	{
+		$own = static fn(string $id, string $name, array $more = []): array => $more + ['id' => $id, 'name' => $name, 'url' => 'https://mine.example/l', 'format' => 'auto', 'state' => 'Enabled', 'cron' => 'EveryDay'];
+		$rows = static function (array ...$feeds): array {
+			config_set_path('installedpackages/' . PFB_FEEDS_SECTIONS['ipv4'] . '/config', $feeds);
+			return array_map(static fn($r): array => [$r->querySelector('td a')->textContent, $r->querySelector('td code')?->textContent, $r->querySelector('.fa-pencil')->getAttribute('title'), $r->querySelector('.fa-trash-can')->getAttribute('title')],
+				iterator_to_array(Dom\HTMLDocument::createFromString('<!DOCTYPE html><table>' . pfb_feeds_rows_html('ipv4') . '</table>', LIBXML_NOERROR)->querySelectorAll('tr')));
+		};
+		$this->assertSame([['Alpha', NULL, 'Edit Alpha', 'Delete Alpha'], ['Key', 'Mirror', 'Edit Key (Mirror)', 'Delete Key (Mirror)'], ['Key', 'Zulu', 'Edit Key (Zulu)', 'Delete Key (Zulu)'], ['Lone', NULL, 'Edit Lone', 'Delete Lone']],
+			$rows($own(self::KEY, 'Zulu'), $own('11111111-1111-4111-8111-111111111111', 'Lone', ['catalog_feed' => '99999999-9999-4999-8999-999999999999']),
+				$own('33333333-3333-4333-8333-333333333333', 'Mirror', ['catalog_feed' => self::KEY]), $own('44444444-4444-4444-8444-444444444444', 'Alpha')), 'in the order of what one reads first');
+		$this->assertSame([['Key', NULL, 'Edit Key', 'Delete Key']], $rows($own(self::KEY, 'Key')));
 	}
 
 	public function testAPredefinedFeedIsAddedWithAnIconToo(): void

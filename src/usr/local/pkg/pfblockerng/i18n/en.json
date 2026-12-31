@@ -1440,7 +1440,6 @@
 	"feeds.alternative": "Alternative",
 	"feeds.catalog.add": "Add {name} to a group",
 	"feeds.catalog.donate": "Donate",
-	"feeds.catalog.download": "Download",
 	"feeds.catalog.error.accept": "The new feeds catalog is not in use: {reason}",
 	"feeds.catalog.error.not_written": "Feeds: the configuration could not be written, so these settings were not saved. Save again in a moment.",
 	"feeds.catalog.error.read_only": "Your account has 'Deny Config Write', so it cannot change the feeds catalog.",

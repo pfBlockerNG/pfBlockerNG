@@ -40,12 +40,12 @@ final class FeedsByCategoryTest extends TestCase
 			'ipv4' => [
 				'PRI9' => ['description' => $text('d'), 'action' => 'block', 'cron' => 'EveryDay', 'feeds' => [
 					['id' => self::FULL, 'header' => 'Full', 'url' => 'https://full.example/l', 'feed' => 'Full <list>', 'website' => 'https://full.example/', 'status' => 'experimental', 'info' => [$text('try'), $text('d')],
-						'script' => 'ip_pre_pfB_Full.star', 'included_in' => [self::BARE], 'alternate' => [
+						'script' => 'ip_pre_pfB_Full.star', 'included_in' => [self::BARE, self::OTHER_CUT], 'alternate' => [
 							['id' => self::OTHER_CUT, 'header' => 'Full_30d', 'url' => 'https://full.example/30', 'credential' => 'paid'],
 							['id' => '55555555-5555-4555-8555-555555555555', 'header' => 'Full_dead', 'url' => 'https://full.example/dead', 'status' => 'discontinued']]] + self::FACTS,
 					['id' => '66666666-6666-4666-8666-666666666666', 'header' => 'Dead', 'url' => 'https://dead.example/', 'feed' => 'Dead', 'status' => 'discontinued', 'categories' => ['cat.ip.spam']]]],
 				'SPAM' => ['description' => $text('d'), 'action' => 'block', 'cron' => 'EveryDay', 'feeds' => [
-					['id' => self::BARE, 'header' => 'Bare', 'url' => 'https://bare.example/', 'feed' => 'A bare list', 'website' => 'https://bare.example/', 'categories' => ['cat.ip.spam']]]]],
+					['id' => self::BARE, 'header' => 'Bare', 'url' => 'https://bare.example/', 'feed' => 'A bare list', 'included_in' => [self::OTHER_CUT], 'website' => 'https://bare.example/', 'categories' => ['cat.ip.spam']]]]],
 			'ipv6' => [], 'dnsbl' => []],
 			['en' => ['d' => 'D', 'try' => 'Not proven yet.', 'cat.ip.attackers.l' => 'Attackers', 'cat.ip.attackers.d' => 'They attack.', 'cat.ip.spam.l' => 'Spam & co', 'cat.ip.spam.d' => 'They send.',
 				'cat.ip.empty.l' => 'Empty', 'cat.ip.empty.d' => 'None.'], 'fr' => ['cat.ip.attackers.l' => 'Attaquants']],
@@ -89,9 +89,9 @@ final class FeedsByCategoryTest extends TestCase
 	public function testAFeedShowsItsFactsAndAnAlternativeHasThoseOfItsFeed(): void
 	{
 		[$full, $other] = iterator_to_array(self::page()->querySelectorAll('tbody tr'));
-		$this->assertSame(['Full <list> Experimental Norwegian Bokmål, DanishNot proven yet. D Pre-process Script: ip_pre_pfB_Full.star Already included in: Bare', 'Full', 'Honeypots',
+		$this->assertSame(['Full <list> Experimental Norwegian Bokmål, DanishFullNot proven yet. D Pre-process Script: ip_pre_pfB_Full.star Already included in: Full_30dA bare list (Bare)', 'https://full.example/l', 'Honeypots',
 			'Every 30 minutes', 'ca. 2010', "Provider's own terms", '', '', ''], self::cells($full));
-		$this->assertSame(['Full <list> Alternative Account needed Norwegian Bokmål, DanishNot proven yet. D', 'Full_30d', 'Honeypots', 'Every 30 minutes', 'ca. 2010', "Provider's own terms", '', '', ''], self::cells($other));
+		$this->assertSame(['Full <list> Alternative Norwegian Bokmål, DanishFull_30dNot proven yet. D', 'https://full.example/30', 'Honeypots', 'Every 30 minutes', 'ca. 2010', "Provider's own terms", '', '', ''], self::cells($other));
 		$facts = ['data-first' => 'ca. 2010', 'data-license' => 'custom', 'data-commercial' => 'yes', 'data-languages' => 'nb da'];
 		foreach ([[$full, 'no', self::FULL], [$other, 'yes', self::OTHER_CUT]] as [$row, $account, $id]) {
 			foreach ($facts + ['data-account' => $account, 'data-id' => $id] as $name => $value) {
@@ -101,15 +101,35 @@ final class FeedsByCategoryTest extends TestCase
 		$links = static fn(Dom\Element $row): array => array_map(static fn($a): string => $a->getAttribute('href'), iterator_to_array($row->querySelectorAll('a')));
 		$this->assertSame(['https://full.example/', 'https://full.example/l', 'https://full.example/since', 'https://full.example/terms?a&b', '/pfblockerng/pfblockerng_category_edit.php?type=ipv4&act=add&atype=' . self::FULL . '&category=cat.ip.attackers'],
 			$links($full));
-		$this->assertContains('https://paid.example/', $links($other), 'where to get the account');
-		$this->assertNotContains('https://full.example/30', $links($other), 'the browser would ask for it without the account');
+		$icons = array_map(static fn($a): array => [$a->className, $a->getAttribute('href'), $a->getAttribute('title')], iterator_to_array($other->querySelectorAll('td:nth-child(2) a')));
+		$this->assertSame([['pfb-action fa-solid fa-globe', 'https://full.example/30', 'Open https://full.example/30'],
+			['pfb-action fa-solid fa-user', 'https://paid.example/', 'Get an account: https://paid.example/']], $icons, 'as in Your Feeds');
+		$this->assertSame('Add Full <list> (Full_30d) to a group', $other->querySelector('td:last-child a')->getAttribute('title'));
+	}
+
+	/** Issue #6676: the provider's name is what one reads; the short name, which the logs show, is a line of its own unless it says the same. */
+	public function testAFeedHasItsProvidersNameAndTheNameThatTheLogsShow(): void
+	{
+		$names = static fn(array $feed): array => array_map(static fn($n): string => $n->textContent, iterator_to_array(Dom\HTMLDocument::createFromString('<!DOCTYPE html><table>'
+			. pfb_feed_offer_html('ipv4', $feed + ['id' => self::BARE, 'url' => 'https://a.example/', 'alternative' => FALSE, 'register' => '', 'permit' => FALSE], [], [], 'c') . '</table>', LIBXML_NOERROR)->querySelectorAll('td:first-child a, td:first-child code')));
+		$this->assertSame(['Some Provider', 'SP_30d'], $names(['feed' => 'Some Provider', 'header' => 'SP_30d', 'website' => 'https://a.example/']));
+		$this->assertSame(['Same'], $names(['feed' => 'Same', 'header' => 'Same', 'website' => 'https://a.example/']));
+	}
+
+	/** Several feeds have a line each. One of the same provider needs only its short name. */
+	public function testTheFeedsThatIncludeAFeedAreNamed(): void
+	{
+		$rows = self::page()->querySelectorAll('tbody tr');
+		$this->assertSame(['Full_30d', 'A bare list (Bare)'], array_map(static fn($l): string => $l->textContent, iterator_to_array($rows->item(0)->querySelectorAll('.pfb-notes li'))));
+		$bare = $rows->item(4)->querySelector('.pfb-notes');
+		$this->assertSame(['Already included in: Full <list> (Full_30d)', NULL], [$bare->textContent, $bare->querySelector('li')]);
 	}
 
 	/** A fact that the catalog does not have shows as the same icon in every column (issue #6627). */
 	public function testAFactThatIsNotKnownSaysSo(): void
 	{
 		$bare = self::page()->querySelector('[data-name="A bare list Bare"]');
-		$this->assertSame(['A bare list', 'Bare', '', '', '', '', '', '', ''], self::cells($bare));
+		$this->assertSame(['A bare listBareAlready included in: Full <list> (Full_30d)', 'https://bare.example/', '', '', '', '', '', '', ''], self::cells($bare));
 		foreach ([2, 3, 4, 5] as $column) {
 			$this->assertSame(self::UNKNOWN, $bare->querySelectorAll('td')->item($column)->innerHTML);
 		}
@@ -120,7 +140,7 @@ final class FeedsByCategoryTest extends TestCase
 	public function testCommercialUseIsAnIconInAColumnOfItsOwn(): void
 	{
 		$headings = array_map(static fn($h): string => $h->textContent, iterator_to_array(self::page()->querySelector('thead')->querySelectorAll('th')));
-		$this->assertSame(['Update Frequency', 'First Published', 'License', 'Commercial Use'], array_slice($headings, 3, 4));
+		$this->assertSame(['Feed', 'Address', 'Method', 'Update Frequency', 'First Published', 'License', 'Commercial Use'], array_slice($headings, 0, 7));
 		$rows = self::page()->querySelectorAll('tbody tr');
 		$this->assertCount(count($headings), $rows->item(0)->querySelectorAll('td'));
 		$this->assertStringContainsString('fa-check ', $rows->item(0)->querySelectorAll('td')->item(6)->innerHTML);
@@ -218,7 +238,7 @@ final class FeedsByCategoryTest extends TestCase
 		$GLOBALS['pfb'] = ['feeds' => dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/core/share/feeds.bundle'] + $GLOBALS['pfb'];
 		foreach (['ipv4', 'ipv6', 'dnsbl'] as $gtype) {
 			$page = self::page($gtype);
-			$shown = array_unique(array_map(static fn($r): string => self::cells($r)[1], iterator_to_array($page->querySelectorAll('tbody tr'))));
+			$shown = array_unique(array_map(static fn($r): string => ($r->querySelector('code') ?? $r->querySelector('a'))->textContent, iterator_to_array($page->querySelectorAll('tbody tr'))));
 			$offers = array_column(pfb_catalog_offers($gtype), 'header');
 			sort($shown);
 			sort($offers);

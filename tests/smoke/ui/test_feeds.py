@@ -125,8 +125,8 @@ def test_the_feeds_page_shows_the_catalog_of_the_bundle(webui: WebUI, smoke_vm: 
             continue
         for feed in feeds:
             assert f">{escaped(feed['feed'])}</a>" in served, f"{name}: {feed['feed']}"
-            linked = f'href="{escaped(feed["url"])}"' in served
-            assert linked == ("credential" not in feed), f"{name}: the URL of {feed['header']}"
+            assert (f">{escaped(feed['header'])}</code>" in served) == (feed["header"] != feed["feed"]), feed["header"]
+            assert f'href="{escaped(feed["url"])}"' in served, f"{name}: the URL of {feed['header']}"
             for note in feed.get("info", ()):
                 assert escaped(english[note["i18n"]]) in served, f"{feed['header']}: a note is missing"
             used.update(feed["categories"])

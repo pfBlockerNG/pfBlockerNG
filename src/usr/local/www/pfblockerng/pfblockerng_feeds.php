@@ -142,11 +142,12 @@ if ($over_http) {
 #pfb_catalog table { min-width: 938px; table-layout: fixed; }
 #pfb_catalog th, #pfb_catalog td { white-space: normal; }
 #pfb_catalog td { overflow-wrap: break-word; }
+#pfb_catalog td.text-nowrap { white-space: nowrap; }
 #pfb_catalog th { width: 9%; }
-#pfb_catalog th:nth-child(1) { width: 19%; }
-#pfb_catalog th:nth-child(2) { width: 17.5%; }
+#pfb_catalog th:nth-child(1) { width: 26.5%; }
+#pfb_catalog th:nth-child(2) { width: 10.5%; }
 #pfb_catalog th:nth-child(3) { width: 10%; }
-#pfb_catalog th:nth-child(5) { width: 11.5%; }
+#pfb_catalog th:nth-child(5) { width: 11%; }
 #pfb_catalog th:nth-child(7) { width: 10%; }
 #pfb_catalog th:nth-child(8) { width: 8%; }
 #pfb_catalog th:nth-child(9) { width: 6%; }
@@ -159,7 +160,9 @@ button.pfb-action { color: #d9534f; }
 i.pfb-action { opacity: .67; }
 @media (max-width: 767px), (pointer: coarse) { .pfb-action { height: 40px; width: 40px; } }
 #pfb_catalog .fa-question { opacity: .67; }
-#pfb_catalog .pfb-notes { opacity: .78; white-space: pre-line; }
+#pfb_catalog .pfb-notes { margin-top: 3px; opacity: .78; white-space: pre-line; }
+#pfb_catalog .pfb-notes ul { margin: 0; padding-left: 1em; }
+.pfb-feed-name { background: rgba(128, 128, 128, .14); color: inherit; font-size: 85%; overflow-wrap: anywhere; padding: 1px 5px; white-space: normal; }
 </style>
 <form action="/pfblockerng/pfblockerng_feeds.php?type=<?=$gtype?>" method="post" name="iform" id="iform" class="form-horizontal">
 <input type="hidden" name="type" id="type" value="<?=$gtype?>" />
