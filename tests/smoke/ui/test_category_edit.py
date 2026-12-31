@@ -462,7 +462,7 @@ def test_a_refused_group_is_shown_as_it_was_posted(webui: WebUI, smoke_vm: helpe
     before = [_stored(vm, path) for path in (CFG_DNSBL, CFG_FEEDS["dnsbl"])]
     rowid = _free_rowid(vm, CFG_DNSBL)
     payload = _dnsbl_payload(rowid, "bad-name") | new_source("smk-two.example", "smkrefused")
-    _post_form(webui, payload, expect_rejection="letters, digits")
+    _post_form(webui, payload, expect_rejection="letters without accents, digits")
     assert [_stored(vm, path) for path in (CFG_DNSBL, CFG_FEEDS["dnsbl"])] == before
 
 
