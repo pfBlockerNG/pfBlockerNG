@@ -1522,7 +1522,7 @@
 	"general.internal_filter.help": "Impedir que feeds sejam buscados em endereços não públicos ou internos. Use **Hosts privados permitidos** para permitir outros hosts de feed internos.",
 	"general.internal_filter.label": "Bloquear downloads a partir de endereços privados",
 	"general.keep.help": "**Manter configurações** mantém as configurações e as listas baixadas quando o pacote é removido. Desativar o pfBlockerNG ou instalar uma nova versão do pacote não as apaga.",
-	"general.keep.help.download": "Para baixar todos os feeds de novo:",
+	"general.keep.help.download": "Para baixar todos os feeds de novo, com o pfBlockerNG habilitado:",
 	"general.keep.help.download.feeds": "Defina **Forçar download** como **Todos os feeds**.",
 	"general.keep.help.download.open": "Abra **Atualização**.",
 	"general.keep.help.download.parse": "Ative **Processar novamente**.",
