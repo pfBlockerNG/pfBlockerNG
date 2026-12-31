@@ -37,7 +37,7 @@ require_once __DIR__ . '/PageStatementLoader.php';
 #[CoversFunction('pfb_policy_alias_sizes')]
 #[CoversFunction('pfb_policy_missing')]
 #[CoversFunction('pfb_policy_row_buttons')]
-#[CoversFunction('pfb_policy_row_icon')]
+#[CoversFunction('pfb_row_icon')]
 #[CoversFunction('pfb_policy_done_url')]
 final class GroupPolicyPagesTest extends TestCase
 {
@@ -790,14 +790,15 @@ final class GroupPolicyPagesTest extends TestCase
 			foreach ((new DOMXPath($page))->query('.//a|.//button|.//span', $cell) as $action) {
 				$this->assertSame($action->getAttribute('title'), $action->getAttribute('aria-label'));
 				$this->assertSame($action->nodeName === 'span' ? 'true' : '', $action->getAttribute('aria-hidden'));
-				$row[] = $action->getAttribute('title');
+				$icon = preg_match('/ (fa-(?!solid)\S+)/', $action->getAttribute('class'), $m) === 1 ? "{$action->nodeName} {$m[1]} " : '';
+				$row[] = $icon . $action->getAttribute('title');
 			}
 			$rows[] = $row;
 		}
 		$this->assertSame([
-			['', 'Move First down', 'Edit First', 'Delete First'],
-			['Move Second up', '', 'Edit Second', 'Delete Second'],
-			['', '', 'Edit Baseline', ''],
+			['', 'button fa-arrow-down Move First down', 'a fa-pencil Edit First', 'button fa-trash-can Delete First'],
+			['button fa-arrow-up Move Second up', '', 'a fa-pencil Edit Second', 'button fa-trash-can Delete Second'],
+			['', '', 'a fa-pencil Edit Baseline', ''],
 		], $rows);
 	}
 

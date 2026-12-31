@@ -159,7 +159,7 @@ def test_every_page_shows_the_language_and_fits(
     ],
 )
 def test_delete_lines_up_with_the_fields_of_its_row_on_a_phone(path: str, browser_page: Page, webui: WebUI) -> None:
-    """The Delete button starts further left only beside the fields, not where it stands below them."""
+    """On a phone, where the Delete icon stands below the fields of its row, it starts where they start."""
     browser_page.set_viewport_size({"width": 400, "height": 900})
     browser_page.goto(webui.url(path), wait_until="load", timeout=30_000)
     browser_page.locator("#addrow").click()  # pfSense may hide the button of a row that is alone

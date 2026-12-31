@@ -731,28 +731,14 @@ function pfb_policy_display_tabs(string $active): void {
 }
 
 /**
- * One action of a row, as an icon: a link when $does is an href, else a button that posts $does. $title is its tooltip and its accessible
- * name. Both are HTML already. Without a title, the row lacks the action and keeps the gap, so that each action has the same place in every row.
- */
-function pfb_policy_row_icon(string $icon = '', string $title = '', string $does = ''): string {
-	// the font weight that the solid icons need, and margins that leave the row as high as its text
-	$size = 'style="display:inline-block;width:30px;height:30px;margin:-5px 0;padding:0;font-size:18px;font-weight:900;line-height:28px;text-decoration:none;vertical-align:middle"';
-	if ($title === '') {
-		return "<span {$size} aria-hidden=\"true\"></span>";
-	}
-	$attributes = "{$does} class=\"btn btn-link fa-solid {$icon}\" {$size} title=\"{$title}\" aria-label=\"{$title}\"";
-	return str_starts_with($does, 'href=') ? "<a {$attributes}></a>" : "<button type=\"submit\" {$attributes}></button>";
-}
-
-/**
  * The actions of one row: $moves, Edit, which opens $page with ?act=$act&id=$id, and Delete, which posts `delete` (a kind of
  * PFB_POLICY_KINDS) and `id`. pfSense's own script asks before a button with a trash icon posts.
  */
 function pfb_policy_row_buttons(string $page, string $act, string $kind, string $id, string $name, string $moves = ''): string {
 	$edit = htmlspecialchars("{$page}?act={$act}&id=" . urlencode($id));
 	return "<form class=\"text-nowrap\" action=\"{$page}\" method=\"post\"><input type=\"hidden\" name=\"id\" value=\"" . htmlspecialchars($id) . "\" />{$moves}"
-		. pfb_policy_row_icon('fa-pencil', pfb_text_html('policy.edit.aria', ['name' => $name]), "href=\"{$edit}\"")
-		. pfb_policy_row_icon('fa-trash-can', pfb_text_html('policy.delete.aria', ['name' => $name]), "name=\"delete\" value=\"{$kind}\"") . '</form>';
+		. pfb_row_icon('fa-pencil', pfb_text_html('policy.edit.aria', ['name' => $name]), "href=\"{$edit}\"")
+		. pfb_row_icon('fa-trash-can', pfb_text_html('policy.delete.aria', ['name' => $name]), "name=\"delete\" value=\"{$kind}\"") . '</form>';
 }
 
 /** Where a page goes once it stored a change, with what it did. */

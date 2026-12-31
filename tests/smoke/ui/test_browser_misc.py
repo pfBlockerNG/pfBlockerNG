@@ -217,7 +217,7 @@ def test_sync_repeatable_add_then_delete_row(
     # DELETE the last (just-added) row -> back to the starting count. The Delete
     # button lives in the same `.repeatable` group; the last group's button is the
     # one the rowhelper bound to the new row.
-    delete_buttons = page.locator(".repeatable button.btn-warning")
+    delete_buttons = page.locator(".repeatable [id^=deleterow]")
     delete_buttons.last.click()
     expect(page.locator('input[name^="varsyncipaddress-"]')).to_have_count(before, timeout=JS_TIMEOUT_MS)
     _shot(page, screenshot_dir, "sync_rows_deleted")

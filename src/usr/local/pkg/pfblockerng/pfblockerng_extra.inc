@@ -510,10 +510,27 @@ function pfb_effective_webguicss($user_settings, ?callable $exists = null): stri
 }
 
 /**
- * Style of a row's Delete button: it starts in the padding of the last column, which has room for "Delete" but not for a longer word. Below
- * 768 px, where Bootstrap puts the columns under each other, it lines up with the fields.
+ * One action of a row, as an icon: a link when $does is an href, else a button with the attributes $does. $title is its tooltip and its
+ * accessible name. Both are HTML already. Without a title, the row lacks the action and keeps the gap, so that each action has the same place
+ * in every row. pfSense's own script asks before a trash icon does something, unless $icon has `no-confirm` too. The usual $margin leaves a
+ * row of text as high as it is.
  */
-const PFB_LAST_COLUMN_BUTTON_CSS = 'margin-left: clamp(-15px, (767.98px - 100vw) * 999, 0px)';
+function pfb_row_icon(string $icon = '', string $title = '', string $does = '', string $margin = '-5px 0'): string
+{
+	// the font weight is what the solid icons need
+	$size = "style=\"display:inline-block;width:30px;height:30px;margin:{$margin};padding:0;font-size:18px;font-weight:900;line-height:28px;text-decoration:none;vertical-align:middle\"";
+	if ($title === '') {
+		return "<span {$size} aria-hidden=\"true\"></span>";
+	}
+	$attributes = "{$does} class=\"btn btn-link fa-solid {$icon}\" {$size} title=\"{$title}\" aria-label=\"{$title}\"";
+	return str_starts_with($does, 'href=') ? "<a {$attributes}></a>" : "<button {$attributes}></button>";
+}
+
+/** The Delete of row $i of a form whose rows pfSense's own script adds and removes, level with the fields of the row. $title is HTML already. */
+function pfb_row_delete(int $i, string $title): Form_StaticText
+{
+	return new Form_StaticText(NULL, pfb_row_icon('fa-trash-can no-confirm', $title, "type=\"button\" id=\"deleterow{$i}\" name=\"deleterow{$i}\"", '-3px 0'));
+}
 
 /** Shared CSS for pfb_form_subhdr(); callers wrap it in a page <style> block. */
 function pfb_form_subhdr_css_rules(): string

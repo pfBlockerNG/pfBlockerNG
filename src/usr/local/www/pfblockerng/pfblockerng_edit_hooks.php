@@ -193,14 +193,11 @@ foreach ($pfb_eh_when_labels as $pfb_eh_when_key => $pfb_eh_when_label) {
 			. '<td' . ($pfb_eh_is_active ? ' class="text-bold"' : '') . '>' . htmlspecialchars($pfb_eh_script_name) . '</td>'
 			. '<td>' . htmlspecialchars($pfb_eh_lang_label) . '</td>'
 			. '<td>' . htmlspecialchars($pfb_eh_mtime_label) . '</td>'
-			. '<td>'
-			. '<a href="' . htmlspecialchars($pfb_eh_href) . '" title="' . pfb_text_html('hooks.editor.load') . '">'
-			. '<i class="fa-solid fa-pencil" alt="edit"></i></a>'
-			. '&emsp;'
-			. '<button type="button" class="btn btn-link btn-xs no-confirm"'
-			. ' title="' . pfb_text_html('hooks.edit.delete.title') . '" aria-label="' . pfb_text_html('hooks.edit.delete.title') . '"'
-			. ' onclick="pfb_eh_delete_hook(\'' . htmlspecialchars($pfb_eh_when_key, ENT_QUOTES) . '\', \''
-			. htmlspecialchars(addslashes($pfb_eh_script_name), ENT_QUOTES) . '\');"><i class="fa-solid fa-trash-can no-confirm"></i></button>'
+			. '<td class="text-nowrap">'
+			. pfb_row_icon('fa-pencil', pfb_text_html('hooks.editor.load'), 'href="' . htmlspecialchars($pfb_eh_href) . '"')
+			. pfb_row_icon('fa-trash-can no-confirm', pfb_text_html('hooks.edit.delete.title'),
+				'type="button" onclick="pfb_eh_delete_hook(\'' . htmlspecialchars($pfb_eh_when_key, ENT_QUOTES) . '\', \''
+				. htmlspecialchars(addslashes($pfb_eh_script_name), ENT_QUOTES) . '\');"')
 			. '</td></tr>';
 	}
 	if ($pfb_eh_rows === '') {

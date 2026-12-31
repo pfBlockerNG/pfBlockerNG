@@ -647,6 +647,8 @@ final class FeedPagesTest extends TestCase
 		}
 		$this->assertEquals($items, self::entries($post, [], [self::own()])[0]);
 		$this->assertSame('<b>', $dom->querySelector('.pfb-entry-name a')->textContent);
+		$remove = $dom->querySelector('.pfb-entry-remove');
+		$this->assertSame(['', 'Remove from this group', 'Remove from this group', 'button'], [trim($remove->textContent), $remove->getAttribute('title'), $remove->getAttribute('aria-label'), $remove->getAttribute('type')]);
 	}
 
 	public function testTheRowsOfADnsblGroup(): void
