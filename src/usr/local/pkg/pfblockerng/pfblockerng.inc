@@ -20576,7 +20576,7 @@ function pfb_blacklist_reg_providers(string $usage_glob = '/usr/local/pkg/pfbloc
  * Facts about received policy that cannot take effect on this node, read from the state the apply pass
  * just used. A missing token is named by its provider ('': none is). Names and flags only, never a credential, VIP address or interface.
  *
- * @return array{vip_disabled: bool, maxmind_missing: list<string>, geoip_token_missing: string, asn_token_missing: string, top1m_token_missing: bool, reserved_headers: list<string>, blacklist_missing: list<string>, vip_conflict: list<string>}
+ * @return array{maxmind_missing: list<string>, geoip_token_missing: string, asn_token_missing: string, top1m_token_missing: bool, reserved_headers: list<string>, blacklist_missing: list<string>, open_permits: list<string>, drift: bool}
  */
 function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblockerng/*_global_usage'): array {
 	global $pfb;
@@ -20587,13 +20587,15 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 		foreach (array_keys(PFB_GROUPS_SECTIONS) as $gtype) {
 			$used = array();
 			foreach (pfb_shared_feeds_stored("feeds/{$gtype}", 1) as $group) {
-				if (!is_array($group) || !pfb_group_action_valid($group['action'] ?? NULL, $gtype) || $group['action'] === 'Disabled'
-				    || !is_array($group['item'] ?? NULL)) {
+				if (!is_array($group) || !pfb_group_action_valid($group['action'] ?? NULL, $gtype) || $group['action'] === 'Disabled') {
 					continue;
 				}
 				// issue #6595: a receive stores a policy without the editor's check, so the permits that check would refuse are said here
 				if (pfb_permit_inbound_errors($group['action'], $group) !== array()) {
 					$open[] = ($gtype === 'ipv6' ? 'IPv6' : 'IPv4') . ' group ' . ($group['aliasname'] ?? '');
+				}
+				if (!is_array($group['item'] ?? NULL)) {
+					continue;
 				}
 				foreach ($group['item'] as $entry) {
 					$ref = pfb_entry_ref($entry);

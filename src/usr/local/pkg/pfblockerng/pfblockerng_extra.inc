@@ -3685,7 +3685,7 @@ function pfb_permit_inbound_errors(string $action, array $group): array {
 	if (!in_array($action, ['Permit_Inbound', 'Permit_Both'], TRUE)) {
 		return [];
 	}
-	$any = in_array($group['autoproto_in'] ?? '', ['', 'any'], TRUE);
+	$any = !is_string($group['autoproto_in'] ?? '') || in_array($group['autoproto_in'] ?? '', ['', 'any'], TRUE);	// a protocol that is no text is none
 	$open = $any ? [pfb_text('group.error.permit_protocol')] : [];
 	// The rule takes an alias only while its box is on
 	$used = static fn(string $kind): bool => pfb_dnsbl_toggle_enabled($group["auto{$kind}_in"] ?? '') && ($group["alias{$kind}_in"] ?? '') !== '';
