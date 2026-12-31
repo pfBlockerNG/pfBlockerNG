@@ -67,7 +67,7 @@ final class AlertsPfctlCheckedSitesTest extends TestCase
 				. ' switch (1) { case 1:'
 				. $region
 				. ' }'
-				. ' if ($pfb_found && !$config_flushed) { write_config("pfBlockerNG: Deleted [ {$entry} ] from {$type} customlist", FALSE); }'
+				. ' if ($pfb_found && !$config_flushed) { write_config("pfBlockerNG: Deleted [ {$entry} ] from the {$type}", FALSE); }'
 				. ' return [\'pfb_found\' => $pfb_found, \'savemsg\' => $savemsg]; }'
 			);
 		}
@@ -86,7 +86,7 @@ final class AlertsPfctlCheckedSitesTest extends TestCase
 				. ' switch (1) { case 1:'
 				. $region
 				. ' }'
-				. ' if ($pfb_found && !$config_flushed) { write_config("pfBlockerNG: Deleted [ {$entry} ] from {$type} customlist", FALSE); }'
+				. ' if ($pfb_found && !$config_flushed) { write_config("pfBlockerNG: Deleted [ {$entry} ] from the {$type}", FALSE); }'
 				. ' return [\'pfb_found\' => $pfb_found, \'savemsg\' => $savemsg]; }'
 			);
 		}
@@ -444,7 +444,7 @@ SH
 
 		$this->assertStringContainsString('was not added', $white(''));
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'] ?? []);
-		$this->assertStringContainsString('Custom Source [ Mine_1 ]', $white('Mine_1'));
+		$this->assertStringContainsString('Custom List [ Mine_1 ]', $white('Mine_1'));
 		$this->assertSame(['192.0.2.1', "192.0.2.2\r\n198.51.100.34 # memo\r\n"],
 			array_map(static fn(array $f): string => (string) base64_decode($f['text']), pfb_shared_feeds_stored('feeds/ipv4', 0)));
 	}
@@ -455,7 +455,7 @@ SH
 		$clists = ['ipwhitelist4' => pfb_custom_sources('ipv4')];
 		$message = pfb_alerts_ip_action('ip_white', '198.51.100.34', 'pfB_Whitelist_v4', 'memo', $clists, $this->core(), 0, '+')['savemsg'];
 
-		$this->assertStringContainsString('Custom Source [ Whitelist_custom ]', $message);
+		$this->assertStringContainsString('Custom List [ Whitelist_custom ]', $message);
 		$this->assertSame(['192.0.2.1', "198.51.100.34 # memo\r\n"],
 			array_map(static fn(array $f): string => (string) base64_decode($f['text']), pfb_shared_feeds_stored('feeds/ipv4', 0)));
 	}
@@ -536,7 +536,7 @@ SH
 			$name = PFB_EXEMPT_NAMES[$gtype];
 			self::exemptGroups($gtype, ['Office' => []]);
 
-			$this->assertStringContainsString("added to the Exempt Custom Source [ {$name} ], for every group that uses it.", $this->exempt($ip, '', 'Bob')['savemsg']);
+			$this->assertStringContainsString("added to the Exempt Custom List [ {$name} ], for every group that uses it.", $this->exempt($ip, '', 'Bob')['savemsg']);
 			$this->assertSame([$name => "{$ip} # Bob\r\n"], array_map(static fn(string $t): string => rtrim($t) . "\r\n", self::storedTexts($gtype)));
 			$group = pfb_shared_feeds_stored("feeds/{$gtype}", 1)[1];
 			$this->assertSame([$name, 'Exempt', 'Enabled'], [$group['aliasname'], $group['action'], $group['item'][0]['state']]);
@@ -562,7 +562,7 @@ SH
 		$options = static fn(): array => pfb_own_lists('ipv4', 'Exempt')['options'];
 		$this->assertSame([], $options(), 'none yet: the missing list');
 		self::exemptGroups('ipv4', ['Office' => []]);
-		$this->assertSame([], $options(), 'a group without a Custom Source does not compete');
+		$this->assertSame([], $options(), 'a group without a Custom List does not compete');
 		self::exemptGroups('ipv4', ['User_IPv4_Whitelist' => ['User_IPv4_Whitelist' => '192.0.2.1']]);
 		$this->assertSame([], $options(), 'one');
 		self::exemptGroups('ipv4', ['Office' => ['Typed' => '192.0.2.1']]);
@@ -779,7 +779,7 @@ SH
 
 		$this->assertTrue($result['pfb_found'], $result['savemsg']);
 		$this->assertSame(['Typed' => "# Note\r\n{$wider}\r\n", 'Second' => "{$other}\r\n"], self::storedTexts($gtype),
-			'the covering entry must leave each Custom Source, and the other entries stay');
+			'the covering entry must leave each Custom List, and the other entries stay');
 		$this->assertStringContainsString("[ {$covering} ]", $result['savemsg']);
 		$this->assertStringContainsString('Typed, Second', $result['savemsg']);
 		$this->assertStoredForTheNextUpdate($result['savemsg']);
@@ -814,7 +814,7 @@ SH
 
 		$this->assertTrue($result['pfb_found'], $result['savemsg']);
 		$this->assertSame(base64_encode("{$other}\r\n"), pfb_shared_feeds_stored("feeds/ipv{$v}", 0)[0]['text'],
-			'the entry must leave the stored Custom Source, and the other entry stay');
+			'the entry must leave the stored Custom List, and the other entry stay');
 		$this->assertSame("{$ip}\n{$other}\n", file_get_contents($mirror), 'the alias file is the next Update\'s to change');
 		$this->assertStoredForTheNextUpdate($result['savemsg']);
 	}
@@ -847,7 +847,7 @@ SH
 
 		$this->assertTrue($result['redirect']);
 		$this->assertSame(base64_encode("{$other}\r\n{$ip}\r\n"), pfb_shared_feeds_stored("feeds/ipv{$v}", 0)[0]['text']);
-		$this->assertStringContainsString('Custom Source [ Mine ]', $result['savemsg']);
+		$this->assertStringContainsString('Custom List [ Mine ]', $result['savemsg']);
 		$this->assertSame("{$other}\n", file_get_contents($mirror), 'the alias file is the next Update\'s to change');
 		$this->assertStoredForTheNextUpdate($result['savemsg']);
 	}

@@ -95,7 +95,7 @@ final class AlertsCoreApplyWiringTest extends TestCase
 	public function testTheTldExclusionAddTakesTheSavePathToo(): void
 	{
 		$region = $this->handler('addwhitelistdom', 'entry_delete');
-		$written = strpos($region, 'to DNSBL TLD Exclusion customlist.');
+		$written = strpos($region, 'to DNSBL TLD Exclusion list.');
 		$this->assertNotFalse($written, 'the TLD Exclusion write');
 		$this->assertSame(1, substr_count($region, "pfb_alerts_setting_saved('pfb_core_call')"), 'one save path for either branch');
 		$this->assertGreaterThan($written, strpos($region, "pfb_alerts_setting_saved('pfb_core_call')"), 'the save path follows the TLD Exclusion write too');

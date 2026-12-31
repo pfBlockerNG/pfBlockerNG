@@ -87,7 +87,7 @@ def test_a_tld_exclusion_add_and_delete_store_the_change_for_the_next_update(smo
         html = _add(webui, domain, exclude=True)
 
         assert domain in _list_entries(vm, CFG_TLD_WILDCARD_EXCLUSION), "the TLD Exclusion entry must be written"
-        expected = f"to the TLD Exclusion customlist. {NEXT_UPDATE}"
+        expected = f"to the TLD Exclusion list. {NEXT_UPDATE}"
         assert expected in html, f"the page message must arrive whole\n  expected to contain: {expected!r}"
         _assert_stored_for_the_next_update(vm, html, before, "a TLD Exclusion add")
 
@@ -130,7 +130,7 @@ def test_a_custom_source_add_stores_the_domain_for_the_next_update(
         assert not looks_like_login_page(response.text), "the add returned the login form"
         entry = f".{domain}" if wildcard else domain
         assert _source_entries(vm, "dnsbl", f"{token}m_custom") == {entry}, "the entry must be stored"
-        _assert_stored_for_the_next_update(vm, response.text, before, "a Custom Source add")
+        _assert_stored_for_the_next_update(vm, response.text, before, "a Custom List add")
     finally:
         vm.ssh("/bin/rm", "-f", PENDING_MARKER)
 

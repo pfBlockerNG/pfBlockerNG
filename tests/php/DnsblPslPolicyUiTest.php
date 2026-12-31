@@ -70,7 +70,7 @@ final class DnsblPslPolicyUiTest extends TestCase
 			'explicit',
 			'wildcard',
 			// User-defined lists are never affected by this feed-only policy.
-			'Custom Source',
+			'Custom List',
 			'never affected',
 			// Intentional whole-suffix blocking belongs in a Custom Source of the type TLDs (dotted entries).
 			'of the type <strong>TLDs</strong>',

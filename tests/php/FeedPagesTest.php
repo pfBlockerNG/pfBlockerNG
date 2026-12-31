@@ -545,7 +545,7 @@ final class FeedPagesTest extends TestCase
 		$values = static fn(string $term, string $gtype = 'ipv4'): array => array_column(pfb_group_entry_search($gtype, $term), 'label', 'value');
 		$this->assertSame(['feed|' . self::OWN => 'Feed: Mine'], array_slice($values('mine.ex'), 0, 1));
 		$this->assertSame(['feed|' . self::OPEN => 'Feed: Opened'], array_slice($values('open'), 0, 1), 'a stored catalog feed is offered once, with its own name');
-		$this->assertSame(['feed|' . self::TYPED => 'Custom Source: Typed'], array_slice($values('typed'), 0, 1));
+		$this->assertSame(['feed|' . self::TYPED => 'Custom List: Typed'], array_slice($values('typed'), 0, 1));
 		$this->assertSame('Predefined feed: Keyed (Account needed)', $values('keyed')['feed|' . self::KEYED]);
 		$german = $values('germ');
 		$this->assertSame(['country|DE' => 'Country: Germany (DE)', 'country|DE_rep' => 'Country: Germany (DE_rep)'], array_slice($german, 0, 2));
@@ -710,7 +710,7 @@ final class FeedPagesTest extends TestCase
 			['A' => [self::use(self::OPEN)], 'B' => [self::use(self::OPEN, ['state' => 'Disabled'])]]);
 		$dom = Dom\HTMLDocument::createFromString('<!DOCTYPE html><table>' . pfb_feeds_rows_html('ipv4') . '</table>', LIBXML_NOERROR);
 		$rows = array_map(static fn($r): array => array_map(static fn($c): string => trim($c->textContent), iterator_to_array($r->querySelectorAll('td'))), iterator_to_array($dom->querySelectorAll('tr')));
-		$this->assertSame([['The Keyed listBeta', 'Predefined', 'https://keyed.example/{token}', 'Once a day', 'Not used', 'Edit Delete'], ['The Open listAlpha', 'Predefined', 'https://open.example/l', 'Once a day', 'A, B (Off)', 'Edit'], ['Typed', 'Custom Source', '', 'Weekly', 'Not used', 'Edit Delete'],
+		$this->assertSame([['The Keyed listBeta', 'Predefined', 'https://keyed.example/{token}', 'Once a day', 'Not used', 'Edit Delete'], ['The Open listAlpha', 'Predefined', 'https://open.example/l', 'Once a day', 'A, B (Off)', 'Edit'], ['Typed', 'Custom List', '', 'Weekly', 'Not used', 'Edit Delete'],
 			['zeta<i>', 'Own feed', 'javascript:alert(1)', 'Once a day', 'Not used', 'Edit Delete']], $rows);
 		$this->assertNull($dom->querySelector('a[href^=javascript]'));
 		$this->assertSame(['https://keyed.example/{token}', 'https://paid.example/'], array_map(static fn($a): string => $a->getAttribute('href'),
@@ -1180,7 +1180,7 @@ final class FeedPagesTest extends TestCase
 			'pfB_Two_v4' => ['group' => 1, 'sources' => [self::TYPED => 'Typed', self::OWN => 'Second'], 'data' => $both + ['192.0.2.3' => "192.0.2.3\r\n"]],
 			'pfB_None_v4' => ['group' => 2, 'sources' => [], 'data' => []],
 			'options' => ['pfB_One_v4:Typed', 'pfB_One_v4:+', 'pfB_Two_v4:Typed', 'pfB_Two_v4:Second', 'pfB_Two_v4:+', 'pfB_None_v4:+']], pfb_custom_sources('ipv4'));
-		$new = '(new Custom Source)';
+		$new = '(new Custom List)';
 		$this->assertSame(['pfB_One_v4:Typed' => '(also changes Two, Deny)', 'pfB_One_v4:+' => $new, 'pfB_Two_v4:Typed' => '(also changes One, Deny)',
 			'pfB_Two_v4:Second' => '(also changes One)', 'pfB_Two_v4:+' => $new, 'pfB_None_v4:+' => $new],
 			pfb_custom_source_notes('ipv4', pfb_custom_sources('ipv4')), 'the other groups of each source, on or not');
@@ -1530,7 +1530,7 @@ final class FeedPagesTest extends TestCase
 
 		$page = self::page('category_edit', ['type' => 'dnsbl', 'rowid' => '0']);
 		$group = self::text($page);
-		$this->assertStringContainsString('Permit allows them. A Custom Source on Permit opens every block: example.com allows that name and www.example.com, and .example.com all its subdomains too. A feed on Permit only opens ordinary feed blocks: those of Custom Sources, your settings and rules marked $important stay.', $group);
+		$this->assertStringContainsString('Permit allows them. A Custom List on Permit opens every block: example.com allows that name and www.example.com, and .example.com all its subdomains too. A feed on Permit only opens ordinary feed blocks: those of Custom Lists, your settings and rules marked $important stay.', $group);
 		$this->assertStringContainsString('When the group is enabled, the Action of each entry blocks or allows its domains.', $group);
 		$this->assertStringContainsString((string) preg_replace('/\s+/', ' ', strip_tags(pfb_dnsbl_block_response_help())), $group);
 		$this->assertSame(['Disabled' => 'Disabled', 'unbound' => 'Enable'], pfb_group_choices('dnsbl', [])['action']);

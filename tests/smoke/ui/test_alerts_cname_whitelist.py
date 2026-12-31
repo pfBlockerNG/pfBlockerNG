@@ -163,8 +163,8 @@ def test_alerts_whitelist_keeps_the_cname_target_in_a_custom_source(
 
         assert f"{target} # CNAME for ({domain})" in helpers.whitelist_lines(vm), "the target was not whitelisted"
         custom = _source_entries(vm, "dnsbl", "Wlcnamecl_typed")
-        assert domain not in custom, f"the whitelisted domain is still in the Custom Source: {custom!r}"
-        assert target in custom, f"the CNAME target left the Custom Source: {custom!r}"
+        assert domain not in custom, f"the whitelisted domain is still in the Custom List: {custom!r}"
+        assert target in custom, f"the CNAME target left the Custom List: {custom!r}"
     finally:
         try:
             _del_source_group(vm, "dnsbl", rowid)

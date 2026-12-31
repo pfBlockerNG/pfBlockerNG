@@ -41,6 +41,6 @@ final class WizardWhitelistTest extends TestCase
 		$this->assertSame(['User_DNSBL_Whitelist', 'Permit', 'Enabled', 'unbound'], [$source['name'], $group['item'][0]['action'], $group['item'][0]['state'], $group['action']]);
 		$text = base64_decode($source['text']);
 		$this->assertStringContainsString("\ns3-1.amazonaws.com # CNAME for (s3.amazonaws.com)", $text);
-		$this->assertSame([], preg_grep('/^\.?[a-z0-9-]+(\.[a-z0-9-]+)+( #.*)?$/', preg_split('/\s*\n/', trim($text)), PREG_GREP_INVERT), 'each line is one that a Custom Source reads');
+		$this->assertSame([], preg_grep('/^\.?[a-z0-9-]+(\.[a-z0-9-]+)+( #.*)?$/', preg_split('/\s*\n/', trim($text)), PREG_GREP_INVERT), 'each line is one that a Custom List reads');
 	}
 }

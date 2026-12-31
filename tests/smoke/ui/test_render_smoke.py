@@ -3828,7 +3828,7 @@ def test_corrupt_group_actions_render_repairably(
         ip_row = row_containing(alerts_resp.text, ip_host)
         assert row_containing(alerts_resp.text, dns_domain), "the DNS Reply row is missing"
         choices = re.search(r"var source_choices = (\{.*\});", alerts_resp.text)
-        assert choices is not None, "the page has no choices of Custom Sources"
+        assert choices is not None, "the page has no choices of Custom Lists"
         assert "pfB_pfbvalidip1346_v4" in ip_row, "valid Permit IP alias missing from seeded alert row"
         offered = json.loads(choices.group(1))["Deny"]
         assert "DNSBL_pfbvaliddns1346:Repair1346" in offered, f"the valid DNSBL group is not offered: {offered}"

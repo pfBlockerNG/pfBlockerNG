@@ -244,7 +244,7 @@ def test_readonly_group_save_of_a_custom_source_writes_no_marker(
             _dnsbl_payload(rowid, name) | source,
             expect_rejection="The configuration could not be written, so nothing was saved.",
         )
-        assert not _stored(vm, f"{CFG_DNSBL}/{rowid}/item"), "the refused save stores no Custom Source"
+        assert not _stored(vm, f"{CFG_DNSBL}/{rowid}/item"), "the refused save stores no Custom List"
         assert _marker_absent(vm, marker), "a source that was never stored must not be rebuilt"
 
         _post_form(webui, _dnsbl_payload(rowid, name) | source)

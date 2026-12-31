@@ -23,7 +23,7 @@ final class AlertsExactSuffixTargetTest extends TestCase
 	private const ALERTS_PHP = __DIR__ . '/../../src/usr/local/www/pfblockerng/pfblockerng_alerts.php';
 	private const PSL = __DIR__ . '/../../src/usr/local/pkg/pfblockerng/core/share/dnsbl_psl';
 
-	private const EX_SUFFIX = 'Cannot add [ %s ] to the TLD Exclusion customlist: it is a whole public suffix.';
+	private const EX_SUFFIX = 'Cannot add [ %s ] to the TLD Exclusion list: it is a whole public suffix.';
 
 	private const FIXTURE = "// a small list\n"
 		. "// ===BEGIN ICANN DOMAINS===\n"

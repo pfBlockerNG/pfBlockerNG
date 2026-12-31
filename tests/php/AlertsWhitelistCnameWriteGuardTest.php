@@ -329,7 +329,7 @@ final class AlertsWhitelistCnameWriteGuardTest extends TestCase
 	{
 		$run = $this->whitelist('h.example.com', FALSE, ['new.example.net'], ['h.example.com', 'www.h.example.com']);
 
-		$this->assertSame(['pfBlockerNG: Added [ new.example.net ] to the Custom Source [ User_DNSBL_Whitelist ]'], $run['history']);
+		$this->assertSame(['pfBlockerNG: Added [ new.example.net ] to the Custom List [ User_DNSBL_Whitelist ]'], $run['history']);
 	}
 
 	/**

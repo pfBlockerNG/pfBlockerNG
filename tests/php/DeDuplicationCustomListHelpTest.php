@@ -24,6 +24,6 @@ final class DeDuplicationCustomListHelpTest extends TestCase
 	{
 		$help = self::help();
 		$this->assertStringContainsString('Remove duplicate addresses across Deny lists', $help, 'the De-Duplication help was read');
-		$this->assertStringContainsString('The addresses that you enter in a Custom Source are not de-duplicated.', $help);
+		$this->assertStringContainsString('The addresses that you enter in a Custom List are not de-duplicated.', $help);
 	}
 }

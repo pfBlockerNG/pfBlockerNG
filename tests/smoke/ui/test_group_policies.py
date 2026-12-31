@@ -169,7 +169,7 @@ def test_a_policy_is_made_from_a_user_up_and_taken_down_again(webui: WebUI, poli
 
     edit = f"{POLICY}&id={policy['id']}"
     html = webui.get(edit).text
-    assert "add them to a <strong>Custom Source</strong>" in html, "the page says where names of one's own go"
+    assert "add them to a <strong>Custom List</strong>" in html, "the page says where names of one's own go"
     assert selected_options(html, "dnsblGroups[]") == ["Smoke1621"] and selected_options(html, "userGroups[]") == [
         group
     ]

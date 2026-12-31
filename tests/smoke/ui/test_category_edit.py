@@ -329,7 +329,7 @@ def test_no_aaaa_is_an_action_of_a_custom_source_alone(webui: WebUI, smoke_vm: h
     rule = new_source("||smk-noaaaa.example^", "smknoaaaa_typed") | {"action-0": "NoAAAA"}
     payload = _dnsbl_payload(rowid, "smknoaaaa")
     try:
-        _post_form(webui, payload | source | category, expect_rejection="Only a Custom Source")
+        _post_form(webui, payload | source | category, expect_rejection="Only a Custom List")
         _post_form(webui, payload | rule, expect_rejection="is not a single domain")
         assert _stored(vm, f"{CFG_DNSBL}/{rowid}") is None
 
