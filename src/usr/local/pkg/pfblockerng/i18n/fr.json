@@ -1752,7 +1752,7 @@
 	"group.state.label": "État",
 	"group.states.help": "Après une mise à jour, supprimer les états du pare-feu des adresses que ce groupe bloque. Fonctionne uniquement si **Supprimer les états** est activé dans **IP**.",
 	"group.states.label": "Supprimer les états",
-	"group.top1m.help": "Ce groupe ne bloque pas les noms de la liste TOP1M ni leur variante avec `www.`. **TOP1M** doit être activé dans **DNS** > **DNSBL**.",
+	"group.top1m.help": "Si cette option est activée, ce groupe ne bloque pas les noms de la liste TOP1M ni leur variante avec `www.`. **TOP1M** doit être activé dans **DNS** > **DNSBL**.",
 	"group.top1m.help.detail": "Les sous-domaines plus profonds restent bloqués, tout comme les noms d'une **Source personnalisée** réglée sur **Refuser**. Une **Source personnalisée** réglée sur **Autoriser** est toujours prioritaire.",
 	"group.top1m.label": "Liste blanche TOP1M",
 	"groups.delete.changed": "Le groupe n'a pas été supprimé car un autre enregistrement l'a modifié. Rechargez la page et réessayez.",
