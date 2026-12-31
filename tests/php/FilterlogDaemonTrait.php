@@ -404,16 +404,6 @@ trait FilterlogDaemonTrait
 				}
 				$GLOBALS['rdns_log'] = $root . '/rdns.log';
 			}
-			if (!function_exists('convert_real_interface_to_friendly_descr')) {
-				function convert_real_interface_to_friendly_descr($interface) {
-					return 'LAN';
-				}
-			}
-			if (!function_exists('dhcp_is_backend')) {
-				function dhcp_is_backend($backend) {
-					return TRUE;
-				}
-			}
 			if (!function_exists('gettext')) {
 				function gettext($text) {
 					return $text;
