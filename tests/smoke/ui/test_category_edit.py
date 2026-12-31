@@ -577,7 +577,7 @@ def _restore_maxmind_creds(vm: helpers.SmokeVM, key: str, account: str) -> None:
         raise RuntimeError(f"_restore_maxmind_creds failed: rc={result.returncode} {result.stdout!r}")
 
 
-def test_dnsbl_url_geoip_breakout_char_rejected_leaves_config_unchanged(
+def test_ipv4_url_geoip_breakout_char_rejected_leaves_config_unchanged(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
 ) -> None:
@@ -599,15 +599,15 @@ def test_dnsbl_url_geoip_breakout_char_rejected_leaves_config_unchanged(
         ``row/0/url`` in config.xml stays ``'US CA'`` -- UNCHANGED.
     """
     vm = smoke_vm
-    rowid = _free_rowid(vm, CFG_DNSBL)
-    cfg = f"{CFG_DNSBL}/{rowid}/row/0/url"
+    rowid = _free_rowid(vm, CFG_IPV4)
+    cfg = f"{CFG_IPV4}/{rowid}/row/0/url"
     orig_key, orig_account = _capture_maxmind_creds(vm)
     try:
         _seed_maxmind_test_creds(vm)
         # GOOD: a valid geoip row persists (precondition).
         _post_form(
             webui,
-            _dnsbl_payload(
+            _ipv4_payload(
                 rowid, "smokeurlok", **{"state-0": "Enabled", "header-0": "hdr", "format-0": "geoip", "url-0": "US CA"}
             ),
         )
@@ -616,7 +616,7 @@ def test_dnsbl_url_geoip_breakout_char_rejected_leaves_config_unchanged(
         # REJECT: a '<script>' suffix must abort the save (url UNCHANGED at 'US CA').
         _post_form(
             webui,
-            _dnsbl_payload(
+            _ipv4_payload(
                 rowid,
                 "smokeurlok",
                 **{
@@ -632,11 +632,11 @@ def test_dnsbl_url_geoip_breakout_char_rejected_leaves_config_unchanged(
             "a '<script>' breakout in url-0 must abort the save (row/0/url unchanged), but it changed"
         )
     finally:
-        _del_rowid(vm, CFG_DNSBL, rowid)
+        _del_rowid(vm, CFG_IPV4, rowid)
         _restore_maxmind_creds(vm, orig_key, orig_account)
 
 
-def test_dnsbl_url_geoip_value_persists_byte_identical(
+def test_ipv4_url_geoip_value_persists_byte_identical(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
 ) -> None:
@@ -648,7 +648,7 @@ def test_dnsbl_url_geoip_value_persists_byte_identical(
     ``config_set_path``/``write_config``.
 
     Given:
-        A free DNSBL rowid (``row/0/url`` reads '').
+        A free IPv4 rowid (``row/0/url`` reads '').
     When:
         A geoip row is saved with url-0 = ``'US CA MX GB'``.
     Then:
@@ -656,8 +656,8 @@ def test_dnsbl_url_geoip_value_persists_byte_identical(
         to the posted value.
     """
     vm = smoke_vm
-    rowid = _free_rowid(vm, CFG_DNSBL)
-    cfg = f"{CFG_DNSBL}/{rowid}/row/0/url"
+    rowid = _free_rowid(vm, CFG_IPV4)
+    cfg = f"{CFG_IPV4}/{rowid}/row/0/url"
     orig_key, orig_account = _capture_maxmind_creds(vm)
     try:
         _seed_maxmind_test_creds(vm)
@@ -666,7 +666,7 @@ def test_dnsbl_url_geoip_value_persists_byte_identical(
 
         _post_form(
             webui,
-            _dnsbl_payload(
+            _ipv4_payload(
                 rowid,
                 "smokeurlpersist",
                 **{"state-0": "Enabled", "header-0": "hdr", "format-0": "geoip", "url-0": "US CA MX GB"},
@@ -674,7 +674,7 @@ def test_dnsbl_url_geoip_value_persists_byte_identical(
         )
         assert helpers.config_get(vm, cfg) == "US CA MX GB", "geoip url-0 not persisted byte-identical"
     finally:
-        _del_rowid(vm, CFG_DNSBL, rowid)
+        _del_rowid(vm, CFG_IPV4, rowid)
         _restore_maxmind_creds(vm, orig_key, orig_account)
 
 

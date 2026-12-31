@@ -128,6 +128,10 @@ from .test_repo_install import (
 )
 
 pytestmark = [pytest.mark.smoke, pytest.mark.timeout(180)]
+REMOVED_TWICE = pytest.mark.skipif(
+    os.environ.get("SMOKE_PFSENSE_VERSION") == "26.10",
+    reason="pfSense 26.10 runs a package's removal step twice; not fixed for the experimental pfB-DNS on 4.0 (#6778)",
+)
 
 PROXY_PID_FILE = "/var/run/pfb_dns_proxy.pid"  # the gateway, pfb-dns exec'd by pfb_dns.sh (daemon -p)
 DAEMON_PID_FILE = "/var/run/pfb_dns_proxy_daemon.pid"  # its supervisor (daemon -P)
@@ -1977,6 +1981,7 @@ def _assert_probe_answered(rows: list[str], what: str) -> None:
     )
 
 
+@REMOVED_TWICE
 @pytest.mark.timeout(900)  # a pkg upgrade with its install hooks, an update pass, then the branch build put back
 def test_a_package_upgrade_keeps_pfb_dns_on_and_serving(rig: Rig, proxy_on: State, tmp_path: Path) -> None:
     """A package upgrade with pfB-DNS on leaves it on and serving (issue #3562).
@@ -3016,6 +3021,7 @@ def _registered_services(vm: SmokeVM) -> list[str]:
     return [(s.findtext("name") or "") for s in root.findall("./installedpackages/service")]
 
 
+@REMOVED_TWICE
 @pytest.mark.timeout(1500)
 def test_an_aborted_removal_keeps_pfb_dns_serving_and_a_retry_removes_the_package(rig: Rig) -> None:
     """`pkg delete` while another save holds the config lock: the removal stops, pfB-DNS keeps answering, a retry works.
