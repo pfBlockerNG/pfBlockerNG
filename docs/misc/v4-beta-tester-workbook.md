@@ -248,12 +248,12 @@ may open the wizard itself until you finish or skip it.
 | Set the cron interval on General | Default time is **General → Scheduling**. Each feed *group* can override that on its edit page (**Update Frequency** / **Override Default Schedule**). On **Update → Run**, the **Schedule** *section* (not a tab) is status only |
 | Picked DNSBL Mode (Unbound vs Python) | There is no mode switch on DNSBL settings. DNSBL is Python-only. Reports may still show a “DNSBL Modes” column — that is a report view, not a setting |
 | Looked at “Python Group Policy” | Same idea, without the word “Python” in the title |
-| Had a no-AAAA List | It is the Custom Source `User_No_AAAA`, set to **No AAAA**, in a group of its own on **DNSBL** |
-| Had TLD blacklist and whitelist together | **TLD Allow List**, and the Custom Source `User_TLD_Blacklist` on **DNSBL** |
-| Had a DNSBL Whitelist or a Regex List | They are the Custom Sources `User_DNSBL_Whitelist`, set to **Permit**, and `User_Regex_Blacklist`, each in a group of its own on **DNSBL** |
+| Had a no-AAAA List | It is the Custom List `User_No_AAAA`, set to **No AAAA**, in a group of its own on **DNSBL** |
+| Had TLD blacklist and whitelist together | **TLD Allow List**, and the Custom List `User_TLD_Blacklist` on **DNSBL** |
+| Had a DNSBL Whitelist or a Regex List | They are the Custom Lists `User_DNSBL_Whitelist`, set to **Permit**, and `User_Regex_Blacklist`, each in a group of its own on **DNSBL** |
 | Saw every feed on one Feeds page | Feeds has **IPv4 / IPv6 / DNSBL** sub-tabs. You add a feed with **+**, choose its group, and save that |
 | Used Force / Reload on Update | Update has **Run**, **Hooks**, and **Edit Hooks**. **Run Scope** is Both / IP / DNSBL. **Process Again** and **Force download** are separate (see below) |
-| Had an IPv4 Suppression list | It is the Custom Source `User_IPv4_Whitelist` in a group of its own on **IPv4**, with the action **Exempt**. IPv6 has the same |
+| Had an IPv4 Suppression list | It is the Custom List `User_IPv4_Whitelist` in a group of its own on **IPv4**, with the action **Exempt**. IPv6 has the same |
 | Looked at package logs only under Logs | You can also enable syslog and use **Status → System Logs → Packages → pfBlockerNG** |
 
 Saving a page often does **not** apply lists immediately. Look for a yellow
@@ -290,7 +290,7 @@ block lists, and make no rule and no alias.
 
 - [ ] After an upgrade, **IPv4** has the group `User_IPv4_Whitelist` with the
       entries and comments of your old list
-- [ ] Add an **IPv6** group with the action **Exempt** and a Custom Source with a
+- [ ] Add an **IPv6** group with the action **Exempt** and a Custom List with a
       test IPv6 address you do **not** want blocked, save
 - [ ] **Update → Run Now**, **Process Again** on, Scope **IP**
 - [ ] Confirm that address is no longer in the deny table / still reaches you.
@@ -298,7 +298,7 @@ block lists, and make no rule and no alias.
       have no IPv6 deny hits yet — an unused address proves nothing
 
 The **+** icon on Reports adds the address to `User_IPv4_Whitelist` or
-`User_IPv6_Whitelist`, or to the Custom Source that you select when several fit.
+`User_IPv6_Whitelist`, or to the Custom List that you select when several fit.
 
 ### CIDR Limit
 
@@ -476,7 +476,7 @@ its subdomains.” A public suffix itself (like `com` or `co.uk`) is never
 wildcarded that way.
 
 **TLD Exclusion List** takes names *out* of that wildcard process (it is not
-a whitelist). A **Custom Source** of the type **TLDs** blocks whole suffixes
+a whitelist). A **Custom List** of the type **TLDs** blocks whole suffixes
 (for example `xyz`).
 
 - [ ] If you already used wildcard/TLD in v3, confirm the same names still
@@ -683,7 +683,7 @@ suffixes (ICANN, e.g. `co.uk`). Set them separately.
 | Honor list rules | Do what the list wrote, block or allow, including an explicit wildcard |
 
 Your own custom list is not changed by this policy. Whole-TLD blocks still
-belong in a **Custom Source** of the type **TLDs**.
+belong in a **Custom List** of the type **TLDs**.
 
 Two extra checkboxes in the same section:
 

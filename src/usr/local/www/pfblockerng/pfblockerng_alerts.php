@@ -799,7 +799,7 @@ if (isset($_POST) && !empty($_POST)) {
 				    : pfb_text('reports.dnsbl_add.no_source', ['entry' => $entry]);
 			} else {
 				$savemsg = pfb_text('reports.dnsbl_add.added', ['entry' => $entry, 'source' => $added]) . ' ' . pfb_text('reports.message.flush');
-				$history[] = "Added [ {$entry} ] to the Custom Source [ {$added} ]";
+				$history[] = "Added [ {$entry} ] to the Custom List [ {$added} ]";
 			}
 			if ($suffix) {
 				$savemsg .= ' ' . pfb_text('reports.dnsbl_add.suffix', ['domain' => $domain]);
@@ -809,7 +809,7 @@ if (isset($_POST) && !empty($_POST)) {
 		// Issue #37: the newest action wins. What the user allows outranks every block, so the domain leaves the Custom Sources that allow it.
 		$allowed = $added === '' ? array() : pfb_whitelist_remove($domain, $_POST['dnsbl_wildcard'] == 'true');
 		if ($allowed) {
-			$history[] = "Removed [ {$domain} ] from the Custom Sources that allow it";
+			$history[] = "Removed [ {$domain} ] from the Custom Lists that allow it";
 			$savemsg .= ' ' . pfb_text('reports.whitelist.removed', ['entry' => $domain, 'sources' => implode(', ', $allowed)]);
 		}
 		$savemsg .= $added === '' ? '' : pfb_whitelist_still($domain);
@@ -1043,7 +1043,7 @@ if (isset($_POST) && !empty($_POST)) {
 				if ($policy !== '') {
 					$said[] = trim(pfb_text('reports.whitelist.for_policy', ['policy' => $policy_name]) . ' ' . (str_ends_with($option, ':+') ? '' : pfb_policy_permit_choices($policy)[$option] ?? ''));
 				}
-				$history[] = 'Added [ ' . implode(' | ', $wl_added) . " ] to the Custom Source [ {$allowed} ]";
+				$history[] = 'Added [ ' . implode(' | ', $wl_added) . " ] to the Custom List [ {$allowed} ]";
 			}
 
 			// Issue #37: reconcile the two user stores. Whitelisting a domain is the
@@ -1058,7 +1058,7 @@ if (isset($_POST) && !empty($_POST)) {
 				$cl_changed = array_merge($cl_changed, pfb_custom_source_remove('dnsbl', $row, $variants));
 			}
 			if (!empty($cl_changed)) {
-				$history[] = "Removed [ {$domain} ] from Custom Source [ " . implode(' ], [ ', $cl_changed) . ' ] (whitelisted)';
+				$history[] = "Removed [ {$domain} ] from Custom List [ " . implode(' ], [ ', $cl_changed) . ' ] (whitelisted)';
 				$said[] = pfb_text('reports.whitelist.also_removed', ['sources' => implode(', ', $cl_changed)]);
 			}
 			$savemsg = implode(' ', $said);
@@ -1137,7 +1137,7 @@ if (isset($_POST) && !empty($_POST)) {
 				$data .= "{$exclude_string}\r\n";
 				$clists['tld_wildcard_exclusion']['base64'] = pfb_text_area_encode($data);
 				PfbConfig::write('dnsbl/tld_wildcard_exclusion', $clists['tld_wildcard_exclusion']['base64']);
-				$history[] = "Added [ {$domain} ] to DNSBL TLD Exclusion customlist.";
+				$history[] = "Added [ {$domain} ] to DNSBL TLD Exclusion list.";
 			}
 		}
 		if ($history) {
@@ -1280,7 +1280,7 @@ if (isset($_POST) && !empty($_POST)) {
 		}
 
 		if ($pfb_found && !$config_flushed) {
-			if (pfb_dns_config_write_failed(write_config("pfBlockerNG: Deleted [ {$entry} ] from {$type} customlist", FALSE))) {
+			if (pfb_dns_config_write_failed(write_config("pfBlockerNG: Deleted [ {$entry} ] from the {$type}", FALSE))) {
 				$savemsg = ($type === 'TLD Exclusion' ? pfb_text('reports.exclusion.not_deleted', ['entry' => $entry])
 				    : pfb_text('reports.whitelist.not_deleted', ['entry' => $entry])) . ' ' . pfb_text('reports.error.not_saved');
 			} elseif ($dnsbl_py_changes) {

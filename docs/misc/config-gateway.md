@@ -623,7 +623,7 @@ issue #1921 renamed it to its true name).
 | `pfb_tld` · `tldblacklist` · `tldexclusion` | `tld_wildcard` · `tld_wildcard_blacklist` (until issue #6162) · `tld_wildcard_exclusion` |
 | `suppression` (DNSBL settings section) | `whitelist` (until issue #6162) |
 
-Issue #6162 made a Custom Source of `whitelist`, `tld_wildcard_blacklist` and `pfb_regex_list`, so these keys and the switch `pfb_regex` are no
+Issue #6162 made a Custom List of `whitelist`, `tld_wildcard_blacklist` and `pfb_regex_list`, so these keys and the switch `pfb_regex` are no
 fields any more. `PFB_USER_LISTS` names them for the conversion, which reads the stored section itself, under the old names too, and takes every
 one of these keys out, also when the list is empty. With the old and the new name of a list both stored, it converts the newer one and drops the older one.
 Issue #6168 did the same with `pfb_noaaaa_list` and its switch `pfb_noaaaa`.

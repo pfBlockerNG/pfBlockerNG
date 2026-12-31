@@ -626,7 +626,7 @@ func settingItems(v any, key string) []string {
 func regexCapMessage(over decider.RegexFeedRefusal) string {
 	list := "its download"
 	if over.Custom {
-		list = "the Custom Source"
+		list = "the Custom List"
 	}
 	if over.Rules > regexrules.REGEX_FEED_MAX_RULES {
 		return fmt.Sprintf("its staged list holds %d regex rules, over the cap of %d per feed: none of its regex rules is "+

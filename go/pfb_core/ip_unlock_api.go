@@ -47,7 +47,7 @@ var (
 	errIPNotBlocked = errors.New("nothing to unlock")
 
 	ipUnlockNotBlocked = reason.New("ip_unlock_not_blocked", "nothing to unlock: %s has no block that an Unlock lifts", "address")
-	ipUnlockKept       = reason.New("ip_unlock_kept", "an Unlock covers the entries of feeds only: GeoIP or a Custom Source blocks %s, so it is not unlocked from %s", "address", "table")
+	ipUnlockKept       = reason.New("ip_unlock_kept", "an Unlock covers the entries of feeds only: GeoIP or a Custom List blocks %s, so it is not unlocked from %s", "address", "table")
 )
 
 // ipNotBlockedError is the errIPNotBlocked of address and table, the one of a Set that it refuses.
@@ -374,7 +374,7 @@ func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest, built bool) er
 				h.logf("the temporary IP unlock of %s from %s stays, as Core cannot tell whether it still lifts a block: %v", w.Address, w.Table, err)
 			}
 			if lapsed && i < 0 {
-				h.logf("the temporary IP unlock of %s from %s is not carried out: only GeoIP or a Custom Source blocks the address now", w.Address, w.Table)
+				h.logf("the temporary IP unlock of %s from %s is not carried out: only GeoIP or a Custom List blocks the address now", w.Address, w.Table)
 			} else if lapsed && live[i].Expires < w.Expires {
 				errs = append(errs, ipKeptError{w.Address, w.Table})
 			}
@@ -459,7 +459,7 @@ func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest, built bool) er
 				return err
 			}
 			if lapsed {
-				h.logf("the temporary IP unlock of %s from %s has ended: only GeoIP or a Custom Source blocks the address now", o.Address, o.Table)
+				h.logf("the temporary IP unlock of %s from %s has ended: only GeoIP or a Custom List blocks the address now", o.Address, o.Table)
 			}
 		}
 		next := slices.Clone(held)

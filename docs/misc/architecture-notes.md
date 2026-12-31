@@ -22,7 +22,7 @@ downloads and parses the feeds and publishes the result as `dnsbl/*` resources (
 builds the decider's snapshot from the set it published and the Update's settings, in memory, behind the reload's RAM gate, and writes it to `dnsbl.snapshot` in Core's
 state folder (removed while DNSBL is off). When the new lists do not pass that gate, the feeds that grew the most since the last
 publication keep their last list, or are left out when they have none, until the rest passes (`DNSBLSet.fitRAM()`, #6032): the choice is
-made before the publication and once for Baseline and all Group Policies, and a Custom Source never waits. The snapshot file is a magic and version header, gob tables in sorted chunks that the loader fills the
+made before the publication and once for Baseline and all Group Policies, and a Custom List never waits. The snapshot file is a magic and version header, gob tables in sorted chunks that the loader fills the
 maps from one at a time, and an xxh3-128 trailer; each regex stored as text and compiled again on load, a file that does not
 verify refused whole (`go/pfb_core/dns/decider/snapshot_file.go`; #4303 slice B-b). Core's pfB-DNS serves it (slice B-c).
 Its tests run the build oracle and the parity corpus through it. Decision-equivalence is pinned by the Go decider's tests (`TestDnsblBuildFromManifestMatchesPython`,
@@ -47,20 +47,20 @@ ABP/EasyList rule shapes are parsed **entirely in the Go decider** — `parseAbp
 ABP parser: it adds `@@` allow exceptions, regex (feed block `regexDB` / feed allow `allowRegexDB`, with
 anchored patterns folded to dicts), and `$important`/`$badfilter` precedence resolved by a
 numeric scale (bands), with a build-emitted `important_rules` flag preserving a byte-identical
-fast path when no ABP precedence feature or user regex is loaded (a loaded regex of a Custom Source
-raises the flag, so a user regex outranks a plain feed block; so does a Custom Source's block of
+fast path when no ABP precedence feature or user regex is loaded (a loaded regex of a Custom List
+raises the flag, so a user regex outranks a plain feed block; so does a Custom List's block of
 a domain with its subdomains, which outranks a feed's entry for one of them, #6264). (ADR-62 retired PHP's feed-level detection
 that used to route a whole feed here — see below; which lines reach `parseAbp()` is now a
 per-line decision, not a feed-level one.) At load, a feed or user regex rule is served when RE2 (Go's `regexp`) compiles it,
 case-insensitively (`regexrules.Compile`, #4322): RE2 matches without backtracking, in time linear in
 the name (a rule's cost still grows with its compiled size, and an unanchored rule costs more than one
 behind `^`; the per-match timer below logs a slow one), and it refuses what it does not support (lookarounds,
-backreferences, atomic groups, conditionals, repeats over 1000). A save of a Custom Source of
+backreferences, atomic groups, conditionals, repeats over 1000). A save of a Custom List of
 regular expressions is checked the same way by Core's `ValidateSettings`, which skips the patterns that the source already had;
 `pfb-core --check-regex` is the live check of its editor. (The Python-era admission gate,
 a construct allowlist and a static bound on backtracking steps, is retired: it guarded Python's
-backtracking `re`.) A rule over a cap on its own compiled program is not served, and a feed download of too many regex rules, or of too many instructions in them, is refused (see the amendments of 2026-12-13, 2026-12-18 and 2026-12-19 below); each list (a Custom Source of regular expressions included) writes at most 20 per-rule
-refusal lines plus one summary line. User regex (Custom Sources of regular expressions, and the `/re/` and `@@/re/` rows of those of
+backtracking `re`.) A rule over a cap on its own compiled program is not served, and a feed download of too many regex rules, or of too many instructions in them, is refused (see the amendments of 2026-12-13, 2026-12-18 and 2026-12-19 below); each list (a Custom List of regular expressions included) writes at most 20 per-rule
+refusal lines plus one summary line. User regex (Custom Lists of regular expressions, and the `/re/` and `@@/re/` rows of those of
 domains) live in their own containers (`userRegexDB` /
 `userAllowRegexDB`, apart from the feed ones) and every scan visits them first. The opt-in
 "Limit regex length to 200 characters" setting caps pattern length. Since the 2026-12-13 amendment below, a rule's compiled program and a feed's regex count are capped too, so a list scan costs the sum of the rules it serves, and an uncached numeric-precedence query scans the
@@ -85,7 +85,7 @@ instruction count shows; at the cap a rule keeps about what a plain rule at the 
 over a cap is logged and dropped at build and at Core's load, and the rest loads; the save-time check
 (`pfb-core --check-regex`) reports it. The package upgrade never comments out a rule of the former Regex List for its size: it runs
 `--check-regex --syntax-only`, which reports what RE2 refuses and the length cap only. There is no budget per feed or for
-a Custom Source: a feed's size is bounded by the download ceiling, and a set too large for the box by the snapshot RAM gate,
+a Custom List: a feed's size is bounded by the download ceiling, and a set too large for the box by the snapshot RAM gate,
 which charges every served rule its compiled program (`Program.Bytes`, after the build's feed `$badfilter` prune) and keeps
 the live set. Every query walks every regex rule served, which costs CPU the RAM gate does not see, so the per-feed stage
 counts a download's regex rules (a permit feed's are allows, never compiled, and are not counted): past 10,000 (`REGEX_FEED_MAX_RULES`) the download is refused whole at the parse, and the
@@ -187,7 +187,7 @@ hostname re-enters the plain path as a bare host; a mask that becomes `||host^` 
 ABP row. IP extraction runs on Adblock rule lines only. The plain path had been cutting Adblock
 path rules (EasyPrivacy's `.imgur.com/lumbar.gif`) down to a block of the whole domain.
 Core's DNSBL feed stage classifies the feed before it parses it (issue #4273), and the parse mode and the PSL's ICANN
-TLD set are part of the stage's parse settings, so a change to either reparses a reused feed. A Custom Source keeps a hostname under any TLD but a
+TLD set are part of the stage's parse settings, so a change to either reparses a reused feed. A Custom List keeps a hostname under any TLD but a
 number (`feedparse.AnyTLD`), such as `device.lan`, as its save does (issue #6162).
 
 **Amended by issue #4284 (ported to devel by #4287): zone entries can leave out their apex.** The
@@ -209,23 +209,23 @@ wins and, within a band, the row the manifest lists first: the groups in the ord
 page, with the category feeds before them and a `Primary` group before those (of several, the last
 one on the page comes first). The winner decides the reply (the group's blocking mode) and the group
 the block is logged under. It had been the row written last, so a `Primary` group lost to every
-other one, a feed could replace a Custom Source entry, and an Adblock rule always replaced a plain
+other one, a feed could replace a Custom List entry, and an Adblock rule always replaced a plain
 row. A winner that does not block every name of the key (a `.host^`, or a group that TOP1M filters)
 leaves the rest to the next in rank. An exact entry is still looked up before a wildcard one. The
-whole-TLD entries of the former TLD Blacklist belonged to no row and had a band of their own; a Custom Source of TLDs has the row of its group (issue #6162).
+whole-TLD entries of the former TLD Blacklist belonged to no row and had a band of their own; a Custom List of TLDs has the row of its group (issue #6162).
 
 **Amended by issue #5943: what the user defines outranks every feed.** The blocks of the settings (TLD Allow, IDN Always and IDN Confusable) have a band of their own (`PRIO_SETTING_BLOCK`),
-below the user's Custom Sources and above every feed rule, `$important` included. Only the
-user's own allows lift them; the domains of a Custom Source that a group uses as Permit are among those,
-at the rank of a temporary unlock (issue #6119). A leading dot in a Custom Source means the domain with all its
+below the user's Custom Lists and above every feed rule, `$important` included. Only the
+user's own allows lift them; the domains of a Custom List that a group uses as Permit are among those,
+at the rank of a temporary unlock (issue #6119). A leading dot in a Custom List means the domain with all its
 subdomains. As Deny, a name that the Public Suffix List has (`.com`, `.co.uk`, and `.github.io` while Private Domains count) is still that
 name alone (`pslListed`), while a TLD that it lacks (`.lan`) is blocked whole. As Permit it covers all below it. Without the dot, a line used as Permit is that name and its `www.` name, and one
-used as Deny is that name alone: Wildcard Blocking is for downloaded feeds, and so is the TLD Exclusion List, which still narrows a `||name^` rule of either kind. In a Custom Source used as Permit such a rule allows the name with its subdomains. The parser keeps the dot in the row of a Custom Source alone
-(`subtreeLine`), and drops it for a downloaded feed. A Custom Source of regular expressions or TLDs (issue #6162, `content` of its manifest row) skips the parser: its patterns
-block or allow at the ranks of the user, in the order of their lines and before the `/re/` rows of other Custom Sources, and its TLDs block or allow all below them at the ranks of a Custom Source, on the Public Suffix List or not. On the numeric path they are asked also when a feed's list holds the name.
-A Custom Source on Deny outranks TLD Allow and IDN Blocking there, so the log names it where they block as well; with
+used as Deny is that name alone: Wildcard Blocking is for downloaded feeds, and so is the TLD Exclusion List, which still narrows a `||name^` rule of either kind. In a Custom List used as Permit such a rule allows the name with its subdomains. The parser keeps the dot in the row of a Custom List alone
+(`subtreeLine`), and drops it for a downloaded feed. A Custom List of regular expressions or TLDs (issue #6162, `content` of its manifest row) skips the parser: its patterns
+block or allow at the ranks of the user, in the order of their lines and before the `/re/` rows of other Custom Lists, and its TLDs block or allow all below them at the ranks of a Custom List, on the Public Suffix List or not. On the numeric path they are asked also when a feed's list holds the name.
+A Custom List on Deny outranks TLD Allow and IDN Blocking there, so the log names it where they block as well; with
 nothing loaded that needs that path (an allow, a regex or an `$important` rule of a feed, a Permit
-source, a Custom Source's block of a domain with its subdomains or of a TLD, a user's regex, a Group Policy), the first match is still the one logged. As with a Custom Source
+source, a Custom List's block of a domain with its subdomains or of a TLD, a user's regex, a Group Policy), the first match is still the one logged. As with a Custom List
 entry, the rule that wins also gives the answer and the logging. The TOP1M list of a Group Policy is
 a downloaded list, so it does not open such a name either, as in Baseline. A snapshot file from before
 has the user's rules at 5 and 6. It needs no new version: the user's allows still lift the settings,
@@ -276,7 +276,7 @@ JSON value per physical line, a compact two-string array with one of four tags.
 ["tlds",S]
 ```
 
-`d` carries a cleaned domain; `a` carries an ABP rule, verbatim but for a Unicode host (punycode). The last two are the rows of a Custom Source of regular expressions (a line led by its
+`d` carries a cleaned domain; `a` carries an ABP rule, verbatim but for a Unicode host (punycode). The last two are the rows of a Custom List of regular expressions (a line led by its
 six-digit number) and of TLDs (issue #6162). All rows of its file have the one tag, which says what they are while a later parse fails. There is no wildcard tag: the decider's build classifies
 each `d` row as an exact domain or a wildcard/ZONE entry. The reader (`dnsbl.ReadStaged`, `go/pfb_core/dnsbl`) also takes
 the issue #1083 objects (`{"kind":"domain","domain":D,"log":L,"feed":F,"group":G}`, `{"kind":"abp","raw":R}`) and
@@ -284,7 +284,7 @@ rejects every other shape. The schema carries no version field, so any change mu
 issue #1177 changed the writer to compact arrays while the reader kept the object shapes.
 
 Core's DNSBL publication turns the staged rows into `dnsbl/feed-<name>` bodies (a domain or an ABP rule per line,
-as the `.raw` files hold them; for a Custom Source of another content, a numbered regular expression or a TLD) and `dnsbl/manifest`; pfB-DNS's Core input writes them out as the manifest and
+as the `.raw` files hold them; for a Custom List of another content, a numbered regular expression or a TLD) and `dnsbl/manifest`; pfB-DNS's Core input writes them out as the manifest and
 the `.raw` files the build reads.
 
 ### Feed-at-suffix policy — issue #2371
@@ -301,7 +301,7 @@ loop and the ABP reconcile-fold loop run every suffix-apex FEED row through
 `dnsblSuffixFeedPolicy()` — `ignore` drops the entry (tallied `suffix_drop`); `apex`
 demotes a would-be wildcard ZONE anchor to an exact-apex DATA block (tallied
 `suffix_demote`); `honor` leaves the row alone (pre-#2371 behaviour) — an explicit ABP
-wildcard rule can still blanket the suffix even under `honor`. The rows of a Permit feed (not those of a Custom Source on Permit) and
+wildcard rule can still blanket the suffix even under `honor`. The rows of a Permit feed (not those of a Custom List on Permit) and
 the `@@` allows go through it too (`allowAtSuffix`, issue #6003): `ignore` drops the allow, `apex`
 narrows one that covers the names below the suffix to an exact allow, which covers the name and
 its `www.` name as every exact allow does; an allow that is exact already is neither changed
@@ -374,7 +374,7 @@ the client of a query, in order, from the text of the same snapshot; Baseline is
 say by strength first and by order second (issue #6096): what the user permits or blocks, then the blocks of settings, then feeds and
 TOP1M; of equal rules the first layer's decides. No AAAA and SafeSearch, with the DNS over HTTPS list, change the answer: the first layer
 that has one for the name applies it, unless what the earlier layers say together blocks the name (for SafeSearch also the same layer, and the user in any
-layer) or the user permits it in an earlier layer. The names of No AAAA are those of the Custom Sources with this action in the DNSBL groups of the layer
+layer) or the user permits it in an earlier layer. The names of No AAAA are those of the Custom Lists with this action in the DNSBL groups of the layer
 (issue #6168); they block and permit nothing, and `noAaaa` `off` of a policy turns off those of the later layers. `Bypass All` ends the layers
 with the upstream's answer: no block, SafeSearch or No AAAA, and so does a temporary bypass. A feature a layer has off is off in every
 layer after it, except Wildcard Blocking, whose Off is for that layer's groups alone. A client without policies asks Baseline alone. A layer's answer is
@@ -1327,7 +1327,7 @@ copies. The PHP recompute pass, its snapshot store and its invocation matrix wer
 directions (`ipset.Scope`): Deny Both stands in for every rule action, Deny Inbound and Deny Outbound for their own, and an Alias
 Deny group for itself alone, since the administrator's own rules decide what its alias blocks. Two lists that block both
 directions only together do not stand in for a Deny Both list. The /24 that dMax or pMax puts in the place of rows is in the
-first list that held one, and in each later one no earlier holder of it stands in for; feeds go before Custom Sources here (below), and
+first list that held one, and in each later one no earlier holder of it stands in for; feeds go before Custom Lists here (below), and
 DNSBLIP comes last, since a dnsbl Update builds its set from its own list alone. With De-Duplication on, the same row kept
 in two lists for two directions counts once towards the /24's limit; a host in one list and a network that holds it in another
 count as two rows, and with De-Duplication off every row counts. The closing check reports a repeated row only within one
@@ -1338,10 +1338,10 @@ list's Max. The other feeds of such a list still count, whatever their name (iss
 advanced rule settings (ports, protocol, addresses, gateway), so a group whose rule they narrow still stands in for another
 one.
 
-**Custom Sources (issues #5316, #5332, #5516, #5552, #5746).** A Custom Source holds addresses that the user typed, or, when its text has
+**Custom Lists (issues #5316, #5332, #5516, #5552, #5746).** A Custom List holds addresses that the user typed, or, when its text has
 domain names, what those resolve to. `ipset.Kind` tells the two from each other and from a feed:
 
-| In a Deny list | Feed | Resolved Custom Source | Typed Custom Source |
+| In a Deny list | Feed | Resolved Custom List | Typed Custom List |
 | --- | --- | --- | --- |
 | De-Duplication takes a row that an earlier list covers | yes | no | no |
 | Keeps its rows instead of getting the /24 of dMax or pMax | no | when a feed that gets it covers its directions | when a feed or a resolved list that gets it does |
@@ -1349,8 +1349,8 @@ domain names, what those resolve to. `ipset.Kind` tells the two from each other 
 | The filter leaves out private and reserved addresses | yes | yes | no |
 | The CIDR Limit applies | yes, but for a GeoIP row (issue #5861) | no | no |
 
-The rows of a Custom Source still count for the lists after it: a feed gives up a row that an earlier Custom Source covers. A row that a
-Custom Source keeps although an earlier list covers it does not count towards the limit of dMax or pMax (`RecomputeOut.Covered`), and
+The rows of a Custom List still count for the lists after it: a feed gives up a row that an earlier Custom List covers. A row that a
+Custom List keeps although an earlier list covers it does not count towards the limit of dMax or pMax (`RecomputeOut.Covered`), and
 the closing check does not report it as repeated. Otherwise the /24 goes by the rules under Directions (`share24`): beside a feed that
 blocks only outbound, the typed list of a Deny Inbound group gets the /24 too.
 
@@ -1359,12 +1359,12 @@ blocked without the addresses of the Exempt groups, except those that the list i
 the /24 of one typed list took a row of another one, an exempt address of that row goes back to the list it was typed in. A typed
 list that this does not change keeps its rows as they are. The /24 counts towards the limits before the Exempt groups open it.
 
-An unlock opens neither kind of Custom Source. One of domain names left without an address is published empty, but a domain that
+An unlock opens neither kind of Custom List. One of domain names left without an address is published empty, but a domain that
 resolves to `0.0.0.0` alone leaves the last IPv4 list in place. Permit, Match and Native lists, and an inverted Deny group, whose
 list is Native, are not filtered.
 
 Lists stored by a Core without these rules change by themselves. The first Update that builds the IP lists recomputes every Deny
-list, as the stored digest of each names no kind and does not say whether it is a country's. The private and reserved addresses leave a Custom Source of names when it is next
+list, as the stored digest of each names no kind and does not say whether it is a country's. The private and reserved addresses leave a Custom List of names when it is next
 resolved: when its lookup is due, or its text changed; a Reload filters the stored answer. The parse setting is new in the
 digest of every IP feed, so each is parsed once more from its stored download by the next apply or when it next runs, a held one too (issue #5909).
 
@@ -2536,7 +2536,7 @@ setting that the apply reads belongs in the export. These follow config.xml as i
 - what takes effect without an Update: whether pfB-DNS runs, its Resolver addresses (the IPv6 target of the DNS redirect), the Resolver
   integration and the SPOA switch. The DNS redirect and DoT/DoQ rules need the pfBlockerNG, pfB-DNS and DNSBL switches on at the
   start and now, so an Update that writes them (any scope but `ip`) leaves none for a switch turned off meanwhile;
-- the addresses Kill States spares (the Exempt groups and the Permit groups' Custom Sources: the export holds no list text), the
+- the addresses Kill States spares (the Exempt groups and the Permit groups' Custom Lists: the export holds no list text), the
   placeholder address of an empty table, the names of the DNSBL statistics rows, and the XMLRPC sync.
 
 This replaces decision 2 of #4037.
@@ -2652,7 +2652,7 @@ alone, or stores a setting for the next Update:
   Resolver addresses switch, the IPv6 VIP and VIP-only mode) or one the apply sends to the HA peers: in manual
   mode, the Resolver VIP settings (`PFB_DNS_POLICY_FIELDS`) with scope `policy` or `all`, and the shared DoT, DoH, DoQ and DDR
   settings (`PFB_DNS_SHARED_FIELDS`) with scope `all`.
-- The DNSBL page's save and the Alerts page's settings edits (entries of Exempt groups and Custom Sources, TLD Exclusion
+- The DNSBL page's save and the Alerts page's settings edits (entries of Exempt groups and Custom Lists, TLD Exclusion
   entries) start no Update: they mark the change pending and tell Core, and the next Update applies what
   the IP and DNSBL builds read (issue #4706, owner 2026-12-17). Settings the snapshot file leaves to Core's settings take
   effect when Core is told (see "Core hosts pfB-DNS").
@@ -2661,11 +2661,11 @@ alone, or stores a setting for the next Update:
 - The Alerts page's temporary IP unlocks are Core's too (`GetTemporaryIPUnlocks`, `SetTemporaryIPUnlocks`, issue #1508): the
   page runs no `pfctl` for them and keeps no store. Core records each in its ledger, has the Outpost's `iphole` job punch
   each Deny table that holds the address through a feed, and the alert's own table (issue #4716), live and alias file together,
-  keeps it out of every Update's sets, and restores it once at its expiry. GeoIP and Custom Source entries keep blocking.
+  keeps it out of every Update's sets, and restores it once at its expiry. GeoIP and Custom List entries keep blocking.
   An upgrade
   from a release that kept `/tmp/ip_unlock` blocks each of those addresses again where its alias file still holds it
   (`pfb_ip_unlock_retire()`, run by the installer). After an Update, Core ends an unlock early when only
-  GeoIP and Custom Sources still block its address (issue #5811).
+  GeoIP and Custom Lists still block its address (issue #5811).
 - A revert in Config History can bring back the settings of an earlier version, and pfSense runs no install step for it. The
   install step ends by marking the settings with its version (`pfb_settings_version` in the package's entry in config.xml):
   Core's next read of the settings (at an Update, or within a quarter hour) finds no mark of the installed version and starts the
@@ -2947,9 +2947,9 @@ cases). Per CLAUDE.md "ADR acceptance", ADR-61 moves to Accepted on the green CE
 fan-out of those cases, plus the manual smoke checklist below for the scenarios PHPUnit/pytest
 structurally cannot reach (a real `pfctl` failure, a real Unbound restart, a real reboot).
 
-## The former lists as Custom Sources (issue #6162)
+## The former lists as Custom Lists (issue #6162)
 
-The DNSBL Whitelist, the TLD Blacklist and the Regex List of the DNSBL page, and the two Suppression lists of the IP page, are Custom Sources, each in a
+The DNSBL Whitelist, the TLD Blacklist and the Regex List of the DNSBL page, and the two Suppression lists of the IP page, are Custom Lists, each in a
 group of its own. `PFB_USER_LISTS` (`pfblockerng_feeds.inc`) is the one table of them: the settings that held each, the switch that it needed, the content
 of its source and what the group does with it.
 
@@ -2968,7 +2968,7 @@ makes a new list when Baseline uses none, and never replaces one. The page asks 
 gets `||<domain>^` for a domain with its subdomains. It takes no exact name with an underscore, so "+" refuses one there, and leaves out such a CNAME target.
 The page compares every form of an entry by `pfb_custom_source_domain()`.
 
-On a row that a Group Policy blocked, "+" can also add the domain for that policy alone (issue #6111, `pfb_policy_permit_add()`): to a Custom Source on Permit
+On a row that a Group Policy blocked, "+" can also add the domain for that policy alone (issue #6111, `pfb_policy_permit_add()`): to a Custom List on Permit
 that the policy uses, or to a new one in a DNSBL group that only this policy uses, which is made when there is none. The page asks, and names who else gets
 what a source allows, unless the policy has no such source yet, or one that nothing else uses. It takes the domain out of no block list, since a Permit beats
 a Deny in the same policy. See [the Alerts pipeline](alerts-reports-pipeline.md).
@@ -2976,7 +2976,7 @@ a Deny in the same policy. See [the Alerts pipeline](alerts-reports-pipeline.md)
 ## IP Exempt groups: set subtraction (ADR-53, issue #6162)
 
 A group with the action **Exempt** takes its addresses out of the deny lists. Until issue #6162, the two Suppression lists of the IP
-page did this; `pfb_user_list_convert()` makes a Custom Source and an Exempt group of each, at an upgrade, for a restored backup and for a
+page did this; `pfb_user_list_convert()` makes a Custom List and an Exempt group of each, at an upgrade, for a restored backup and for a
 sync from an older node. A line stays on only if Suppression used it: a network with a prefix length in its range. Which Exempt groups a
 sync brings is in [the sync specification](../specs/xmlrpc-per-field-sync.md). What is left of Suppression is the switch **Private and Reserved Address Filter** and the **CIDR Limit**. The
 groups do not depend on that switch. Core's side is in [Exempt groups](core-api-protocol.md#exempt-groups).
@@ -3005,11 +3005,11 @@ punch (below).
 model), ADR-11 aggregate aliases, HAProxy `.lst` (ADR-12), the Alerts/Reports "is this IP blocked"
 view — reads the member files that the Exempt groups opened, so the content-level fix reaches all of them with
 zero consumer-side changes. Two read the groups themselves: Kill States spares what they hold (`pfb_exempt_ips()`, both
-families), also their downloaded lists, and the widget counts the entries of their Custom Sources.
+families), also their downloaded lists, and the widget counts the entries of their Custom Lists.
 
 **Exempt and Permit entries of Alerts are settings (issue #4706, #4770; owner, 2026-12-17).** The
 Alerts "+" (`addexempt`), the Permit add (`ip_white`) and their removals (`delete_ip`,
-`delete_ipwhitelist`) store the Custom Source, mark the change pending and tell Core
+`delete_ipwhitelist`) store the Custom List, mark the change pending and tell Core
 (`pfb_alerts_setting_saved()`), as a settings page does; the next Update applies them through the
 update-time engines above. The page changes no pf table for them and takes no feed-pass lock. Only the
 temporary IP Unlock and Lock act live, below.
@@ -3035,16 +3035,16 @@ some tables only, Core keeps until its undo; one sent while an Update runs is qu
 in `tests/smoke/test_smoke_suppression.py` and is a genuinely different code path, not duplicate
 coverage. Remaining unchecked `pfctl` exec sites outside the punch path: issue #1505.
 
-**Alerts Exempt icons (issues #422, #6162).** "+" adds to the Custom Source `User_IPv4_Whitelist` or `User_IPv6_Whitelist`, which it
+**Alerts Exempt icons (issues #422, #6162).** "+" adds to the Custom List `User_IPv4_Whitelist` or `User_IPv6_Whitelist`, which it
 makes with its group when it is missing, and asks which source when several fit (`pfb_own_lists()`). The trash-can (`delete_ip`)
 matches the covering entry prefix-aware via `pfb_ip_covering_entry()`
 (`pfblockerng_extra.inc` — longest prefix wins, a range counts as the smallest network that has it; also drives the exempt-row icon detection) and
-removes exactly that entry (either family, any mask) from every Exempt Custom Source that has it; the next Update
+removes exactly that entry (either family, any mask) from every Exempt Custom List that has it; the next Update
 rebuilds the canonical set, which blocks that coverage again unless another stored entry still exempts it. The legacy 255-sibling-host revert loop is gone
 (nothing produces exploded state any more; pre-ADR-53 leftovers self-heal on the next reload).
 The `entry_delete` gate validates `PFB_FILTER_IP` (both families), and the Alerts Exempt
 icons render for any Block/non-GeoIP row — v6 and broader-than-`/24` v4 rows included; the
-unlock-icon eligibility is deliberately unchanged. A row that names a Custom Source offers neither "+" nor
+unlock-icon eligibility is deliberately unchanged. A row that names a Custom List offers neither "+" nor
 Unlock/Block Again (issue #4718): no unlock covers its entries, and an Exempt group covers them only when the source has a
 domain name, which the row does not tell; the trash-can stays.
 

@@ -1111,7 +1111,7 @@ function pfb_shared_entry_faults(mixed $entry, string $gtype, string $prefix, ar
 	$none = static fn(mixed $v): ?string => $v === '' ? NULL : 'only a country and an AS number have it: a feed has its own';
 	$fields += $gtype === 'dnsbl' ? ['action' => static fn(mixed $v): ?string => match (TRUE) {
 		!is_string($v) || !isset(PFB_ENTRY_ACTIONS[$v])                      => 'not a valid value',
-		$v === 'noaaaa' && !($noaaaa[is_array($entry) && is_string($entry['ref'] ?? NULL) ? $entry['ref'] : ''] ?? FALSE) => 'only for a Custom Source of domains or TLDs',
+		$v === 'noaaaa' && !($noaaaa[is_array($entry) && is_string($entry['ref'] ?? NULL) ? $entry['ref'] : ''] ?? FALSE) => 'only for a Custom List of domains or TLDs',
 		default                                                              => NULL,
 	}]
 		: ($named ? ['name' => pfb_shared_name_check()] + pfb_shared_script_checks() : ['name' => $none, 'preScript' => $none, 'postScript' => $none]);
