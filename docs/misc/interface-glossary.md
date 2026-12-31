@@ -15,7 +15,7 @@ translate `en.json`; [interface-texts.md](interface-texts.md) says how to add a 
 | Feed | A list of addresses or domains that pfBlockerNG downloads and reads again when it changes. | A news feed or a stream. | `feeds.help` |
 | Predefined feed | A feed that pfBlockerNG offers. Its address follows the feeds catalog. | A feed that is already in use. | `feed.kind.catalog` |
 | Own version | A copy of a predefined feed that the user changed. It no longer follows the catalog. | A version number. | `feed.kind.variant` |
-| Feeds catalog | The list of all predefined feeds. pfBlockerNG looks for a new one each day. | The feeds of this firewall. | `feeds.catalog.help` |
+| Feeds catalog | The list of all predefined feeds. pfBlockerNG looks for a new one each day. | The feeds of this firewall. | `feeds.catalog.updates.help` |
 | Custom Source | A feed whose content the user types. Nothing is downloaded. | A web address that the user typed: that is an own feed. **Custom Source Address**: that is the source of a firewall rule. | `feeds.help.source` |
 | Group | Feeds and other entries that are used together, with one action or one name. There are IP groups and DNSBL groups. | A User Group, which holds clients. | `group.help.entries` |
 | Entry | In a group: one feed, country, AS number or category. In a list: one line. | The act of entering. | `group.add.label` |

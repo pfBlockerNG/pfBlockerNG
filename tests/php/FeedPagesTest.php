@@ -546,7 +546,7 @@ final class FeedPagesTest extends TestCase
 		$this->assertSame(['feed|' . self::OWN => 'Feed: Mine'], array_slice($values('mine.ex'), 0, 1));
 		$this->assertSame(['feed|' . self::OPEN => 'Feed: Opened'], array_slice($values('open'), 0, 1), 'a stored catalog feed is offered once, with its own name');
 		$this->assertSame(['feed|' . self::TYPED => 'Custom Source: Typed'], array_slice($values('typed'), 0, 1));
-		$this->assertSame('Predefined feed: Keyed', $values('keyed')['feed|' . self::KEYED]);
+		$this->assertSame('Predefined feed: Keyed (Account needed)', $values('keyed')['feed|' . self::KEYED]);
 		$german = $values('germ');
 		$this->assertSame(['country|DE' => 'Country: Germany (DE)', 'country|DE_rep' => 'Country: Germany (DE_rep)'], array_slice($german, 0, 2));
 		$this->assertStringContainsString('AS64500 Example Net', $values('example net')['asn|AS64500']);
@@ -668,16 +668,17 @@ final class FeedPagesTest extends TestCase
 
 	public function testTheFeedsPageListsEachFeedOnce(): void
 	{
-		$this->assertStringContainsString('no feeds yet', pfb_feeds_rows_html('ipv4'));
+		$this->assertStringContainsString('No feeds yet', pfb_feeds_rows_html('ipv4'));
 		self::store([self::own(['name' => 'zeta<i>', 'url' => 'javascript:alert(1)']), self::typed(), self::own(['id' => self::OPEN, 'name' => 'Alpha', 'url' => 'https://former.example/']),
 			self::own(['id' => self::KEYED, 'name' => 'Beta'])],
 			['A' => [self::use(self::OPEN)], 'B' => [self::use(self::OPEN, ['state' => 'Disabled'])]]);
 		$dom = Dom\HTMLDocument::createFromString('<!DOCTYPE html><table>' . pfb_feeds_rows_html('ipv4') . '</table>', LIBXML_NOERROR);
 		$rows = array_map(static fn($r): array => array_map(static fn($c): string => trim($c->textContent), iterator_to_array($r->querySelectorAll('td'))), iterator_to_array($dom->querySelectorAll('tr')));
-		$this->assertSame([['Alpha', 'Predefined', 'https://open.example/l', 'Once a day', 'A, B (Off)', 'Edit'], ['Beta', 'Predefined', 'https://keyed.example/{token}', 'Once a day', 'Not used', 'Edit Delete'], ['Typed', 'Custom Source', '', 'Weekly', 'Not used', 'Edit Delete'],
+		$this->assertSame([['The Keyed listBeta', 'Predefined', 'https://keyed.example/{token}', 'Once a day', 'Not used', 'Edit Delete'], ['The Open listAlpha', 'Predefined', 'https://open.example/l', 'Once a day', 'A, B (Off)', 'Edit'], ['Typed', 'Custom Source', '', 'Weekly', 'Not used', 'Edit Delete'],
 			['zeta<i>', 'Own feed', 'javascript:alert(1)', 'Once a day', 'Not used', 'Edit Delete']], $rows);
 		$this->assertNull($dom->querySelector('a[href^=javascript]'));
-		$this->assertNull($dom->querySelector('a[href^="https://keyed"]'), 'the browser would ask for it without the account');
+		$this->assertSame(['https://keyed.example/{token}', 'https://paid.example/'], array_map(static fn($a): string => $a->getAttribute('href'),
+			iterator_to_array($dom->querySelectorAll('tr:first-child td:nth-child(3) a'))), 'the address without the token, and where to get an account');
 		$this->assertSame([self::KEYED, self::TYPED, self::OWN], array_map(static fn($b): string => $b->getAttribute('value'), iterator_to_array($dom->querySelectorAll('button[name=delete]'))));
 	}
 
@@ -1306,6 +1307,26 @@ final class FeedPagesTest extends TestCase
 	private static function text(Dom\HTMLDocument $page): string
 	{
 		return (string) preg_replace('/\s+/', ' ', $page->body->textContent);
+	}
+
+	/** Issue #6676: what to do with a feed comes first, the search is a form of its own, and the settings of the catalog are last. */
+	public function testTheFeedsPageHasItsSectionsInOrder(): void
+	{
+		$page = self::page('feeds', ['type' => 'dnsbl']);
+		$titles = array_map(static fn($h): string => $h->textContent, iterator_to_array($page->querySelectorAll('h2')));
+		$this->assertSame(['Your Feeds', 'Search', 'Predefined Feeds', 'Feeds Catalog'], $titles);
+		$labels = array_map(static fn($l): string => $l->textContent, iterator_to_array($page->querySelectorAll('.pfb-finder label')));
+		$this->assertSame(['Name', 'Language', 'License', 'Commercial Use', 'Account', 'Sort by'], $labels);
+		foreach (['#pfb_catalog .pfb-finder [data-find]', '#pfb_catalog .list-group > .list-group-item', '#pfb_catalog [role=status] [data-similar][hidden]', '#pfb_catalog [role=status] [data-none][hidden]'] as $part) {
+			$this->assertNotNull($page->querySelector($part), $part);
+		}
+	}
+
+	/** Issue #6676: the note has the owner's words and markup. */
+	public function testTheNoteAboveThePredefinedFeeds(): void
+	{
+		$this->assertSame('Feeds on this page are categorized by what they block. <strong>Note:</strong> <em>pfBlockerNG</em> does not maintain the feeds themselves. '
+			. 'They are offered as-is and without guarantees. Use them at your own risk.', self::page('feeds', ['type' => 'ipv4'])->querySelector('.pfb-catalog-note')->innerHTML);
 	}
 
 	/** The live check of regular expressions has the length limit that is stored: the page can switch to them, whatever it was opened with. */

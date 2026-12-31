@@ -2364,7 +2364,7 @@ def test_feed_that_needs_a_script_names_it(webui: WebUI, php_error_log_guard: Ph
     result = evaluate_render(path, resp.status_code, resp.text, ("Predefined Feeds",))
     assert result.ok, f"Feeds render oracle failed: {result.detail}"
     row = row_containing(resp.text, f'href="{html.escape(catalog_feed("ipv4", "honeypot_ips")["url"])}"')
-    assert "uses the Pre-process Script ip_pre_pfB_ProjectHoneyPot.star." in row, row
+    assert "Pre-process Script: ip_pre_pfB_ProjectHoneyPot.star" in row, row
 
 
 @pytest.mark.parametrize(
@@ -2381,7 +2381,7 @@ def test_feeds_tab_lists_qfeeds_under_its_category(
     """Each Feeds sub-tab offers its Q-Feeds row under what the feed blocks (issues #3595, #6106).
 
     One row carries the provider link, the registration link that issues the API
-    token, and the catalog header. The header links to no download, which would lack the token.
+    token, and the catalog header.
     """
     feed = catalog_feed(ftype, feed_id)
     path = f"/pfblockerng/pfblockerng_feeds.php?type={ftype}"
@@ -2395,7 +2395,7 @@ def test_feeds_tab_lists_qfeeds_under_its_category(
     assert f'href="{html.escape(registration_page("qfeeds"))}"' in row, (
         f"{header} row lacks the registration link: {row}"
     )
-    assert f"<td>{header}</td>" in row, f"{header} row lacks its header, without a link: {row}"
+    assert f">{header}</code>" in row, f"{header} row lacks its header: {row}"
 
 
 def test_feeds_dnsbl_tab_drops_the_decommissioned_antisocial_feed(

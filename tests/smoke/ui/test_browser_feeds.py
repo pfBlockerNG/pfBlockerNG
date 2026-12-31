@@ -199,8 +199,6 @@ def test_the_catalog_is_searched_sorted_and_filtered(browser_page: Page, webui: 
     expect(catalog.locator("[data-similar]")).to_be_visible()
     assert all("Firebog" in name for name in rows.evaluate_all("rows => rows.map(r => r.dataset.name)"))
     _shot(page, screenshot_dir, "feeds_catalog_similar")
-    found = "rows => String(new Set(rows.map(r => r.dataset.id)).size)"
-    expect(catalog.locator("[data-found] b")).to_have_text(rows.evaluate_all(found))
     find.fill("no such feed at all")
     expect(rows).to_have_count(0)
     expect(catalog.locator("[data-none]")).to_be_visible()
@@ -260,6 +258,72 @@ def test_the_catalog_is_searched_sorted_and_filtered(browser_page: Page, webui: 
     _shot(page, screenshot_dir, "feeds_catalog_phone")
 
 
+def test_the_description_of_a_category_opens_from_its_info_button(
+    browser_page: Page, webui: WebUI, screenshot_dir: Path
+) -> None:
+    """Issue #6676: the button beside a category's name shows its description, and the category stays as it is."""
+    page = browser_page
+    _open(page, webui, f"{FEEDS_BASE}?type=ipv4")
+    catalog = page.locator("#pfb_catalog")
+    expect(catalog.locator('[data-filter="license"]')).to_be_visible()
+    expect(catalog.locator('[data-filter="languages"]')).to_be_hidden()  # no IP feed has a language
+    category = catalog.locator("details").first
+    button = category.locator("summary [id^=showinfo]")
+    description = category.locator("summary [role=note]")
+    expect(description).to_be_hidden()
+    for closed in (True, False):
+        button.click()
+        expect(description).to_be_visible()
+        description.click()
+        expect(description).to_be_visible()
+        expect(category.locator("tbody")).to_be_hidden() if closed else expect(
+            category.locator("tbody")
+        ).to_be_visible()
+        _shot(page, screenshot_dir, f"feeds_category_description_{'closed' if closed else 'open'}")
+        button.click()
+        expect(description).to_be_hidden()
+        category.locator("summary strong").click()
+    expect(category.locator("tbody")).to_be_hidden()
+
+
+@pytest.mark.parametrize("width", [1280, 390])
+def test_the_tables_of_all_categories_have_the_same_columns(
+    browser_page: Page, webui: WebUI, screenshot_dir: Path, width: int
+) -> None:
+    """Issue #6676: a column starts at the same place in every category, whatever the feeds of the category are."""
+    page = browser_page
+    page.set_viewport_size({"width": width, "height": 900})
+    _open(page, webui, f"{FEEDS_BASE}?type=ipv4")
+    columns = page.locator("#pfb_catalog").evaluate(
+        """catalog => [...catalog.querySelectorAll('details')].map(category => {
+            category.open = true;
+            return [...category.querySelectorAll('th')].map(th => th.offsetLeft);
+        })"""
+    )
+    _shot(page, screenshot_dir, f"feeds_category_columns_{width}")
+    assert len(columns) > 1 and len(columns[0]) == 9
+    assert all(one == columns[0] for one in columns), columns
+    cut = page.locator("#pfb_catalog :is(th, td)").evaluate_all(
+        "cells => cells.filter(cell => cell.scrollWidth > cell.clientWidth).map(cell => cell.textContent.trim())"
+    )
+    assert cut == [], "these texts run into the next column"
+
+
+@pytest.mark.parametrize("gtype", ["ipv4", "dnsbl"])
+@pytest.mark.parametrize("width", [1280, 1024, 390])
+def test_only_on_a_phone_a_category_scrolls_sideways_to_its_actions(
+    browser_page: Page, webui: WebUI, width: int, gtype: str
+) -> None:
+    """Issue #6676: a normal window shows the actions of every feed, and the page itself never scrolls sideways."""
+    page = browser_page
+    page.set_viewport_size({"width": width, "height": 900})
+    _open(page, webui, f"{FEEDS_BASE}?type={gtype}")
+    page.locator("#pfb_catalog details").evaluate_all("categories => categories.forEach(one => { one.open = true; })")
+    wider = "part => part.scrollWidth > part.clientWidth"
+    assert not page.locator("html").evaluate(wider), "the page scrolls sideways"
+    assert page.locator("#pfb_catalog .table-responsive").first.evaluate(wider) == (width == 390)
+
+
 def test_open_fails_on_a_full_page_whose_jquery_never_loads(browser_page: Page, webui: WebUI) -> None:
     """issue #3867: the shared document-ready wait is strict, so a full page that lost jQuery fails loudly."""
     page = browser_page
@@ -296,7 +360,7 @@ def test_a_feed_is_added_to_the_group_that_the_user_chooses(
         attackers.locator("summary").click()
         row = attackers.locator("tbody tr").first
         feed = row.get_attribute("data-id")
-        row.locator("a.btn-success").click()
+        row.locator("a.fa-plus").click()
 
         into = page.locator("#pfb_add_to button")
         choices = page.locator("#pfb_add_to li a")

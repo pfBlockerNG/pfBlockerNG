@@ -92,6 +92,7 @@ function pfbFeedCatalog(root) {
 		const values = new Set(rows.flatMap((row) => row.dataset[fact].split(' ')).filter((value) => value !== 'OR' && !known.includes(value)));
 		const choices = [...values].map((value) => new Option(fact === 'languages' ? languages.of(value) : value, value));
 		filter.append(...choices.sort((a, b) => a.text.localeCompare(b.text)));
+		filter.closest('.form-group, label').hidden = filter.options.length < 2;	// no feed on the page has this fact
 	}
 	let narrow = false;	// whether the search or a filter is in use
 	const show = (event) => {
@@ -112,10 +113,13 @@ function pfbFeedCatalog(root) {
 		}
 		one('[data-similar]').hidden = !similar || shown.size === 0;
 		one('[data-none]').hidden = shown.size > 0;
-		one('[data-found]').hidden = !narrow || shown.size === 0;
-		one('[data-found] b').textContent = new Set([...shown].map((row) => row.dataset.id)).size;	// a feed has a row in each of its categories
 	};
 	root.addEventListener('input', show);
+	root.addEventListener('click', (event) => {	// the info button in a category's <summary>, and its text, do not open or close the category
+		if (event.target.closest('.icon-pointer, .pfb-cat-info')) {
+			event.preventDefault();
+		}
+	});
 	addEventListener('pageshow', show);	// after Back, the browser fills the search and the filters again
 	one('.pfb-finder').hidden = false;
 	show({});
