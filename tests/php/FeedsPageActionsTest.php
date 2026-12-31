@@ -61,12 +61,13 @@ final class FeedsPageActionsTest extends TestCase
 		config_set_path('installedpackages/' . PFB_FEEDS_SECTIONS['ipv4'] . '/config', array_map(static fn(array $feed): array => $feed + ['format' => 'auto', 'state' => 'Enabled', 'cron' => 'EveryDay'], [
 			['id' => self::DEAD, 'name' => 'A', 'url' => 'https://dead.example/'], ['id' => self::DEAD_CUT, 'name' => 'B', 'url' => 'https://dead.example/30d'],
 			['id' => '11111111-1111-4111-8111-111111111111', 'catalog_feed' => self::DEAD, 'name' => 'C', 'url' => 'https://dead.example/'],
+			['id' => '44444444-4444-4444-8444-444444444444', 'catalog_feed' => self::DEAD, 'name' => 'F', 'url' => 'https://mirror.example/'],
 			['id' => self::CUT, 'name' => 'D', 'url' => 'https://key.example/30d'], ['id' => '33333333-3333-4333-8333-333333333333', 'name' => 'E', 'url' => 'https://dead.example/own']]));
 		$found = [];
 		foreach (Dom\HTMLDocument::createFromString('<!DOCTYPE html><table>' . pfb_feeds_rows_html('ipv4') . '</table>', LIBXML_NOERROR)->querySelectorAll('td:first-child') as $cell) {
 			$found[$cell->querySelector('code')?->textContent ?? $cell->querySelector('a')->textContent] = [$cell->querySelector('.label-warning')?->textContent, $cell->querySelector('.pfb-notes')?->textContent];
 		}
-		$this->assertEquals(['A' => ['Discontinued', 'Its <provider> closed.'], 'B' => ['Discontinued', NULL], 'C' => ['Discontinued', 'Its <provider> closed.'], 'D' => [NULL, NULL], 'E' => [NULL, NULL]], $found);
+		$this->assertEquals(['A' => ['Discontinued', 'Its <provider> closed.'], 'B' => ['Discontinued', NULL], 'C' => ['Discontinued', 'Its <provider> closed.'], 'D' => [NULL, NULL], 'E' => [NULL, NULL], 'F' => [NULL, NULL]], $found, 'F has an address of its own now');
 	}
 
 	/** The links and icons in the address cell of the stored $feed. */

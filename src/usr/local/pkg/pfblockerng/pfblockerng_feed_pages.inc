@@ -855,6 +855,9 @@ function pfb_feeds_rows_html(string $gtype): string {
 			'old_tls'   => pfb_text_html('feed.old_tls.mark'),
 		} . '</div>', pfb_feed_tls_cells($feed)));
 		$gone = $discontinued[$feed['id']] ?? $discontinued[$feed['catalog_feed'] ?? ''] ?? NULL;
+		if ($gone !== NULL && $kind === PFB_FEED_VARIANT && !pfb_feed_at_address((string) ($feed['url'] ?? ''), $gone)) {
+			$gone = NULL;	// the user gave it another address
+		}
 		$note = htmlspecialchars($gone['info'] ?? '');
 		$edit = pfb_text_html('feeds.edit.label', ['name' => $title($feed)]);
 		$remove = pfb_text_html('feeds.delete.label', ['name' => $title($feed)]);
