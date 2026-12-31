@@ -19,7 +19,7 @@ require_once __DIR__ . '/PageStatementLoader.php';
 #[CoversFunction('pfb_feeds_add_html')]
 final class FeedsByCategoryTest extends TestCase
 {
-	private const UNKNOWN = '<i class="fa-solid fa-question text-muted" role="img" aria-label="Unknown" title="Unknown"></i>';
+	private const UNKNOWN = '<i class="fa-solid fa-question" role="img" aria-label="Unknown" title="Unknown"></i>';
 	private const FULL = '11111111-1111-4111-8111-111111111111';
 	private const OTHER_CUT = '22222222-2222-4222-8222-222222222222';
 	private const BARE = '33333333-3333-4333-8333-333333333333';
@@ -124,7 +124,7 @@ final class FeedsByCategoryTest extends TestCase
 		$rows = self::page()->querySelectorAll('tbody tr');
 		$this->assertCount(count($headings), $rows->item(0)->querySelectorAll('td'));
 		$this->assertStringContainsString('fa-check ', $rows->item(0)->querySelectorAll('td')->item(6)->innerHTML);
-		foreach (['yes' => ['fa-check text-success', 'allowed'], 'no' => ['fa-times text-danger', 'not allowed'], 'unknown' => ['fa-question text-muted', 'unknown'], '' => ['fa-question text-muted', 'unknown'], 'new' => ['fa-question text-muted', 'unknown']] as $use => [$class, $words]) {
+		foreach (['yes' => ['fa-check text-success', 'allowed'], 'no' => ['fa-times text-danger', 'not allowed'], 'unknown' => ['fa-question', 'unknown'], '' => ['fa-question', 'unknown'], 'new' => ['fa-question', 'unknown']] as $use => [$class, $words]) {
 			$this->assertSame("<i class=\"fa-solid {$class}\" role=\"img\" aria-label=\"Commercial use: {$words}\" title=\"Commercial use: {$words}\"></i>", pfb_feed_commercial_html(['commercial_use' => $use]));
 		}
 		$this->assertStringContainsString('fa-question', pfb_feed_commercial_html([]));

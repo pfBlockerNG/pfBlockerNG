@@ -246,6 +246,8 @@ def test_the_catalog_is_searched_sorted_and_filtered(browser_page: Page, webui: 
     unknown = rows.locator("td:nth-child(6)").get_by_role("img", name="Unknown", exact=True)
     expect(unknown).to_have_count(rows.count())
     expect(unknown.first).to_be_visible()
+    # A grey of its own is the color of a row under the mouse in pfSense's dark theme.
+    assert unknown.first.evaluate("icon => getComputedStyle(icon).color === getComputedStyle(icon.closest('td')).color")
     catalog.locator('[data-filter="license"]').select_option("")
     find.fill("-")
     page.set_viewport_size({"width": 390, "height": 844})

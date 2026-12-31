@@ -852,7 +852,7 @@ function pfb_feed_icon_html(string $icon, string $words): string {
 
 /** The icon of a fact that the catalog does not have. */
 function pfb_feed_unknown_html(): string {
-	return pfb_feed_icon_html('fa-question text-muted', pfb_text_html('feeds.unknown'));
+	return pfb_feed_icon_html('fa-question', pfb_text_html('feeds.unknown'));
 }
 
 /** How often a feed is updated, in words: $frequency is `irregular`, or a duration of ISO 8601 with one number and one unit. */
@@ -878,7 +878,7 @@ function pfb_feed_commercial_html(array $feed): string {
 	[$icon, $words] = match ($feed['commercial_use'] ?? '') {
 		'yes'   => ['fa-check text-success', pfb_text_html('feeds.commercial.yes')],
 		'no'    => ['fa-times text-danger', pfb_text_html('feeds.commercial.no')],
-		default => ['fa-question text-muted', pfb_text_html('feeds.commercial.unknown')],
+		default => ['fa-question', pfb_text_html('feeds.commercial.unknown')],
 	};
 	return pfb_feed_icon_html($icon, $words);
 }
