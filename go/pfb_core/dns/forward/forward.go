@@ -269,7 +269,7 @@ func probeQuery() []byte {
 // ask answers wire on rt: from the cache, else from its servers (and cached), without the client's EDNS options. A query that only
 // Unbound may be sent is refused, and a name that no server may see gets its own answer, unless a domain override has it.
 func (r *Router) ask(ctx context.Context, rt *route, wire []byte) []byte {
-	if reply, refused := refuse(wire); refused {
+	if reply, refused := Refuse(wire); refused {
 		return reply
 	}
 	if rt.domain == "" {
@@ -298,10 +298,10 @@ func (r *Router) ask(ctx context.Context, rt *route, wire []byte) []byte {
 	return reply
 }
 
-// refuse is whether a server other than Unbound must not see the query, and the error reply to it: DNSBL did not decide it
+// Refuse is whether a server other than Unbound must not see the query, and the error reply to it: DNSBL did not decide it
 // (dnswire.ParseQuery), it asks for a zone transfer, which Unbound refuses, or the forwarder cannot match a reply to its question or
 // read its EDNS options.
-func refuse(wire []byte) (reply []byte, refused bool) {
+func Refuse(wire []byte) (reply []byte, refused bool) {
 	const ixfr, axfr = 251, 252
 	q, rcode, err := dnswire.ParseQuery(wire)
 	switch {
@@ -356,7 +356,7 @@ func hopEDNS(wire []byte) []byte {
 	}
 	opt := skipName(wire, questionEnd(wire))
 	out := binary.BigEndian.AppendUint16(wire[:opt+2:opt+2], dnswire.EDNS_UDP_SIZE)
-	return append(append(out, wire[opt+4:opt+8]...), 0, 0) // refuse() lets no record but the OPT through
+	return append(append(out, wire[opt+4:opt+8]...), 0, 0) // Refuse() lets no record but the OPT through
 }
 
 // questionName is wire's question name, ASCII lower case, without the trailing dot; "" when there is none.

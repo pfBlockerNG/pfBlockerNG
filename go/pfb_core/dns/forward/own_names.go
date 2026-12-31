@@ -41,7 +41,7 @@ const (
 	typeDS        = 43
 )
 
-// ownAnswer is the reply to wire, which refuse let through, when no server may see it (own, #4357): a name in ownZones or in the system's
+// ownAnswer is the reply to wire, which Refuse let through, when no server may see it (own, #4357): a name in ownZones or in the system's
 // domain does not exist, but the zone itself does, and so does a name above a configured one; localhost has the loopback addresses, and
 // they have its name; a name without a dot (a host's short name) has no address.
 func (r *Router) ownAnswer(wire []byte) (reply []byte, own bool) {
@@ -81,7 +81,7 @@ func (r *Router) ownAnswer(wire []byte) (reply []byte, own bool) {
 			rcode = rcodeNXDomain
 		}
 	}
-	q, _, _ := dnswire.ParseQuery(wire) // it parsed for refuse
+	q, _, _ := dnswire.ParseQuery(wire) // it parsed for Refuse
 	m := replyTo(q, rcode)
 	if data != nil {
 		m.Answers = []dnswire.RR{{Name: q.Questions[0].Name, Rtype: qtype, Rclass: dnswire.CLASS_IN, TTL: ownTTL, Rdata: data}}
