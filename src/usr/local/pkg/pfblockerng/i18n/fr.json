@@ -1521,7 +1521,7 @@
 	"general.internal_allowlist.label": "Hôtes privés autorisés",
 	"general.internal_filter.help": "Empêche de récupérer des listes depuis des adresses internes ou non publiques. Utilisez **Hôtes privés autorisés** pour autoriser d'autres hôtes de liste internes.",
 	"general.internal_filter.label": "Bloquer les téléchargements depuis des adresses privées",
-	"general.keep.help": "**Conserver les paramètres** conserve les paramètres et les listes téléchargées lors de la suppression du paquet. Désactiver pfBlockerNG ou mettre à jour le paquet ne les supprime pas.",
+	"general.keep.help": "**Conserver les paramètres** conserve les paramètres et les listes téléchargées lors de la suppression du paquet. Désactiver pfBlockerNG ou installer une nouvelle version du paquet ne les supprime pas.",
 	"general.keep.help.download": "Pour télécharger à nouveau toutes les listes :",
 	"general.keep.help.download.feeds": "Réglez **Forcer le téléchargement** sur **Toutes les listes**.",
 	"general.keep.help.download.open": "Ouvrez **Mise à jour**.",
