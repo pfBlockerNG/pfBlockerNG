@@ -20519,7 +20519,6 @@ function pfb_sync_xmlrpc_request(mixed $syncip, mixed $port, mixed $username, mi
 	$logurl = "{$scheme}://{$syncip}:{$port}/xmlrpc.php";	// the caller has put an IPv6 literal in brackets
 	$client = XML_RPC2_Client::create("{$scheme}://" . rawurlencode((string) $username) . ':' . rawurlencode((string) $password) . "@{$syncip}:{$port}/xmlrpc.php",
 		array('prefix' => 'pfsense.', 'sslverify' => FALSE, 'connectionTimeout' => $seconds * 1000));
-	$error = '';
 	for ($attempt = 1; $attempt <= 4; $attempt++) {
 		$error = '';
 		$resp  = NULL;
