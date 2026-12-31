@@ -62,9 +62,12 @@ function pfb_credential_set_fields(string $id, array $values): array {
  */
 function pfb_catalog_feed_row(array $feed): array {
 	$headers = $feed['headers'] ?? [];
-	return ['url' => $feed['url'] ?? ''] + pfb_feed_credential_cells([
-		'credential' => $feed['credential'] ?? '', 'basic_user' => $feed['basic'][0] ?? '', 'basic_password' => $feed['basic'][1] ?? '',
-		'headers' => implode(' | ', array_map(static fn(string $name, string $value): string => "{$name}: {$value}", array_keys($headers), $headers))])
+	$mirrors = array_values(array_filter(is_array($feed['mirrors'] ?? NULL) ? $feed['mirrors'] : [], static fn(mixed $m): bool => is_string($m) && $m !== ''));
+	return ['url' => $feed['url'] ?? '']
+		+ ($mirrors === [] ? [] : ['mirrors' => ['item' => $mirrors]])
+		+ pfb_feed_credential_cells([
+			'credential' => $feed['credential'] ?? '', 'basic_user' => $feed['basic'][0] ?? '', 'basic_password' => $feed['basic'][1] ?? '',
+			'headers' => implode(' | ', array_map(static fn(string $name, string $value): string => "{$name}: {$value}", array_keys($headers), $headers))])
 		+ (($feed['script'] ?? '') === '' ? [] : ['script_pre' => $feed['script']]);
 }
 
@@ -189,7 +192,7 @@ function pfb_feed_credentials_convert(array $sections, bool $package = FALSE): a
 	$list = static fn(string $path): array => is_array($sections[$path] ?? NULL) ? $sections[$path] : [];
 	$add = static function (string $path, array $at, mixed $row, string $name, bool $off) use (&$rows, $text): void {
 		if (is_array($row) && is_string($row['url'] ?? NULL) && ($row['credential'] ?? '') === '' && ($row['state'] ?? '') !== 'Flex' && pfb_feed_tls_cells($row) === []
-		    && is_string($row['format'] ?? '') && !in_array(strtolower($row['format'] ?? ''), PFB_CORE_FEED_FORMATS_WITHOUT_SET, TRUE)) {
+		    && pfb_feed_mirrors($row) === [] && is_string($row['format'] ?? '') && !in_array(strtolower($row['format'] ?? ''), PFB_CORE_FEED_FORMATS_WITHOUT_SET, TRUE)) {
 			$rows[] = [$path, $at, $row, "{$name} | " . $text($row['name'] ?? $row['header'] ?? ''), $off];
 		}
 	};

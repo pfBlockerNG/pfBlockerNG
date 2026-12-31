@@ -45,7 +45,7 @@ func (r *run) obtain() *Result {
 	if refused != nil {
 		return refused
 	}
-	if source, ok := r.sourceIdentity(r.list); ok && replaceFile(r.files.Dir, feedPath(r.files, sourceRecord), source) != nil {
+	if source, ok := r.sourceIdentity(r.asked); ok && replaceFile(r.files.Dir, feedPath(r.files, sourceRecord), source) != nil {
 		return refuse("fetch", "run_folder_failed")
 	}
 	if r.sourceChanged {
@@ -61,7 +61,7 @@ func refuse(stage, reason string) *Result {
 
 // download asks the source of a feed. A check asks first whether anything changed, and downloads only then.
 func (r *run) download() *Result {
-	request, reason := r.Request(r.list)
+	request, reason := r.Request(r.asked)
 	if reason == "credential_missing" {
 		r.mark() // the quarter hour after the value is there makes up for it (issue #4983)
 	}
@@ -69,7 +69,7 @@ func (r *run) download() *Result {
 		return refuse("settings", reason)
 	}
 	// The validators of a copy of another source would let the new one answer that nothing changed (issue #5692).
-	if r.job.Ask == Anew || r.OfAnotherSource(r.list) {
+	if r.job.Ask == Anew || r.OfAnotherSource(r.asked) || r.mirror && !regularExists(feedPath(r.live, sourceRecord)) {
 		for _, suffix := range feedfetch.ValidatorSuffixes() {
 			if removeIfExists(feedPath(r.files, suffix)) != nil {
 				return refuse("fetch", "feed_force_prepare_failed")
@@ -104,8 +104,10 @@ func (r *run) download() *Result {
 			ingested.Detected = r.list.Source // feedfetch names the URL it was given, which holds the set's values
 		}
 		// ADR-48's reject line, in the update log and the error log (owner, 2026-11-29)
-		r.sinks().Line(true, "\npfb_validate: REJECT feed=%s stage=%s reason=%s detected=%s\n",
-			controlToSpace(r.list.LogName()), controlToSpace(ingested.Stage), controlToSpace(ingested.Reason), controlToSpace(ingested.Detected))
+		r.refusing(func() {
+			r.sinks().Line(true, "\npfb_validate: REJECT feed=%s stage=%s reason=%s detected=%s\n",
+				controlToSpace(r.list.LogName()), controlToSpace(ingested.Stage), controlToSpace(ingested.Reason), controlToSpace(ingested.Detected))
+		})
 	}
 	r.mark()
 	return refuse("fetch", r.safeReason(ingested.Reason, "feed_fetch_failed"))
@@ -433,12 +435,33 @@ func (s *Stage) sourceIdentity(l *feedset.List) (string, bool) {
 	return hex.EncodeToString(sum[:]), true
 }
 
-// OfAnotherSource reports whether the saved copy of l came from another source than l has now. Without a record of it, it counts as this
-// source's.
+// mirrorsOf returns Source and Mirrors when a download feed has mirrors and no credentials (the single guard keeping credentials off mirrors).
+func mirrorsOf(l *feedset.List) []string {
+	if l.Origin != feedset.Download || l.Request != nil || l.Username != "" || l.Password != "" || len(l.Mirrors) == 0 {
+		return nil
+	}
+	return l.Sources()
+}
+
+// OfAnotherSource reports whether the saved copy of l came from another source than any address l has now. Without a record of it, it counts
+// as this source's.
 func (s *Stage) OfAnotherSource(l *feedset.List) bool {
 	recorded, err := os.ReadFile(filepath.Join(s.Dirs[l.Kind], l.Stem+sourceRecord))
+	if err != nil {
+		return false
+	}
+	if addrs := mirrorsOf(l); len(addrs) > 1 {
+		for _, addr := range addrs {
+			one := *l
+			one.Source, one.Mirrors = addr, nil
+			if source, ok := s.sourceIdentity(&one); ok && string(recorded) == source {
+				return false
+			}
+		}
+		return true
+	}
 	source, _ := s.sourceIdentity(l)
-	return err == nil && string(recorded) != source
+	return string(recorded) != source
 }
 
 // iqrisk reports whether the download of l is split as an ET IQRisk file.

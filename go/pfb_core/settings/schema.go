@@ -5,6 +5,7 @@ package settings
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/netip"
 	"regexp"
 	"slices"
@@ -200,6 +201,23 @@ func checkFeed(item map[string]any) []FieldError {
 		return []FieldError{at("url", credentialsInURL.With())}
 	case strings.HasPrefix(url, "/"):
 		return []FieldError{at("url", localPath.With())}
+	}
+	if mirrors := item["mirrors"].([]any); len(mirrors) > 0 {
+		if item["credentials"] != "" || item["credential"] != "" { // which headers need too
+			return []FieldError{at("mirrors", mirrorCredentials.With())}
+		}
+		for i, raw := range mirrors {
+			m := raw.(map[string]any)["url"].(string)
+			field := fmt.Sprintf("mirrors[%d].url", i)
+			switch {
+			case m == url:
+				return []FieldError{at(field, duplicateKey.With())}
+			case userinfoURL.MatchString(m):
+				return []FieldError{at(field, credentialsInURL.With())}
+			case strings.HasPrefix(m, "/"):
+				return []FieldError{at(field, localPath.With())}
+			}
+		}
 	}
 	return nil
 }

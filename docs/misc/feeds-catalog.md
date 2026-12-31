@@ -78,6 +78,8 @@ fails without one while **Require Converter Scripts** is on:
 
 When a feed moves, its former URL goes into `past_urls`. The upgrade from an earlier version (below) recognizes a row with one of them as the feed.
 
+A feed or alternate without a credential set can also have `mirrors`: an optional array of fallback addresses that Core tries in order when `url` fails. Core follows a catalog feed's `mirrors` together with its `url`, and records the address that answered in `<feed ID>.orig.src`.
+
 ## A feed's ID
 
 Every feed and alternate of the catalog has an `id`, a UUID, unique within its type (IPv4, IPv6 or DNSBL) and permanent: never change one or give it to another feed.

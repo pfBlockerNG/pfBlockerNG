@@ -43,13 +43,14 @@ type List struct {
 	Base   string // the stem of the catalog feed that a variant was made from, "" for none
 	Ref    string // a feed's id, a country's code, an AS number, or <provider>/<category>
 
-	State   string // enabled or hold
-	Never   bool   // a download that is made once
-	Format  string // auto, regex or rsync
-	Source  string // the URL of a download, or the file of a category
-	Text    string // of a typed feed
-	Content string // what a typed DNSBL feed is a list of: "regex" or "tlds", "" for domains and rules
-	Names   bool   // the text has domain names, which are looked up
+	State   string   // enabled or hold
+	Never   bool     // a download that is made once
+	Format  string   // auto, regex or rsync
+	Source  string   // the URL of a download, or the file of a category
+	Mirrors []string // fallback URLs of a download, tried in order after Source
+	Text    string   // of a typed feed
+	Content string   // what a typed DNSBL feed is a list of: "regex" or "tlds", "" for domains and rules
+	Names   bool     // the text has domain names, which are looked up
 
 	SkipCertificateCheck, AllowOldTLS bool // how a download over https may be less safe (feedfetch.Request)
 
@@ -70,6 +71,14 @@ type List struct {
 
 // Keeps reports whether l is not downloaded again once it has a copy.
 func (l *List) Keeps() bool { return l.Never || l.State == "hold" }
+
+// Sources are the addresses of a download, in the order Core tries them: Source, then Mirrors.
+func (l *List) Sources() []string {
+	if l.Source == "" {
+		return nil
+	}
+	return append([]string{l.Source}, l.Mirrors...)
+}
 
 // LogName is what the logs call l: an IPv4 and an IPv6 feed can have one name.
 func (l *List) LogName() string {
@@ -225,6 +234,11 @@ func feedList(kind string, f, credentialSets map[string]any) *List {
 	}
 	l.Never = text(f, "updateFrequency") == "Never"
 	l.SkipCertificateCheck, l.AllowOldTLS = f["skipCertificateCheck"] == true, f["allowOldTls"] == true
+	for _, m := range list(f, "mirrors") {
+		if u := text(m, "url"); u != "" {
+			l.Mirrors = append(l.Mirrors, u)
+		}
+	}
 	if set := text(f, "credential"); set != "" {
 		request, missing := Rendered(f, credentialSets)
 		l.Credential, l.Template, l.Request, l.Missing = set, Template(f), &request, missing

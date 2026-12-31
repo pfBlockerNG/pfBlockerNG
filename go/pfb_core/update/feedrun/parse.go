@@ -32,7 +32,9 @@ func (r *run) parse() Result {
 	}
 	// A list whose every line but blank ones holds a NUL is text the normalizer does not decode, such as UTF-16 without a byte-order mark.
 	if norm.DroppedNUL > 0 && norm.Kept == 0 {
-		r.say(l, true, "refused: every one of its %d lines holds a NUL (for example UTF-16 without a byte-order mark); the last list stays", norm.DroppedNUL)
+		r.refusing(func() {
+			r.say(l, true, "refused: every one of its %d lines holds a NUL (for example UTF-16 without a byte-order mark); the last list stays", norm.DroppedNUL)
+		})
 		return failed("normalize", "nul_in_every_line")
 	}
 	if norm.DroppedNUL > 0 {
@@ -128,7 +130,7 @@ func (r *run) needsConverter(kind, script string) Result {
 			"feed's Pre-Process Script, or an address where the provider has the list in plain text; the Feeds page has the current " +
 			"addresses of the feeds pfBlockerNG offers. " + lastListStays
 	}
-	r.say(r.list, true, "%s", refused.Detail)
+	r.refusing(func() { r.say(r.list, true, "%s", refused.Detail) })
 	return refused
 }
 

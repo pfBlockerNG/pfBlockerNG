@@ -82,7 +82,7 @@ final class PfbDiagExport
 			value apiKey captchaSecret captchaSiteKey ipinfoToken ip2locationToken maxmindAccount maxmindKey top1mToken basicUser basicPassword credentials proxyUser
 			proxyPassword',
 		'text' => 'description descr label scheduleLabel',
-		'url' => 'url feed',
+		'url' => 'url feed mirrors.item',
 		'server' => 'lapi_url appsec_url lapiUrl appsecUrl proxyUrl',
 		'host' => 'pfb_dns_name dnsName',
 		'address' => 'pfb_dns_listen_auto4 pfb_dns_listen_auto6 pfb_dns_listen_added spoa_listen pfb_dns_doh_trusted dohTrusted bindAddress bindAddressV6 groupPolicyBypassList.cidr feedHostAllowlist.cidr selfAddresses.address

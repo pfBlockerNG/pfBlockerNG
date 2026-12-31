@@ -284,6 +284,7 @@ function pfb_core_reason_text(array $fault): string {
 		'ip_unlock_kept'         => pfb_text('core.reason.ip_unlock_kept', ['address' => $param('address'), 'table' => $param('table')]),
 		'ip_unlock_not_blocked'  => pfb_text('core.reason.ip_unlock_not_blocked', ['address' => $param('address')]),
 		'local_feed_unreadable'  => pfb_text('core.reason.local_feed_unreadable'),
+		'mirrors_with_credentials' => pfb_text('core.reason.mirrors_with_credentials'),
 		'name_taken'             => pfb_text('core.reason.name_taken'),
 		'no_aaaa_source'         => pfb_text('group.error.no_aaaa_source'),
 		'no_country_data'        => pfb_text('group.error.no_country_data', ['country' => $param('country')]),
@@ -20297,11 +20298,14 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 		return $n <= 2 || (in_array($s, PFB_GROUPS_SECTIONS, TRUE) && $p[2] === 'item' && $n <= 4);
 	};
 	$entry = static fn(string $s, array $p): bool => count($p) === 4 && in_array($s, PFB_GROUPS_SECTIONS, TRUE) && $p[2] === 'item';
-	// issue #4983: a feed's one leaf that is a list, its request headers: {item: [{name, value}]}, an empty value as [] on the wire.
+	// issue #4983: a feed's list leaves: request headers {item: [{name, value}]} and mirrors {item: [url, ...]} (#6713).
 	$headers = static fn(string $s, array $p, mixed $v): bool => count($p) === 3 && in_array($s, PFB_FEEDS_SECTIONS, TRUE) && $p[2] === 'headers'
 	    && is_array($v) && array_keys($v) === array('item') && is_array($v['item']) && array_is_list($v['item'])
 	    && array_filter($v['item'], static fn(mixed $h): bool => !is_array($h) || count($h) !== 2 || !is_string($h['name'] ?? NULL)
 	        || !(is_string($h['value'] ?? NULL) || ($h['value'] ?? NULL) === array())) === array();
+	$mirrors = static fn(string $s, array $p, mixed $v): bool => count($p) === 3 && in_array($s, PFB_FEEDS_SECTIONS, TRUE) && $p[2] === 'mirrors'
+	    && is_array($v) && array_keys($v) === array('item') && is_array($v['item']) && array_is_list($v['item'])
+	    && array_filter($v['item'], static fn(mixed $m): bool => !is_string($m)) === array();
 
 	// Settings sections are an allowlist over config/0; the rest share the projection's deny list.
 	$is_local = static function (string $s, array $p, mixed $v = NULL) use ($local, $settings, $registry, $container): bool {
@@ -20358,9 +20362,9 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 		$skipped['installedpackages/' . implode('/', array_merge(array($s), $safe))] = TRUE;
 	};
 
-	$check = static function (string $s, array $p, mixed $v) use (&$check, $container, $entry, $headers, $is_local, $ids, $lists, $bad, $collect): void {
+	$check = static function (string $s, array $p, mixed $v) use (&$check, $container, $entry, $headers, $mirrors, $is_local, $ids, $lists, $bad, $collect): void {
 		if (!$container($s, $p)) {
-			if (!is_string($v) && $v !== array() && !$headers($s, $p, $v)) {
+			if (!is_string($v) && $v !== array() && !$headers($s, $p, $v) && !$mirrors($s, $p, $v)) {
 				$bad('incoming', $s, $p);
 			}
 			return;
@@ -20389,10 +20393,13 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 	};
 
 	// NULL $iv = absent from incoming, NULL $cv = absent on the receiver, NULL result = omit.
-	$node = static function (string $s, array $p, mixed $iv, mixed $cv) use (&$node, $container, $headers, $is_local, $lists, $collect): mixed {
+	$node = static function (string $s, array $p, mixed $iv, mixed $cv) use (&$node, $container, $headers, $mirrors, $is_local, $lists, $collect): mixed {
 		if (!$container($s, $p)) {
 			if ($headers($s, $p, $iv)) {	// the sender's whole list
 				return array('item' => array_map(static fn(array $h): array => array('name' => $h['name'], 'value' => $h['value'] === array() ? '' : $h['value']), $iv['item']));
+			}
+			if ($mirrors($s, $p, $iv)) {
+				return array('item' => $iv['item']);
 			}
 			return is_array($iv) ? '' : $iv;
 		}

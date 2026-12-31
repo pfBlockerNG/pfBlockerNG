@@ -39,6 +39,10 @@ func follow(feed map[string]any, source feedbundle.Source) {
 	for _, name := range slices.Sorted(maps.Keys(source.Headers)) {
 		headers = append(headers, map[string]any{"name": name, "value": source.Headers[name]})
 	}
-	maps.Copy(feed, map[string]any{"url": source.URL, "credentials": "", "credential": source.Credential,
+	mirrors := make([]any, 0, len(source.Mirrors))
+	for _, u := range source.Mirrors {
+		mirrors = append(mirrors, map[string]any{"url": u})
+	}
+	maps.Copy(feed, map[string]any{"url": source.URL, "mirrors": mirrors, "credentials": "", "credential": source.Credential,
 		"basicUser": source.BasicUser, "basicPassword": source.BasicPassword, "headers": headers})
 }

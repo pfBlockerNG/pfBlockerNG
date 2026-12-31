@@ -47,9 +47,20 @@ function pfb_feed_kind(array $feed, array $catalog): string {
 	};
 }
 
+/** @return list<string> the rows of mirrors of the posted form, in order, the empty ones too */
+function pfb_feed_posted_mirrors(array $post): array {
+	return array_values(array_filter($post, static fn(mixed $value, int|string $key): bool => is_string($value) && str_starts_with((string) $key, 'mirror-'), ARRAY_FILTER_USE_BOTH));
+}
+
+/** @return list<string> the mirror addresses of a stored feed, in order */
+function pfb_feed_mirrors(array $feed): array {
+	$items = is_array($feed['mirrors']['item'] ?? NULL) ? $feed['mirrors']['item'] : [];
+	return array_values(array_filter($items, static fn(mixed $v): bool => is_string($v) && $v !== ''));
+}
+
 /**
  * A stored $feed as Core runs it (follow() in go/pfb_core/settings/catalog.go): one of the catalog has the catalog's script, and also its
- * address and use of a credential set, but for an address that the user fills in.
+ * address, mirrors and use of a credential set, but for an address that the user fills in.
  */
 function pfb_feed_now(array $feed, array $catalog): array {
 	if (pfb_feed_kind($feed, $catalog) !== PFB_FEED_CATALOG) {
@@ -58,7 +69,7 @@ function pfb_feed_now(array $feed, array $catalog): array {
 	$entry = $catalog[$feed['id']];
 	$now = pfb_catalog_feed_row($entry);
 	return str_contains($entry['url'], '_API_KEY_') ? array_intersect_key($now, ['script_pre' => '']) + array_diff_key($feed, ['script_pre' => ''])
-		: $now + array_diff_key($feed, array_flip(['script_pre', ...PFB_FEED_CREDENTIAL_CELLS]));
+		: $now + array_diff_key($feed, array_flip(['script_pre', 'mirrors', ...PFB_FEED_CREDENTIAL_CELLS]));
 }
 
 /** $name if no one of $taken has it, else with the first number that makes it free. */
@@ -203,13 +214,43 @@ function pfb_feed_posted(array $post, string $gtype, array $stored, array $with)
 			$entry = $with['catalog'][$stored['id']];
 			$scripts['script_pre'] = $entry['script'] ?? '';
 			$fill_in = str_contains($entry['url'], '_API_KEY_');
-			$source = $fill_in ? ['url' => $url] : pfb_feed_source_cells(pfb_catalog_feed_row($entry));
+			$source = $fill_in ? ['url' => $url] : array_diff_key(pfb_catalog_feed_row($entry), ['script_pre' => '']);
 			if ($fill_in && pfb_catalog_feed_url($url, $entry['url']) !== $entry['url']) {
 				$errors[] = pfb_text('feed.error.not_the_catalogs', ['address' => $entry['url']]);
 			}
 		} else {
 			foreach (pfb_feed_credential_errors(['state' => 'Disabled'] + $posted) as $error) {
 				$errors[] = $error;
+			}
+			$mirrors = array_map(static fn(string $mirror): string => pfb_feed_url_unescape(pfb_sanitize_text($mirror), $feed['format']), pfb_feed_posted_mirrors($post));
+			$mirrors = array_values(array_filter($mirrors, static fn(string $mirror): bool => $mirror !== ''));
+			if ($mirrors !== []) {
+				$has_login = pfb_core_feed_url_read($source['url'], $feed['format'])[1] !== '';
+				$has_cred = ($source['credential'] ?? '') !== '';
+				if ($has_login || $has_cred) {
+					$errors[] = pfb_text('feed.mirrors.credentials');
+				}
+				$seen = [$source['url'] => TRUE];
+				foreach ($mirrors as $mirror) {
+					if (preg_match('/[\p{C}<>"]/u', $mirror) !== 0) {
+						$errors[] = pfb_text('feed.error.mirror_characters');
+						continue;
+					}
+					if (pfb_core_feed_url_read($mirror, $feed['format'])[1] !== '') {
+						$errors[] = pfb_text('feed.mirrors.credentials');
+						continue;
+					}
+					if (isset($seen[$mirror])) {
+						$errors[] = pfb_text('feed.error.mirror_duplicate', ['address' => $mirror]);
+						continue;
+					}
+					$seen[$mirror] = TRUE;
+					$refusal = pfb_feed_url_core_refusal($mirror, $feed['format']);
+					if ($refusal !== NULL) {
+						$errors[] = pfb_text('feed.error.mirror', ['address' => $mirror, 'reason' => $refusal]);
+					}
+				}
+				$source['mirrors'] = ['item' => $mirrors];
 			}
 		}
 		if (preg_match('/[\p{C}<>"]/u', $source['url']) !== 0) {

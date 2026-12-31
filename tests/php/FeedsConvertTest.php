@@ -32,6 +32,7 @@ final class FeedsConvertTest extends TestCase
 	private const OTHER = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 	private const PLAIN = '99999999-9999-4999-8999-999999999999';
 	private const YEAR = '77777777-7777-4777-8777-777777777777';
+	private const MIRRORED = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 
 	private array $priorPfb;
 	private array $priorConfig;
@@ -53,6 +54,7 @@ final class FeedsConvertTest extends TestCase
 			'credentials' => ['paid' => ['label' => ['i18n' => 'd'], 'register' => 'https://paid.example/', 'fields' => ['token' => ['label' => ['i18n' => 'd'], 'secret' => TRUE]]]],
 			'ipv4' => ['G' => $group(
 				$feed(self::OPEN, 'Open', 'https://open.example/new', ['past_urls' => ['https://open.example/old']]),
+				$feed(self::MIRRORED, 'Mirrored', 'https://mirrored.example/new', ['mirrors' => ['https://mirrored-m1.example/new'], 'past_urls' => ['https://mirrored.example/old']]),
 				$feed(self::PAGE, 'Page', 'https://page.example/', ['script' => 'ip_pre_pfB_Page.star']),
 				$feed(self::KEYED, 'Keyed', 'https://keyed.example/{token}', ['credential' => 'paid', 'headers' => ['X-B' => 'b']]),
 				$feed(self::ASK, 'Ask', 'https://ask.example/?k=_API_KEY_'),
@@ -245,6 +247,25 @@ final class FeedsConvertTest extends TestCase
 			$this->assertSame($row['script_pre'] ?? NULL, $feed['script_pre'] ?? NULL, 'no script that the user did not select');
 		}
 		$this->assertSame(str_contains($row['url'], 'older') ? 'https://open.example/new' : $row['url'], $feed['url']);
+	}
+
+	/** Issue #6713 -- catalog mirrors must not keep an earlier row (at today's address or a past_urls address) from becoming the catalog's feed. */
+	public function testUpgradeMatchesCatalogFeedWithMirrors(): void
+	{
+		$current = self::feed(self::convert(['ipv4' => [self::group('One', [self::row('Mirrored', 'https://mirrored.example/new')])]]), 'Mirrored');
+		$this->assertSame(self::MIRRORED, $current['id'], 'row at today\'s address becomes the catalog feed');
+		$this->assertArrayNotHasKey('catalog_feed', $current);
+
+		$past = self::feed(self::convert(['ipv4' => [self::group('One', [self::row('Mirrored', 'https://mirrored.example/old', ['catalog_source' => 'on'])])]]), 'Mirrored');
+		$this->assertSame(self::MIRRORED, $past['id'], 'row at a past_urls address following the catalog becomes the catalog feed');
+		$this->assertArrayNotHasKey('catalog_feed', $past);
+
+		$both = self::convert(['ipv4' => [
+			self::group('One', [self::row('MirroredA', 'https://mirrored.example/old', ['catalog_source' => 'on'])]),
+			self::group('Two', [self::row('MirroredB', 'https://mirrored.example/new')]),
+		]]);
+		$this->assertCount(1, self::feeds($both), 'both rows merge into the single catalog feed');
+		$this->assertSame(self::MIRRORED, self::feeds($both)[0]['id']);
 	}
 
 	/** @return array<string, array{0: array<string, mixed>, 1: ?string, 2: string}> a DNSBL row, its script after the conversion, and its catalog feed */
