@@ -49,6 +49,7 @@ func TestAnExtrasArchiveWithoutRoomIsRefusedAndKeepsThePublishedFile(t *testing.
 				t.Fatal(err)
 			}
 			f := &feedfetch.Fetcher{RetryDelay: 1}
+			f.Allow = []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}
 			f.Resolve = func(context.Context, string) ([]netip.Addr, error) {
 				return []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("203.0.113.5")}, nil
 			}
@@ -107,6 +108,7 @@ func TestACategoryArchiveWithoutRoomKeepsTheFolder(t *testing.T) {
 				t.Fatal(err)
 			}
 			f := &feedfetch.Fetcher{RetryDelay: 1}
+			f.Allow = []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}
 			f.Resolve = func(context.Context, string) ([]netip.Addr, error) {
 				return []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("203.0.113.9")}, nil
 			}
@@ -136,6 +138,7 @@ func TestAnExtraOfAnUntranslatedKindIsRefusedBeforeItIsFetched(t *testing.T) {
 	go srv.Serve(ln)
 	t.Cleanup(func() { srv.Close() })
 	f := &feedfetch.Fetcher{RetryDelay: 1}
+	f.Allow = []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}
 	f.Resolve = func(context.Context, string) ([]netip.Addr, error) {
 		return []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("203.0.113.5")}, nil
 	}
@@ -159,6 +162,7 @@ func TestAnEndedContextIsNoMaxMindError(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	f := &feedfetch.Fetcher{RetryDelay: 1}
+	f.Allow = []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}
 	f.Resolve = func(context.Context, string) ([]netip.Addr, error) {
 		return []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("203.0.113.7")}, nil
 	}
@@ -190,6 +194,7 @@ func TestARunCancelledMidTransferIsNoMaxMindError(t *testing.T) {
 	go srv.Serve(ln)
 	t.Cleanup(func() { srv.Close() })
 	f := &feedfetch.Fetcher{RetryDelay: 1}
+	f.Allow = []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}
 	f.Resolve = func(context.Context, string) ([]netip.Addr, error) {
 		return []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("203.0.113.7")}, nil
 	}
@@ -231,6 +236,7 @@ func TestATop1MListWithoutRoomKeepsTheList(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := &feedfetch.Fetcher{RetryDelay: 1}
+	f.Allow = []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}
 	f.Resolve = func(context.Context, string) ([]netip.Addr, error) {
 		return []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("203.0.113.11")}, nil
 	}

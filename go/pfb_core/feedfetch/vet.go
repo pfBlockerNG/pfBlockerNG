@@ -34,6 +34,7 @@ type source struct {
 	port   int
 	path   string       // local: the resolved file; remote: the URL requested, host mapped; rsync: the source as configured
 	self   []netip.Addr // self-hosted: the addresses the host was classified self at
+	own    bool         // every address of the host is the firewall's own
 	file   os.FileInfo  // local: the file that was checked
 	ftp    *ftpTarget   // ftp: the login, directories and file the URL asks for
 }
@@ -272,10 +273,10 @@ func (p *Policy) candidates(ctx context.Context, host string) []netip.Addr {
 	return addrs
 }
 
-// vet is the feed-host guard (the former PHP pfb_feed_host_allowed): it refuses a host with any non-public address that is neither
-// the host's own nor exempted, and returns the addresses for the connection to be pinned to one of and the mapped host
-// they were resolved for ("" on a refusal).
-func (p *Policy) vet(ctx context.Context, host string) (pins []netip.Addr, mapped, reason string) {
+// vet is the feed-host guard (the former PHP pfb_feed_host_allowed): it refuses a host with any address, unless exempted, that is
+// not public or is the firewall's own, and returns the addresses for the connection to be pinned to one of and the mapped host
+// they were resolved for ("" on a refusal). own lets the firewall's own pass, for an ftp or rsync feed that names the firewall itself.
+func (p *Policy) vet(ctx context.Context, host string, own bool) (pins []netip.Addr, mapped, reason string) {
 	if host == "" {
 		return nil, "", "feed host is empty"
 	}
@@ -288,7 +289,8 @@ func (p *Policy) vet(ctx context.Context, host string) (pins []netip.Addr, mappe
 		return nil, "", "feed host did not resolve"
 	}
 	for _, a := range addrs {
-		if internal(a) && !p.self(a) && !p.allowed(a) {
+		ours := p.self(a)
+		if (internal(a) || ours) && !(own && ours) && !p.allowed(a) {
 			return nil, "", "feed host resolves to a non-permitted address"
 		}
 	}
@@ -375,6 +377,7 @@ func (f *Fetcher) entry(ctx context.Context, req Request) (*source, string) {
 			selfOnly = selfOnly && f.self(a)
 		}
 	}
+	src.own = selfOnly
 	switch {
 	case selfOnly && dir != "/":
 		return nil, ""
@@ -382,7 +385,7 @@ func (f *Fetcher) entry(ctx context.Context, req Request) (*source, string) {
 	case selfOnly && src.kind == kindRemote && src.ftp == nil:
 		src.kind, src.self = kindSelfHosted, addrs // read from these addresses, never resolved again (#3911)
 	case !selfOnly && !f.NoFilter:
-		if _, _, reason := f.vet(ctx, src.host); reason != "" {
+		if _, _, reason := f.vet(ctx, src.host, false); reason != "" {
 			return nil, reason
 		}
 	}
@@ -514,7 +517,7 @@ func (f *Fetcher) redirectTarget(ctx context.Context, location, current string) 
 		}
 		return target, r, nil, ""
 	}
-	pins, mapped, reason := f.vet(ctx, r.host)
+	pins, mapped, reason := f.vet(ctx, r.host, false)
 	if reason == "" && mapped != r.host {
 		target, r.host = r.withHost(mapped), mapped // the request stays on the name that was vetted, as PHP rebuilds it
 	}

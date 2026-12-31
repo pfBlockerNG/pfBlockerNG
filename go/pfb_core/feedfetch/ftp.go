@@ -139,7 +139,7 @@ func (f *Fetcher) fetchFTP(ctx context.Context, src *source, req Request, dst st
 	var pins []netip.Addr
 	if !f.NoFilter {
 		var reason string
-		if pins, _, reason = f.vet(ctx, src.host); reason != "" {
+		if pins, _, reason = f.vet(ctx, src.host, src.own); reason != "" {
 			return transfer{reason: reason}
 		}
 	}

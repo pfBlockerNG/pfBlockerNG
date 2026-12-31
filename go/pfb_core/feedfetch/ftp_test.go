@@ -343,6 +343,7 @@ func TestASelfHostedFTPFeedAtTheWebRootIsFetchedOverFTP(t *testing.T) {
 	stub := newFTPStub(t, nil)
 	self := "ftp://127.0.0.1:" + strconv.Itoa(stub.ln.Addr().(*net.TCPAddr).Port)
 	f, feed := quickFetcher(t)
+	f.Allow = nil // the firewall needs no exception for a feed that names it
 	res := f.Ingest(context.Background(), feed, feedfetch.Request{URL: self + "/list.txt", Timeout: 10 * time.Second})
 	if !res.OK || res.Status != 226 || published(t, feed) != "stub\n" {
 		t.Fatalf("a self-hosted ftp feed at the web root must be fetched over ftp: %+v, published %q", res, published(t, feed))

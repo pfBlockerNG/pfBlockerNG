@@ -470,6 +470,7 @@ func runScenario(t *testing.T, file string) {
 		Policy: feedfetch.Policy{
 			NoFilter:  sc.Filter != nil && !*sc.Filter,
 			LocalDirs: []string{dir},
+			Allow:     []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32"), netip.MustParsePrefix("::1/128")}, // the scenarios' servers
 			Resolve: func(_ context.Context, host string) ([]netip.Addr, error) {
 				addrs, ok := sc.Hosts[host]
 				if !ok {

@@ -32,7 +32,7 @@ func (f *Fetcher) fetchRsync(ctx context.Context, src *source, req Request, dst 
 			if addrs = f.candidates(ctx, src.host); len(addrs) == 0 {
 				return transfer{reason: "feed host did not resolve"}
 			}
-		} else if addrs, _, reason = f.vet(ctx, src.host); reason != "" {
+		} else if addrs, _, reason = f.vet(ctx, src.host, src.own); reason != "" {
 			return transfer{reason: reason}
 		}
 		i := slices.IndexFunc(addrs, func(a netip.Addr) (ok bool) { bind, ok = req.source(a); return ok })

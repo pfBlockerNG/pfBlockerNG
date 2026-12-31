@@ -36,6 +36,7 @@ func extrasPort(t *testing.T, body []byte, lastMod time.Time) (string, func() in
 
 func extrasFetcher() *feedfetch.Fetcher {
 	f := &feedfetch.Fetcher{RetryDelay: 1}
+	f.Allow = []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}
 	f.Resolve = func(context.Context, string) ([]netip.Addr, error) {
 		return []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("203.0.113.9")}, nil
 	}

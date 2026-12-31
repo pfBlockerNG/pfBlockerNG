@@ -369,7 +369,8 @@ func TestWithTheFilterOnOnlyTheFirstUsableAddressIsTried(t *testing.T) {
 	for _, kind := range []string{"http", "ftp"} {
 		for _, proxied := range []bool{false, true} {
 			f, feed := quickFetcher(t)
-			f.Resolve, f.Self = answer(addrs("127.0.0.3", "127.0.0.1", "203.0.113.5")), addrs("127.0.0.3")
+			f.Resolve = answer(addrs("127.0.0.3", "127.0.0.1", "203.0.113.5"))
+			f.Allow = append(f.Allow, netip.MustParsePrefix("127.0.0.3/32"))
 			if proxied {
 				f.Proxy, _ = url.Parse("http://proxy.example:" + port(t, web))
 			}

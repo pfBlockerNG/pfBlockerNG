@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "description": "An internal address that is the box's own configured address is permitted.",
+ "description": "A host is refused when one of its addresses is the box's own, which is not on the exceptions list (#5270).",
  "hosts": {
   "feed.example": [
    "127.0.0.1",
@@ -34,15 +34,10 @@
    "op": "ingest",
    "url": "http://internal.example:{port:origin}/list",
    "expect": {
-    "ok": true,
-    "published": "a\nb\n",
-    "digest": "895ce4f567238372b6307d6feb690ac7",
-    "requests": [
-     {
-      "server": "origin",
-      "path": "/list"
-     }
-    ]
+    "ok": false,
+    "published": null,
+    "reason": "feed host resolves to a non-permitted address",
+    "requests": []
    }
   }
  ]

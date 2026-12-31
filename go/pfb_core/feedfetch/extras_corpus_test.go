@@ -200,6 +200,7 @@ func runExtrasScenario(t *testing.T, file string) {
 
 	f := &feedfetch.Fetcher{RetryDelay: 1}
 	f.Sanity = sc.Settings.Sanity
+	f.Allow = []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}
 	f.Resolve = func(_ context.Context, host string) ([]netip.Addr, error) {
 		var out []netip.Addr
 		for _, a := range sc.Hosts[host] {
