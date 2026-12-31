@@ -2645,7 +2645,7 @@
 	"reports.icon.lookup_value": "Clique para pesquisar ameaças.",
 	"reports.icon.relock_domain": "Bloquear novamente o domínio [ {domain} ]? Isso encerra o desbloqueio temporário.",
 	"reports.icon.relock_ip": "Bloquear novamente o IP [ {ip} ]? Isso encerra o desbloqueio temporário em todas as tabelas do firewall que contêm esse IP.",
-	"reports.icon.relock_whitelisted": "Bloquear este domínio temporariamente no DNSBL, pela duração do desbloqueio?",
+	"reports.icon.relock_whitelisted": "Bloquear temporariamente este domínio no DNSBL pela duração de um desbloqueio?",
 	"reports.icon.unlock_domain": "Desbloquear o domínio [ {domain} ] no DNSBL?",
 	"reports.icon.unlock_ip": "Desbloquear o IP [ {ip} ] na tabela do alias [ {table} ]?",
 	"reports.icon.upstream": "Bloqueio upstream: {name} [ {server} ]",
