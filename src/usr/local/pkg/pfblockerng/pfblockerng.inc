@@ -380,6 +380,8 @@ enum PfbForceDownload: string
 
 // issue #6595: the start of the finding for an inbound permit the editor would refuse; the panel marks these lines, as the rule is in effect
 const PFB_SYNC_OPEN_PERMIT = 'Inbound permit is open and in effect (no protocol, or no port and no destination; fix it on the sender): ';
+// issue #6646: the same for a group whose list is inverted, which the editor refuses too
+const PFB_SYNC_INVERTED_LIST = 'Inverted list is in effect (';
 
 /**
  * Whether Core refused an Update because one runs. It also refuses one while it finishes work of its own, with another code (issue #6328).
@@ -20764,16 +20766,16 @@ function pfb_blacklist_reg_providers(string $usage_glob = '/usr/local/pkg/pfbloc
 }
 
 /*
- * Facts about received policy that needs attention on this node (what cannot take effect, and an inbound permit that is open), read from the state the apply pass
+ * Facts about received policy that needs attention on this node (what cannot take effect, an inbound permit that is open, and a group whose list is inverted), read from the state the apply pass
  * just used. A missing token is named by its provider ('': none is). Names and flags only, never a credential, VIP address or interface.
  *
- * @return array{maxmind_missing: list<string>, geoip_token_missing: string, asn_token_missing: string, top1m_token_missing: bool, reserved_headers: list<string>, blacklist_missing: list<string>, open_permits: list<string>, drift: bool}
+ * @return array{maxmind_missing: list<string>, geoip_token_missing: string, asn_token_missing: string, top1m_token_missing: bool, reserved_headers: list<string>, blacklist_missing: list<string>, open_permits: list<string>, inverted_lists: list<array{string, string, string}>, drift: bool}
  */
 function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblockerng/*_global_usage'): array {
 	global $pfb;
 
 	// What the enabled entries of the enabled groups need (and the enabled continents, which are country lists too).
-	$kinds = $providers = $reserved = $open = array();
+	$kinds = $providers = $reserved = $open = $inverted = array();
 	if (($pfb['enable'] ?? NULL) === PfbToggle::On) {
 		foreach (array_keys(PFB_GROUPS_SECTIONS) as $gtype) {
 			$used = array();
@@ -20797,9 +20799,19 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 						}
 					}
 				}
+				$label = ($gtype === 'ipv6' ? 'IPv6' : 'IPv4') . ' group ' . ($group['aliasname'] ?? '');
 				// issue #6595: a receive stores a policy without the editor's check, so the permits that check would refuse are listed here
 				if ($live && pfb_permit_inbound_errors($group['action'], $group) !== array()) {
-					$open[] = ($gtype === 'ipv6' ? 'IPv6' : 'IPv4') . ' group ' . ($group['aliasname'] ?? '');
+					$open[] = $label;
+				}
+				// issue #6646: the same for a list that is inverted; only an action with a rule on that side has one (not Alias Deny, not Deny Outbound for Invert Source)
+				if ($live && preg_match('/^(Permit|Deny|Match)_(Inbound|Outbound|Both)$/', $group['action'], $rule) === 1) {
+					foreach (pfb_group_inverted_sides($group['action'], $group) as $dir) {
+						if ($rule[2] === 'Both' || ($rule[2] === 'Inbound') === ($dir === 'in')) {
+							$inverted[] = array($dir === 'in' ? 'Invert Source' : 'Invert Destination', ($dir === 'in' ? 'inbound ' : 'outbound ') . $rule[1],
+								$label);
+						}
+					}
 				}
 			}
 			foreach (pfb_shared_feeds_stored("feeds/{$gtype}", 0) as $feed) {
@@ -20855,12 +20867,18 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 		'reserved_headers'    => $reserved,
 		'blacklist_missing'   => $blacklist_missing,
 		'open_permits'        => $open,
+		'inverted_lists'      => $inverted,
 		'drift'               => pfb_sync_receive_drift($pfb['outpostdir']) === TRUE,
 	);
 }
 
+/** Whether the finding $line is about a rule in effect: the panel marks these lines and lists them first (issues #6595, #6646). */
+function pfb_sync_finding_warns(string $line): bool {
+	return str_starts_with($line, PFB_SYNC_OPEN_PERMIT) || str_starts_with($line, PFB_SYNC_INVERTED_LIST);
+}
+
 /*
- * Maps the facts to fixed, value-free finding strings: unique, the open inbound permits first, each part sorted.
+ * Maps the facts to fixed, value-free finding strings: unique, the lines about a rule in effect first (pfb_sync_finding_warns()), each part sorted.
  *
  * @param array<string,mixed> $facts
  * @return list<string>
@@ -20888,14 +20906,17 @@ function pfb_sync_effective_findings(array $facts): array {
 	foreach (($facts['open_permits'] ?? array()) as $entry) {
 		$findings[] = PFB_SYNC_OPEN_PERMIT . $entry;
 	}
+	foreach (($facts['inverted_lists'] ?? array()) as list($box, $rule, $entry)) {
+		$findings[] = PFB_SYNC_INVERTED_LIST . "{$box} is on: the {$rule} rule matches every address not in the group; fix it on the sender): {$entry}";
+	}
 	if (!empty($facts['drift'])) {
 		$findings[] = 'Policy changed locally since the last accepted receive';
 	}
 	$findings = array_values(array_unique($findings));
 	sort($findings, SORT_STRING);
 	// a rule in effect comes before what is missing
-	return array_merge(...array_map(static fn (bool $permit): array => array_values(array_filter($findings,
-		static fn (string $line): bool => str_starts_with($line, PFB_SYNC_OPEN_PERMIT) === $permit)), array(TRUE, FALSE)));
+	return array_merge(...array_map(static fn (bool $warns): array => array_values(array_filter($findings,
+		static fn (string $line): bool => pfb_sync_finding_warns($line) === $warns)), array(TRUE, FALSE)));
 }
 
 // The decoded JSON object or array at $path; NULL when the file is missing, unreadable or holds anything else.
@@ -21033,6 +21054,15 @@ function pfb_sync_stored_text(string $stored): string {
 		};
 		return $continent === '' ? $stored : pfb_text('sync.finding.open_permit.continent', ['continent' => $continent]);
 	}
+	if (str_starts_with($stored, PFB_SYNC_INVERTED_LIST)) {	// issue #6646
+		if (preg_match('/^(Invert (?:Source|Destination)) is on: the (in|out)bound (Permit|Deny|Match) rule matches every address not in the group; fix it on the sender\): (IPv[46]) group (.*)$/Ds',
+		    substr($stored, strlen(PFB_SYNC_INVERTED_LIST)), $m) !== 1) {
+			return $stored;
+		}
+		return pfb_text('sync.finding.inverted_list', ['family' => $m[4], 'group' => $m[5],
+			'box' => $m[1] === 'Invert Source' ? pfb_text('rules.advanced.in.invert.label') : pfb_text('rules.advanced.out.invert.label'),
+			'action' => pfb_rule_action_choices()["{$m[3]}_" . ucfirst($m[2]) . 'bound']]);
+	}
 	$value = '';
 	if (preg_match('/^(GeoIP: |ASN: |Header skipped as reserved: |Blacklist |pfb_sync_\w+: invalid (?:incoming|current) value (?:at|in) )(.+?)( token missing|: username or password missing|)$/D', $stored, $m) === 1) {
 		$value = $m[2];
@@ -21145,7 +21175,7 @@ function pfb_sync_receiver_panel(array $receive, ?bool $drift, array $findings, 
 			NULL    => pfb_text_html('sync.receiver.drift.unknown'),
 		}),
 		'findings' => array(pfb_text_html('sync.receiver.findings.label'), $found === array() ? pfb_text_html('sync.receiver.findings.none') : $ul(array_map(
-			static fn (string $line): string => (str_starts_with($line, PFB_SYNC_OPEN_PERMIT) ? '<span class="text-danger">' . pfb_text_html('common.warning') . '</span> ' : '') . $e(pfb_sync_stored_text($line)), $found))),
+			static fn (string $line): string => (pfb_sync_finding_warns($line) ? '<span class="text-danger">' . pfb_text_html('common.warning') . '</span> ' : '') . $e(pfb_sync_stored_text($line)), $found))),
 		'copied'   => array(pfb_text_html('sync.receiver.copied.label'), $objects === array() ? pfb_text_html('sync.receiver.copied.none') : $ul($objects)),
 	);
 

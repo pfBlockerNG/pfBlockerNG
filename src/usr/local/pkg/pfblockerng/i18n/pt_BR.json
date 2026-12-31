@@ -3115,6 +3115,7 @@
 	"sync.finding.category_login": "Falta o nome de usuário ou a senha de {provider}",
 	"sync.finding.changed_locally": "A política mudou localmente desde o último recebimento aceito",
 	"sync.finding.geoip_token": "Falta o token do provedor {provider} para o GeoIP",
+	"sync.finding.inverted_list": "A opção {box} está habilitada no grupo {family} {group}. A regra \"{action}\" do grupo vale para todos os endereços que não estão nele. A regra está ativa neste firewall. Corrija o grupo no emissor.",
 	"sync.finding.maxmind_account": "Falta o ID da conta da MaxMind",
 	"sync.finding.maxmind_key": "Falta a chave de licença da MaxMind",
 	"sync.finding.open_permit.continent": "GeoIP {continent} permite tráfego de entrada sem definir um protocolo, ou sem definir porta nem destino válidos. A regra está ativa neste firewall. Corrija essa configuração no emissor.",
