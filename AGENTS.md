@@ -53,7 +53,7 @@ refused, the next Update or Sync corrects it)? The answer goes before the verdic
   from each other · two administrators changing the same thing in the same second · a hand-edited or
   impossible `config.xml` value that no page, import, upgrade or API caller can produce · public-internet
   defences (own rate limiters, brute-force logging) on a listener of the management network, beyond the
-  standard library's timeouts and connection limits · limits far above any measured real size, such as a
+  standard library's timeouts and a connection limit · limits far above any measured real size, such as a
   feed's · production code that exists only for a test harness.
 
 ## Never-list (hard invariants)
