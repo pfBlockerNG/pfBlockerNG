@@ -335,6 +335,7 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 			$group('B', 'Deny_Both', ['autoaddrnot_in' => 'on', 'autoaddrnot_out' => 'on']),
 			$group('C', 'Alias_Native', ['autoaddrnot_in' => 'on']),
 			$group('D', 'Deny_Inbound', ['autoaddrnot_in' => '']),
+			$group('J', 'Deny_Inbound', ['autoaddrnot_in' => 'on', 'autoaddrnot_out' => 'on']),
 			$group('H', 'Deny_Outbound', ['autoaddrnot_in' => 'on']),
 			$group('I', 'Alias_Deny', ['autoaddrnot_in' => 'on', 'autoaddrnot_out' => 'on']),
 			['aliasname' => 'E', 'action' => 'Deny_Inbound', 'autoaddrnot_in' => 'on', 'item' => [['kind' => 'feed', 'feed' => 'f1', 'state' => 'Disabled']]],
@@ -343,12 +344,16 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 
 		$facts = $this->gather();
 		$this->assertSame([['Invert Source', 'inbound Permit', 'IPv4 group A'], ['Invert Source', 'inbound Deny', 'IPv4 group B'], ['Invert Destination', 'outbound Deny', 'IPv4 group B'],
-			['Invert Destination', 'outbound Match', 'IPv6 group F']], $facts['inverted_lists'],
+			['Invert Source', 'inbound Deny', 'IPv4 group J'], ['Invert Destination', 'outbound Match', 'IPv6 group F']], $facts['inverted_lists'],
 			'not Alias Native, not a box that is off, not a group without an entry that is on, not a side or an action that gets no rule');
 		$this->assertSame([], $facts['open_permits'], 'the permit has a protocol and a port');
 
-		$this->assertSame($facts['inverted_lists'] !== [], pfb_group_rule_errors($group('A', 'Permit_Inbound', ['autoaddrnot_in' => 'on', 'autoproto_in' => 'tcp', 'autoports_in' => 'on', 'aliasports_in' => 'Ports'])) !== [],
-			'the editor refuses what the receiver names');
+		// the editor and the receiver read one helper: the editor refuses the box of group A, and neither minds a group that writes no rule of its own
+		$this->assertContains(pfb_text('group.error.invert.in'), pfb_group_rule_errors($group('A', 'Permit_Inbound', ['autoaddrnot_in' => 'on'])));
+		$this->assertSame(['in', 'out'], pfb_group_inverted_sides('Alias_Deny', ['autoaddrnot_in' => 'on', 'autoaddrnot_out' => 'on']));
+		foreach (['Disabled', 'Alias_Native', 'Exempt'] as $action) {
+			$this->assertSame([], pfb_group_inverted_sides($action, ['autoaddrnot_in' => 'on', 'autoaddrnot_out' => 'on']), $action);
+		}
 	}
 
 	/** Issue #6595: a received policy is stored without the editor's check, so the receiver says which inbound permits that check would refuse. */

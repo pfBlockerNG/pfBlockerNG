@@ -3814,8 +3814,9 @@ function pfb_geoip_families(array $row): array {
 }
 
 /**
- * The sides ('in', 'out') of an IP group whose list is inverted (Invert Source, Invert Destination) although its action writes a rule:
- * deduplication and reputation would change what the inverted list means, so the editor refuses it and a Sync receiver names it (issue #6646).
+ * The sides ('in', 'out') of an IP group whose list is inverted (Invert Source, Invert Destination) although its action is not Disabled,
+ * Alias Native or Exempt: deduplication and reputation would change what the inverted list means, so the editor refuses it. A Sync receiver
+ * names those of them that write a rule (issue #6646).
  *
  * @param array<string, mixed> $group
  * @return list<string>
