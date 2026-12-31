@@ -802,17 +802,19 @@ print ($section);
 
 				<td>
 					<?php
-								if (strpos($row['url'], 'http') !== FALSE) {
-									print ("<a target=\"_blank\" href=\"{$row['url']}\">{$row['url']}</a>");
+								// Issue #6770: the group editor does not check the source and the header of a Disabled row.
+								$url = htmlspecialchars($row['url']);
+								if (str_starts_with($url, 'http://') || str_starts_with($url, 'https://')) {
+									print ("<a target=\"_blank\" href=\"{$url}\">{$url}</a>");
 								} else {
-									print ("{$row['url']}");
+									print ($url);
 								}
 					?>
 				</td>
 
 				<td>
 					<?php
-								print ($row['header']);
+								print (htmlspecialchars($row['header']));
 					?>
 				</td>
 			</tr>
