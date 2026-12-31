@@ -444,6 +444,20 @@ events.push(function() {
 .pfb-entries-actions { margin: 10px 0; }
 .pfb-entries-actions > [class^="infoblock"] { clear: both; }
 #pfb_entries .form-control { min-width: 8em; }	/* or a full table squeezes them until their text is gone */
+@media (max-width: 767px) {	/* a phone: the name with its kind below, the lists beside them, and the icons at the right */
+	#pfb_entries, #pfb_entries > tbody { display: block; }
+	#pfb_entries > thead, #pfb_entries .pfb-entry-script:empty { display: none; }
+	#pfb_entries .pfb-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; border-top: 1px solid rgba(127, 127, 127, 0.25); }
+	#pfb_entries .pfb-entry > td { border: 0; }
+	#pfb_entries .pfb-entry > :first-child, #pfb_entries .pfb-entry-kind { white-space: normal; overflow-wrap: anywhere; }
+	#pfb_entries .pfb-entry-kind { grid-area: 2 / 1; }
+	#pfb_entries td:has([name^=action-]) { grid-area: 2 / 2; }
+	#pfb_entries td:has(.pfb-entry-remove) { grid-area: 1 / 3; text-align: right; }
+	#pfb_entries .pfb-reorder-ctl { grid-area: 2 / 3; }
+	#pfb_entries td:has([name^=script_pre-]) { grid-area: 3 / 1; }
+	#pfb_entries td:has([name^=script_post-]) { grid-area: 3 / 2 / 4 / 4; }
+	#pfb_entries .pfb-entry-script::before { content: attr(data-label); display: block; font-weight: bold; }
+}
 </style>
 <?=pfb_category_edit_js_asset_render()?>
 <?php include('foot.inc');?>
