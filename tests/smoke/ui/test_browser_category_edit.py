@@ -545,6 +545,7 @@ def test_a_new_custom_list_is_checked_then_added_and_saved_with_the_group(
         form.locator("#pfb_new_add").click()
         expect(form.locator("#pfb_new_errors")).to_contain_text(what, timeout=JS_TIMEOUT_MS)
         expect(rows).to_have_count(0)
+        expect(form.locator("#pfb_new_add")).to_be_focused()
         _shot(page, screenshot_dir, f"add_source_{gtype}_error")
 
         form.locator("#pfb_new_text").fill(right)

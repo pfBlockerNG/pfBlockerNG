@@ -495,12 +495,12 @@ events.push(function() {
 			if (checked.item) {
 				add(checked.item);
 				$('#pfb_new_name, #pfb_new_text').val('');
-				$('#pfb_new_name')[0].focus({preventScroll: true});	// the disabled button lost it
 			}
 		}).fail(function() {
 			say([<?=$json(pfb_text('group.add.error.failed'))?>]);
 		}).always(function() {
 			button.prop('disabled', false);
+			($('#pfb_new_text').val() === '' ? $('#pfb_new_name') : button)[0].focus({preventScroll: true});	// a disabled button loses it
 		});
 	});
 	$(table).on('click', '.pfb-entry-remove', function() { $(this).closest('tr').remove(); });

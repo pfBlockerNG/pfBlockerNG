@@ -494,11 +494,11 @@ function pfb_group_entry_search(string $gtype, string $kind, string $term): arra
 				}
 				$stored[$feed['id']] = TRUE;
 				$typed = isset($feed['text']);
-				$url = $typed ? '' : (string) ($catalog[$feed['id']]['url'] ?? $feed['url'] ?? '');	// the stored address may hold the user's key in place of _API_KEY_
+				$url = pfb_feed_shown_url($feed, $catalog);
 				$shown = pfb_feed_shown_name($feed, $catalog);
 				if ($typed === ($kind === 'list') && !isset($discontinued[$feed['id']]) && $has($feed['name'], $shown, $url)) {
 					$found[] = ['value' => "feed|{$feed['id']}", 'name' => $shown, 'kind' => $typed ? pfb_text('feeds.kind.typed') : pfb_text('group.kind.feed')]
-						+ ($typed ? [] : ['notes' => [...(isset($catalog[$feed['id']]) ? $short($feed['name'], $shown) : []), pfb_text_html('group.add.note.address', ['address' => $url])]])
+						+ ($typed ? [] : ['notes' => [...(isset($catalog[$feed['id']]) ? $short($feed['name'], $shown) : []), ...($url === '' ? [] : [pfb_text_html('group.add.note.address', ['address' => $url])])]])
 						+ ['action' => (($offers[$feed['id']] ?? $offers[$feed['catalog_feed'] ?? ''] ?? [])['permit'] ?? FALSE) ? 'Permit' : 'Deny', 'noaaaa' => pfb_feed_takes_no_aaaa($feed)];
 				}
 			}
@@ -653,7 +653,7 @@ function pfb_group_entries(array $rows, string $gtype, array $items, array $feed
 		[$kind, $ref] = array_pad(explode('|', $value, 2), 2, '');
 		if ($kind === 'new' && ($new = pfb_group_new_ref($ref)) !== NULL) {
 			$errors = [...$errors, ...pfb_feed_name_errors($row['name'])];
-			if (in_array($row['name'], array_column($by_id, 'name'), TRUE)) {
+			if ($row['name'] !== '' && in_array($row['name'], array_column($by_id, 'name'), TRUE)) {
 				$errors[] = pfb_text('feed.error.name_taken', ['name' => $row['name']]);
 				continue;
 			}
@@ -795,6 +795,11 @@ function pfb_group_add_to(string $gtype, string $id, string $category, array $gr
 	return new Form_StaticText($label, '<div id="pfb_add_to" class="btn-group"><span id="pfb_add_to_label" class="sr-only">' . htmlspecialchars($label)
 		. '</span><button type="button" id="pfb_add_to_open" aria-labelledby="pfb_add_to_label pfb_add_to_open" class="btn btn-default dropdown-toggle" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">'
 		. htmlspecialchars($choices[$open]) . " <span class=\"caret\"></span></button><ul class=\"dropdown-menu\">{$html}</ul></div>");
+}
+
+/** The address that the pages show for the stored feed $feed, '' for a Custom List: the catalog's where the two differ only in the user's key, which the stored one can hold in place of _API_KEY_. */
+function pfb_feed_shown_url(array $feed, array $catalog): string {
+	return $catalog[$feed['id']]['url'] ?? pfb_catalog_feed_url((string) ($feed['url'] ?? ''), $catalog[$feed['catalog_feed'] ?? '']['url'] ?? '');
 }
 
 /** The name that the pages show for the stored feed $feed: the catalog's for a feed of it, with the user's own after it for an own version of one. */
@@ -988,11 +993,11 @@ function pfb_feeds_rows_html(string $gtype): string {
 		$remove = pfb_text_html('feeds.delete.label', ['name' => $title($feed)]);
 		$delete = $uses !== [] ? '' : '<button type="submit" name="delete" value="' . htmlspecialchars($feed['id']) . "\" class=\"pfb-action fa-solid fa-trash-can\" aria-label=\"{$remove}\" title=\"{$remove}\"><span class=\"sr-only\">"
 			. pfb_text_html('common.delete') . '</span></button>';
-		$source = $kind === PFB_FEED_CATALOG ? $catalog[$feed['id']] : $feed;	// the stored address may hold the user's key in place of _API_KEY_
+		$source = $kind === PFB_FEED_CATALOG ? $catalog[$feed['id']] : $feed;
 		$set = (string) ($feed['credential'] ?? '');
 		$html .= "<tr><td><a href=\"" . htmlspecialchars(pfb_feed_url($gtype, $feed['id'])) . '">' . htmlspecialchars($provider($feed) ?: $name) . '</a>' . ($gone === NULL ? '' : ' <span class="label label-warning">' . pfb_text_html('feeds.discontinued') . '</span>')
 			. pfb_feed_name_line_html($provider($feed), $name) . ($note === '' ? '' : "<div class=\"small pfb-notes\">{$note}</div>") . "{$marks}</td><td>{$kinds[$kind]}</td><td class=\"text-nowrap\">"
-			. ($kind === PFB_FEED_TYPED ? '' : pfb_feed_address_html((string) ($source['url'] ?? '')) . pfb_feed_account_html($sets[$set]['register'] ?? $source['register'] ?? '', $set)) . '</td><td>' . htmlspecialchars($frequency) . "{$state}</td><td>"
+			. ($kind === PFB_FEED_TYPED ? '' : pfb_feed_address_html(pfb_feed_shown_url($feed, $catalog)) . pfb_feed_account_html($sets[$set]['register'] ?? $source['register'] ?? '', $set)) . '</td><td>' . htmlspecialchars($frequency) . "{$state}</td><td>"
 			. (implode(', ', pfb_feed_use_links($gtype, $uses)) ?: pfb_text_html('feeds.unused')) . '</td><td class="text-nowrap"><a class="pfb-action fa-solid fa-pencil" href="'
 			. htmlspecialchars(pfb_feed_url($gtype, $feed['id'])) . "\" aria-label=\"{$edit}\" title=\"{$edit}\"><span class=\"sr-only\">"
 			. pfb_text_html('common.edit') . "</span></a> {$delete}</td></tr>\n";

@@ -555,6 +555,10 @@ final class FeedPagesTest extends TestCase
 		$this->assertSame([], $found('feed', 'typed'), 'a Custom List has a choice of its own');
 		self::store([self::own(['id' => self::ASK, 'name' => 'Ask', 'url' => 'https://ask.example/?k=SECRET'])]);
 		$this->assertSame(['short name: <code>Ask</code>', 'address: <code>https://ask.example/?k=_API_KEY_</code>'], $found('feed', 'ask')[0]['notes'], 'not the key that the user typed');
+		self::store([self::own(['name' => 'Asked', 'catalog_feed' => self::ASK, 'url' => 'https://ask.example/?k=SECRET']), self::own(['id' => self::TYPED, 'name' => 'The Ask list', 'catalog_feed' => self::ASK, 'url' => ''])]);
+		$this->assertSame([['The Ask list (Asked)', ['address: <code>https://ask.example/?k=_API_KEY_</code>']], ['The Ask list', []]], array_map(static fn(array $i): array => [$i['name'], $i['notes']], array_slice($found('feed', 'the ask'), 0, 2)),
+			'nor in an own version of the feed; one name is not said twice, and an upgrade can leave a feed without an address');
+		$this->assertStringNotContainsString('SECRET', pfb_feeds_rows_html('ipv4'));
 		self::store([self::own(), self::typed()]);
 		$this->assertSame([['value' => 'feed|' . self::TYPED, 'name' => 'Typed', 'kind' => 'Custom List']], $found('list', ''));
 
@@ -607,6 +611,7 @@ final class FeedPagesTest extends TestCase
 		$this->assertSame([[], ['Mine', 'Office', 'Lab']], [$errors, array_column($feeds, 'name')]);
 		$this->assertSame(array_column(array_slice($feeds, 1), 'id'), array_column($entries, 'feed'), 'both are in the group');
 		$this->assertContains('Another feed already has the name Office.', self::entries(['name-1' => 'Office'] + $post, [], [self::own()])[2]);
+		$this->assertSame(['Name must not be empty.'], self::entries(['name-0' => '', 'name-1' => ''] + $post, [], [self::own()])[2]);
 		$this->assertContains('Another feed already has the name Mine.', self::entries(['name-1' => 'Mine'] + $post, [], [self::own()])[2], 'renamed in the table');
 	}
 
@@ -1227,7 +1232,8 @@ final class FeedPagesTest extends TestCase
 		$file = 'src/usr/local/pkg/pfblockerng/test_query_global_usage';
 		try {
 			foreach (["https://q.example/get?a=1&b='2'" => "https://q.example/get?a=1&b='2'", 'https://q.example/?a=1&amp;b=2' => 'https://q.example/?a=1&amp;b=2', "https://q.example/\t?a" => ''] as $url => $stored) {
-				file_put_contents($file, "XML: query\nTITLE: Query\nDESCR: d\nFEED: {$url}\nSIZE: 1\nWEBSITE: w\nLICENSE: l\nNAME: a\nNAME EN: A\n");
+				file_put_contents($file, "XML: query\nTITLE: Query\nDESCR: d\nFEED: {$url}\nSIZE: 1\nWEBSITE: w\nLICENSE: l\nNAME: a\nNAME EN: A\nDESC EN: Tom & Co\n");
+				$this->assertSame(['Tom &amp; Co'], pfb_group_entry_search('dnsbl', 'category', 'Tom & Co')[0]['notes'], 'the page puts it in its HTML');
 				$this->assertSame([], pfb_category_settings_save(self::categoryPost()));
 				$this->assertSame($stored, array_column(self::categories()['item'], 'feed', 'xml')['query']);
 				$this->assertSame($stored ?: NULL, array_column(pfb_core_schedule_settings()['categoryProviders'], 'feed', 'id')['query'] ?? NULL);
