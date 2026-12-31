@@ -235,7 +235,7 @@ function pfb_simulator_behind(string $client): string {
 }
 
 /**
- * The simulation, in words: its steps, what it comes to, and what to change; or only why there is none.
+ * The simulation, in words: its steps and what it comes to; or only why there is none.
  *
  * @param array<string, string|int> $params SimulateTraffic's
  * @param array{proto: string, port: int, interface: string, from: string} $traffic
@@ -259,6 +259,7 @@ function pfb_simulate(array $params, array $traffic, callable $call, callable $r
 	$answer = $reply['body'];
 	$steps = [];
 	$lists = ['code' => 'not_resolved'];
+	$given = array_column($answer['segments'], NULL, 'id')['answer'] ?? [];
 	foreach ($answer['segments'] as $segment) {
 		if ($segment['id'] === 'firewall') {
 			continue; // Core's place for the steps below
@@ -266,14 +267,9 @@ function pfb_simulate(array $params, array $traffic, callable $call, callable $r
 		if ($segment['id'] === 'ip_lists') {
 			$lists = $segment;
 		}
-		$steps[] = pfb_simulator_step($segment, (string) $answer['input']['target']);
+		$steps[] = pfb_simulator_step($segment, (string) $answer['input']['target'], $given);
 	}
 	$incoming = ($params['direction'] ?? '') === 'ingress';
-	$given = array_column($answer['segments'], NULL, 'id')['answer'] ?? NULL;
-	if ($given !== NULL && ($lists['details'] ?? []) !== [] && empty($given['details']['addresses'])) {
-		$at = array_search('ip_lists', array_column($steps, 'id'), TRUE);
-		$steps[$at]['text'] = ltrim("{$steps[$at]['text']} " . pfb_text('diagnostics.simulator.step.ip_lists.hidden'));
-	}
 	if ($incoming) { // the lists looked at the client
 		$lists['details'] = [['address' => $answer['input']['target']]];
 	}
@@ -385,8 +381,8 @@ function pfb_simulator_rows(array $rows, string ...$known): array {
 	return array_values(array_filter($rows, static fn (array $row): bool => implode('', $row) !== ''));
 }
 
-/** One of Core's segments as a step of the page. Its text is '' where the title, the status and the rows say it all. */
-function pfb_simulator_step(array $segment, string $target): array {
+/** One of Core's segments as a step of the page, $given being that of the DNS answer. Its text is '' where the title, the status and the rows say it all. */
+function pfb_simulator_step(array $segment, string $target, array $given): array {
 	$id = (string) ($segment['id'] ?? '');
 	$code = (string) ($segment['code'] ?? '');
 	$details = $segment['details'] ?? [];
@@ -466,6 +462,10 @@ function pfb_simulator_step(array $segment, string $target): array {
 		},
 		default => pfb_text('diagnostics.simulator.unknown_code', ['code' => $code]),
 	};
+	// The null address of a block is an address too
+	if ($id === 'ip_lists' && $details !== [] && $given !== [] && ($given['status'] === 'blocked' || empty($given['details']['addresses']))) {
+		$text = ltrim("{$text} " . pfb_text('diagnostics.simulator.step.ip_lists.hidden'));
+	}
 
 	return [
 		'phase' => $id === 'ip_lists' ? 'ip' : 'dns',
@@ -482,7 +482,7 @@ function pfb_simulator_step(array $segment, string $target): array {
 				pfb_text('diagnostics.simulator.col.type') => (string) $r['type'],
 				pfb_text('diagnostics.simulator.col.answer') => (string) ($r['data'] ?? ''),
 			], $details['records'] ?? []), $target)],
-			'ip_lists'        => [pfb_simulator_addresses($details, $target)],
+			'ip_lists'        => [pfb_simulator_addresses($details, $target, $given['details']['addresses'] ?? [])],
 			default           => [],
 		})),
 	];
@@ -594,17 +594,18 @@ function pfb_simulator_resolution(array $resolution, string $target, string $sai
 }
 
 /**
- * Which sets hold each address, by which entry of which feed. With one address the step has its outcome, and the title of the firewall's
- * step names it.
+ * Which sets hold each address, by which entry of which feed. With one address the step has its outcome, and the DNS answer names it if the
+ * client gets it.
  *
+ * @param list<string> $answered the addresses of the DNS answer
  * @return list<array<string, string>>
  */
-function pfb_simulator_addresses(array $addresses, string $target): array {
+function pfb_simulator_addresses(array $addresses, string $target, array $answered): array {
 	$rows = [];
 	foreach ($addresses as $address) {
 		$code = (string) ($address['code'] ?? '');
 		$where = [
-			pfb_text('diagnostics.simulator.col.address') => count($addresses) === 1 ? '' : (string) $address['address'],
+			pfb_text('diagnostics.simulator.col.address') => $answered === [$address['address']] ? '' : (string) $address['address'],
 			pfb_text('diagnostics.simulator.col.country') => (string) ($address['country'] ?? ''),
 			pfb_text('diagnostics.simulator.col.outcome') => count($addresses) === 1 && in_array($code, ['blocked', 'listed', 'no_match'], TRUE) ? '' : match ($code) {
 				'blocked'          => pfb_text('diagnostics.simulator.address.blocked'),
@@ -644,7 +645,7 @@ function pfb_simulator_addresses(array $addresses, string $target): array {
 					pfb_text('diagnostics.simulator.col.action') => pfb_rule_action_choices()[ucfirst($action) . "_{$both}"] ?? $action,
 					pfb_text('diagnostics.simulator.col.entry') => $entry,
 					pfb_text('diagnostics.simulator.col.feed') => (string) ($feed['feed'] ?? ''),
-					pfb_text('diagnostics.simulator.col.feed_entry') => ($feed['entry'] ?? '') === $entry ? '' : (string) $feed['entry'],
+					pfb_text('diagnostics.simulator.col.feed_entry') => ($feed['entry'] ?? '') === $entry ? '' : (string) ($feed['entry'] ?? ''),
 					pfb_text('diagnostics.simulator.col.note') => implode('; ', array_filter($notes, static fn (string $n): bool => $n !== '')),
 				];
 			}
