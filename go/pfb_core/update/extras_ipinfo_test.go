@@ -20,7 +20,7 @@ import (
 func liteAnswers(t *testing.T, fx *loopFixture, rows string) *int {
 	t.Helper()
 	runs := new(int)
-	extrasRun = func(_ *feedfetch.Fetcher, ctx context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
+	fx.extrasRun = func(_ *feedfetch.Fetcher, ctx context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
 		*runs++
 		if v.Settings.CountryDownload() != "ipinfo_lite.mmdb" {
 			t.Errorf("the download is %s, want IPinfo's", v.Settings.CountryDownload())
@@ -63,6 +63,7 @@ func foundCountry(t *testing.T, fx *loopFixture, address string) string {
 // WHEN the next scheduled Update downloads it THEN the set and the lookups are IPinfo's, and MaxMind's file is gone
 // WHEN MaxMind is chosen again THEN the set and the lookups are MaxMind's, and IPinfo's file is gone.
 func TestTheCountryDataChangesFromOneProviderToTheOther(t *testing.T) {
+	t.Parallel()
 	fx := conversionBox(t)
 	touch(t, filepath.Join(fx.geoip, feedfetch.GeoIPUnconverted), "")
 	maxMindAnswers(t, fx, true)
@@ -115,12 +116,13 @@ func TestTheCountryDataChangesFromOneProviderToTheOther(t *testing.T) {
 // WHEN IPinfo is chosen without a token THEN no Update downloads or converts, not even the daily one, the set stays, and the failure of the
 // provider that is no longer used closes.
 func TestIPinfoWithoutATokenLeavesTheCountryLists(t *testing.T) {
+	t.Parallel()
 	fx := conversionBox(t)
 	maxMindAnswers(t, fx, false)
 	must(t, fx, daily(), 2000, false)
 	wantOpen(t, fx, "with MaxMind", "extra/geoip/GeoLite2-Country.tar.gz download extra_failed 2000")
 	fx.useIPinfo(t, "")
-	extrasAnswer(t)
+	fx.extrasAnswer()
 	for i, req := range []Request{manual(), daily()} {
 		must(t, fx, req, 3000+int64(i), false)
 	}
@@ -137,6 +139,7 @@ func TestIPinfoWithoutATokenLeavesTheCountryLists(t *testing.T) {
 // GIVEN settings that choose IPinfo and block Germany, and no country list
 // WHEN the first Update runs THEN it downloads the data once, and builds the set from it.
 func TestARestoredBackupGetsItsCountryData(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	europe(t, fx)
 	if err := os.RemoveAll(filepath.Join(fx.geoip, "cc")); err != nil {
@@ -144,7 +147,6 @@ func TestARestoredBackupGetsItsCountryData(t *testing.T) {
 	}
 	fx.settings["extras"] = map[string]any{}
 	fx.useIPinfo(t, "tok")
-	extrasAnswer(t)
 	runs := liteAnswers(t, fx, "93.184.220.0/24,DE,AS64500\n")
 	must(t, fx, manual(), 1000, false)
 	if got := europeSet(t, fx); got != "93.184.220.0/24" || *runs != 1 {
@@ -160,6 +162,7 @@ func TestARestoredBackupGetsItsCountryData(t *testing.T) {
 // THEN the continent's set and the first group's are empty, not MaxMind's old ones, and both are named; the other groups are not
 // WHEN MaxMind is chosen again THEN both have their networks, and nothing is named.
 func TestAnAliasThatIPinfoLeavesEmptyIsNamed(t *testing.T) {
+	t.Parallel()
 	fx := conversionBox(t)
 	country := func(code string) map[string]any {
 		return map[string]any{"header": code, "state": "enabled", "format": "geoip", "url": code}
@@ -212,9 +215,9 @@ func TestAnAliasThatIPinfoLeavesEmptyIsNamed(t *testing.T) {
 // Scenario: GIVEN dMax, which blocks a whole /24 by its country, and lists built with MaxMind's data
 // WHEN IPinfo's takes its place, and places the /24 elsewhere THEN the lists are built again with it, though no feed changed.
 func TestReputationIsBuiltAgainForAnotherProvider(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t) // no list of a country, which would have the sets built again anyway
 	fx.settings["extras"] = map[string]any{"maxmindAccount": "1", "maxmindKey": "key", "maxmindLocale": "en"}
-	extrasAnswer(t)
 	touch(t, filepath.Join(fx.src, "A.txt"), "93.184.221.1\n93.184.221.2\n93.184.221.3\n")
 	fx.settings["policy/ip"] = map[string]any{"dedup": true, "dMax": true, "dMaxLimit": int64(2), "countryBlacklistAction": "block",
 		"countryWhitelist": []any{map[string]any{"code": "US"}}}

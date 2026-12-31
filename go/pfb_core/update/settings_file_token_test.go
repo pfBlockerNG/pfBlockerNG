@@ -62,13 +62,13 @@ func (fx *fileFixture) waits(t *testing.T) bool {
 	return PendingApply(fx.state, st)
 }
 
-// atStage runs f before the stage name of every Update of this test, until the test puts boundary back.
-func atStage(t *testing.T, name string, f func()) {
-	t.Helper()
-	prev := boundary
-	t.Cleanup(func() { boundary = prev })
-	boundary = func(stage string) {
-		prev(stage)
+// atStage runs f before the stage name of every Update of fx, until the test sets fx.stage.
+func (fx *loopFixture) atStage(name string, f func()) {
+	prev := fx.stage
+	fx.stage = func(stage string) {
+		if prev != nil {
+			prev(stage)
+		}
 		if stage == name {
 			f()
 		}
@@ -79,6 +79,7 @@ func atStage(t *testing.T, name string, f func()) {
 // WHEN its apply Update runs
 // THEN the apply takes the package down all the same.
 func TestAPackageIsTakenDownWithoutARecordOfIt(t *testing.T) {
+	t.Parallel()
 	fx := newFileFixture(t)
 	fx.place(t, `"tok-A"`)
 	if err := fx.update(t, Request{Trigger: "apply"}); err != nil {
@@ -86,7 +87,7 @@ func TestAPackageIsTakenDownWithoutARecordOfIt(t *testing.T) {
 	}
 	fx.settings["ingest"]["packageDisabled"] = true
 	fx.place(t, `"tok-B"`)
-	atStage(t, "work-list", func() { // its lock cannot be opened
+	fx.atStage("work-list", func() { // its lock cannot be opened
 		lock := filepath.Join(fx.state, updaterStateName+".lock")
 		if err := os.RemoveAll(lock); err != nil {
 			t.Error(err)
@@ -129,13 +130,14 @@ func TestTheFileAppliedLastWaitsForNoFurtherApply(t *testing.T) {
 // THEN the change still waits, and so does the file before it if it is placed again, since the firewall may hold either; the next
 // apply Update that succeeds settles the change. The apply's request names no token.
 func TestASettingsFilesTokenWaitsUntilAnApplySucceeds(t *testing.T) {
+	t.Parallel()
 	noApply := func(t *testing.T, fx *fileFixture) {
-		atStage(t, "pre-hook", func() {
+		fx.atStage("pre-hook", func() {
 			if token := fx.record().AppliedToken; token != "" {
 				t.Errorf("the state still names the token %q once the Update has decided to build", token)
 			}
 		})
-		atStage(t, "apply", func() { // its result file cannot be made
+		fx.atStage("apply", func() { // its result file cannot be made
 			result := fx.log.Name() + apply.ResultSuffix
 			if err := os.RemoveAll(result); err != nil {
 				t.Error(err)
@@ -163,7 +165,7 @@ func TestASettingsFilesTokenWaitsUntilAnApplySucceeds(t *testing.T) {
 		{name: "the apply defers", fail: exit("75"), deferred: true},
 		{name: "the Update ends after the apply, before the record", fail: func(t *testing.T, fx *fileFixture) {
 			// the store cannot save its index: the settle stops before it records anything
-			atStage(t, "settle", func() { mkdirs(t, filepath.Join(fx.store, "index.json.tmp", "x")) })
+			fx.atStage("settle", func() { mkdirs(t, filepath.Join(fx.store, "index.json.tmp", "x")) })
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -179,7 +181,6 @@ func TestASettingsFilesTokenWaitsUntilAnApplySucceeds(t *testing.T) {
 			if !fx.waits(t) {
 				t.Fatal("before any Update the change does not wait")
 			}
-			prev := boundary
 			tc.fail(t, fx)
 			if err := fx.update(t, Request{Trigger: "apply"}); err == nil || errors.Is(err, ErrDeferred) != tc.deferred {
 				t.Fatalf("the Update ended with %v, want a failure (deferred: %t)", err, tc.deferred)
@@ -194,7 +195,7 @@ func TestASettingsFilesTokenWaitsUntilAnApplySucceeds(t *testing.T) {
 				t.Error("the earlier file, placed again, does not wait after an Update that did not succeed")
 			}
 			fx.place(t, `"tok-A"`)
-			boundary = prev
+			fx.stage = nil
 			succeedApply(t, fx.loopFixture)
 			for _, path := range []string{filepath.Join(fx.store, "index.json.tmp"), fx.log.Name() + apply.ResultSuffix} {
 				if err := os.RemoveAll(path); err != nil {
@@ -259,9 +260,10 @@ func TestOnlyAnUpdateOfBothScopesSettlesASettingsFilesToken(t *testing.T) {
 // WHEN the platform places a file with a new token while an Update runs THEN that Update settles the token it read, and the
 // new change waits for the next one.
 func TestATokenPlacedWhileAnUpdateRunsStillWaits(t *testing.T) {
+	t.Parallel()
 	fx := newFileFixture(t)
 	fx.place(t, `"tok-A"`)
-	atStage(t, "work-list", func() { fx.place(t, `"tok-B"`) })
+	fx.atStage("work-list", func() { fx.place(t, `"tok-B"`) })
 	if err := fx.update(t, Request{Trigger: "apply"}); err != nil {
 		t.Fatal(err)
 	}

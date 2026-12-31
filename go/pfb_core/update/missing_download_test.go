@@ -30,11 +30,9 @@ func (fx *loopFixture) lose(t *testing.T, files ...string) {
 }
 
 // days sets the clock of the Updater to a time that the function it answers moves to the next day.
-func days(t *testing.T) (next func()) {
-	prev := loopNow
-	t.Cleanup(func() { loopNow = prev })
+func (fx *loopFixture) days() (next func()) {
 	now := time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC)
-	loopNow = func() time.Time { return now }
+	fx.clock = func() time.Time { return now }
 	return func() { now = now.AddDate(0, 0, 1) }
 }
 
@@ -67,6 +65,7 @@ func TestADownloadIsMissingInTheFolderOfItsKind(t *testing.T) {
 // WHEN the retry Update ran THEN no download is missing for the rest of the day;
 // WHEN the failed downloads are cleared, or the next day comes THEN it is missing again, once more.
 func TestAMissingDownloadIsTriedAgainTheNextDay(t *testing.T) {
+	t.Parallel()
 	for name, set := range map[string]func(t *testing.T, fx *loopFixture){
 		"no file": func(t *testing.T, fx *loopFixture) {
 			if err := os.Remove(filepath.Join(fx.src, "A.txt")); err != nil {
@@ -78,8 +77,8 @@ func TestAMissingDownloadIsTriedAgainTheNextDay(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			next := days(t)
 			fx := newLoopFixture(t)
+			next := fx.days()
 			fx.settings["ingest"]["skipFeedLimit"] = 1
 			fx.answer(t, "tok-A", false)
 			fx.mustRun(t, Request{Trigger: "manual", Scope: "both", Force: "none"})
@@ -107,8 +106,9 @@ func TestAMissingDownloadIsTriedAgainTheNextDay(t *testing.T) {
 // Scenario: a new download failed at its parse, so the feed kept its saved download, which is lost later that day
 // THEN it is missing: that failure was no attempt to replace it.
 func TestAFailureFromBeforeTheLossHoldsNothingBack(t *testing.T) {
-	days(t)
+	t.Parallel()
 	fx := newLoopFixture(t)
+	fx.days()
 	fx.answer(t, "tok-A", false)
 	fx.mustRun(t, Request{Trigger: "manual", Scope: "both", Force: "none"})
 	touch(t, filepath.Join(fx.src, "A.txt"), "Down for maintenance\n")
@@ -128,8 +128,9 @@ func TestAFailureFromBeforeTheLossHoldsNothingBack(t *testing.T) {
 // Scenario: such a feed was tried without a list, then downloaded by a manual Update, and lost its saved download again on the same day
 // THEN it is missing: its last try was good.
 func TestALaterDownloadEndsTheWaitOfTheDay(t *testing.T) {
-	days(t)
+	t.Parallel()
 	fx := newLoopFixture(t)
+	fx.days()
 	touch(t, filepath.Join(fx.src, "A.txt"), "Down for maintenance\n")
 	fx.answer(t, "tok-A", false)
 	fx.mustRun(t, Request{Trigger: "manual", Scope: "both", Force: "none"})

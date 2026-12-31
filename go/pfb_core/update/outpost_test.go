@@ -55,7 +55,7 @@ func TestAnUpdateOnTheLinkAppliesThroughTheOutpostsApplyJob(t *testing.T) {
 	}
 	var st workerState
 	ran := make(chan error, 1)
-	go func() { ran <- runNative(nil, process.JobPrefix+"apply", lock, result, in, log, &st) }()
+	go func() { ran <- runNative(process.JobPrefix+"apply", lock, result, in, log, &st) }()
 	select {
 	case err := <-ran:
 		if err != nil {

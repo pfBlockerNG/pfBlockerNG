@@ -37,6 +37,7 @@ func leavePending(t *testing.T, fx *loopFixture) {
 //	When the next apply Update runs to its settle
 //	Then nothing is pending any more, and the source of A, which has changed again, is not asked: it is not due
 func TestAnApplyUpdateThatDoesNotSucceedLeavesTheFeedPending(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		fail     func(t *testing.T, fx *loopFixture)
@@ -52,15 +53,13 @@ func TestAnApplyUpdateThatDoesNotSucceedLeavesTheFeedPending(t *testing.T) {
 		{"the build fails", func(t *testing.T, fx *loopFixture) {
 			groupOf(fx, "feeds/ipv4")["customList"] = "198.51.100.1" // a set to publish, beside what the deferred Update published
 			fx.reply(t)
-			prev := boundary
-			t.Cleanup(func() { boundary = prev })
-			boundary = func(name string) {
+			fx.stage = func(name string) {
 				if name == "publish-ip" { // the store cannot save its index: the IP sets are not published
 					mkdirs(t, filepath.Join(fx.store, "index.json.tmp", "x"))
 				}
 			}
 		}, func(t *testing.T, fx *loopFixture) {
-			boundary = func(string) {}
+			fx.stage = nil
 			if err := os.RemoveAll(filepath.Join(fx.store, "index.json.tmp")); err != nil {
 				t.Fatal(err)
 			}
@@ -68,15 +67,13 @@ func TestAnApplyUpdateThatDoesNotSucceedLeavesTheFeedPending(t *testing.T) {
 			fx.reply(t)
 		}, false},
 		{"the settle fails", func(t *testing.T, fx *loopFixture) {
-			prev := boundary
-			t.Cleanup(func() { boundary = prev })
-			boundary = func(name string) {
+			fx.stage = func(name string) {
 				if name == "settle" { // the store cannot save its index: what the apply applied is not settled
 					mkdirs(t, filepath.Join(fx.store, "index.json.tmp", "x"))
 				}
 			}
 		}, func(t *testing.T, fx *loopFixture) {
-			boundary = func(string) {}
+			fx.stage = nil
 			if err := os.RemoveAll(filepath.Join(fx.store, "index.json.tmp")); err != nil {
 				t.Fatal(err)
 			}

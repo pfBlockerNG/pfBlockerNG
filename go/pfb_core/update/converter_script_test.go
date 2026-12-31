@@ -12,6 +12,7 @@ import (
 // THEN the feed is an open failure whose text says that a script is needed, and its last list stays;
 // WHEN the setting is turned off THEN the next Update takes the page, and turned on again it fails on the page it kept.
 func TestTheConverterScriptSettingTakesEffectAtTheNextUpdate(t *testing.T) {
+	t.Parallel()
 	const open = "feed/ipv4:A_v4 parse converter_script_needed "
 	fx := newLoopFixture(t)
 	must(t, fx, manual(), 500, false)
@@ -55,6 +56,7 @@ func TestTheConverterScriptSettingTakesEffectAtTheNextUpdate(t *testing.T) {
 // WHEN a server answers with a document that needs a script THEN the open failure says which kind it is by a code of its own,
 // which a reader in another language needs, beside its English text.
 func TestTheConverterScriptFailureSaysWhatTheDownloadIs(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	must(t, fx, manual(), 500, false)
 	for i, tc := range []struct{ kind, words, text string }{

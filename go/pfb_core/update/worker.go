@@ -642,7 +642,7 @@ func runProgram(logPath string, state *workerState, lock, result, log *os.File) 
 		_, err = in.Seek(0, io.SeekStart)
 	}
 	if err == nil {
-		err = runNative(nil, state.Path, lock, result, in, log, state)
+		err = runNative(state.Path, lock, result, in, log, state)
 		if err != nil {
 			state.Failure = err.Error()
 		}
@@ -665,7 +665,7 @@ type holdReport struct {
 // runNative starts program and waits for it. A separate holder inherits the lifetime lock and
 // exits only after program does, so killing this worker does not admit another Update early.
 // The program itself must not receive the lock file (TestInheritedDescriptorsDoNotKeepTheLifetimeLock).
-func runNative(outpost *process.Link, program string, lock, result, in, log *os.File, state *workerState) error {
+func runNative(program string, lock, result, in, log *os.File, state *workerState) error {
 	statusR, statusW, err := os.Pipe()
 	if err != nil {
 		return err
@@ -678,7 +678,7 @@ func runNative(outpost *process.Link, program string, lock, result, in, log *os.
 	}
 	hold := exec.Command(self, holdArg, program)
 	hold.ExtraFiles = []*os.File{lock, result, in, log, statusW}
-	defer outpost.WithLink(hold)()
+	defer process.WithLink(hold)()
 	runErr := hold.Start()
 	statusW.Close()
 	if runErr != nil {

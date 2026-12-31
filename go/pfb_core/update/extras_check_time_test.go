@@ -14,6 +14,7 @@ import (
 //	  A manual Update names no Extra: extra:dcc runs in it because the country data of the box is missing.
 //	  "retry-cap-reached" completes the occurrence and leaves the time of the last check as it is.
 func TestTheCountryCheckIsMaxMindsOwn(t *testing.T) {
+	t.Parallel()
 	row := func(kind string, ok bool) feedfetch.ExtrasRow {
 		return feedfetch.ExtrasRow{Kind: kind, Download: kind, Result: feedfetch.Result{OK: ok, Reason: map[bool]string{false: "HTTP 503"}[ok]}}
 	}
@@ -45,10 +46,8 @@ func TestTheCountryCheckIsMaxMindsOwn(t *testing.T) {
 			fx := newLoopFixture(t)
 			fx.settings["extras"] = map[string]any{"maxmindAccount": "1", "maxmindKey": "k"} // its data is missing
 			fx.reply(t)
-			prev := extrasRun
-			t.Cleanup(func() { extrasRun = prev })
 			ran := 0
-			extrasRun = func(_ *feedfetch.Fetcher, ctx context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
+			fx.extrasRun = func(_ *feedfetch.Fetcher, ctx context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
 				ran++
 				if tc.converts && v.Convert(ctx) { // there is no file to convert
 					t.Error("the conversion succeeded, want it to fail")

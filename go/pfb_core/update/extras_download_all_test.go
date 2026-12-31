@@ -172,12 +172,13 @@ func TestAllDownloadableDataWithoutMaxMindAccessConvertsTheDatabaseThatIsThere(t
 // WHEN MaxMind refuses its key THEN the failed download is listed as one, the feeds are downloaded, those two included, and the Update
 // reports the categories as checked.
 func TestAnUpdateDownloadsAllDataAndListsWhatFailed(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.settings["extras"] = map[string]any{"maxmindAccount": "12345678", "maxmindKey": "MMKEYsecret01"}
 	fx.settings["schedule"] = map[string]any{"categoryUpdates": true, "categoryProviders": []any{map[string]any{"id": "ut1",
 		"title": "UT1", "selected": true, "categories": "ads", "feed": "https://lists.example/ut1.tar.gz"}}}
 	fx.reply(t)
-	rows := extrasAnswer(t)
+	rows := fx.extrasAnswer()
 	rows["dcc"] = []feedfetch.ExtrasRow{{Kind: "geoip", Download: "GeoLite2-Country.tar.gz",
 		Result: feedfetch.Result{Stage: "fetch", Reason: "401 Unauthorized", Status: 401}}}
 	rows["bl"] = []feedfetch.ExtrasRow{{Kind: "blacklist", Download: "ut1.tar.gz", Provider: "ut1", Result: feedfetch.Result{OK: true}}}
@@ -196,8 +197,8 @@ func TestAnUpdateDownloadsAllDataAndListsWhatFailed(t *testing.T) {
 	groupOf(fx, "feeds/dnsbl")["updateFrequency"] = "Never"
 	fx.reply(t)
 	var ran []string
-	answer := extrasRun // extrasAnswer puts the real one back
-	extrasRun = func(f *feedfetch.Fetcher, ctx context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
+	answer := fx.extrasRun
+	fx.extrasRun = func(f *feedfetch.Fetcher, ctx context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
 		name := v.Name
 		if v.Name == "dcc" {
 			name = fmt.Sprintf("dcc maxmind=%t top1m=%t", v.Settings.MaxMindKey != "", v.Settings.Top1M)

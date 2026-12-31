@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
@@ -18,6 +19,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link/linktest"
@@ -271,6 +273,10 @@ type loopFixture struct {
 	settings                                                                  map[string]map[string]any
 	token                                                                     string
 	link                                                                      *process.Link
+	clock                                                                     func() time.Time                                                                              // nil: time.Now
+	stage                                                                     func(name string)                                                                             // called at every stage boundary; nil: none
+	extrasRun                                                                 func(*feedfetch.Fetcher, context.Context, feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) // nil: the real one
+	lookup                                                                    func(ctx context.Context, network, host string) ([]netip.Addr, error)                         // nil: the system resolver
 }
 
 func mkdirs(t *testing.T, dirs ...string) {
@@ -393,8 +399,12 @@ func (fx *loopFixture) reply(t *testing.T) {
 	touch(t, filepath.Join(fx.adapterDir, "reply"), string(b))
 }
 
+// loop is fx's loop, with the clock, stage, extrasRun and lookup that fx has now.
 func (fx *loopFixture) loop() *Loop {
-	return &Loop{SettingsCmd: fx.adapter, ResourceDir: fx.store, DBDir: fx.db,
+	return &Loop{
+		now: fx.clock, stage: fx.stage, extrasRun: fx.extrasRun,
+		lookup:      fx.lookup,
+		SettingsCmd: fx.adapter, ResourceDir: fx.store, DBDir: fx.db,
 		GeoIPDir: fx.geoip, LogDir: fx.logs, ShareDir: fx.share, ASNTable: filepath.Join(fx.root, "pfblockerng_asn.txt"),
 		ScriptDirs: fx.scriptDirs, link: fx.link}
 }
@@ -657,13 +667,12 @@ func TestThePostHookRunsAfterTheApplyUnderTheLockBeforeTheUpdateEnds(t *testing.
 // WHEN a scheduled Update names the Extra and A
 // THEN A's change detection sees the Extra's change and the set holds A's new address; the Extra is a success.
 func TestTheExtrasRunBeforeTheFeedsAreChecked(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)
 	}
-	prev := extrasRun
-	t.Cleanup(func() { extrasRun = prev })
-	extrasRun = func(_ *feedfetch.Fetcher, _ context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
+	fx.extrasRun = func(_ *feedfetch.Fetcher, _ context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
 		if v.Name == "dcc" {
 			touch(t, filepath.Join(fx.src, "A.txt"), "93.184.216.9\n")
 		}
@@ -734,10 +743,9 @@ func TestAFailedFeedIsAddedThoughNotNamed(t *testing.T) {
 // Ordering case: a change marked pending while the loop runs is not the Update's: the apply gets the token of the
 // Updater's own snapshot, never a later one (and never the Core API's, which reaches the Updater not at all).
 func TestTheApplyGetsTheTokenOfTheUpdatersSnapshot(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
-	prev := boundary
-	t.Cleanup(func() { boundary = prev })
-	boundary = func(name string) {
+	fx.stage = func(name string) {
 		if name == "work-list" {
 			fx.token = "tok-B" // the Outpost marks a change after the snapshot
 			fx.reply(t)
@@ -745,6 +753,9 @@ func TestTheApplyGetsTheTokenOfTheUpdatersSnapshot(t *testing.T) {
 	}
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)
+	}
+	if fx.token != "tok-B" {
+		t.Fatal("no change was marked while the loop ran")
 	}
 	if got := fx.request(t)["pendingToken"]; got != "tok-A" {
 		t.Errorf("pendingToken = %v, want tok-A of the snapshot", got)
@@ -779,6 +790,7 @@ func TestANarrowerScopeLeavesOtherWorkPending(t *testing.T) {
 // that never had one gets it, a new list the Extras stage downloads rebuilds DNSBL in the same Update, and so does a change
 // of the TLD inclusions an apply brings.
 func TestAChangedTop1MRebuildsTheDNSBLDataInTheSameUpdate(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	policy := fx.settings["policy/dnsbl"]
 	policy["top1m"], policy["top1mCount"] = true, int64(2)
@@ -786,10 +798,8 @@ func TestAChangedTop1MRebuildsTheDNSBLDataInTheSameUpdate(t *testing.T) {
 	fx.reply(t)
 	csv := filepath.Join(fx.db, "top-1m.csv")
 	touch(t, csv, "1,old.com\n2,old.org\n")
-	prev := extrasRun
-	t.Cleanup(func() { extrasRun = prev })
 	code := 0
-	extrasRun = func(_ *feedfetch.Fetcher, _ context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
+	fx.extrasRun = func(_ *feedfetch.Fetcher, _ context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
 		if v.Name == "dcc" && code == 2 {
 			touch(t, csv, "1,www.new.com\n2,new.org\n3,next.com\n4,last.com\n")
 			return 2, feedfetch.ExtrasResult{OK: true, Top1MChanged: true}
@@ -826,15 +836,14 @@ func TestAChangedTop1MRebuildsTheDNSBLDataInTheSameUpdate(t *testing.T) {
 
 // WHEN the TOP1M whitelist cannot be rebuilt THEN DNSBL keeps the previous one and the error log says why (#4522).
 func TestATop1MWhitelistThatCannotBeRebuiltKeepsThePreviousOneAndIsAnError(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	policy := fx.settings["policy/dnsbl"]
 	policy["top1m"], policy["top1mCount"] = true, int64(2)
 	policy["top1mInclusions"] = []any{map[string]any{"tld": "com"}}
 	fx.reply(t)
 	touch(t, filepath.Join(fx.db, "pfbalexawhitelist.txt"), "kept.com\n")
-	prev := extrasRun
-	t.Cleanup(func() { extrasRun = prev })
-	extrasRun = func(*feedfetch.Fetcher, context.Context, feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
+	fx.extrasRun = func(*feedfetch.Fetcher, context.Context, feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
 		return 1, feedfetch.ExtrasResult{} // the TOP1M download fails: no top-1m.csv
 	}
 	if _, err := fx.run(t, manual()); err != nil {
@@ -884,9 +893,10 @@ func TestAnApplyThatDefersMakesTheUpdateSkipped(t *testing.T) {
 
 // Scenario: an apply that refuses its request (exit status 2) fails the Update and settles nothing.
 func TestAnApplyThatRefusesFailsTheUpdate(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	touch(t, filepath.Join(fx.applyDir, "exit"), "2")
-	seen := recordBoundaries(t)
+	seen := fx.recordBoundaries()
 	_, err := fx.run(t, manual())
 	if err == nil || !strings.Contains(err.Error(), "the apply refused the request (exit status 2)") {
 		t.Fatalf("run = %v, want the apply's refusal", err)
@@ -894,17 +904,18 @@ func TestAnApplyThatRefusesFailsTheUpdate(t *testing.T) {
 	if _, ran := readHook(t, fx, "post"); ran {
 		t.Error("the post hook ran after a refused apply")
 	}
-	if slices.Contains(*seen, "settle") {
-		t.Errorf("boundaries %q: the settle ran after a refused apply", *seen)
+	if !slices.Contains(*seen, "apply") || slices.Contains(*seen, "settle") {
+		t.Errorf("boundaries %q, want the apply and no settle after its refusal", *seen)
 	}
 }
 
 // Scenario: an unset resource folder fails the Update before any stage publishes or touches a feed folder.
 func TestALoopWithoutAResourceFolderFailsBeforeAnyStageRuns(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
+	seen := fx.recordBoundaries()
 	loop := fx.loop()
 	loop.ResourceDir = ""
-	seen := recordBoundaries(t)
 	_, err := fx.runLoop(t, loop, manual())
 	if err == nil || !strings.Contains(err.Error(), "resource") {
 		t.Fatalf("run = %v, want a failure naming the resource folder", err)
@@ -920,6 +931,7 @@ func TestALoopWithoutAResourceFolderFailsBeforeAnyStageRuns(t *testing.T) {
 // Scenario: plan section C row 10. While DNSBL is off, the settle folds an empty report: the removed dnsbl/* bodies are
 // deleted.
 func TestWhileDNSBLIsOffTheRemovedDNSBLBodiesAreDeleted(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)
@@ -931,9 +943,7 @@ func TestWhileDNSBLIsOffTheRemovedDNSBLBodiesAreDeleted(t *testing.T) {
 	fx.settings["policy/dnsbl"]["enabled"] = false
 	fx.reply(t)
 	var marked []string
-	prev := boundary
-	t.Cleanup(func() { boundary = prev })
-	boundary = func(name string) {
+	fx.stage = func(name string) {
 		if name == "settle" {
 			marked, _ = fx.storeOf().RemovedIDs("dnsbl/")
 		}

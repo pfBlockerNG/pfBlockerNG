@@ -114,18 +114,17 @@ func TestOnlyAFailedTransferIsCounted(t *testing.T) {
 // WHEN a second Update runs on the same UTC day but on the next local day
 // THEN the feed is retried: the count starts again at local midnight, as pfb_failures() reads date() in the box's zone.
 func TestTheRetryCapsDayIsTheSchedulersLocalDay(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.settings["ingest"]["skipFeedLimit"] = 1
 	fx.reply(t)
 	if err := os.Remove(filepath.Join(fx.src, "A.txt")); err != nil {
 		t.Fatal(err)
 	}
+	now := time.Date(2026, 11, 23, 5, 0, 0, 0, time.UTC) // 19:00 on 23 November in Kiritimati
+	fx.clock = func() time.Time { return now }
 	loop := fx.loop()
 	loop.Zoneinfo = "/usr/share/zoneinfo/Pacific/Kiritimati"
-	prev := loopNow
-	t.Cleanup(func() { loopNow = prev })
-	now := time.Date(2026, 11, 23, 5, 0, 0, 0, time.UTC) // 19:00 on 23 November in Kiritimati
-	loopNow = func() time.Time { return now }
 	owed := func() bool {
 		t.Helper()
 		u := fx.updater(t, Request{Trigger: "retry"})

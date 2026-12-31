@@ -46,6 +46,7 @@ func TestMaxWithoutTheCountryDatabase(t *testing.T) {
 // WHEN an Update builds the lists THEN the failure is open, and in the apply request, when dMax has a limit, or Max has one and a
 // country is excluded, and only then.
 func TestAMissingCountryDatabaseIsOpenWhileReputationNeedsIt(t *testing.T) {
+	t.Parallel()
 	cn := []any{map[string]any{"code": "CN"}}
 	for _, tc := range []struct {
 		name   string
@@ -91,6 +92,7 @@ const databaseMissing = "geoip dedup country_database_missing"
 // THEN the failure gives way to that of a damaged one, is open again, and is closed by the Update that recomputes the lists
 // WHEN the database is missing and back while nothing changes THEN the failure opens, and closes without a recompute.
 func TestAMissingCountryDatabaseClosesOnceTheListsUseOne(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	policy := maps.Clone(dMaxOf5)
 	policy["countryBlacklistAction"] = "block"
@@ -130,6 +132,7 @@ func TestAMissingCountryDatabaseClosesOnceTheListsUseOne(t *testing.T) {
 // WHEN the apply runs THEN the failure stays open
 // WHEN dMax is switched off too THEN the next apply closes it.
 func TestAMissingCountryDatabaseClosesWithReputationWhilePfBlockerNGIsOff(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.settings["policy/ip"] = maps.Clone(dMaxOf5)
 	fx.reply(t)

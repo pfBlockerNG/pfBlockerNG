@@ -42,7 +42,6 @@ const (
 type AdapterBackend struct {
 	Path                      string
 	ReadTimeout, WriteTimeout time.Duration
-	Link                      *process.Link // nil: this process's own
 }
 
 type request struct {
@@ -199,7 +198,7 @@ func (a *AdapterBackend) call(parent context.Context, timeout time.Duration, req
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = waitDelay
-	defer a.Link.WithLink(cmd)()
+	defer process.WithLink(cmd)()
 	err = cmd.Run()
 	if cmd.Process != nil {
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) // whatever the adapter left behind dies with the call (ESRCH: nothing left)

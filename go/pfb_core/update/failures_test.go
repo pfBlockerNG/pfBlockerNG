@@ -92,6 +92,7 @@ func failingFeeds(t *testing.T) *loopFixture {
 // GIVEN feeds that failed to download
 // THEN each is open under its own feed, with the names a text needs, though an IP feed's issue names the set of its group.
 func TestAnOpenFailureNamesTheFeedAndItsGroup(t *testing.T) {
+	t.Parallel()
 	fx := failingFeeds(t)
 	got, err := fx.failures()
 	if err != nil || len(got) != 2 {
@@ -134,6 +135,7 @@ func TestARefusedRsyncLoginIsAnRsyncFailureWithItsExitCode(t *testing.T) {
 // GIVEN open failures of feeds
 // WHEN an Update does not download them THEN they stay, with the time they opened at.
 func TestAnUpdateThatDoesNotTryAFeedLeavesItsFailureOpen(t *testing.T) {
+	t.Parallel()
 	markers := func(fx *loopFixture) []string {
 		return []string{fx.file("original", "A_v4.fail"), fx.file("dnsbl", "D.fail")}
 	}
@@ -171,6 +173,7 @@ func TestAnUpdateThatDoesNotTryAFeedLeavesItsFailureOpen(t *testing.T) {
 // GIVEN open failures of an IP and a DNSBL feed
 // WHEN a feed downloads again THEN its failure closes and the other's stays; one that still fails keeps its time.
 func TestAFeedThatDownloadsClosesItsOwnFailure(t *testing.T) {
+	t.Parallel()
 	fx := failingFeeds(t)
 	touch(t, filepath.Join(fx.src, "A.txt"), "93.184.216.1\n")
 	must(t, fx, Request{Trigger: "manual", Scope: "ip", Force: "none"}, 2000, false)
@@ -187,6 +190,7 @@ func TestAFeedThatDownloadsClosesItsOwnFailure(t *testing.T) {
 
 // WHEN the feed leaves the settings, or is disabled THEN the next Update, whatever it runs, closes its failure.
 func TestAFeedThatLeavesTheSettingsClosesItsFailure(t *testing.T) {
+	t.Parallel()
 	for name, change := range map[string]func(fx *loopFixture){
 		"removed": func(fx *loopFixture) {
 			groupOf(fx, "feeds/ipv4")["feeds"] = groupOf(fx, "feeds/ipv4")["feeds"].([]any)[1:]
@@ -210,6 +214,7 @@ func TestAFeedThatLeavesTheSettingsClosesItsFailure(t *testing.T) {
 
 // A feed on hold that has its list is not downloaded again: no later Update could close its failure.
 func TestAHeldFeedClosesItsFailure(t *testing.T) {
+	t.Parallel()
 	for _, frequency := range []string{"01hour", "Never"} {
 		fx := failingFeeds(t)
 		group := groupOf(fx, "feeds/ipv4")
@@ -224,6 +229,7 @@ func TestAHeldFeedClosesItsFailure(t *testing.T) {
 // WHEN its source then fails, at a check or a download, THEN both failures are open: the script did not run again. Once the source
 // answers unchanged the script's stays, until a run in which the script works.
 func TestAFailedDownloadLeavesTheScriptsFailureOpen(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	scripts := filepath.Join(fx.root, "scripts")
 	mkdirs(t, scripts)
@@ -286,6 +292,7 @@ func TestAFailedDownloadLeavesTheScriptsFailureOpen(t *testing.T) {
 // WHEN a Reload parses the copy again and the script works
 // THEN the failure on the copy closes, and the one on the new download stays until the source is asked again.
 func TestAReloadClosesTheFailureOfTheCopyItParses(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		changed bool
@@ -324,6 +331,7 @@ func TestAReloadClosesTheFailureOfTheCopyItParses(t *testing.T) {
 // GIVEN feeds whose pre-script fails on a download with the bytes of the copy Core has
 // WHEN a Reload parses the copy and the script works THEN the failures close: it parsed the same list.
 func TestAReloadClosesTheFailureOfADownloadLikeTheCopy(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	scripts := filepath.Join(fx.root, "scripts")
 	mkdirs(t, scripts)
@@ -343,6 +351,7 @@ func TestAReloadClosesTheFailureOfADownloadLikeTheCopy(t *testing.T) {
 // GIVEN a feed whose pre-script failed on the copy Core has
 // WHEN it fails on a new download too THEN one failure is open, since the first.
 func TestAFailureOnTheCopyKeepsItsTimeWhenANewDownloadFailsToo(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	scripts := filepath.Join(fx.root, "scripts")
 	mkdirs(t, scripts)
@@ -380,6 +389,7 @@ func TestAFailedDownloadIsRecordedThoughItsCountIsNot(t *testing.T) {
 // GIVEN sets the last apply could not load
 // THEN only an apply with a whole result, of the scope that holds the set, closes their failures.
 func TestASetStaysOpenUntilAnApplyLoadsIt(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	failApply(t, fx, `{"version":2,"failed":[{"id":"ip-set/Abuse/ipv4","stage":"apply","message":"table limit"},`+
 		`{"id":"ip-set/DNSBLIP/ipv4","stage":"fetch","message":"no body"}]}`, "1")
@@ -407,12 +417,10 @@ func TestASetStaysOpenUntilAnApplyLoadsIt(t *testing.T) {
 	wantOpen(t, fx, "after the apply that takes the sets down")
 }
 
-// extrasAnswer makes every Extras verb answer rows, by the verb's name, while the test runs.
-func extrasAnswer(t *testing.T) map[string][]feedfetch.ExtrasRow {
-	t.Helper()
-	prev, rows := extrasRun, map[string][]feedfetch.ExtrasRow{}
-	t.Cleanup(func() { extrasRun = prev })
-	extrasRun = func(_ *feedfetch.Fetcher, _ context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
+// extrasAnswer makes every Extras verb answer rows, by the verb's name.
+func (fx *loopFixture) extrasAnswer() map[string][]feedfetch.ExtrasRow {
+	rows := map[string][]feedfetch.ExtrasRow{}
+	fx.extrasRun = func(_ *feedfetch.Fetcher, _ context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
 		for _, row := range rows[v.Name] {
 			if !row.OK {
 				return 1, feedfetch.ExtrasResult{Rows: rows[v.Name]}
@@ -428,6 +436,7 @@ func extrasAnswer(t *testing.T) map[string][]feedfetch.ExtrasRow {
 // the token typed into the provider's URL, no known secret, is (#5492);
 // an Update that does not run them leaves them, one that downloads them closes them, and so does switching one off.
 func TestAnExtrasFailureIsOpenWithoutASecret(t *testing.T) {
+	t.Parallel()
 	const password, key = "hunter2-PROVIDER", "TOKENsecret0123"
 	setup := func(t *testing.T) (*loopFixture, map[string][]feedfetch.ExtrasRow) {
 		fx := newLoopFixture(t)
@@ -436,7 +445,7 @@ func TestAnExtrasFailureIsOpenWithoutASecret(t *testing.T) {
 			"title": "UT1", "selected": true, "categories": "ads", "feed": "https://lists.example/k/ut1.tar.gz?token=" + key,
 			"username": "listuser", "password": password}}}
 		fx.reply(t)
-		rows := extrasAnswer(t)
+		rows := fx.extrasAnswer()
 		rows["dcc"] = []feedfetch.ExtrasRow{{Kind: "geoip", Download: "GeoLite2-Country.tar.gz",
 			Result: feedfetch.Result{Stage: "fetch", Reason: "401 Unauthorized", Status: 401}}}
 		rows["bl"] = []feedfetch.ExtrasRow{{Kind: "blacklist", Download: "ut1.tar.gz", Provider: "ut1", Result: feedfetch.Result{Stage: "fetch",
@@ -497,6 +506,7 @@ func europe(t *testing.T, fx *loopFixture) {
 // GIVEN a part of a build that fails
 // THEN it is open; an Update in which the part works again closes it.
 func TestAPartOfABuildOpensAndClosesItsFailure(t *testing.T) {
+	t.Parallel()
 	top1m := func(fx *loopFixture) {
 		policy := fx.settings["policy/dnsbl"]
 		policy["top1m"], policy["top1mCount"], policy["top1mInclusions"] = true, int64(2), []any{map[string]any{"tld": "com"}}
@@ -540,7 +550,7 @@ func TestAPartOfABuildOpensAndClosesItsFailure(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := newLoopFixture(t)
-			extrasAnswer(t)
+			fx.extrasAnswer()
 			tc.breaks(t, fx)
 			fx.reply(t)
 			must(t, fx, manual(), 1000, false)
@@ -554,6 +564,7 @@ func TestAPartOfABuildOpensAndClosesItsFailure(t *testing.T) {
 
 // Every Update asks whether the DNSBL bypass list can become a Group Policy, so one of any scope opens and closes that failure.
 func TestABypassListThatCannotBecomeAPolicyIsOpen(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.settings["dns"]["groupPolicy"], fx.settings["dns"]["groupPolicyBypassList"] = true, []any{map[string]any{"cidr": "192.0.2.1"}}
 	fx.settings["policy/clients"] = clientSettings(t, "")["policy/clients"]
@@ -583,12 +594,11 @@ func TestABypassListThatCannotBecomeAPolicyIsOpen(t *testing.T) {
 
 // GIVEN a country conversion that fails THEN it is open, and the next one that succeeds closes it.
 func TestAFailedCountryConversionIsOpen(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.settings["extras"] = map[string]any{"maxmindAccount": "12345678", "maxmindKey": "key"}
 	fx.reply(t)
-	prev := extrasRun
-	t.Cleanup(func() { extrasRun = prev })
-	extrasRun = func(_ *feedfetch.Fetcher, ctx context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
+	fx.extrasRun = func(_ *feedfetch.Fetcher, ctx context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
 		return 2, feedfetch.ExtrasResult{OK: v.Convert(ctx)} // there is no file to convert
 	}
 	must(t, fx, Request{Trigger: "scheduled", Extras: []string{"extra:dcc"}}, 1000, false)
@@ -694,6 +704,7 @@ func TestWhatTheSettingsStillAskFor(t *testing.T) {
 
 // A feed that waits for a value of its credential set says which in its params.
 func TestAFeedWithoutItsCredentialSaysWhich(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	feed := groupOf(fx, "feeds/ipv4")["feeds"].([]any)[0].(map[string]any)
 	feed["url"], feed["credential"] = "https://lists.example/{key}", "vendor"
@@ -709,6 +720,7 @@ func TestAFeedWithoutItsCredentialSaysWhich(t *testing.T) {
 // THEN each fails at its script, and has a failure of its own that names the script. A run of the other feed closes neither (#5976):
 // each closes once its own feed runs without the script.
 func TestARefusedListScriptIsItsFeeds(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	setPreScript(fx, "gone.star")
 	fx.reply(t)
@@ -734,6 +746,7 @@ func TestARefusedListScriptIsItsFeeds(t *testing.T) {
 // GIVEN a group whose name is reserved for a set of all Deny groups, so it cannot be published
 // THEN an Update of the DNSBL alone, which builds no other set, leaves it open, and a whole one without the group closes it.
 func TestAnIPSetsFailureStaysOverADNSBLUpdate(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	group := groupOf(fx, "feeds/ipv4")
 	group["name"] = "Deny_Aggregated"
@@ -751,6 +764,7 @@ func TestAnIPSetsFailureStaysOverADNSBLUpdate(t *testing.T) {
 
 // GIVEN a state an earlier version wrote THEN it loads, with no failure in the answer; what it kept for the metrics stays.
 func TestAStateOfAnEarlierVersionLoads(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	touch(t, filepath.Join(fx.state, updaterStateName),
 		`{"pendingFeeds":["ipv4:A_v4"],"openFailures":[{"facility":"ip","item":"ip-set/Abuse/ipv4","stage":"download"}]}`)

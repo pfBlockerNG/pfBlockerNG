@@ -12,6 +12,7 @@ import (
 //	When another Update runs and applies: a scheduled one with another feed due, or a forced download, which does not download the feeds set to Never
 //	Then the set holds the members of the new lists, as after the apply (issue #6095), and nothing is owed any more.
 func TestAnotherUpdatePaysTheOwedApply(t *testing.T) {
+	t.Parallel()
 	const oldSet, newSet = "93.184.216.0/22 93.184.220.1", "93.184.216.0 93.184.217.1 93.184.220.1"
 	scheduled := Request{Trigger: "scheduled", Feeds: []string{"dnsbl:D"}}
 	for _, tc := range []struct {
@@ -28,7 +29,7 @@ func TestAnotherUpdatePaysTheOwedApply(t *testing.T) {
 			must(t, fx, manual(), 500, false)
 			groupOf(fx, "feeds/ipv4")["cidrLimit"], groupOf(fx, "feeds/ipv4")["updateFrequency"] = 24, tc.frequency
 			fx.reply(t)
-			stopBefore(t, tc.stop, func() { _ = timedRun(t, fx, Request{Trigger: "apply"}, 1000, 1010) })
+			fx.stopBefore(t, tc.stop, func() { _ = timedRun(t, fx, Request{Trigger: "apply"}, 1000, 1010) })
 			check := func(when, set string, debt bool) {
 				t.Helper()
 				if got := strings.Join(e2eSets(t, fx.storeOf())["pfB_Abuse_v4"], " "); got != set || owed(t, fx) != debt {
@@ -54,6 +55,7 @@ func TestAnotherUpdatePaysTheOwedApply(t *testing.T) {
 //	Then the set holds the members of the new lists, and nothing is owed;
 //	When an apply runs THEN nothing is owed any more.
 func TestAManualUpdateFollowsAChangedSetting(t *testing.T) {
+	t.Parallel()
 	const newSet = "93.184.216.0 93.184.217.1 93.184.220.1"
 	for _, tc := range []struct {
 		name, frequency, state, scope, force string
@@ -92,16 +94,15 @@ func TestAManualUpdateFollowsAChangedSetting(t *testing.T) {
 }
 
 // stopBefore runs an Update that ends at the boundary of stage, as a kill ends it there.
-func stopBefore(t *testing.T, stage string, run func()) {
+func (fx *loopFixture) stopBefore(t *testing.T, stage string, run func()) {
 	t.Helper()
-	kept := boundary
-	boundary = func(name string) {
+	fx.stage = func(name string) {
 		if name == stage {
 			panic(stage)
 		}
 	}
 	defer func() {
-		boundary = kept
+		fx.stage = nil
 		switch r := recover(); r {
 		case stage:
 		case nil:

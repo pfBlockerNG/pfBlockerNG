@@ -17,6 +17,7 @@ import (
 // file is gone, and the alias that stays empty since IPinfo's data is named with IP2Location as the source
 // WHEN another Update runs THEN the lists are not made again for a changed source.
 func TestTheCountryDataComesFromIP2Location(t *testing.T) {
+	t.Parallel()
 	fx := conversionBox(t)
 	groups := fx.settings["feeds/ipv4"]["groups"].([]any)
 	fx.settings["feeds/ipv4"]["groups"] = append(groups, map[string]any{"name": "Registered", "action": "Permit_Inbound", "listClass": "permit", "updateFrequency": "01hour",
@@ -29,7 +30,7 @@ func TestTheCountryDataComesFromIP2Location(t *testing.T) {
 	x["countryProvider"], x["ip2locationToken"] = "ip2location", "tok2"
 	fx.reply(t)
 	database := filepath.Join(fx.geoip, "ip2location_lite.mmdb")
-	extrasRun = func(_ *feedfetch.Fetcher, ctx context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
+	fx.extrasRun = func(_ *feedfetch.Fetcher, ctx context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
 		if v.Settings.CountryDownload() != "ip2location_lite.mmdb" || v.Settings.IP2LocationToken != "tok2" {
 			t.Errorf("the download is %s with the token %q", v.Settings.CountryDownload(), v.Settings.IP2LocationToken)
 		}
@@ -55,7 +56,7 @@ func TestTheCountryDataComesFromIP2Location(t *testing.T) {
 		t.Errorf("the open failures are %+v (%v), want one that names the provider", state.OpenWork, err)
 	}
 	before := attempts(t, fx)
-	extrasAnswer(t)
+	fx.extrasAnswer()
 	must(t, fx, manual(), 4000, false)
 	if n := attempts(t, fx); n != before {
 		t.Errorf("%d conversions more, want none", n-before)

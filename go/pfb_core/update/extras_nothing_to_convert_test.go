@@ -14,6 +14,7 @@ import (
 //	Scenario: a box with a continent selected and nothing of MaxMind's runs its daily extra:dcc
 //	  It completes the occurrence without a check, and the continents still say that their data is missing.
 func TestADailyRunWithNothingToConvertCompletes(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	groups := []any{}
 	for _, name := range continents {

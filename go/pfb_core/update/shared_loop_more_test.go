@@ -53,6 +53,7 @@ func (fx *loopFixture) wantMembers(t *testing.T, when, id string, want ...string
 // WHEN its Update ends after the download and before its apply is done, however it ends
 // THEN the next quarter hour's Update, for which a feed is due only when it was not run, publishes and applies the content, and the one after it has nothing to do.
 func TestACutOffUpdateIsFinishedByTheNextQuarterHour(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, at, exit string
 		due            bool // nothing was told of the feed: it is still due
@@ -103,16 +104,15 @@ func TestACutOffUpdateIsFinishedByTheNextQuarterHour(t *testing.T) {
 // cut runs req and ends it at the stage boundary at, as a kill does: nothing after it is done.
 func (fx *loopFixture) cut(t *testing.T, req Request, at string) {
 	t.Helper()
-	u, old, killed := fx.updater(t, req), boundary, errors.New("killed")
+	u, killed := fx.updater(t, req), errors.New("killed")
 	defer func() {
-		boundary = old
 		u.lock.Close()
 		os.Remove(fx.log.Name() + ".result")
 		if got := recover(); got != killed {
 			t.Fatalf("the Update was not cut off at %s: %v", at, got)
 		}
 	}()
-	boundary = func(name string) {
+	u.loop.stage = func(name string) {
 		if name == at {
 			u.recorded = false // a killed process does not reach finish, which would save the state
 			panic(killed)
@@ -126,6 +126,7 @@ func (fx *loopFixture) cut(t *testing.T, req Request, at string) {
 // GIVEN an Update of the IP lists alone
 // THEN it leaves no apply owed when nothing was before it, and an apply that was owed stays so: the DNSBL may have a part in it.
 func TestAnUpdateOfOneScopePaysItsOwnApply(t *testing.T) {
+	t.Parallel()
 	fx := sharedFixture(t)
 	ip := Request{Trigger: "manual", Scope: "ip", Force: "none"}
 	fx.mustRun(t, ip)
@@ -149,16 +150,15 @@ func TestAnUpdateOfOneScopePaysItsOwnApply(t *testing.T) {
 // WHEN it is due THEN an Update that finds the same addresses builds and applies nothing, one that finds others publishes them, and one that
 // gets no answer for a name keeps its last addresses, and says so until the name answers again.
 func TestADueCustomSourceFollowsItsDomainNames(t *testing.T) {
+	t.Parallel()
+	fx := newLoopFixture(t)
 	answers := map[string]string{"one.example": "93.184.220.1", "two.example": "93.184.220.2"}
-	old := loopLookup
-	t.Cleanup(func() { loopLookup = old })
-	loopLookup = func(_ context.Context, network, host string) ([]netip.Addr, error) {
+	fx.lookup = func(_ context.Context, network, host string) ([]netip.Addr, error) {
 		if a := answers[host]; a != "" && network == "ip4" {
 			return []netip.Addr{netip.MustParseAddr(a)}, nil
 		}
 		return nil, errors.New("no answer")
 	}
-	fx := newLoopFixture(t)
 	fx.group("ipv4")["customList"] = "93.184.219.1\none.example\ntwo.example"
 	fx.group("ipv4")["feeds"] = []any{}
 	fx.useShared(t)
@@ -223,8 +223,9 @@ func openCodes(t *testing.T, fx *loopFixture) []string {
 // THEN each Update tries it once, its one failure names both groups, the lists of before stay in both, and after the third failure the feed
 // is asked no more that day, whether its saved copy is there or not; the source is asked again the next day.
 func TestAFailedDownloadIsTriedUntilTheLimit(t *testing.T) {
-	next := days(t)
+	t.Parallel()
 	fx := newLoopFixture(t)
+	next := fx.days()
 	fx.settings["ingest"]["skipFeedLimit"] = 3
 	fx.settings["policy/ip"]["dedup"] = false // else the addresses are the first group's alone
 	fx.useShared(t)
@@ -277,8 +278,9 @@ func TestAFailedDownloadIsTriedUntilTheLimit(t *testing.T) {
 // GIVEN a group with a country that the GeoIP data lacks
 // THEN the first Update says so, no quarter hour tries it again.
 func TestACountryWithoutDataIsTriedOnce(t *testing.T) {
-	days(t)
+	t.Parallel()
 	fx := newLoopFixture(t)
+	fx.days()
 	fx.settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["feeds"] = []any{map[string]any{"header": "ZZ", "state": "enabled", "format": "geoip", "url": "ZZ"}}
 	fx.settings["ingest"]["skipFeedLimit"] = 1 // of downloads, which a country is none of
 	fx.useShared(t)
@@ -421,6 +423,7 @@ func TestALostCopyOfASharedFeedWaitsWhileScheduledUpdatesAreOff(t *testing.T) {
 // THEN the next apply serves the same lists from the copies, under the new names alone, and the failure is open since it began; and an Update
 // after a restart of the box still puts those lists back.
 func TestTheUpgradeKeepsWhatWasDownloaded(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	group := fx.group("ipv4")
 	group["feeds"].([]any)[1].(map[string]any)["state"] = "hold"
@@ -488,6 +491,7 @@ func TestTheUpgradeKeepsWhatWasDownloaded(t *testing.T) {
 // GIVEN the kept lists of the version before shared feeds and nothing else, as their folders are empty and their sources gone
 // WHEN the settings have shared feeds THEN the first apply serves those lists.
 func TestTheUpgradeTakesTheKeptListsAfterARestart(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	must(t, fx, manual(), 1000, false)
 	fx.asEarlier(t, map[string]string{feedID("ipv4", "A"): "A_v4", feedID("ipv4", "B"): "B_v4", feedID("dnsbl", "D"): "D"})
@@ -743,14 +747,14 @@ func TestAFollowedFeedClosesTheFailureOfItsParse(t *testing.T) {
 // GIVEN three Custom Sources, each with a name, that are due WHEN their names have other addresses
 // THEN all are looked up at the same time and once, within the one minute that an Update gives them, and the Update uses those answers.
 func TestTheNamesOfAllDueSourcesAreLookedUpTogether(t *testing.T) {
+	t.Parallel()
+	fx := newLoopFixture(t)
 	hosts := []string{"one.example", "two.example", "three.example"}
 	var mu sync.Mutex
 	asked, last := map[string]int{}, "1"
 	together := make(chan struct{})
 	first := true
-	old := loopLookup
-	t.Cleanup(func() { loopLookup = old })
-	loopLookup = func(_ context.Context, network, host string) ([]netip.Addr, error) {
+	fx.lookup = func(_ context.Context, network, host string) ([]netip.Addr, error) {
 		mu.Lock()
 		asked[host]++
 		if !first && len(asked) == len(hosts) && asked[host] == 1 {
@@ -761,13 +765,12 @@ func TestTheNamesOfAllDueSourcesAreLookedUpTogether(t *testing.T) {
 		if wait {
 			select {
 			case <-together:
-			case <-time.After(2 * time.Second):
+			case <-time.After(stuck):
 				t.Errorf("%s waits for the others, which are not looked up", host)
 			}
 		}
 		return []netip.Addr{addr}, nil
 	}
-	fx := newLoopFixture(t)
 	fx.useShared(t)
 	var due []string
 	for _, host := range hosts {

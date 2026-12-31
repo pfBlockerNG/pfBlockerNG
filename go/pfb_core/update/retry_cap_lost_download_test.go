@@ -14,6 +14,7 @@ import (
 // WHEN a retry runs all the same THEN no source is asked, nothing but the two failed downloads is listed, no marker is left and the lists stay;
 // WHEN the sources are back and a manual Update runs THEN the lists are the new ones and no failure is left.
 func TestTheRetryCapEndsAFeedWithoutItsDownloadBeforeItsParse(t *testing.T) {
+	t.Parallel()
 	enabled := func(map[string]any) {}
 	hold := func(group map[string]any) {
 		for _, row := range group["feeds"].([]any) {

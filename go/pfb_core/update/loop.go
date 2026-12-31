@@ -1,10 +1,12 @@
 package update
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedbundle"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/output"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
@@ -48,7 +51,12 @@ type Loop struct {
 	// UserAgent is what feed hosts are told (--user-agent), free of control characters.
 	UserAgent string `json:"userAgent,omitempty"`
 
-	link *process.Link // to the Outpost; nil, always outside the tests: this process's own
+	// What a test puts in for a part of the Update; nil, always outside the tests: the real one.
+	link      *process.Link // to the Outpost: this process's own
+	now       func() time.Time
+	stage     func(name string) // called as boundary
+	extrasRun func(*feedfetch.Fetcher, context.Context, feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult)
+	lookup    func(ctx context.Context, network, host string) ([]netip.Addr, error) // the names of a Custom Source
 }
 
 // CheckPath refuses a path the loop cannot be given: one that is not absolute and clean, is not valid UTF-8 (the request is
@@ -100,7 +108,7 @@ func hasControl(s string) bool { return strings.IndexFunc(s, unicode.IsControl) 
 const maxFailure = 300
 
 // boundary is the fault-injection seam: called at every stage boundary with the name of the stage about to run, and with
-// "end" after the last. Production never sets it.
+// "end" after the last. Only a worker that runs a test's binary sets it; a test in its own process has Loop.stage.
 var boundary = func(name string) {}
 
 // stages are the Core Updater's stages from the snapshot on, in the spec's order, but for the pre hook, which fires where
@@ -179,8 +187,12 @@ func (u *updater) run() error {
 			c.Close()
 		}
 	}()
+	at := boundary
+	if u.loop.stage != nil {
+		at = u.loop.stage
+	}
 	for _, s := range stages {
-		boundary(s.name)
+		at(s.name)
 		if s.run == nil {
 			continue
 		}
@@ -192,7 +204,7 @@ func (u *updater) run() error {
 			return err
 		}
 	}
-	boundary("end")
+	at("end")
 	return nil
 }
 
@@ -201,7 +213,7 @@ func (u *updater) snapshot() error {
 	var backend settings.Backend = settings.NewFileBackend(u.stateDir)
 	switch {
 	case u.loop.SettingsCmd != "":
-		backend = &settings.AdapterBackend{Path: u.loop.SettingsCmd, ReadTimeout: u.readTimeout, Link: u.loop.link}
+		backend = &settings.AdapterBackend{Path: u.loop.SettingsCmd, ReadTimeout: u.readTimeout}
 	case u.loop.SettingsFile != "":
 		backend = &settings.PlatformFile{Path: u.loop.SettingsFile}
 	}
