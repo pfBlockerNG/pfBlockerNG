@@ -232,6 +232,47 @@ final class FeedPagesTest extends TestCase
 		$this->assertContains('SettingsChanged', array_column($this->calls, 0));
 	}
 
+	/** Issue #6571: in a DNSBL group that only allows, or only hides IPv6 addresses, the new feed does the same, or blocks if it cannot have that action. */
+	#[TestWith([[], 'Deny'])]
+	#[TestWith([['Permit'], 'Permit'])]
+	#[TestWith([['Permit', 'Permit'], 'Permit'])]
+	#[TestWith([['Permit', 'Deny'], 'Deny'])]
+	#[TestWith([['Permit', 'NoAAAA'], 'Deny'])]
+	#[TestWith([['Permit', NULL], 'Deny'])]
+	#[TestWith([['NoAAAA'], 'NoAAAA'])]
+	#[TestWith([['NoAAAA'], 'NoAAAA', ['contentkind' => 'tlds', 'text' => 'example']])]
+	#[TestWith([['NoAAAA'], 'Deny', ['contentkind' => 'regex']])]
+	#[TestWith([['NoAAAA'], 'Deny', ['new' => 'download']])]
+	#[TestWith([['Permit'], 'Permit', ['new' => 'download']])]
+	public function testANewFeedTakesTheActionThatAllEntriesOfTheGroupHave(array $actions, string $want, array $post = []): void
+	{
+		$ids = [self::OWN, self::TYPED];
+		$entries = [];
+		foreach ($actions as $n => $action) {
+			$entries[] = self::use($ids[$n], ['state' => $n === 0 ? 'Disabled' : 'Enabled'] + ($action === NULL ? [] : ['action' => $action]));	// one that is off counts too
+		}
+		self::store([self::typed('a.example', ['id' => self::OWN, 'name' => 'Mine']), self::typed('b.example')], ['B' => [], 'A' => $entries], 'dnsbl');
+		$saved = pfb_feed_save(self::post($post + ['new' => 'typed', 'text' => 'ads.example', 'groups' => ['A', 'B']]), 'dnsbl');
+		$this->assertSame([], $saved['errors']);
+		$items = array_column(config_get_path('installedpackages/' . PFB_GROUPS_SECTIONS['dnsbl'] . '/config'), 'item', 'aliasname');
+		$this->assertEquals(self::use($saved['id'], ['action' => $want]), end($items['A']));
+		$this->assertSame($entries, array_slice($items['A'], 0, -1), 'the other entries stay');
+		$this->assertSame('Deny', $items['B'][0]['action'], 'a group without entries blocks');
+	}
+
+	/** Issue #6571: the page says which action the feed gets in the chosen DNSBL groups; an IP group has none. */
+	public function testThePageSaysWhichActionANewFeedGets(): void
+	{
+		foreach (['dnsbl' => TRUE, 'ipv4' => FALSE] as $gtype => $says) {
+			self::store([], ['A' => []], $gtype);
+			$this->assertSame($says, str_contains(self::text(self::page('feed_edit', ['type' => $gtype])), 'the feed gets the action that all entries of that group have'), $gtype);
+		}
+		self::store([self::own(['id' => self::DOMAINS, 'name' => 'Domains'])], ['A' => [self::use(self::DOMAINS)]], 'dnsbl');
+		$variant = self::text(self::page('feed_edit', ['type' => 'dnsbl', 'id' => self::DOMAINS, 'variant' => 'on']));
+		$this->assertStringContainsString('The groups that use your version', $variant);
+		$this->assertStringNotContainsString('all entries of that group have', $variant, 'an own version keeps the action of the feed it replaces');
+	}
+
 	/** No interface and no script for what is typed, and no Never: its names would not be looked up. */
 	public function testACustomSourceHasItsTextAndNoDownload(): void
 	{

@@ -165,7 +165,7 @@ if ($id === '' || $variant) {
 		$section->addInput(new Form_StaticText(pfb_text('feed.groups.label'), pfb_text_html('feed.groups.none')));
 	} else {
 		$section->addInput(pfb_name_select('groups', pfb_text('feed.groups.label'), $chosen, array_combine($options, $options)))
-			->setHelp($variant ? pfb_text_html('feed.groups.help.variant') : pfb_text_html('feed.groups.help.new'));
+			->setHelp($variant ? pfb_text_html('feed.groups.help.variant') : pfb_text_html('feed.groups.help.new') . ($gtype === 'dnsbl' ? '<div class="infoblock">' . pfb_text_html('feed.groups.help.action') . '</div>' : ''));
 	}
 } else {
 	$links = array();

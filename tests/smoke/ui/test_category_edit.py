@@ -493,6 +493,20 @@ def test_a_feed_is_added_to_a_group_changed_and_deleted(
         _drop_feeds(vm, gtype, "smkfeed", "smkfeed2")
 
 
+def test_a_new_feed_takes_the_action_of_its_dnsbl_group(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """Issue #6571: a feed joins a group whose entries all have Permit with Permit."""
+    vm = smoke_vm
+    rowid = _free_rowid(vm, CFG_DNSBL)
+    source = new_source("smk-permit.example", "smkpermit_typed") | {"action-0": "Permit"}
+    try:
+        _post_form(webui, _dnsbl_payload(rowid, "smkpermit") | source)
+        _save_feed(webui, "dnsbl", name="smkfeed", url="https://192.0.2.1/list.txt", groups=["smkpermit"])
+        assert [e["action"] for e in _stored(vm, f"{CFG_DNSBL}/{rowid}/item")] == ["Permit", "Permit"]
+    finally:
+        _del_rowid(vm, CFG_DNSBL, rowid)
+        _drop_feeds(vm, "dnsbl", "smkfeed", "smkpermit_typed")
+
+
 def test_an_address_that_core_refuses_is_not_saved(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
     """Core's reason is shown for an address inside the network, and nothing is stored (issue #4510)."""
     vm = smoke_vm

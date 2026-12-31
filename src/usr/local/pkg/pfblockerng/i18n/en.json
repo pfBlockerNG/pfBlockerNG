@@ -1303,6 +1303,7 @@
 	"feed.frequency.section": "Updates",
 	"feed.frequency.section.typed": "Domain Name Lookups",
 	"feed.frequency.week": "Weekly",
+	"feed.groups.help.action": "In each group, the feed gets the action that all entries of that group have. It gets **Deny** if the group is empty, if the actions differ, or if that action is **No AAAA** and the feed cannot have it.",
 	"feed.groups.help.new": "The groups that get this feed. You can also add it later, in the editor of a group.",
 	"feed.groups.help.variant": "The groups that use your version instead of the predefined feed from now on. The others keep the predefined one.",
 	"feed.groups.label": "Used by Groups",

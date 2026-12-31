@@ -1303,6 +1303,7 @@
 	"feed.frequency.section": "Mises à jour",
 	"feed.frequency.section.typed": "Résolution des noms de domaine",
 	"feed.frequency.week": "Chaque semaine",
+	"feed.groups.help.action": "Dans chaque groupe, la liste reçoit l'action commune à tous les éléments du groupe. Si le groupe est vide ou si les actions diffèrent, elle reçoit **Refuser**. C'est aussi le cas si tous les éléments utilisent **Sans AAAA** et que la liste est incompatible avec cette action.",
 	"feed.groups.help.new": "Groupes auxquels ajouter cette liste. Vous pouvez aussi l'ajouter plus tard dans l'éditeur de groupe.",
 	"feed.groups.help.variant": "Groupes qui utiliseront désormais votre version au lieu de la liste prédéfinie. Les autres conserveront la liste prédéfinie.",
 	"feed.groups.label": "Groupes utilisant la liste",
