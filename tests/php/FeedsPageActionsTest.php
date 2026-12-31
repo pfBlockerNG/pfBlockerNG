@@ -8,6 +8,7 @@ use PHPUnit\Framework\TestCase;
 
 /** Issue #6676 -- the actions of a row of the Feeds page are plain icons, with their words for a mouse and for a screen reader. */
 #[CoversFunction('pfb_feeds_rows_html')]
+#[CoversFunction('pfb_feed_account_html')]
 #[CoversFunction('pfb_feed_address_html')]
 #[CoversFunction('pfb_feeds_add_html')]
 #[CoversFunction('pfb_feeds_finder_html')]
@@ -54,6 +55,7 @@ final class FeedsPageActionsTest extends TestCase
 		return array_map(static function ($icon): array {
 			self::assertSame($icon->getAttribute('title'), $icon->getAttribute('aria-label'));
 			self::assertSame($icon->hasAttribute('href') ? NULL : 'img', $icon->getAttribute('role'));
+			self::assertSame(str_starts_with((string) $icon->getAttribute('href'), 'http') ? ['_blank', 'noopener noreferrer'] : [NULL, NULL], [$icon->getAttribute('target'), $icon->getAttribute('rel')]);
 			self::assertStringStartsWith('pfb-action fa-solid fa-', $icon->className);
 			return [substr($icon->className, 23), $icon->getAttribute('href'), $icon->getAttribute('title')];
 		}, iterator_to_array($cell->querySelectorAll('a, i')));
