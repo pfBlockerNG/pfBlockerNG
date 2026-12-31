@@ -41,7 +41,7 @@ type Config struct {
 	DNSName                              string
 	DDR                                  bool
 	DDRDoH443, NameAnswers, ListenerInfo []string // ADDR; LOCAL=ADDR[,ADDR]; IP=BASE64UTF8 (each listener's interface)
-	NoModule, ReplyLog                   bool     // DNSBL off; with it, log the replies relayed
+	NoModule, ReplyLog                   bool     // DNSBL off; with it, log the replies
 	Unbound                              string   // Unbound's PROXYv2 HOST:PORT; "" is Standalone
 	Limits                               Limits   // the zero value is every default
 	Forward                              forward.Config

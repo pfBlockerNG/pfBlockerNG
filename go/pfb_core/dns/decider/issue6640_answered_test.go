@@ -53,6 +53,6 @@ func TestAnAnswerThatTheDeciderWasNotAskedForIsLoggedAndCounted(t *testing.T) {
 	}
 	on.Answered(a[:10], other, nil, "UDP", "", "") // no query: nothing to log
 	if len(b.rows) != 1 {
-		t.Errorf("a query that cannot be read: rows %q", b.rows[1:])
+		t.Errorf("a query that cannot be read: rows %q, want the one before it", b.rows)
 	}
 }

@@ -516,7 +516,7 @@ Its target name is the DNS name (below): there is no predefined name, and DDR wi
 
 With `--ddr`, after the Resolver ACL (a refused client still gets REFUSED, a denied one nothing) and before the decider, the
 gateway answers every query for a name at or under `resolver.arpa.` itself, on every transport, but for the queries it leaves to the others
-(below); the decider never sees it and nothing is written to the reply log. Names match case-insensitively (ASCII) and the question is echoed as received.
+(below); the decider decides none of them, and the DNS Reply log has each reply with the type `local`. Names match case-insensitively (ASCII) and the question is echoed as received.
 
 - `_dns.resolver.arpa. SVCB` over plain UDP or TCP, received on address L: one ServiceMode record (TTL 300) per transport
   listening on L, while a certificate is loaded: DoH priority 1 (`alpn=h2`, `dohpath=/dns-query{?dns}`), DoT priority 2
@@ -566,7 +566,7 @@ answers a query for exactly the DNS name itself, on every transport, when LOCAL 
 Unbound). When the requested family is available, the reply is NOERROR with AA, RA and the query's RD, one
 record of TTL 300 owned by the name as asked (its case kept), and an EDNS OPT echoed as DDR's replies do.
 When that family is absent, the local reply is NOERROR/NODATA with an SOA for negative caching, not a public/upstream answer.
-In either case the decider never sees the query and nothing is written to the reply log.
+In either case the decider does not decide the query, and the DNS Reply log has the reply with the type `local`.
 An address without a table entry still delegates to the decider and Unbound. On DoT, DoH and DoQ LOCAL is the address the connection reached
 (after any PROXY header); DDR still sees only plain DNS.
 

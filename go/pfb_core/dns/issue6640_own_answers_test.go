@@ -1,6 +1,8 @@
 package dns
 
 import (
+	"bytes"
+	"io"
 	"net"
 	"net/netip"
 	"slices"
@@ -64,15 +66,10 @@ func TestWhatPfBDNSAnswersItselfHasADNSReplyRow(t *testing.T) {
 	}
 }
 
-// askFrom asks addr for a name as client, and waits for the reply.
-func askFrom(t *testing.T, network, client string, addr netip.AddrPort, name string, qtype dnsmessage.Type) {
+// askFrom is the reply of addr to client for a name.
+func askFrom(t *testing.T, network, client string, addr netip.AddrPort, name string, qtype dnsmessage.Type) []byte {
 	t.Helper()
-	msg := dnsmessage.Message{Header: dnsmessage.Header{ID: 9, RecursionDesired: true}, Questions: []dnsmessage.Question{{
-		Name: dnsmessage.MustNewName(name + "."), Type: qtype, Class: dnsmessage.ClassINET}}}
-	wire, err := msg.Pack()
-	if err != nil {
-		t.Fatal(err)
-	}
+	wire := ddrQuery(t, 9, name+".", qtype, 0)
 	d := net.Dialer{LocalAddr: &net.UDPAddr{IP: net.ParseIP(client)}, Timeout: watchdog}
 	if network == "tcp" {
 		d.LocalAddr = &net.TCPAddr{IP: net.ParseIP(client)}
@@ -84,13 +81,12 @@ func askFrom(t *testing.T, network, client string, addr netip.AddrPort, name str
 	defer func() { _ = c.Close() }()
 	if network == "tcp" {
 		tcpSend(t, c, wire)
-		tcpReply(t, c)
-		return
+		return tcpReply(t, c)
 	}
 	if _, err := c.Write(wire); err != nil {
 		t.Fatal(err)
 	}
-	udpReply(t, c.(*net.UDPConn))
+	return udpReply(t, c.(*net.UDPConn))
 }
 
 // Scenario (#6640): an answer of pfB-DNS's own is logged under the transport and the listener it came by
@@ -98,30 +94,35 @@ func askFrom(t *testing.T, network, client string, addr netip.AddrPort, name str
 // WHEN a client asks for the record over UDP, on a socket for all addresses, DoT, DoH and DoQ
 // THEN the decider is told of each answer once, and a failure of it costs no client its reply.
 func TestAnOwnAnswerIsLoggedUnderItsTransport(t *testing.T) {
-	for want, ask := range map[string]func(*testing.T, *rig, tlsMaterial){
-		"UDP": func(t *testing.T, r *rig, _ tlsMaterial) {
+	for want, ask := range map[string]func(*testing.T, *rig, tlsMaterial) []byte{
+		"UDP": func(t *testing.T, r *rig, _ tlsMaterial) []byte {
 			l, err := bindPlain("0.0.0.0", 0)
 			if err != nil {
 				t.Fatal(err)
 			}
 			r.g.serve(l)
-			askFrom(t, "udp", clientAllowed, netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), l.addr().Port()), "nas.example", dnsmessage.TypeA)
+			return askFrom(t, "udp", clientAllowed, netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), l.addr().Port()), "nas.example", dnsmessage.TypeA)
 		},
-		"DoT": func(t *testing.T, r *rig, m tlsMaterial) {
+		"DoT": func(t *testing.T, r *rig, m tlsMaterial) []byte {
 			c := dialDoT(t, r.serveDoT(m), m, clientAllowed)
 			tcpSend(t, c, buildQuery(t, 7, "nas.example.", true))
-			tcpReply(t, c)
+			return tcpReply(t, c)
 		},
-		"DoH": func(t *testing.T, r *rig, m tlsMaterial) {
+		"DoH": func(t *testing.T, r *rig, m tlsMaterial) []byte {
 			c := newDoHClient(t, r.serveDoH(m), m, dohOptions{source: clientAllowed})
 			resp, err := c.http.Do(c.get(dnsParam(buildQuery(t, 0, "nas.example.", true))))
 			if err != nil {
 				t.Fatal(err)
 			}
-			_ = resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return body
 		},
-		"DoQ": func(t *testing.T, r *rig, m tlsMaterial) {
-			dialDoQ(t, r.serveDoQ(m), m, clientAllowed).query(doqQuery(t, "nas.example."))
+		"DoQ": func(t *testing.T, r *rig, m tlsMaterial) []byte {
+			return dialDoQ(t, r.serveDoQ(m), m, clientAllowed).query(doqQuery(t, "nas.example."))
 		},
 	} {
 		t.Run(want, func(t *testing.T) {
@@ -134,7 +135,9 @@ func TestAnOwnAnswerIsLoggedUnderItsTransport(t *testing.T) {
 					panic("a fault of the row writer")
 				}
 			}})
-			ask(t, r, newTLSMaterial(t))
+			if reply := ask(t, r, newTLSMaterial(t)); !bytes.Contains(reply, []byte{192, 0, 2, 77}) {
+				t.Errorf("the client got %x, want the address of the record", reply)
+			}
 			select {
 			case got := <-told:
 				if !slices.Equal(got, []string{clientAllowed, want, "127.0.0.1", "LAN"}) || len(told) != 0 {

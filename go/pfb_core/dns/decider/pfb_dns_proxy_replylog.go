@@ -4,6 +4,7 @@
 // file. The rows are the module mode's, call for call: the pass after Unbound's reply (MODDONE) logs a "reply" row, and a
 // SERVFAIL (Unbound's, or the proxy's own when Unbound stays silent) goes through the servfail callback as it does in module
 // mode, which makes a SERVFAIL Unbound sent a client two rows there and here; the firewall itself gets one.
+// What pfB-DNS answers without the decider goes through the same row writer in both modes (Answered, issue #6640).
 //
 // What init_standard would have set up for that one function is all that is set up: the DNS Reply Logging switch, the
 // RCODE names, an empty noAAAA table, the GeoIP reader (as the module opens it, when its database is installed) and the log
@@ -41,7 +42,7 @@ func (m *pfbUnbound) closeReplyLog() {
 	m.closeMaxmind()
 }
 
-// Answered logs and counts reply, a whole message that the caller gave clientIP itself instead of asking Resolve (#6640), as Unbound's
+// Answered logs reply, and counts the query with DNSBL on: a whole message that the caller gave clientIP itself instead of asking Resolve (#6640), as Unbound's
 // local data was: with the type local. It does not wait.
 func (f *Frontend) Answered(wire []byte, clientIP string, reply []byte, transport, listenerIP, listenerInterface string) {
 	if f.module == nil && f.replyLog == nil {
@@ -62,7 +63,7 @@ func (f *Frontend) logReply(mType string, query *dnswire.Message, clientIP strin
 	}
 }
 
-// replyRow is ReplyLog._log, for a row of mType; reply is nil when Unbound did not answer, else at least a header (Frontend.ask).
+// replyRow is ReplyLog._log, for a row of mType; reply is nil when Unbound did not answer, else at least a header (Frontend.ask, Answered).
 func (f *Frontend) replyRow(mType string, query *dnswire.Message, clientIP string, reply []byte, transport, listenerIP, listenerInterface string) error {
 	m := cmp.Or(f.module, f.replyLog)
 	question := query.Questions[0]

@@ -247,7 +247,7 @@ radvd 2.20 (S1, S1s), P1 has `radvd-2.20`, and radvd's `DNR` block exists only o
   changes do (`pfblockerng.inc:4627-4628`).
 - Scope: with `--ddr`, after the ACL check and before the decider, the gateway answers every query for a name at or
   under `resolver.arpa.` itself, on every transport. Refused or denied clients get what they get today. These answers
-  are not sent to the decider and are not written to the DNS reply log.
+  are not sent to the decider for a decision; the DNS Reply log has them with the type `local` (issue #6640).
 - Designation is given only over plain DNS (UDP and TCP), the transport RFC 9462 §4 defines it for, and the one where
   the gateway's local address is the address the client queried. Over DoT, DoH and DoQ the client already uses an
   encrypted resolver, and for DoH behind a front end the local address is the front end's backend address, not the
