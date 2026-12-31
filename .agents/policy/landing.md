@@ -202,7 +202,9 @@ Poll until every **required** check complete, excluding only the advisory contex
 - **To take it out yourself:** "Remove from queue" on the PR page, or
   `gh api graphql -f query='mutation{dequeuePullRequest(input:{id:"<PR node ID>"}){clientMutationId}}'`.
   Checks still running, so not queued yet: `gh pr merge N --disable-auto`.
-- **Never pass `--admin`:** it lands past the queue. Only the owner does that, in an emergency.
+- **Never pass `--admin`, never push to `devel`** (owner, 2026-12-31). GitHub allows both to the owner's
+  account, which agents use, but the right is the owner's alone: no agent lands past the queue, the check
+  or an open review thread. Exception: the coordinator, for one PR, on the owner's word.
 - After `MERGED`: fetch `origin`, require GitHub's signature on the landed commit, and compare the
   PR's head with `reviewed_sha`. A newer head did not land: keep branch and worktree, and take the
   newer commits to a new PR. Triage the comments that arrived since the sweep; fixes go to a new PR too.
