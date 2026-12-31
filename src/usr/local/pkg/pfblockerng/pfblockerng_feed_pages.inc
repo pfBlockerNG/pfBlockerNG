@@ -792,8 +792,10 @@ function pfb_feeds_rows_html(string $gtype): string {
 			'skip_cert' => pfb_text_html('feed.skip_cert.mark'),
 			'old_tls'   => pfb_text_html('feed.old_tls.mark'),
 		} . '</div>', pfb_feed_tls_cells($feed)));
-		$delete = $uses !== [] ? '' : ' <button type="submit" name="delete" value="' . htmlspecialchars($feed['id']) . '" class="btn btn-xs btn-danger" aria-label="'
-			. pfb_text_html('feeds.delete.label', ['name' => (string) ($feed['name'] ?? '')]) . '"><i class="fa-solid fa-trash-can icon-embed-btn no-confirm" aria-hidden="true"></i>' . pfb_text_html('common.delete') . '</button>';
+		$edit = pfb_text_html('feeds.edit.label', ['name' => (string) ($feed['name'] ?? '')]);
+		$remove = pfb_text_html('feeds.delete.label', ['name' => (string) ($feed['name'] ?? '')]);
+		$delete = $uses !== [] ? '' : ' <button type="submit" name="delete" value="' . htmlspecialchars($feed['id']) . "\" class=\"btn btn-xs btn-danger\" aria-label=\"{$remove}\" title=\"{$remove}\">"
+			. '<i class="fa-solid fa-fw fa-trash-can no-confirm" aria-hidden="true"></i><span class="sr-only">' . pfb_text_html('common.delete') . '</span></button>';
 		$html .= "<tr><td><a href=\"" . htmlspecialchars(pfb_feed_url($gtype, $feed['id'])) . "\">{$name}</a>{$marks}</td><td>{$kinds[$kind]}</td><td class=\"pfb-address\">"
 			. match (TRUE) {
 				$kind === PFB_FEED_TYPED       => '',
@@ -801,8 +803,8 @@ function pfb_feeds_rows_html(string $gtype): string {
 				default                        => pfb_feed_address_html((string) ($feed['url'] ?? '')),
 			} . '</td><td>' . htmlspecialchars($frequency) . "{$state}</td><td>"
 			. (implode(', ', pfb_feed_use_links($gtype, $uses)) ?: pfb_text_html('feeds.unused')) . '</td><td class="text-nowrap"><a class="btn btn-xs btn-info" href="'
-			. htmlspecialchars(pfb_feed_url($gtype, $feed['id'])) . '" aria-label="' . pfb_text_html('feeds.edit.label', ['name' => (string) ($feed['name'] ?? '')])
-			. '"><i class="fa-solid fa-pencil icon-embed-btn" aria-hidden="true"></i>' . pfb_text_html('common.edit') . "</a>{$delete}</td></tr>\n";
+			. htmlspecialchars(pfb_feed_url($gtype, $feed['id'])) . "\" aria-label=\"{$edit}\" title=\"{$edit}\"><i class=\"fa-solid fa-fw fa-pencil\" aria-hidden=\"true\"></i><span class=\"sr-only\">"
+			. pfb_text_html('common.edit') . "</span></a>{$delete}</td></tr>\n";
 	}
 	return $html === '' ? '<tr><td colspan="6">' . pfb_text_html('feeds.none') . '</td></tr>' : $html;
 }
