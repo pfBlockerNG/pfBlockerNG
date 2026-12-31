@@ -205,7 +205,7 @@ final class SyncPolicyStatusPanelTest extends TestCase
 		return ['accepted_digest' => str_repeat('c', 64)] + self::receive();
 	}
 
-	/** Issues #6595 and #6646: an open inbound permit or an inverted list is in effect on this node, so its line has the page's warning mark; a missing token has none. */
+	/** Issues #6595 and #6646: the settings make an open inbound permit or an inverted list on this node, so its line has the page's warning mark; a missing token has none. */
 	public function testALineAboutARuleInEffectHasTheWarningMark(): void
 	{
 		$permit = pfb_sync_effective_findings(['open_permits' => ['IPv4 group <G>']])[0];
@@ -219,6 +219,18 @@ final class SyncPolicyStatusPanelTest extends TestCase
 		$cell     = $this->cell($this->receiverPanel(self::accepting(), NULL, self::findings($inverted, 'MaxMind: license key missing')), 'findings');
 		$this->assertStringContainsString("<li>{$mark}The IPv4 group G has Invert Source enabled. Its Permit Inbound rule applies to every address that is not in the group. ", $cell);
 		$this->assertSame(1, substr_count($cell, 'text-danger'));
+
+		$unwritten = pfb_sync_effective_findings(['rules_unwritten' => ['inbound']])[0];	// issue #6657: a Deny that was not written leaves traffic open
+		$cell      = $this->cell($this->receiverPanel(self::accepting(), NULL, self::findings($unwritten, 'MaxMind: license key missing')), 'findings');
+		$this->assertStringContainsString("<li>{$mark}The last Update wrote no firewall rules, neither inbound nor outbound, because no interface is selected under Inbound Firewall Rules. ", $cell);
+		$this->assertSame(1, substr_count($cell, 'text-danger'));
+
+		// While no rule was written, the page cannot tell whether an earlier Update wrote the rule of a line, so it does not say that the rule is active
+		$open = pfb_sync_effective_findings(['open_permits' => ['IPv4 group G']])[0];
+		$this->assertStringContainsString('The rule is active on this firewall.', $this->cell($this->receiverPanel(self::accepting(), NULL, self::findings($open, $inverted)), 'findings'));
+		$cell = $this->cell($this->receiverPanel(self::accepting(), NULL, self::findings($unwritten, $open, $inverted)), 'findings');
+		$this->assertSame(2, substr_count($cell, 'The rule may be active on this firewall.'));
+		$this->assertStringNotContainsString('The rule is active on this firewall.', $cell);
 	}
 
 	/** @return array{time:?int,findings:list<string>} */

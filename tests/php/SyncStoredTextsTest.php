@@ -46,14 +46,14 @@ final class SyncStoredTextsTest extends TestCase
 		return pfb_sync_effective_findings(['maxmind_missing' => ['license key', 'account ID'], 'geoip_token_missing' => 'IPinfo', 'asn_token_missing' => 'IPinfo',
 			'top1m_token_missing' => TRUE, 'reserved_headers' => ['Mine (pfblockernglistsv4)'], 'blacklist_missing' => ['regprov'],
 			'open_permits' => ['IPv6 group Mine', 'GeoIP North America'],
-			'inverted_lists' => [['Invert Source', 'inbound Permit', 'IPv4 group Mine'], ['Invert Destination', 'outbound Deny', 'IPv6 group Mine']], 'drift' => TRUE]);
+			'inverted_lists' => [['Invert Source', 'inbound Permit', 'IPv4 group Mine'], ['Invert Destination', 'outbound Deny', 'IPv6 group Mine']], 'rules_unwritten' => ['outbound'], 'drift' => TRUE]);
 	}
 
 	/** Each sentence has a text of its own in each language, with its value in it; what stores it still says it so. */
 	public function testEachStoredSentenceHasATextInEachLanguage(): void
 	{
 		$stored = [...self::findings(), 'pfb_sync_policy_merge: invalid incoming value at pfblockerngblacklist/item/0', 'pfb_sync_policy_merge: invalid current value at pfblockerngblacklist/item/0'];
-		$this->assertCount(14, $stored);
+		$this->assertCount(15, $stored);
 		foreach (self::STORED as $file => $sentences) {
 			$source = (string) file_get_contents(dirname(__DIR__, 2) . "/src/usr/local/pkg/pfblockerng/{$file}");
 			$source = (string) preg_replace('/^function pfb_sync_stored_text\(.*?^}/ms', '', $source);	// it has each sentence itself
@@ -116,6 +116,48 @@ final class SyncStoredTextsTest extends TestCase
 		}
 	}
 
+	/** Issue #6657: the line about rules that were not written names the section of the IP tab as that tab does, in the language. */
+	public function testRulesThatWereNotWrittenNameTheSectionInTheLanguage(): void
+	{
+		$french = json_decode((string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/i18n/fr.json'), TRUE);
+		config_set_path('system/language', 'fr');
+		$line = static fn(string ...$sides): string => pfb_sync_stored_text(pfb_sync_effective_findings(['rules_unwritten' => $sides])[0]);
+		[$in, $out] = [$french['ip.inbound_rules.label'], $french['ip.outbound_rules.label']];
+		$this->assertStringContainsString($in, $line('inbound'));
+		$this->assertStringNotContainsString($out, $line('inbound'));
+		$this->assertStringContainsString($out, $line('outbound'));
+		$this->assertStringNotContainsString($in, $line('outbound'));
+		$both = $line('inbound', 'outbound');
+		$this->assertStringContainsString($in, $both);
+		$this->assertStringContainsString($out, $both);
+		$this->assertNotSame($stored = PFB_SYNC_RULES_UNWRITTEN . 'no interface is selected under Inbound Firewall Rules; fix it on the IP tab of this node)', $line('inbound'));
+		$this->assertSame($stored = PFB_SYNC_RULES_UNWRITTEN . 'of a newer version', pfb_sync_stored_text($stored));
+		foreach (['fr', 'pt_BR'] as $language) {	// a key that a language lacks is shown in English, so it has to be there
+			$texts = json_decode((string) file_get_contents(dirname(__DIR__, 2) . "/src/usr/local/pkg/pfblockerng/i18n/{$language}.json"), TRUE);
+			$this->assertArrayHasKey('sync.finding.rules_unwritten', $texts, $language);
+			$this->assertArrayHasKey('sync.finding.rules_unwritten.both', $texts, $language);
+		}
+	}
+
+	/** Issue #6657: while no rule was written, a line about a rule says in each language that the rule may be active, not that it is. */
+	public function testALineAboutARuleDoesNotSayThatItIsActiveWhileNoRuleWasWritten(): void
+	{
+		$lines = array_values(array_filter(self::findings(), static fn(string $line): bool => pfb_sync_finding_warns($line) && !str_starts_with($line, PFB_SYNC_RULES_UNWRITTEN)));
+		$this->assertCount(4, $lines);
+		foreach (['en', 'fr', 'pt_BR'] as $language) {
+			config_set_path('system/language', $language);
+			$texts = json_decode((string) file_get_contents(dirname(__DIR__, 2) . "/src/usr/local/pkg/pfblockerng/i18n/{$language}.json"), TRUE);
+			[$is, $may] = [$texts['sync.finding.rule_active'], $texts['sync.finding.rule_may_be_active']];
+			$this->assertNotSame($is, $may);
+			foreach ($lines as $line) {
+				$this->assertStringContainsString($is, pfb_sync_stored_text($line), $language);
+				$this->assertStringNotContainsString($may, pfb_sync_stored_text($line), $language);
+				$this->assertStringContainsString($may, pfb_sync_stored_text($line, TRUE), $language);
+				$this->assertStringNotContainsString($is, pfb_sync_stored_text($line, TRUE), $language);
+			}
+		}
+	}
+
 	/** A sentence of a newer version, and the words of a peer or of pfSense, are shown as they are stored. */
 	public function testAnotherSentenceIsShownAsItIsStored(): void
 	{
@@ -136,7 +178,8 @@ final class SyncStoredTextsTest extends TestCase
 	public function testThePanelsShowTheTextsInTheLanguage(): void
 	{
 		config_set_path('system/language', 'pt_BR');
-		$shown = static fn(string $sentence): string => htmlspecialchars(pfb_sync_stored_text($sentence), ENT_QUOTES);
+		// the findings have the line of rules that were not written, so the lines about a rule say that it may be active
+		$shown = static fn(string $sentence): string => htmlspecialchars(pfb_sync_stored_text($sentence, TRUE), ENT_QUOTES);
 		$reload = 'firewall reload not confirmed; pending changes kept';
 		$receiver = pfb_sync_receiver_panel(['accepted_digest' => 'd', 'last' => ['time' => 1, 'outcome' => 'refused', 'reason' => 'syncscope is not policy'],
 			'apply' => ['time' => 1, 'outcome' => 'failed', 'reason' => $reload]], FALSE, ['time' => 1, 'findings' => self::findings()], []);
