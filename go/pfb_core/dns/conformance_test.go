@@ -197,6 +197,12 @@ func (s conformShape) query(t *testing.T, id uint16, name string, typ dnsmessage
 // conformLongest is a blocked name as long as one can be.
 var conformLongest = strings.Repeat(strings.Repeat("x", 63)+".", 3) + strings.Repeat("x", 47) + ".empty.example."
 
+// The extended DNS errors of a blocked name (RFC 8914 4).
+const (
+	edeForged  = 4
+	edeBlocked = 15
+)
+
 // conformPaths are the ways to an answer. The question of the reply must keep the capitals of the name.
 var conformPaths = []struct {
 	what, source, name string
@@ -217,14 +223,14 @@ var conformPaths = []struct {
 	{"an unknown name of the system's domain", clientAllowed, "Printer.lan.example.", dnsmessage.TypeA, dnsmessage.RCodeNameError, true, false, 0, 0},
 	{"the reverse of a private address", clientAllowed, "1.2.168.192.In-addr.arpa.", dnsmessage.TypePTR, dnsmessage.RCodeNameError, true, false, 0, 0},
 	{"localhost", clientAllowed, "Localhost.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, false, false, 0, 0},
-	{"a blocked name", clientAllowed, "Ads.example.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, false, false, 0, 4},
-	{"a blocked name, no data", clientAllowed, "Ads.example.", dnsmessage.TypeMX, dnsmessage.RCodeSuccess, true, false, 0, 15},
-	{"a blocked name, IPv6", clientAllowed, "Ads.example.", dnsmessage.TypeAAAA, dnsmessage.RCodeSuccess, false, false, 0, 4},
-	{"a name blocked with NXDOMAIN", clientAllowed, "Nx.example.", dnsmessage.TypeA, dnsmessage.RCodeNameError, false, false, 0, 15},
-	{"a name blocked with NODATA", clientAllowed, "Empty.example.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, true, false, 0, 15},
-	{"a blocked name of 255 bytes", clientAllowed, conformLongest, dnsmessage.TypeA, dnsmessage.RCodeSuccess, true, false, 0, 15},
-	{"a name with a blocked CNAME target", clientAllowed, "Alias.example.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, false, true, 0, 4},
-	{"a blocked server for DNS over HTTPS", clientAllowed, "Doh.example.", dnsmessage.TypeA, dnsmessage.RCodeNameError, false, false, 0, 15},
+	{"a blocked name", clientAllowed, "Ads.example.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, false, false, 0, edeForged},
+	{"a blocked name, no data", clientAllowed, "Ads.example.", dnsmessage.TypeMX, dnsmessage.RCodeSuccess, true, false, 0, edeBlocked},
+	{"a blocked name, IPv6", clientAllowed, "Ads.example.", dnsmessage.TypeAAAA, dnsmessage.RCodeSuccess, false, false, 0, edeForged},
+	{"a name blocked with NXDOMAIN", clientAllowed, "Nx.example.", dnsmessage.TypeA, dnsmessage.RCodeNameError, false, false, 0, edeBlocked},
+	{"a name blocked with NODATA", clientAllowed, "Empty.example.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, true, false, 0, edeBlocked},
+	{"a blocked name of 255 bytes", clientAllowed, conformLongest, dnsmessage.TypeA, dnsmessage.RCodeSuccess, true, false, 0, edeBlocked},
+	{"a name with a blocked CNAME target", clientAllowed, "Alias.example.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, false, true, 0, edeForged},
+	{"a blocked server for DNS over HTTPS", clientAllowed, "Doh.example.", dnsmessage.TypeA, dnsmessage.RCodeNameError, false, false, 0, edeBlocked},
 	{"No AAAA", clientAllowed, "V4.example.", dnsmessage.TypeAAAA, dnsmessage.RCodeSuccess, true, false, 0, 0},
 	{"SafeSearch", clientAllowed, "Search.example.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, false, false, 0, 0},
 	{"a relayed answer", clientAllowed, "Www.example.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, false, true, 0, 0},

@@ -100,6 +100,13 @@ const (
 	edeBlocked = 15 // it gave none: "on a blocklist due to an internal security policy imposed by the operator"
 )
 
+// The option that carries the error (RFC 8914 2), in an OPT record (RFC 6891 6.1.2).
+const (
+	optExtendedError = 15 // OPTION-CODE
+	extendedErrorLen = 2  // OPTION-LENGTH: the code alone, without a text
+	optionHeaderLen  = 4  // OPTION-CODE and OPTION-LENGTH
+)
+
 // explained is a reply built here with the extended DNS error why, for a client with EDNS. The reply ends with an OPT record without
 // options then. The error has no text, which would tell the client's software about the lists and policies. A block's reply stays below the
 // 512 bytes that every UDP client takes.
@@ -107,8 +114,8 @@ func explained(query *dnswire.Message, wire []byte, why uint16) []byte {
 	if why == 0 || wire == nil || optOf(query) == nil {
 		return wire
 	}
-	wire[len(wire)-1] = 6
-	return append(wire, 0, 15, 0, 2, byte(why>>8), byte(why))
+	wire[len(wire)-1] = optionHeaderLen + extendedErrorLen // RDLENGTH, the end of an OPT record without options
+	return append(wire, 0, optExtendedError, 0, extendedErrorLen, byte(why>>8), byte(why))
 }
 
 // rendered is the module's replacement message, addressed to this client, with its rcode, and whether it was replaced
