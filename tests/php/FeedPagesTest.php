@@ -635,6 +635,8 @@ final class FeedPagesTest extends TestCase
 		$this->assertSame([FALSE, TRUE, TRUE], array_map(static fn(string $html): bool => str_contains($html, 'NoAAAA'), $rows));
 		$this->assertStringContainsString('New Custom List, saved with this group', $rows[0]);
 		$this->assertStringContainsString('<small class="pfb-entry-ref text-muted">^ads</small>', $rows[0]);
+		$this->assertSame(['&lt;b&gt;' . str_repeat('x', 56) . '…'], array_map(static fn(string $text): string => preg_match('~pfb-entry-ref text-muted">(.*?)</small>~', pfb_group_row_html('dnsbl', '0', ['value' => 'new|domains|' . base64_encode($text)] + PFB_ENTRY_ROW, $with), $m) === 1 ? $m[1] : '', ['<b>' . str_repeat('x', 90)]), 'only the start of a long line, and no HTML');
+		$this->assertSame('', base64_decode(self::entries(['entry-0' => 'new|domains|' . base64_encode("ads.example\x00"), 'name-0' => 'A'], [], [], 'dnsbl')[1][0]['text']), 'cleaned as in the editor of Custom Lists');
 	}
 
 	/** @return array{0: list<array<string, mixed>>, 1: list<array<string, mixed>>, 2: list<string>} */
@@ -1536,6 +1538,10 @@ final class FeedPagesTest extends TestCase
 		$this->assertSame($stored, $shown());
 		$this->assertSame([], pfb_group_save(self::form('ipv4', 0, ['sort' => 'sort']), 'ipv4', 0)['errors']);
 		$this->assertSame(['A0', 'aa_NL', 'B2', 'b10', 'c', 'a'], $shown());
+
+		self::store([self::own(['id' => self::OPEN, 'name' => 'Aa']), self::own(['name' => 'Mine'])], ['G' => [self::use(self::OPEN), self::use(self::OWN)]]);
+		$this->assertSame([], pfb_group_save(self::form('ipv4', 0, ['sort' => 'sort']), 'ipv4', 0)['errors']);
+		$this->assertSame(['Mine', 'The Open list'], $shown(), 'by the name that the page shows, not by the stored one');
 
 		$category = static fn(string $code): array => ['kind' => 'category', 'state' => 'Enabled', 'provider' => 'ut1', 'category' => $code, 'action' => 'Deny'];
 		self::store([], ['D' => [$category('agressif'), $category('publicite')]], 'dnsbl');
