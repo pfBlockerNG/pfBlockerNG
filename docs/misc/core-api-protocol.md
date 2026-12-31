@@ -2485,7 +2485,7 @@ A `dns_reply` entry, with the columns of `dns_reply.log`:
 | `PFB_REPLY_FROM` | 2 | `reply`, `cache`, `local`, `servfail`, or `resolver` for the box's own query |
 | `PFB_QNAME`, `PFB_QTYPE` | 6, 3 | the name and the type asked for; no name for the DNS root |
 | `PFB_CLIENT` | 7 | the client's address |
-| `PFB_ANSWER`, `PFB_ANSWER_TYPE` | 8, 4 | the answer or why there is none, as `NXDOMAIN`, and its type |
+| `PFB_ANSWER`, `PFB_ANSWER_TYPE` | 8, 4 | the answer or why there is none, as `NXDOMAIN`, or `noAAAA` where No AAAA hides the IPv6 addresses, and its type |
 | `PFB_TTL` | 5 | seconds |
 | `PFB_COUNTRY` | 9 | the ISO code of the address answered |
 | `PFB_TRANSPORT`, `PFB_LISTENER`, `PFB_LISTENER_INTERFACE` | 10, 11, 12 | as above |

@@ -427,9 +427,11 @@ func (m *pfbUnbound) getDetailsReply(mType string, qinfo *queryInfo, qstate *mod
 
 	snap := m.snapshotOf(qstate)
 	var by decidedBy
-	noAAAA := oType == "AAAA" && evaluateNoaaaa(qName, snap.noAAAADB)
+	var noAAAA bool
 	if qstate != nil && qstate.snap != nil {
 		by, noAAAA = qstate.by, qstate.noAAAA // what the layers decided, for the name in any spelling
+	} else {
+		noAAAA = oType == "AAAA" && evaluateNoaaaa(qName, snap.noAAAADB)
 	}
 	// Collect 'python_control' and 'noAAAA' events from inplace_cb_reply.
 	if mType == "reply-x" {

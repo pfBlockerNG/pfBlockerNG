@@ -13,17 +13,17 @@ import (
 // THEN each answer has one row that says noAAAA and is counted once, and an answer that No AAAA does not hide keeps its own row.
 func TestAnAnswerThatNoAAAAHidesHasAReplyRow(t *testing.T) {
 	b := baseline()
-	b.set.Feeds = append(b.set.Feeds, contentOf("", "noaaaa", "1", ".base4.example"))
+	b.noAAAA(".base4.example")
 	b.with(kid, layer("p.kid", nil, func(l *Layer) {
-		l.Set.Feeds = append(l.Set.Feeds, contentOf("", "noaaaa", "1", "kid4.example"))
+		l.noAAAA("kid4.example")
 		l.Set.SafeSearch = []dnsbl.SafeSearch{{Host: "own.example", A: "192.0.2.90", List: "safesearch"}}
 		l.DNS["safeSearch"] = true
 	}))
 	b.with(parent, layer("p.off", nil, func(l *Layer) { l.Off = FeatureNoAAAA }))
 	f := b.open(t)
 	queue := make(chan dbTask, 8)
-	f.module.dbWorker.Store(newDbWorker(f.module, queue))
-	t.Cleanup(func() { f.module.dbWorker.Store(nil) })
+	worker := f.module.dbWorker.Swap(newDbWorker(f.module, queue))
+	t.Cleanup(func() { f.module.dbWorker.Store(worker) }) // which Close stops
 	f.module.sqlite3ResolverCon.Store(true)
 	for _, c := range []struct{ client, name, answer, policy string }{
 		{other, "a.base4.example", "noAAAA", ""},
