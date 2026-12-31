@@ -375,8 +375,8 @@ say by strength first and by order second (issue #6096): what the user permits o
 TOP1M; of equal rules the first layer's decides. No AAAA and SafeSearch, with the DNS over HTTPS list, change the answer: the first layer
 that has one for the name applies it, unless what the earlier layers say together blocks the name (for SafeSearch also the same layer, and the user in any
 layer) or the user permits it in an earlier layer. The names of No AAAA are those of the Custom Lists with this action in the DNSBL groups of the layer
-(issue #6168); they block and permit nothing, and `noAaaa` `off` of a policy turns off those of the later layers. `Bypass All` ends the layers
-with the upstream's answer: no block, SafeSearch or No AAAA, and so does a temporary bypass. A feature a layer has off is off in every
+(issue #6168); they block and permit nothing, and `noAaaa` `off` of a policy turns off those of the later layers. `Bypass All` ends the
+layers: only those before it decide, and what they leave alone gets the upstream's answer. A temporary bypass skips all layers. A feature a layer has off is off in every
 layer after it, except Wildcard Blocking, whose Off is for that layer's groups alone. A client without policies asks Baseline alone. A layer's answer is
 remembered per name and policies asked so far. A name of a CNAME chain is merged the same way. Only the layers with CNAME Validation on block it, but
 what the user permits in any layer lifts a feed's or a setting's block of it. What permits the name asked covers it against the blocks of
@@ -389,8 +389,8 @@ query with the same code in a module of its own, which keeps the verdict of each
 
 The bypass list that versions before this had on the DNSBL page becomes a User Group and a first policy with `Bypass All`
 (`settings.MigrateBypass`): the Update builds the policy into its snapshot, and Core stores it and empties the list once it serves that
-snapshot, so its clients never lose their bypass. When the policy cannot be stored, the Update reports `bypass_migration_refused` and
-the list stays in force.
+snapshot, so its clients never lose their bypass. When the policy cannot be built, the Update reports `bypass_migration_refused` and
+the list stays in force; a failure to store it is only logged, and tried again.
 
 Boot (issues #4303, #4672): config.xml keeps the DNS Resolver on its Listen Port, and the Resolver hook has `rc.bootup` start Unbound on
 loopback instead while pfB-DNS is on, then starts Core, whose gateway takes 53 at its first `ListenersUp` ("Boot: no unfiltered
@@ -491,7 +491,7 @@ and `enforce` rejects and logs them. A change of these settings takes effect wit
   The package's removal flushes the anchors (`pfb_zta_teardown()`), as pfSense would go on evaluating them.*
 - *Monitor. The last rule of `userrules/pfb_zta` logs what is still tagged `pfb_zta_denied` from the clients in the table `pfb_zta_monitor`, only the packet that opens a connection for TCP. It
   is pfB-ZTA's own rule in its own anchor, so Core switches it with a `replace`. The Outpost knows it by its tracker (`link.ZTAMonitorRule`), as
-  pfctl lists no anchor's rules with pf's, and Core writes its events to `ip_match.log` with the feed `pfB-ZTA`. Clients of `Bypass All` are exempt, so they are not logged.*
+  pfctl lists no anchor's rules with pf's, and Core writes its events to `ip_match.log` with the feed `pfB-ZTA`. Clients of `Bypass All` are exempt, so they are not logged, unless a policy before it sets a mode.*
 - *Enforce. The anchor `userrules/pfb_zta_enforce`, which pf evaluates after `userrules/pfb_zta`, rejects what is still tagged `pfb_zta_denied` from the clients in its table `pfb_zta_enforce`, before
   any rule of the administrator. It logs what Monitor logs, with a tracker of its own (`link.ZTAEnforceRule`), and Core writes the events to
   `ip_block.log`. It rejects, and does not drop, so that the client stops at once and the firewall learns its MAC address. A `replace` loads the anchor last; while pf refuses the pinholes of a client, it only takes clients off an Enforce that is on already, all of them if none stays, and puts none on it, and one that turns Enforce off empties it before
