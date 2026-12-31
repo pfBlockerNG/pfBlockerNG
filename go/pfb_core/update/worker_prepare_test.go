@@ -8,6 +8,7 @@ import (
 )
 
 func TestWorkerPreparationFailureNeverPairsOldResultsWithNewAdmission(t *testing.T) {
+	t.Parallel()
 	log := independentLog(t)
 	prior := strings.Replace(validWorkerJSON(t), `"trigger":"apply"`, `"trigger":"manual"`, 1)
 	if err := os.WriteFile(log.Name()+".status", []byte(prior), 0o600); err != nil {

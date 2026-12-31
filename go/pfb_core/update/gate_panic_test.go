@@ -11,6 +11,7 @@ import (
 
 // Scenario (#4986): a panic of what starts or records an Update fails that Update, and the next one starts.
 func TestAnUpdateThatPanicsFailsAndTheNextOneStarts(t *testing.T) {
+	t.Parallel()
 	bad := true
 	var ends []error
 	g := newGate(t, func(context.Context, Request, *os.File) (Result, error) {
@@ -53,6 +54,7 @@ func TestAnUpdateThatPanicsFailsAndTheNextOneStarts(t *testing.T) {
 
 // Scenario (#4986): a Hold whose admission panics fails, and the next one runs.
 func TestAHoldWhoseAdmissionPanicsLeavesTheGateFree(t *testing.T) {
+	t.Parallel()
 	g := New(filepath.Join(t.TempDir(), "update.log"), nil, nil) // newGate's Stop would wait for what stayed locked
 	g.Admit = func(string) (*Admission, error) { panic("boom") }
 	func() {

@@ -16,6 +16,7 @@ import (
 // Major r4671035959: a geoip-format feed reads its country list from the country folder, which the transfer takes as a
 // local folder of its own (FeedPolicy), never through the Outpost's localfeed job.
 func TestAGeoIPFormatFeedBuildsFromTheCountryFolder(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	mkdirs(t, filepath.Join(fx.geoip, "cc"))
 	touch(t, filepath.Join(fx.geoip, "cc", "US_v4.txt"), "93.184.220.0/24\n")
@@ -56,6 +57,7 @@ func deferredActionEdit(t *testing.T, fx *loopFixture) uint64 {
 // Major r4671035976: the apply request is built from the store's index alone; the apply reads the bodies itself, so a
 // damaged body does not keep it from running.
 func TestADamagedBodyDoesNotKeepTheApplyFromRunning(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	g := deferredActionEdit(t, fx)
 	touch(t, filepath.Join(fx.store, "ip-set~Abuse~ipv4."+strconv.FormatUint(g, 10)+".body"), "damaged\n")

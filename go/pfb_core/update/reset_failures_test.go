@@ -100,7 +100,6 @@ func TestASaveOnANewDayWritesNoCountOfTheDayBefore(t *testing.T) {
 
 // The state's lock is exclusive: what holds it keeps every other taker out until it is released.
 func TestTheStatesLockIsExclusive(t *testing.T) {
-	t.Parallel()
 	dir := t.TempDir()
 	lock, err := lockState(dir)
 	if err != nil {

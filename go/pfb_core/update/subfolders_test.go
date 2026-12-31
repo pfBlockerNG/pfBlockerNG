@@ -12,6 +12,7 @@ import (
 // Issue #4450: root writes nothing under Core's folders, so the package creates Core's database folder and no folder in it.
 // An Update makes the list folders it writes in: one on a fresh install, or after a RAM-disk boot, builds and publishes.
 func TestAnUpdateMakesTheListFoldersItWritesIn(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	folders := []string{"original", "dnsbl", "deny", "permit", "match", filepath.Join("match", "generated"), "native", "ET"}
 	for _, d := range folders {
@@ -39,6 +40,7 @@ func TestAnUpdateMakesTheListFoldersItWritesIn(t *testing.T) {
 // Issue #4450: a fresh install has no GeoIP share to move, and the package no longer makes it, so an Update makes the share
 // before Extras downloads into it (the conversion publishes the country folder in it).
 func TestAnUpdateMakesTheGeoIPShareItWritesIn(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	if err := os.RemoveAll(fx.geoip); err != nil {
 		t.Fatal(err)

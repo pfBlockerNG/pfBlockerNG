@@ -15,6 +15,7 @@ import (
 // THEN ip-set/DNSBLIP/ipv6 holds the loopback '::1' alone, and the apply's request carries no issue for it: neither
 // spelling of '::' is a member_refused.
 func TestAStandingDNSBLIPv6ListWithTheUnspecifiedAddressRaisesNoMemberRefused(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)

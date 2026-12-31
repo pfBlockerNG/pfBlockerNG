@@ -88,9 +88,7 @@ func newE2ESandbox(t *testing.T, c e2eCase, listen string) *e2eSandbox {
 	sb.server.Start()
 	t.Cleanup(sb.server.Close)
 	sb.self = filepath.Join(sb.dir, "stand-in")
-	if err := os.WriteFile(sb.self, []byte("#!/bin/sh\n"+e2eEnv+"='"+sb.dir+"' exec '"+self+"'\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	executable(t, sb.self, "#!/bin/sh\n"+e2eEnv+"='"+sb.dir+"' exec '"+self+"'\n")
 	sb.loop = e2eLoop(t, sb.root, sb.self)
 	sb.store = resources.Open(filepath.Join(sb.root, "core/resources"))
 	sb.log = independentLog(t)

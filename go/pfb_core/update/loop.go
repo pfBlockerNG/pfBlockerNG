@@ -47,6 +47,8 @@ type Loop struct {
 	Zoneinfo string `json:"zoneinfo,omitempty"`
 	// UserAgent is what feed hosts are told (--user-agent), free of control characters.
 	UserAgent string `json:"userAgent,omitempty"`
+
+	link *process.Link // to the Outpost; nil, always outside the tests: this process's own
 }
 
 // CheckPath refuses a path the loop cannot be given: one that is not absolute and clean, is not valid UTF-8 (the request is
@@ -199,7 +201,7 @@ func (u *updater) snapshot() error {
 	var backend settings.Backend = settings.NewFileBackend(u.stateDir)
 	switch {
 	case u.loop.SettingsCmd != "":
-		backend = &settings.AdapterBackend{Path: u.loop.SettingsCmd, ReadTimeout: u.readTimeout}
+		backend = &settings.AdapterBackend{Path: u.loop.SettingsCmd, ReadTimeout: u.readTimeout, Link: u.loop.link}
 	case u.loop.SettingsFile != "":
 		backend = &settings.PlatformFile{Path: u.loop.SettingsFile}
 	}

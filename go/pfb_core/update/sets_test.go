@@ -98,6 +98,7 @@ func (fx *loopFixture) everySetKind(t *testing.T) {
 // #4839, the parity: WHEN a whole Update runs with every set's data there THEN the sets its apply is asked to load are the
 // ones Sets names for the same settings: ids, actions and directions.
 func TestAnUpdatePublishesExactlyTheSetsNamed(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.everySetKind(t)
 	cc := filepath.Join(fx.geoip, "cc")
@@ -124,6 +125,7 @@ func TestAnUpdatePublishesExactlyTheSetsNamed(t *testing.T) {
 // #4839: WHEN an Update has no country data, or no DNSBL build has written DNSBLIP's lists THEN every set it publishes is
 // still one Sets names, and the ones that lack their data are named though not published.
 func TestAnUpdateWithoutDataPublishesOnlySetsNamed(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, scope string
 		missing     []string
@@ -182,6 +184,7 @@ func TestAnIDTwoGroupsTakeIsNamedForTheFirst(t *testing.T) {
 //	When the country list changes and an apply Update runs
 //	Then the continent's list holds the changed country list
 func TestAnApplyUpdateRebuildsAChangedContinent(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	cc := filepath.Join(fx.geoip, "cc")
 	mkdirs(t, cc)

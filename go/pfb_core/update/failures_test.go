@@ -108,6 +108,7 @@ func TestAnOpenFailureNamesTheFeedAndItsGroup(t *testing.T) {
 // GIVEN an rsync feed whose daemon refuses the login, and sends it back
 // THEN the failure is rsync's, with its exit code, and holds neither what rsync printed nor the login.
 func TestARefusedRsyncLoginIsAnRsyncFailureWithItsExitCode(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	groupOf(fx, "feeds/ipv4")["feeds"] = []any{map[string]any{"header": "A", "state": "enabled", "format": "rsync",
 		"url": "rsync://192.0.2.9/feeds/list.txt", "credentials": "someuser:hunter2"}}
@@ -361,6 +362,7 @@ func TestAFailureOnTheCopyKeepsItsTimeWhenANewDownloadFailsToo(t *testing.T) {
 
 // GIVEN a download that fails while its count of the day cannot be written THEN the Update fails, and the failure is recorded.
 func TestAFailedDownloadIsRecordedThoughItsCountIsNot(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	u := fx.updater(t, manual())
 	u.stateDir = filepath.Join(fx.root, "gone")

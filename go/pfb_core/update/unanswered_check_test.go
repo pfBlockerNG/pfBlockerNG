@@ -16,6 +16,7 @@ import (
 //	When a scheduled Update checks A, and the download fails
 //	Then no check of A is reported; an occurrence completed before is completed all the same, as "retry-cap-reached", which has no time
 func TestAScheduledUpdateWithoutAnAnswerRecordsNoCheck(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		remove  []string // the suffixes of A's files to remove
 		text    string   // the source's new content
@@ -63,6 +64,7 @@ func TestAScheduledUpdateWithoutAnAnswerRecordsNoCheck(t *testing.T) {
 //
 //	When extra:bl runs, due or not, THEN it is no check; due, its occurrence is completed without one
 func TestABlacklistProviderThatWasNotDownloadedIsNoCheck(t *testing.T) {
+	t.Parallel()
 	for _, due := range [][]string{nil, {"extra:bl"}} {
 		x := extrasBox(t)
 		if err := os.RemoveAll(x.DBDir); err != nil {

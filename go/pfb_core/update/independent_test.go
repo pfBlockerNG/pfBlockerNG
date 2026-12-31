@@ -14,6 +14,7 @@ import (
 
 // The helper is an actual disposable controller, not the process which owns the test.
 func TestIndependentControllerHelper(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("PFB_INDEPENDENT_HELPER") != "1" {
 		return
 	}
@@ -66,6 +67,7 @@ func releaseIndependent(t *testing.T, dir string) {
 }
 
 func TestIndependentWorkerSurvivesControllerDeath(t *testing.T) {
+	t.Parallel()
 	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
 		t.Run(sig.String(), func(t *testing.T) {
 			p, dir := independentProgram(t)
@@ -105,6 +107,7 @@ func TestIndependentWorkerSurvivesControllerDeath(t *testing.T) {
 }
 
 func TestIndependentWorkerContextEndsObservationNotTransaction(t *testing.T) {
+	t.Parallel()
 	p, dir := independentProgram(t)
 	log := independentLog(t)
 	ctx, cancel := context.WithCancel(context.Background())

@@ -14,6 +14,7 @@ import (
 // THEN the failed download is already counted in the Updater's state: a count kept only by the settle would let every
 // failing Update retry the feed without end.
 func TestAFailedDownloadIsCountedThoughTheUpdateFailsLater(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	if err := os.Remove(filepath.Join(fx.src, "A.txt")); err != nil {
 		t.Fatal(err)
@@ -32,6 +33,7 @@ func TestAFailedDownloadIsCountedThoughTheUpdateFailsLater(t *testing.T) {
 // THEN the feeds fail at their script and nothing is counted: only a failed transfer counts against the retry cap, as only
 // pfb_download_failure() logs the FAIL line today's count greps.
 func TestAFeedThatFailsAfterItsTransferIsNotCounted(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	scripts := filepath.Join(fx.root, "scripts")
 	mkdirs(t, scripts)
@@ -53,6 +55,7 @@ func TestAFeedThatFailsAfterItsTransferIsNotCounted(t *testing.T) {
 // THEN its occurrence is completed, as its source answered: else each quarter hour downloads it and notifies the user again. The next apply with a script that works
 // builds the feed.
 func TestAPreScriptThatDoesNotRunCompletesTheOccurrence(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name string
 		open []string

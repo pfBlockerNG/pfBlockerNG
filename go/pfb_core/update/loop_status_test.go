@@ -10,6 +10,7 @@ import (
 // WHEN a loop Update is running THEN the status Core published at its launch, which every Core reads while the worker
 // runs, has no loop member either.
 func TestTheStatusOfARunningLoopUpdateHasNoLoopMember(t *testing.T) {
+	t.Parallel()
 	fx := loopAnswering(t, plainReply)
 	adir := fx.adapterDir
 	started, proceed := filepath.Join(adir, "started"), filepath.Join(adir, "proceed")

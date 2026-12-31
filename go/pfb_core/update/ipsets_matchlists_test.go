@@ -327,6 +327,7 @@ func TestAnUpgradeWritesTheMatchLists(t *testing.T) {
 // WHEN an Update runs, and then another one that downloads the group's source
 // THEN the first writes the list, and the second gives the group its /24 alone, without the addresses.
 func TestAnAliasMatchGroupGetsTheMatchListAtTheNextUpdate(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	mmdb, err := os.ReadFile("../dns/decider/testdata/GeoLite2-Country-Test.mmdb")
 	if err != nil {

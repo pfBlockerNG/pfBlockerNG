@@ -114,6 +114,7 @@ func TestAnApplyUpdateThatDoesNotSucceedLeavesTheFeedPending(t *testing.T) {
 //	When a manual Update of the DNSBL scope runs, or the package is switched off and its apply runs
 //	Then A is still pending
 func TestAnUpdateThatDoesNotBuildThePendingFeedLeavesItPending(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		off  bool
@@ -143,6 +144,7 @@ func TestAnUpdateThatDoesNotBuildThePendingFeedLeavesItPending(t *testing.T) {
 //	When a scheduled Update that names B, or a manual Update that parses the saved downloads again, runs
 //	Then the change of A is applied with it, and nothing is pending any more
 func TestAnotherUpdateAppliesThePendingFeed(t *testing.T) {
+	t.Parallel()
 	for name, req := range map[string]Request{"a scheduled Update": {Trigger: "scheduled", Feeds: []string{"ipv4:B_v4"}}, "a Reload": reload()} {
 		t.Run(name, func(t *testing.T) {
 			fx := newLoopFixture(t)

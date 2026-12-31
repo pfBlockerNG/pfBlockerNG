@@ -15,6 +15,7 @@ import (
 // WHEN two scheduled Updates with nothing due run
 // THEN neither runs the apply: the generation was requested already, and the refusal is the apply's issue.
 func TestAnIDTheApplyRefusedDoesNotRunTheApplyAgain(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	// the stand-in refuses a request that does not name the id it reports failed
 	script(t, filepath.Join(fx.applyDir, "apply.sh"), `req=$(cat); echo run >> '`+fx.applyDir+`/runs'
@@ -39,6 +40,7 @@ printf '%s\n' '{"version":2,"failed":[{"id":"ip-set/Abuse/ipv4","stage":"apply",
 
 // Required fix 5: an ip Update publishes no DNSBLIP set whose list the DNSBL build never wrote.
 func TestAnIPUpdateBeforeAnyDNSBLBuildPublishesNoDNSBLIP(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	if _, err := fx.run(t, Request{Trigger: "manual", Scope: "ip", Force: "none"}); err != nil {
 		t.Fatal(err)
@@ -57,6 +59,7 @@ func TestAnIPUpdateBeforeAnyDNSBLBuildPublishesNoDNSBLIP(t *testing.T) {
 // A damaged body of a set the last apply was requested to load does not fail a nothing-due tick: the tick reads
 // generations from the store's index alone, and the next publication repairs the body.
 func TestADamagedBodyDoesNotFailANothingDueTick(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)

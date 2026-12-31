@@ -34,6 +34,7 @@ func TestCheckPathRefusesAPathThatIsNotValidUTF8(t *testing.T) {
 // WHEN the main log cannot be opened and its path is 1,000 bytes THEN the transcript line and the receipt's failure hold
 // the reason as one bounded line, as a stage failure does.
 func TestAMainLogFailureIsOneBoundedLine(t *testing.T) {
+	t.Parallel()
 	adapter, _ := settingsAdapter(t, plainReply)
 	dir := t.TempDir()
 	for len(dir) < 900 {

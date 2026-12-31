@@ -4,6 +4,7 @@ import "testing"
 
 // The loop hands the worker its settings program: on pfSense an Outpost job, which is no path; anything else must still be one.
 func TestTheLoopTakesAnOutpostJobAsItsSettingsProgram(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		cmd string
 		ok  bool

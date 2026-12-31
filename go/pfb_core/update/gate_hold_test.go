@@ -31,6 +31,7 @@ func TestHoldIsRefusedWhileARetainedWorkerHoldsTheOperationLock(t *testing.T) {
 // issue #4264: Hold runs a short write of what an Update writes (the temporary unlocks' manifest) under the admission an
 // Update takes, so the resource store keeps one writer at a time.
 func TestHoldRunsItsWorkWhileNoUpdateRuns(t *testing.T) {
+	t.Parallel()
 	h := newHold()
 	g := newGate(t, h.run, nil)
 	ran := false
@@ -45,6 +46,7 @@ func TestHoldRunsItsWorkWhileNoUpdateRuns(t *testing.T) {
 }
 
 func TestHoldIsRefusedWhileAnUpdateRuns(t *testing.T) {
+	t.Parallel()
 	h := newHold()
 	g := newGate(t, h.run, nil)
 	if err := g.Start(Request{Trigger: "manual"}, nil); err != nil {
@@ -58,6 +60,7 @@ func TestHoldIsRefusedWhileAnUpdateRuns(t *testing.T) {
 }
 
 func TestHoldReturnsItsWorksErrorAndAnUpdateStartsAfterIt(t *testing.T) {
+	t.Parallel()
 	h := newHold()
 	g := newGate(t, h.run, nil)
 	want := errors.New("the work failed")
@@ -71,6 +74,7 @@ func TestHoldReturnsItsWorksErrorAndAnUpdateStartsAfterIt(t *testing.T) {
 }
 
 func TestHoldIsRefusedAfterStop(t *testing.T) {
+	t.Parallel()
 	h := newHold()
 	g := newGate(t, h.run, nil)
 	g.Stop()
@@ -82,6 +86,7 @@ func TestHoldIsRefusedAfterStop(t *testing.T) {
 
 // While a Hold holds the operation lock, the finished Update it follows stays readable: Hold is no Update.
 func TestAViewDuringAHoldReportsTheFinishedUpdate(t *testing.T) {
+	t.Parallel()
 	log := independentLog(t)
 	finished, exitCode := int64(200), 0
 	if err := writeWorkerState(log.Name()+".status", workerState{
@@ -108,6 +113,7 @@ func TestAViewDuringAHoldReportsTheFinishedUpdate(t *testing.T) {
 
 // A View never sees the operation lock a Hold takes or gives back without seeing the Hold: each is under the Gate's mutex.
 func TestViewsDuringHoldsNeverFail(t *testing.T) {
+	t.Parallel()
 	log := independentLog(t)
 	finished, exitCode := int64(200), 0
 	if err := writeWorkerState(log.Name()+".status", workerState{
@@ -150,6 +156,7 @@ func TestViewsDuringHoldsNeverFail(t *testing.T) {
 // A finished Update that awaits recovery writes no resource: its recovery records outcomes in the schedule state and the
 // receipt alone, so a Hold does not wait on it (a Hold that did would refuse every Unlock until a Start recovered it).
 func TestAHoldRunsWhileAFinishedUpdateAwaitsRecovery(t *testing.T) {
+	t.Parallel()
 	log := independentLog(t)
 	finished, exitCode := int64(200), 0
 	if err := writeWorkerState(log.Name()+".status", workerState{

@@ -19,6 +19,7 @@ import (
 // Scenario (#5107): a platform whose Outpost runs no hook, as the nftables one. The Update runs the .star hook of each fire
 // point in Core, from the folder Core was given, with that point's context, and logs why the .sh and .py ones did not run.
 func TestAnUpdateRunsItsStarlarkHooksWhereTheOutpostRunsNone(t *testing.T) {
+	t.Parallel()
 	if hookstest.AsUser(t) {
 		return
 	}
@@ -26,7 +27,7 @@ func TestAnUpdateRunsItsStarlarkHooksWhereTheOutpostRunsNone(t *testing.T) {
 	const none = "is no Starlark hook"
 	var mu sync.Mutex // the fake Outpost answers each job in a goroutine of its own
 	var jobs []string
-	process.SetLink(linktest.Outpost(t, func(j link.Job, c *net.UnixConn, files []*os.File) link.Outcome {
+	fx.link = process.NewLink(linktest.Outpost(t, func(j link.Job, c *net.UnixConn, files []*os.File) link.Outcome {
 		if j.Name != "hook" {
 			return fx.serveHook(j, c, files)
 		}

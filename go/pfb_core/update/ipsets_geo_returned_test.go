@@ -15,6 +15,7 @@ import (
 // WHEN the database is there, and a scheduled Update that finds the feed unchanged runs
 // THEN the /24 is blocked as a whole.
 func TestAScheduledUpdateRecomputesForTheReturnedDatabase(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	touch(t, filepath.Join(fx.src, "A.txt"), "111.235.160.1\n111.235.160.2\n111.235.160.3\n")
 	fx.settings["policy/ip"] = map[string]any{"dedup": true, "dMax": true, "dMaxLimit": int64(2), "countryBlacklistAction": "block"}
@@ -42,6 +43,7 @@ func TestAScheduledUpdateRecomputesForTheReturnedDatabase(t *testing.T) {
 // WHEN a newer release is there, and a scheduled Update that finds the feed unchanged runs
 // THEN the lists were recomputed with the newer release.
 func TestAnUpdateRecomputesForANewCountryDatabase(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	touch(t, filepath.Join(fx.src, "A.txt"), "111.235.160.1\n111.235.160.2\n111.235.160.3\n")
 	fx.settings["policy/ip"] = map[string]any{"dedup": true, "dMax": true, "dMaxLimit": int64(2), "countryBlacklistAction": "block"}

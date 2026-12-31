@@ -10,6 +10,7 @@ import (
 )
 
 func TestAdmissionFailureNeverTruncatesExistingLog(t *testing.T) {
+	t.Parallel()
 	log := independentLog(t)
 	if _, err := log.WriteString("previous-update\n"); err != nil {
 		t.Fatal(err)

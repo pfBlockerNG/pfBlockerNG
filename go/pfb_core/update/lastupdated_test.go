@@ -21,6 +21,7 @@ import (
 // D is in the DNSBL summary with its stamp and Last-Modified
 // WHEN a manual Update scoped to DNSBL runs THEN its log lists both summaries all the same.
 func TestTheUpdateLogListsWhenEachEnabledFeedLastHadNewContent(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.settings["policy/ip"]["dedup"] = false // the closing pass does not run: the summary prints all the same
 	if _, err := fx.run(t, manual()); err != nil {
@@ -116,6 +117,7 @@ func section(t *testing.T, text, head string) []string {
 // GIVEN a feed folder holding F.orig.changed and F.orig.lastmod but no F.orig
 // WHEN the summary lists F THEN F reads "none yet" and "-": neither describes a copy.
 func TestAStampWithoutItsCopyReadsNoneYet(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	touch(t, filepath.Join(dir, "F.orig.changed"), "2000000000")
 	touch(t, filepath.Join(dir, "F.orig.lastmod"), "1900000000")

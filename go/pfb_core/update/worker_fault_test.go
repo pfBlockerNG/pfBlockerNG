@@ -68,6 +68,7 @@ func TestWorkerPreparationFilesystemErrorsNeverLaunchProgram(t *testing.T) {
 }
 
 func TestWorkerTranscriptRemainsCompleteAfterObserverLeaves(t *testing.T) {
+	t.Parallel()
 	p, dir := program(t, `exec 4<> "$D/release"
 printf 'early-output\n'
 echo ready > "$D/ready"

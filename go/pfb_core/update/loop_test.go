@@ -20,17 +20,10 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 )
 
-// adapterEnv makes this test binary, run with no argument, stand in for the Outpost's settings adapter
-// (settings.AdapterBackend): it reads the request, appends "run" to the file runs, opens the FIFO started for writing
+// standInAdapter is this test binary as the Outpost's settings adapter (settings.AdapterBackend): it reads the request, appends "run" to the file runs, opens the FIFO started for writing
 // and then the FIFO proceed for reading when they exist (each open waits for the test), and then answers by the files
-// of its folder: block (it never answers), fail (its text on stderr, exit status 1), else reply on stdout.
-const adapterEnv = "PFB_TEST_SETTINGS_ADAPTER"
-
-func init() {
-	dir := os.Getenv(adapterEnv)
-	if dir == "" || len(os.Args) != 1 {
-		return
-	}
+// of its folder dir: block (it never answers), fail (its text on stderr, exit status 1), else reply on stdout.
+func standInAdapter(dir string) {
 	_, _ = io.ReadAll(os.Stdin)
 	appendFile(filepath.Join(dir, "runs"), "run\n")
 	for _, fifo := range []struct {
@@ -68,8 +61,9 @@ func settingsAdapter(t *testing.T, reply string) (path, dir string) {
 	if err := os.WriteFile(filepath.Join(dir, "reply"), []byte(reply), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(adapterEnv, dir)
-	return os.Args[0], dir
+	path = filepath.Join(dir, "adapter.sh")
+	standIn(t, path)
+	return path, dir
 }
 
 func adapterRuns(t *testing.T, dir string) int {
@@ -146,10 +140,7 @@ func loopAnswering(t *testing.T, reply string) *loopFixture {
 // file.
 func (fx *loopFixture) updater(t *testing.T, req Request) *updater {
 	t.Helper()
-	lock, err := operationLock(fx.log.Name())
-	if err != nil {
-		t.Fatal(err)
-	}
+	lock := awaitUnlocked(t, fx.log.Name())
 	t.Cleanup(func() { lock.Close() })
 	result, err := replaceRegular(fx.log.Name() + ".result")
 	if err != nil {
@@ -175,6 +166,7 @@ var wantBoundaries = []string{"snapshot", "work-list", "extras", "change-detecti
 // scopes, which builds all that a pending change asks for (issue #6095), keeps the pending token as the adapter wrote it, in
 // memory: a one-scope Update does not build all of it, so it may not settle it (issue #4621).
 func TestTheSnapshotReadsTheAdapterOnceAndKeepsTheTokenInMemory(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		trigger, scope, want string // want: the token kept, as JSON ("" for none)
 	}{{"apply", "both", `"tok-of-the-snapshot"`}, {"manual", "both", `"tok-of-the-snapshot"`}, {"manual", "ip", ""},
@@ -203,6 +195,7 @@ func TestTheSnapshotReadsTheAdapterOnceAndKeepsTheTokenInMemory(t *testing.T) {
 
 // WHEN Core keeps its settings in its state directory (no adapter) THEN the snapshot reads them from there.
 func TestWithoutAnAdapterTheSnapshotReadsTheStateDirectorysSettings(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	stateDir := fx.state
 	st, err := settings.Open(stateDir, settings.Production())
@@ -298,6 +291,7 @@ func TestASnapshotThatCannotBeReadFailsTheUpdateBeforeAnyLaterStage(t *testing.T
 // request only, and the status the worker publishes has no loop member, so that a Core that does not know the member can
 // still read it.
 func TestTheWorkerRunsTheLoopInsteadOfTheProgram(t *testing.T) {
+	t.Parallel()
 	fx := loopAnswering(t, plainReply)
 	adapter, log := fx.adapter, fx.log
 	if _, err := runCmd(t, fx.command(), Request{Trigger: "manual", Scope: "both", Force: "none"}, log); err != nil {
@@ -357,6 +351,7 @@ func waitUnlocked(t *testing.T, path string) {
 // handshake with Launch: a controller that stops observing once the adapter has started ends with its own cancellation,
 // because Launch has already handed the Update over, never with a worker that did not acknowledge ownership.
 func TestTheSnapshotIsTakenOnlyAfterTheOwnershipHandshake(t *testing.T) {
+	t.Parallel()
 	adapter, adir := settingsAdapter(t, plainReply)
 	started, proceed := filepath.Join(adir, "started"), filepath.Join(adir, "proceed")
 	for _, fifo := range []string{started, proceed} {
@@ -449,6 +444,7 @@ func releaseFIFO(t *testing.T, path string) {
 // WHEN the settings adapter fails with a line break, an escape sequence and kilobytes of text on its stderr THEN the
 // transcript, the main log and the receipt's failure text each hold one bounded line without a control character.
 func TestAFailedSnapshotWritesOneBoundedSanitizedLine(t *testing.T) {
+	t.Parallel()
 	adapter, adir := settingsAdapter(t, plainReply)
 	touch(t, filepath.Join(adir, "fail"), "MARK locked\tA\nsecond line \x1b[31mred "+strings.Repeat("x", 4000))
 	mainLog := filepath.Join(t.TempDir(), "pfblockerng.log")
@@ -566,6 +562,7 @@ func TestTheMainLogIsCreatedAsThePackageCreatesItAndOnlyAPlainFileIsTaken(t *tes
 
 // WHEN the loop skips a scheduled Update THEN Core sees it deferred (the result "skipped"), as for exit status 75.
 func TestAScheduledUpdateTheLoopSkipsIsDeferred(t *testing.T) {
+	t.Parallel()
 	adapter, _ := settingsAdapter(t, disabledReply)
 	log := independentLog(t)
 	c, _ := loopCommand(t, &Loop{SettingsCmd: adapter})
@@ -580,6 +577,7 @@ func TestAScheduledUpdateTheLoopSkipsIsDeferred(t *testing.T) {
 // WHEN the worker's snapshot fails THEN the Update fails with the reason in the transcript, reports no result and
 // publishes nothing into the resource store.
 func TestAFailedSnapshotFailsTheUpdateAndPublishesNothing(t *testing.T) {
+	t.Parallel()
 	adapter, adir := settingsAdapter(t, plainReply)
 	touch(t, filepath.Join(adir, "fail"), "config.xml is locked")
 	resources := t.TempDir()
@@ -605,6 +603,7 @@ func TestAFailedSnapshotFailsTheUpdateAndPublishesNothing(t *testing.T) {
 
 // WHEN the loop runs with a main log THEN its lines go to the transcript and are appended to the main log as well.
 func TestTheLoopsLinesGoToTheTranscriptAndTheMainLog(t *testing.T) {
+	t.Parallel()
 	fx := loopAnswering(t, plainReply)
 	mainLog := filepath.Join(t.TempDir(), "pfblockerng.log")
 	touch(t, mainLog, "earlier line\n")
@@ -624,6 +623,7 @@ func TestTheLoopsLinesGoToTheTranscriptAndTheMainLog(t *testing.T) {
 
 // WHEN the main log is a symbolic link THEN the Update fails before the snapshot and the link's target is untouched.
 func TestAMainLogThatIsALinkFailsTheUpdateAndLeavesItsTargetAlone(t *testing.T) {
+	t.Parallel()
 	adapter, adir := settingsAdapter(t, plainReply)
 	dir := t.TempDir()
 	target := filepath.Join(dir, "target")
@@ -681,6 +681,7 @@ func secretFields(path string, fields []settings.Field, into map[string]bool) {
 // package's logs and folders, or the store; the apply alone gets the token, on its stdin. (The Updates are apply
 // Updates: the feeds of the snapshot are remote, and a test fetches nothing.)
 func TestNoSecretOfTheSnapshotIsWrittenAnywhere(t *testing.T) {
+	t.Parallel()
 	fx := loopAnswering(t, secretReply)
 	u := fx.updater(t, Request{Trigger: "apply"})
 	if err := u.run(); err != nil {
@@ -797,6 +798,7 @@ func TestAWorkerStateWithAHostileLoopIsRefused(t *testing.T) {
 // WHEN Core is given a loop with a path the worker would refuse THEN nothing is admitted: no receipt is written and
 // neither the program nor the adapter runs.
 func TestALoopWithABadPathIsRefusedBeforeAnyReceipt(t *testing.T) {
+	t.Parallel()
 	adapter, adir := settingsAdapter(t, plainReply)
 	log := independentLog(t)
 	c, pdir := loopCommand(t, &Loop{SettingsCmd: adapter, ResourceDir: "relative/store"})
@@ -819,6 +821,7 @@ func TestALoopWithABadPathIsRefusedBeforeAnyReceipt(t *testing.T) {
 // WHEN the Command carries no loop (the switch off) THEN the worker's state has no loop member, as before the loop existed,
 // and the program runs.
 func TestWithoutALoopTheStateHasNoLoopMemberAndTheProgramRuns(t *testing.T) {
+	t.Parallel()
 	log := independentLog(t)
 	c, pdir := loopCommand(t, nil)
 	if _, err := runCmd(t, c, Request{Trigger: "apply"}, log); err != nil {

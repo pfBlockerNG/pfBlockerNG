@@ -20,6 +20,7 @@ import (
 //	When an apply Update runs, then a second one and a scheduled Update
 //	Then the first builds games and reports absent alone; the others build nothing again and report nothing new
 func TestACategorySelectedLaterIsBuiltByTheApplyUpdate(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.settings["schedule"] = map[string]any{"categoryUpdates": true, "categoryProviders": []any{
 		map[string]any{"id": "UT1", "title": "UT1", "selected": true, "categories": "ads,porn-x"}}}

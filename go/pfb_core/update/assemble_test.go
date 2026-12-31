@@ -29,20 +29,28 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 )
 
-// applyEnv names the folder of the stand-in apply; this test binary is the stand-in when its only argument is
-// "apply-stand-in", and the hook recorder when it is "hook-recorder" (hookEnv names the recorder's folder). Neither name
-// starts with PFB_, which the hook runner strips from a hook's environment.
-const (
-	applyEnv = "LOOPTEST_APPLY"
-	hookEnv  = "LOOPTEST_HOOK"
-)
-
+// This test binary is the stand-in that the name it is started by says (standIn), in the folder of that name.
 func init() {
-	if len(os.Args) == 2 && os.Args[1] == "apply-stand-in" {
-		os.Exit(standInApply(os.Getenv(applyEnv)))
+	dir, name := filepath.Split(os.Args[0])
+	switch name {
+	case "adapter.sh":
+		standInAdapter(dir)
+	case "apply.sh":
+		os.Exit(standInApply(dir))
+	case "hook_pre_rec.sh", "hook_post_rec.sh":
+		os.Exit(recordHook(filepath.Join(dir, "../hookrec")))
 	}
-	if len(os.Args) == 2 && os.Args[1] == "hook-recorder" {
-		os.Exit(recordHook(os.Getenv(hookEnv)))
+}
+
+// standIn has a start of path start this test binary under that name.
+func standIn(t *testing.T, path string) {
+	t.Helper()
+	self, err := os.Executable()
+	if err == nil {
+		err = os.Symlink(self, path)
+	}
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -262,6 +270,7 @@ type loopFixture struct {
 	adapter, adapterDir                                                       string
 	settings                                                                  map[string]map[string]any
 	token                                                                     string
+	link                                                                      *process.Link
 }
 
 func mkdirs(t *testing.T, dirs ...string) {
@@ -275,8 +284,18 @@ func mkdirs(t *testing.T, dirs ...string) {
 
 func script(t *testing.T, path, body string) {
 	t.Helper()
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
-		t.Fatal(err)
+	executable(t, path, "#!/bin/sh\n"+body+"\n")
+}
+
+// executable writes the program text at path, through a process of its own: a program that a parallel test starts holds a copy of what
+// this process has open until its own exec, and a program that is open for writing does not start (ETXTBSY). What is at path goes first:
+// a write through a stand-in's link would reach this test binary.
+func executable(t *testing.T, path, text string) {
+	t.Helper()
+	cmd := exec.Command("/bin/sh", "-c", `rm -f "$0" && cat >"$0" && chmod 755 "$0"`, path)
+	cmd.Stdin = strings.NewReader(text)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%s cannot be written: %v: %s", path, err, out)
 	}
 }
 
@@ -308,16 +327,14 @@ func newLoopFixture(t *testing.T) *loopFixture {
 		t.Fatal(err)
 	}
 	touch(t, filepath.Join(fx.applyDir, "fixture"), fixture)
-	script(t, filepath.Join(fx.applyDir, "apply.sh"), "exec '"+os.Args[0]+"' apply-stand-in")
+	standIn(t, filepath.Join(fx.applyDir, "apply.sh"))
 	for _, when := range []string{"pre", "post"} {
-		script(t, filepath.Join(fx.hooks, "hook_"+when+"_rec.sh"), "exec '"+os.Args[0]+"' hook-recorder")
+		standIn(t, filepath.Join(fx.hooks, "hook_"+when+"_rec.sh"))
 	}
 	for name, text := range map[string]string{"lock": fx.log.Name() + ".lock", "status": fx.log.Name() + ".status", "apply": fx.applyDir,
 		"store": fx.store} {
 		touch(t, filepath.Join(fx.hookDir, name), text)
 	}
-	t.Setenv(applyEnv, fx.applyDir)
-	t.Setenv(hookEnv, fx.hookDir)
 	feed := func(header string) map[string]any {
 		return map[string]any{"header": header, "state": "enabled", "format": "auto", "url": "file://" + filepath.Join(fx.src, header+".txt")}
 	}
@@ -335,8 +352,7 @@ func newLoopFixture(t *testing.T) *loopFixture {
 	}
 	fx.adapter, fx.adapterDir = settingsAdapter(t, "{}")
 	fx.reply(t)
-	process.SetLink(linktest.Outpost(t, fx.serveHook, nil))
-	t.Cleanup(func() { process.SetLink(nil) })
+	fx.link = process.NewLink(linktest.Outpost(t, fx.serveHook, nil))
 	return fx
 }
 
@@ -380,7 +396,7 @@ func (fx *loopFixture) reply(t *testing.T) {
 func (fx *loopFixture) loop() *Loop {
 	return &Loop{SettingsCmd: fx.adapter, ResourceDir: fx.store, DBDir: fx.db,
 		GeoIPDir: fx.geoip, LogDir: fx.logs, ShareDir: fx.share, ASNTable: filepath.Join(fx.root, "pfblockerng_asn.txt"),
-		ScriptDirs: fx.scriptDirs}
+		ScriptDirs: fx.scriptDirs, link: fx.link}
 }
 
 func (fx *loopFixture) storeOf() *resources.Store { return resources.Open(fx.store) }
@@ -394,10 +410,7 @@ func (fx *loopFixture) run(t *testing.T, req Request) (Result, error) {
 
 func (fx *loopFixture) runLoop(t *testing.T, loop *Loop, req Request) (Result, error) {
 	t.Helper()
-	lock, err := operationLock(fx.log.Name())
-	if err != nil {
-		t.Fatal(err)
-	}
+	lock := awaitUnlocked(t, fx.log.Name())
 	defer lock.Close()
 	result, err := replaceRegular(fx.log.Name() + ".result")
 	if err != nil {
@@ -503,6 +516,7 @@ func manual() Request { return Request{Trigger: "manual", Scope: "both", Force: 
 // the failed feed, and the Updater's pending token; what it applied becomes the store's baseline; its lines go to their
 // own file; the outcome file says GeoIP is ready; the closing report and the marker's consumption follow.
 func TestAManualUpdateBuildsPublishesAppliesAndSettles(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["feeds"] = append(
 		fx.settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["feeds"].([]any),
@@ -600,6 +614,7 @@ func TestAManualUpdateBuildsPublishesAppliesAndSettles(t *testing.T) {
 // THEN pre runs before the apply with the trigger; post runs after the apply returned, while the Update lock is held and
 // before the Update is reported finished, with the apply's report, STATUS ok and the changed DNSBL groups.
 func TestThePostHookRunsAfterTheApplyUnderTheLockBeforeTheUpdateEnds(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	c := &Command{Path: filepath.Join(fx.applyDir, "apply.sh"), Loop: fx.loop()}
 	if _, err := c.Run(context.Background(), manual(), fx.log); err != nil {
@@ -668,6 +683,7 @@ func TestTheExtrasRunBeforeTheFeedsAreChecked(t *testing.T) {
 
 // Ordering case: DNSBLIP is built after the DNSBL stage and consumed by the IP stage, in one Update.
 func TestDNSBLIPIsBuiltFromTheDNSBLStageAndPublishedByTheIPStageInOneUpdate(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)
@@ -684,6 +700,7 @@ func TestDNSBLIPIsBuiltFromTheDNSBLStageAndPublishedByTheIPStageInOneUpdate(t *t
 // Ordering case: the work list is decided from the snapshot under the lock, not from the request's plan: a feed the
 // request names that left the settings is skipped with no outcome (hostile-input row).
 func TestAFeedThatLeftTheSettingsIsSkippedWithNoOutcome(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)
@@ -699,6 +716,7 @@ func TestAFeedThatLeftTheSettingsIsSkippedWithNoOutcome(t *testing.T) {
 
 // Ordering case: a feed with a fail marker is added though the request does not name it.
 func TestAFailedFeedIsAddedThoughNotNamed(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)
@@ -739,6 +757,7 @@ func TestTheApplyGetsTheTokenOfTheUpdatersSnapshot(t *testing.T) {
 // WHEN a manual Update of scope ip runs
 // THEN D stays pending, and the request has scope ip and no DNSBL data.
 func TestANarrowerScopeLeavesOtherWorkPending(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)
@@ -833,6 +852,7 @@ func TestATop1MWhitelistThatCannotBeRebuiltKeepsThePreviousOneAndIsAnError(t *te
 // Scenario: B.9 row 14. An apply that exits 75 makes the Update skipped: nothing it reported is settled, and the feed
 // outcomes of the Update are not recorded.
 func TestAnApplyThatDefersMakesTheUpdateSkipped(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)
@@ -939,6 +959,7 @@ func TestWhileDNSBLIsOffTheRemovedDNSBLBodiesAreDeleted(t *testing.T) {
 // Scenario: an unreadable ipsets.state (plan, item 9h) is a lost state: the next Update rebuilds every set from its lists
 // and publishes the same bodies, so nothing moves.
 func TestAnUnreadableIPSetsStateRebuildsTheSameSets(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)

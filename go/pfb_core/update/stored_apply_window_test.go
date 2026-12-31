@@ -16,6 +16,7 @@ import (
 //	When a scheduled Update names A
 //	Then it builds A and applies it, and nothing stays pending
 func TestAStoredApplyWindowHoldsNothingBack(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)

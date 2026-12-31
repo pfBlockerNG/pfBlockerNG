@@ -10,6 +10,7 @@ import (
 // GetUpdate reports once it is published, carries that stamp too: the settings reload before the launch can take seconds,
 // and a client that follows its Update by its start must not see the start move.
 func TestTheWorkerStatusCarriesTheAdmissionStart(t *testing.T) {
+	t.Parallel()
 	command, _ := program(t, "exit 0")
 	log := newLog(t)
 	lease, err := command.Admit(log.Name())
@@ -30,6 +31,7 @@ func TestTheWorkerStatusCarriesTheAdmissionStart(t *testing.T) {
 }
 
 func TestTheGateHandsItsStartToTheLease(t *testing.T) {
+	t.Parallel()
 	command, _ := program(t, "exit 0")
 	log := newLog(t)
 	g := New(log.Name(), nil, nil)

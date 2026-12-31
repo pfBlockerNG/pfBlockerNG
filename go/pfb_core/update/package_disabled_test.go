@@ -61,6 +61,7 @@ func TestAnUpdateThatIsNoApplyIsSkippedWhileThePackageIsOff(t *testing.T) {
 // AND WHEN the switch is on again and a scheduled Update runs
 // THEN the apply is requested to load ip-set/Abuse/ipv4 again: the switched-off apply took it down.
 func TestTheApplyOfASwitchedOffPackageListsNoIPSetAndBuildsNothing(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)
@@ -110,6 +111,7 @@ func TestTheApplyOfASwitchedOffPackageListsNoIPSetAndBuildsNothing(t *testing.T)
 // AND WHEN the switch is on again and a scheduled Update runs
 // THEN the apply is requested to remove ip-set/Abuse/ipv4.
 func TestTheApplyOfASwitchedOffPackageLeavesAPendingRemovalForLater(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)
@@ -154,6 +156,7 @@ func TestTheApplyOfASwitchedOffPackageLeavesAPendingRemovalForLater(t *testing.T
 // WHEN the master switch is off THEN the firewall has the set until the apply that takes the package down succeeded, and none after it
 // AND WHEN the switch is on again THEN it has the set once an apply loaded it, which one of the DNSBL's scope does not.
 func TestTheStoreFollowsThePackageOffAndOnAsApplied(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	abuse := func(off bool) string {
 		t.Helper()
@@ -209,6 +212,7 @@ func TestTheStoreFollowsThePackageOffAndOnAsApplied(t *testing.T) {
 
 // Scenario (#4300): a store whose index is damaged, which the Update repairs, does not fail the apply that takes the package down.
 func TestADamagedStoreDoesNotFailTheApplyOfASwitchedOffPackage(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)

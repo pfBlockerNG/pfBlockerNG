@@ -19,10 +19,11 @@ import (
 // An existing local feed keeps refreshing through an Update (#4454): Core is told no folder a local feed may sit in, and gets
 // each file:// feed's bytes from the Outpost's localfeed job, which serves them here from the file the URL names.
 func TestAnUpdateReadsALocalFeedThroughTheOutpostsLocalFeedJob(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	var mu sync.Mutex
 	var asked []string
-	process.SetLink(linktest.Outpost(t, func(j link.Job, ctrl *net.UnixConn, files []*os.File) link.Outcome {
+	fx.link = process.NewLink(linktest.Outpost(t, func(j link.Job, ctrl *net.UnixConn, files []*os.File) link.Outcome {
 		if j.Name != "localfeed" {
 			return fx.serveHook(j, ctrl, files)
 		}

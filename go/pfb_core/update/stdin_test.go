@@ -10,6 +10,7 @@ import (
 // A descendant that keeps the program's stdin open must not hold Run, whatever the size of the request: it is a regular
 // file, so nothing waits on it, and the program never reads it.
 func TestAGrandchildHoldingStdinDoesNotHoldRunWithALargeRequest(t *testing.T) {
+	t.Parallel()
 	var feeds []string
 	for i := range 20000 { // about 450 KB: far over a pipe buffer
 		feeds = append(feeds, fmt.Sprintf("ipv4:feed_%05d_v4", i))

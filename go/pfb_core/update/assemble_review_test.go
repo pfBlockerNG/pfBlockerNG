@@ -24,6 +24,7 @@ import (
 // THEN the ip Update leaves the DNSBL manifest's generation where it was, and the dnsbl Update leaves the IP set where it
 // was and lists DNSBLIP's sets alone in its request (issue #4564).
 func TestANarrowScopeBuildsNothingOfTheOtherSide(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)
@@ -59,6 +60,7 @@ func TestANarrowScopeBuildsNothingOfTheOtherSide(t *testing.T) {
 
 // Required fix 1: an apply that defers or fails leaves this Update's feeds pending.
 func TestAnApplyThatDefersOrFailsLeavesItsFeedsPending(t *testing.T) {
+	t.Parallel()
 	for _, code := range []string{"75", "1"} {
 		t.Run("exit "+code, func(t *testing.T) {
 			fx := newLoopFixture(t)
@@ -83,6 +85,7 @@ func TestAnApplyThatDefersOrFailsLeavesItsFeedsPending(t *testing.T) {
 // WHEN a scheduled Update with nothing due runs
 // THEN the apply runs and is given the published generation.
 func TestTheApplyRunsWhileTheStoreHoldsGenerationsNotApplied(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)
@@ -114,6 +117,7 @@ func TestTheApplyRunsWhileTheStoreHoldsGenerationsNotApplied(t *testing.T) {
 
 // Required fix 3: the MaxMind marker is consumed only once the settle succeeded, and only when the countries were in scope.
 func TestTheGeoIPMarkerStaysUntilTheSettleSucceeds(t *testing.T) {
+	t.Parallel()
 	setup := func(t *testing.T) *loopFixture {
 		fx := newLoopFixture(t)
 		fx.settings["schedule"] = map[string]any{"categoryUpdates": true, "categoryProviders": []any{
@@ -147,6 +151,7 @@ func TestTheGeoIPMarkerStaysUntilTheSettleSucceeds(t *testing.T) {
 
 // Required fix 6: a country database that exists but cannot be opened is an issue, not a silent lookup-less build.
 func TestACountryDatabaseThatCannotBeOpenedRaisesAnIssue(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	touch(t, filepath.Join(fx.geoip, "cc", geoip.Lookup), "not a MaxMind database")
 	if _, err := fx.run(t, manual()); err != nil {
@@ -174,7 +179,7 @@ func TestThePreHookFiresOnlyWhenAPassRuns(t *testing.T) {
 	})
 	t.Run("no Outpost link", func(t *testing.T) { // Core has no hook folder of its own (#4452), nor takes its working directory for one
 		fx := newLoopFixture(t)
-		process.SetLink(nil)
+		fx.link = &process.Link{}
 		t.Chdir(fx.hooks)
 		if _, err := fx.run(t, manual()); err != nil {
 			t.Fatal(err)
@@ -200,6 +205,7 @@ func TestThePreHookFiresOnlyWhenAPassRuns(t *testing.T) {
 
 // Missing test: the post hook does not run after an apply that failed, and the failure is the Update's.
 func TestThePostHookDoesNotRunAfterAFailedApply(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	touch(t, filepath.Join(fx.applyDir, "exit"), "1")
 	_, err := fx.run(t, manual())
@@ -213,6 +219,7 @@ func TestThePostHookDoesNotRunAfterAFailedApply(t *testing.T) {
 
 // Missing test: an apply ended by a signal fails the Update.
 func TestAnApplyEndedByASignalFailsTheUpdate(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	script(t, filepath.Join(fx.applyDir, "apply.sh"), "kill -KILL $$")
 	_, err := fx.run(t, manual())
@@ -226,6 +233,7 @@ func TestAnApplyEndedByASignalFailsTheUpdate(t *testing.T) {
 
 // Missing test: a removal the apply applied is deleted at the settle.
 func TestARemovalTheApplyAppliedIsDeletedAtTheSettle(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)

@@ -38,6 +38,7 @@ func TestABuildKeepsTheUnlockOfANameAPolicyMayDeny(t *testing.T) {
 // Scenario (#1617): only an Update that builds the DNSBL snapshot says that the bypass list becomes a Group Policy: an IP Update
 // builds none.
 func TestOnlyADNSBLUpdateAnnouncesTheBypassMigration(t *testing.T) {
+	t.Parallel()
 	for scope, want := range map[string]bool{"ip": false, "dnsbl": true} {
 		fx := newLoopFixture(t)
 		fx.settings["dns"]["groupPolicy"], fx.settings["dns"]["groupPolicyBypassList"] = true, []any{map[string]any{"cidr": "192.0.2.1"}}
@@ -54,6 +55,7 @@ func TestOnlyADNSBLUpdateAnnouncesTheBypassMigration(t *testing.T) {
 // Scenario (#1617): with DNSBL off, a DNSBL Update writes no DNSBL snapshot, so it does not say that the bypass list becomes a Group
 // Policy.
 func TestAnUpdateWithDNSBLOffDoesNotAnnounceTheBypassMigration(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.settings["dns"]["groupPolicy"], fx.settings["dns"]["groupPolicyBypassList"] = true, []any{map[string]any{"cidr": "192.0.2.1"}}
 	fx.settings["policy/dnsbl"]["enabled"] = false

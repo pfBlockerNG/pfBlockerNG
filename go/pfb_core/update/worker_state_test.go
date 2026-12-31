@@ -60,6 +60,7 @@ func TestWorkerStateRejectsMalformedPrivateRecords(t *testing.T) {
 }
 
 func TestWorkerFilesRejectHostilePathsWithoutTouchingTargets(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"symlink", "hardlink", "fifo", "directory", "shared file"} {
 		t.Run(kind, func(t *testing.T) {
 			log := independentLog(t)
@@ -106,6 +107,7 @@ func awaitWorkerCompletion(t *testing.T, logPath string) workerState {
 }
 
 func TestWorkerPublishesActualResultBeforeReleasingOwnershipAfterObserverLeaves(t *testing.T) {
+	t.Parallel()
 	p, dir := independentProgram(t)
 	log := independentLog(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -130,6 +132,7 @@ func TestWorkerPublishesActualResultBeforeReleasingOwnershipAfterObserverLeaves(
 
 // issue #6330: a status file that the worker replaces while it is opened is read: the open file still holds all of it.
 func TestAStateReplacedWhileItIsOpenedIsRead(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "update.log.status")
 	replace := func() {
 		f, err := replaceRegular(path)
@@ -165,6 +168,7 @@ func TestAStateReplacedWhileItIsOpenedIsRead(t *testing.T) {
 
 // A file with a second name is still refused.
 func TestOperationFileRefusesAFileWithASecondName(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "update.log.status")
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		t.Fatal(err)

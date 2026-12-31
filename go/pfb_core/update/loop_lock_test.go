@@ -144,9 +144,7 @@ func rsyncSandbox(t *testing.T, body string) (*e2eSandbox, e2eCase, string) {
 		t.Fatal(err)
 	}
 	rsync := filepath.Join(hold, "rsync")
-	if err := os.WriteFile(rsync, []byte("#!/bin/sh\nD="+hold+"\n"+body), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	executable(t, rsync, "#!/bin/sh\nD="+hold+"\n"+body)
 	sb.loop.RsyncBin = rsync
 	return sb, c, hold
 }

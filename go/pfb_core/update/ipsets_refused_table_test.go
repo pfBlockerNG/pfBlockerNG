@@ -138,6 +138,7 @@ var deduplicated = map[string][]string{"First": {"151.101.1.7", "93.184.216.1", 
 // WHEN the refused tables load, and one more Update runs
 // THEN the shared addresses leave the other lists, and lists and state are what they are without a failure.
 func TestARefusedTableStandsInForNoOtherList(t *testing.T) {
+	t.Parallel()
 	never := newRefusalBox(t)
 	never.update(t, manual())
 	never.wantSets(t, "without a failure", deduplicated)
@@ -200,6 +201,7 @@ func TestARefusedTableStandsInForNoOtherList(t *testing.T) {
 // WHEN the first list takes an address of the third one and its table is refused, so that it keeps its last good entries
 // THEN after the next Update a table that loaded holds that address.
 func TestAGrownTableThatIsRefusedStandsInForNoOtherList(t *testing.T) {
+	t.Parallel()
 	fx := newRefusalBox(t)
 	fx.update(t, manual())
 	fx.feed(t, "First", append(slices.Clone(refusalFeeds["First"]), "93.184.218.1")...)
@@ -217,6 +219,7 @@ func TestAGrownTableThatIsRefusedStandsInForNoOtherList(t *testing.T) {
 // WHEN an apply cannot load the first table again though its set did not change, as after a boot that left it empty
 // THEN the next Update keeps the shared addresses in the other lists: the store's applied generation does not show this failure.
 func TestAnUnchangedTableThatIsRefusedStandsInForNoOtherList(t *testing.T) {
+	t.Parallel()
 	fx := newRefusalBox(t)
 	fx.update(t, manual())
 	fx.update(t, Request{Trigger: "manual", Scope: "both", Force: "parse"}, "First")
@@ -231,6 +234,7 @@ func TestAnUnchangedTableThatIsRefusedStandsInForNoOtherList(t *testing.T) {
 // WHEN an Update publishes a changed first list, its apply is deferred or crashes, so that no table is refused, and the next one runs
 // THEN the other lists get no new generation: a set that waits for its first apply is no failed one.
 func TestADeferredApplyIsNoRefusedTable(t *testing.T) {
+	t.Parallel()
 	for name, exit := range map[string]string{"deferred": "75", "crashed": "255"} {
 		t.Run(name, func(t *testing.T) {
 			fx := newRefusalBox(t)
@@ -256,6 +260,7 @@ func TestADeferredApplyIsNoRefusedTable(t *testing.T) {
 // WHEN the next apply is deferred, and Updates go on, or the resource store is lost
 // THEN it still stands in for no other list: only an apply that loads it ends its failure.
 func TestARefusalLastsUntilAnApplyLoadsTheTable(t *testing.T) {
+	t.Parallel()
 	for name, between := range map[string]func(*testing.T, *refusalBox){
 		"a deferred apply": func(t *testing.T, fx *refusalBox) {
 			failApply(t, fx.loopFixture, "", "75")
@@ -285,6 +290,7 @@ func TestARefusalLastsUntilAnApplyLoadsTheTable(t *testing.T) {
 // WHEN the next Update runs
 // THEN no other set changes: the first stands in for no other list anyway, and a table answers for itself alone.
 func TestARefusedTableChangesNoListThatDoesNotRestOnIt(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, action, class string
 		id                  string

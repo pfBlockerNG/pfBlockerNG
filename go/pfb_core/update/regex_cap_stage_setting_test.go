@@ -6,6 +6,7 @@ import "testing"
 // WHEN the loop builds its stages
 // THEN the DNSBL stage measures each feed's regex rules with it, as the decider serves them.
 func TestTheLengthCapReachesTheDNSBLStage(t *testing.T) {
+	t.Parallel()
 	for _, on := range []bool{true, false} {
 		fx := newLoopFixture(t)
 		fx.settings["dns"]["regexCap"] = on

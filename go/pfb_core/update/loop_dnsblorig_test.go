@@ -13,6 +13,7 @@ import (
 // re-downloads nothing it would not have before.
 
 func TestAnUpdateMovesPHPsDNSBLDownloadsBeforeItDecidesItsWork(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	mkdirs(t, filepath.Join(fx.db, "dnsblorig"))
 	touch(t, filepath.Join(fx.db, "dnsblorig", "Z.orig"), "z.example\n")
@@ -32,6 +33,7 @@ func TestAnUpdateMovesPHPsDNSBLDownloadsBeforeItDecidesItsWork(t *testing.T) {
 }
 
 func TestAMoveThatFailsFailsTheUpdateBeforeAnyFeedWorkAndSaysWhy(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	mkdirs(t, filepath.Join(fx.db, "dnsblorig"), filepath.Join(fx.db, "dnsbl", "Z.orig.etag"))
 	touch(t, filepath.Join(fx.db, "dnsblorig", "Z.orig"), "z.example\n")
@@ -56,6 +58,7 @@ func TestAMoveThatFailsFailsTheUpdateBeforeAnyFeedWorkAndSaysWhy(t *testing.T) {
 // The DNSBL feed folder is recovered before the move: a run folder a crash left that cannot be recovered fails the Update
 // before PHP's downloads move into a folder in that state.
 func TestAFeedFolderThatCannotBeRecoveredStopsTheMoveAndTheUpdate(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	mkdirs(t, filepath.Join(fx.db, "dnsblorig"))
 	touch(t, filepath.Join(fx.db, "dnsblorig", "Z.orig"), "z.example\n")
@@ -72,6 +75,7 @@ func TestAFeedFolderThatCannotBeRecoveredStopsTheMoveAndTheUpdate(t *testing.T) 
 
 // An Update that a failed move ends is recorded as one that ran, and its failure stays open (issue #4038's record).
 func TestAFailedMoveLeavesARecordOfTheUpdate(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	mkdirs(t, filepath.Join(fx.db, "dnsblorig"), filepath.Join(fx.db, "dnsbl", "Z.orig.etag"))
 	touch(t, filepath.Join(fx.db, "dnsblorig", "Z.orig"), "z.example\n")

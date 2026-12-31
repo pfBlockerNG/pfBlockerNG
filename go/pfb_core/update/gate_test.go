@@ -116,6 +116,7 @@ func mustView(t *testing.T, g *Gate, after int64, max int) View {
 }
 
 func TestStartAdmitsAnUpdateAndAViewReadsItWhileItHoldsTheGate(t *testing.T) {
+	t.Parallel()
 	h := newHold()
 	g := newGate(t, h.run, nil)
 	before := time.Now().Unix()
@@ -148,6 +149,7 @@ func TestStartAdmitsAnUpdateAndAViewReadsItWhileItHoldsTheGate(t *testing.T) {
 }
 
 func TestAStartWhileAnUpdateRunsIsRefusedAtOnceAndLeavesItAlone(t *testing.T) {
+	t.Parallel()
 	h := newHold()
 	g := newGate(t, h.run, nil)
 	if err := g.Start(Request{Trigger: "manual", Scope: "dnsbl"}, nil); err != nil {
@@ -171,6 +173,7 @@ func TestAStartWhileAnUpdateRunsIsRefusedAtOnceAndLeavesItAlone(t *testing.T) {
 }
 
 func TestAnUpdateEndsSuccessfulWhenRunReturnsNilAndFailedOtherwise(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name string
 		err  error
@@ -206,6 +209,7 @@ func TestAnUpdateEndsSuccessfulWhenRunReturnsNilAndFailedOtherwise(t *testing.T)
 }
 
 func TestDoneSeesTheOutcomeWhileTheGateIsStillHeld(t *testing.T) {
+	t.Parallel()
 	type seen struct {
 		req     Request
 		res     Result
@@ -252,6 +256,7 @@ func TestDoneSeesTheOutcomeWhileTheGateIsStillHeld(t *testing.T) {
 }
 
 func TestANewStartTruncatesTheLogAndReplacesTheStatus(t *testing.T) {
+	t.Parallel()
 	const first = "first Update line\n"
 	h := newHold()
 	g := newGate(t, h.run, nil)
@@ -283,6 +288,7 @@ func TestANewStartTruncatesTheLogAndReplacesTheStatus(t *testing.T) {
 }
 
 func TestAViewBeforeAnyStartIsIdleWithNoUpdateAndNoLog(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	left := filepath.Join(dir, "update.log")
 	if err := os.WriteFile(left, []byte("left by a previous process\n"), 0o600); err != nil {
@@ -309,6 +315,7 @@ func TestAViewBeforeAnyStartIsIdleWithNoUpdateAndNoLog(t *testing.T) {
 }
 
 func TestAViewBoundsTheBytesAdvancesNextAndRestartsFromZeroOutOfRange(t *testing.T) {
+	t.Parallel()
 	h := newHold()
 	g := newGate(t, h.run, nil)
 	if err := g.Start(Request{Trigger: "manual"}, nil); err != nil {
@@ -346,6 +353,7 @@ func TestAViewBoundsTheBytesAdvancesNextAndRestartsFromZeroOutOfRange(t *testing
 }
 
 func TestAViewNeverSplitsARuneAcrossItsBound(t *testing.T) {
+	t.Parallel()
 	h := newHold()
 	g := newGate(t, h.run, nil)
 	if err := g.Start(Request{Trigger: "manual"}, nil); err != nil {
@@ -372,6 +380,7 @@ func TestAViewNeverSplitsARuneAcrossItsBound(t *testing.T) {
 }
 
 func TestStopCancelsTheRunningUpdateWaitsForItAndRefusesLaterStarts(t *testing.T) {
+	t.Parallel()
 	h := newHold()
 	ended := make(chan error, 1)
 	g := newGate(t, h.run, func(_ Request, _ Result, err error) { ended <- err })
@@ -405,6 +414,7 @@ func TestStopCancelsTheRunningUpdateWaitsForItAndRefusesLaterStarts(t *testing.T
 }
 
 func TestStopOnAnIdleGateRefusesLaterStarts(t *testing.T) {
+	t.Parallel()
 	h := newHold()
 	g := newGate(t, h.run, nil)
 	stopped := make(chan struct{})
@@ -419,6 +429,7 @@ func TestStopOnAnIdleGateRefusesLaterStarts(t *testing.T) {
 }
 
 func TestConcurrentStartsAdmitExactlyOne(t *testing.T) {
+	t.Parallel()
 	const n = 64
 	h := newHold()
 	g := newGate(t, h.run, nil)
@@ -460,6 +471,7 @@ func TestConcurrentStartsAdmitExactlyOne(t *testing.T) {
 }
 
 func TestAnUnwritableLogPathFailsStartAndLeavesTheGateFree(t *testing.T) {
+	t.Parallel()
 	h := newHold()
 	g := New(filepath.Join(t.TempDir(), "missing", "update.log"), h.run, nil)
 	t.Cleanup(g.Stop)

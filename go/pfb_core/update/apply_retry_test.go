@@ -50,6 +50,7 @@ func locks(t *testing.T, fx *loopFixture) []string {
 // WHEN the apply Update the scheduler asks for while an apply is owed runs
 // THEN it applies again under the Update lock, with the DNSBL data, and pays the debt: a scheduled Update with nothing due applies nothing after it.
 func TestAFailedApplyIsOwedUntilAnApplySucceeds(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, line, exit string }{
 		{"a resource failed", `{"version":2,"failed":[{"id":"ip-set/Abuse/ipv4","stage":"apply","message":"the table pfB_Abuse_v4 could not be replaced"}]}`, "1"},
 		{"the DNSBL accounting failed", `{"version":2,"dnsblChanged":true}`, "1"},
@@ -105,6 +106,7 @@ func TestAFailedApplyIsOwedUntilAnApplySucceeds(t *testing.T) {
 // THEN that apply asks for the reload ("reload": true), and the one after it does not: a launched reload pays its debt,
 // whatever else the apply failed.
 func TestAnOwedReloadIsAskedForUntilOneIsLaunched(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)
@@ -136,6 +138,7 @@ func TestAnOwedReloadIsAskedForUntilOneIsLaunched(t *testing.T) {
 // WHEN a manual Update of the ip scope applies, and succeeds
 // THEN the apply stays owed: that apply held no DNSBL data, so it could not make the accounting good.
 func TestAnApplyOfTheIPScopeLeavesTheApplyOwed(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)
@@ -163,6 +166,7 @@ func TestAnApplyOfTheIPScopeLeavesTheApplyOwed(t *testing.T) {
 // THEN the first asks for the reload, without which it would report a success pf does not hold, and pays it; the apply stays
 // owed, since that one held no IP group's set. The second asks for no reload and pays the apply.
 func TestAnApplyOfTheDNSBLScopePaysTheReloadAndNoApply(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)
@@ -199,6 +203,7 @@ func TestAnApplyOfTheDNSBLScopePaysTheReloadAndNoApply(t *testing.T) {
 // WHEN a scheduled Update with nothing changed runs (a daily Extra that is due and unchanged: the scheduler asks for no apply Update while an Extra is due)
 // THEN its pass applies, with the DNSBL data, and pays the debt.
 func TestAnOwedApplyIsPaidByAScheduledUpdate(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)
@@ -228,6 +233,7 @@ func TestAnOwedApplyIsPaidByAScheduledUpdate(t *testing.T) {
 // THEN it asks for the firewall reload, which the failed apply may have needed and not launched (ErrCut's lower bounds); a
 // failed apply whose result line says no reload was needed owes none.
 func TestAFailedApplyWithoutAResultOwesTheReload(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, line, exit string
 		reload           bool

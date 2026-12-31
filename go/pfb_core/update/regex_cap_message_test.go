@@ -10,6 +10,7 @@ import (
 // The build's refusal of a feed over a regex cap names what holds the rules (the download, or the custom list) and the
 // cap it is over: the rule count when that is over, which counts every rule; otherwise the instructions in all.
 func TestTheBuildRefusalMessageNamesTheListAndTheCap(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		r          decider.RegexFeedRefusal
 		want, nope []string

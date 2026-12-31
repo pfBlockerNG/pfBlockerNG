@@ -129,6 +129,7 @@ type Runner struct {
 	Hold *os.File
 	// Credentials are the node's credential sets (Sets): a .star hook gets those its row names, on its child's stdin.
 	Credentials map[string]map[string]string
+	Link        *process.Link // to the Outpost; nil: this process's own
 }
 
 // Run runs the enabled hooks of when (pre or post) among rows, one after another in list order, and returns when the
@@ -183,7 +184,7 @@ func (r Runner) run(ctx context.Context, when string, index int, h Hook, env []s
 		r.sinks().Line(true, "[ pfB Hook ] %s %s script '%s' %s; skipping\n", when, label, h.Script, why)
 	}
 	star := strings.HasSuffix(h.Script, ".star")
-	job := process.Linked() && !star
+	job := r.Link.Linked() && !star
 	argv := []string{when, h.Script} // the Outpost's hook job judges the file itself (#4452)
 	var cred *syscall.Credential
 	var secrets []byte
@@ -353,7 +354,7 @@ func (r Runner) exec(ctx context.Context, job bool, argv, env []string, cred *sy
 					return process.Outcome{CommandErr: err}
 				}
 				defer report.Close()
-				defer process.WithLink(cmd)()
+				defer r.Link.WithLink(cmd)()
 				cmd.ExtraFiles = append(cmd.ExtraFiles, w) // right after the link, where the stand-in writes why a hook was skipped
 				if r.Hold != nil {
 					cmd.ExtraFiles = append(cmd.ExtraFiles, r.Hold)

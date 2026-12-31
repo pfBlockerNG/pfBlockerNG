@@ -15,6 +15,7 @@ import (
 )
 
 func TestAHeldDescriptorCannotWriteTheNextAdmission(t *testing.T) {
+	t.Parallel()
 	log := independentLog(t)
 	held, err := os.OpenFile(log.Name(), os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
@@ -383,6 +384,9 @@ func TestWorkerDeathKeepsExclusionUntilTheNativeProgramExits(t *testing.T) {
 
 // awaitUnlocked waits until the operation lock is free and returns it held. A native program writes its "finished"
 // marker before the exit that drops the lock it inherited, so the marker alone does not mean the lock is free (#4040).
+// Nor does a close: a program that a parallel test starts holds a copy of the closed lock until its own exec. So a test is
+// not parallel that proves the lock free at once, with operationLock, or that recovers or follows an Update whose worker was killed:
+// Recover and Admit wait for no holder while its receipt is unfinished.
 func awaitUnlocked(t *testing.T, logPath string) *os.File {
 	t.Helper()
 	for deadline := time.Now().Add(stuck); ; time.Sleep(5 * time.Millisecond) {

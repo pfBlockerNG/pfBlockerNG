@@ -266,6 +266,7 @@ func TestTheApplyIsToldHowManyRegexesTheSnapshotHolds(t *testing.T) {
 
 // The Update builds the bypass list as the policy it becomes, though Core stores that only once it serves this Update's snapshot (issue #1617).
 func TestAnUpdateBuildsTheBypassListAsAPolicy(t *testing.T) {
+	t.Parallel()
 	for _, taken := range []bool{false, true} {
 		fx := newLoopFixture(t)
 		fx.settings["dns"]["groupPolicy"], fx.settings["dns"]["groupPolicyBypassList"] = true, []any{map[string]any{"cidr": "192.0.2.1"}}
@@ -305,6 +306,7 @@ func TestAPolicysTop1MIsDownloaded(t *testing.T) {
 
 // An Update takes the Group Policies from the settings store with the rest: what its snapshot file holds comes from there.
 func TestAnUpdateReadsTheStoredPolicies(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.settings["policy/clients"] = clientSettings(t, kidsPolicy)["policy/clients"]
 	fx.reply(t)

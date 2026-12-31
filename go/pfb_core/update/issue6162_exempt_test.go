@@ -90,6 +90,7 @@ func TestAnExemptGroupThatIsOffOpensNothing(t *testing.T) {
 // WHEN an Update runs
 // THEN their addresses are in no Deny set, the group is asked of the firewall nowhere, and nothing fails.
 func TestAnUpdateDownloadsAndParsesWhatAnExemptGroupHolds(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	touch(t, filepath.Join(fx.src, "A.txt"), "93.184.216.1\n93.184.216.2\n93.184.216.3\n93.184.216.4\n")
 	touch(t, filepath.Join(fx.src, "E.txt"), "93.184.216.1\n")
@@ -112,6 +113,7 @@ func TestAnUpdateDownloadsAndParsesWhatAnExemptGroupHolds(t *testing.T) {
 // GIVEN an Exempt group whose downloaded list has a network over the size limit WHEN the lists that lose an address are asked for
 // THEN the network over the limit hides nothing, and one within it is told of, with the filter for reserved addresses off too.
 func TestTheExemptListsFollowTheSizeLimits(t *testing.T) {
+	t.Parallel()
 	s := ipTree(t)
 	parsed(t, s, "A_v4", "16.1.1.1\n192.0.2.1\n")
 	parsed(t, s, "E_v4", "16.0.0.0/7\n192.0.2.0/24\n")

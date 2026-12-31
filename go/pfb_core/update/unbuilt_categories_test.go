@@ -34,6 +34,7 @@ func unbuiltCategories(t *testing.T, fx *loopFixture) {
 //	When the apply Update runs
 //	Then it builds the changed category, and a second apply builds no category
 func TestTheCategoriesOfANewDownloadAreBuiltByTheApplyUpdate(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	unbuiltCategories(t, fx)
 	before := generation(t, fx.storeOf(), dnsbl.FeedPrefix+"UT1_ads").Generation
@@ -58,6 +59,7 @@ func TestTheCategoriesOfANewDownloadAreBuiltByTheApplyUpdate(t *testing.T) {
 //	When the apply Update runs THEN ads fails and is reported, and its last list stays;
 //	When its file is there again and another apply Update runs THEN ads is built, and its failure is over
 func TestACategoryThatFailsIsBuiltOnceItsFileIsThere(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	unbuiltCategories(t, fx)
 	file := filepath.Join(fx.db, "UT1", "UT1_ads")

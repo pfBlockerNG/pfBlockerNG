@@ -9,6 +9,7 @@ import (
 )
 
 func TestGateStartAdmitsBeforeTruncatingTheLog(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -89,6 +90,7 @@ func TestWorkerViewUsesLocalStatusOnlyBeforeFirstPublication(t *testing.T) {
 }
 
 func TestNextPrepublicationViewKeepsThePreviousTerminalReceipt(t *testing.T) {
+	t.Parallel()
 	log := independentLog(t)
 	finished, exitCode := int64(200), 0
 	if err := writeWorkerState(log.Name()+".status", workerState{
@@ -132,6 +134,7 @@ func TestNextPrepublicationViewKeepsThePreviousTerminalReceipt(t *testing.T) {
 // A worker that released the lifetime lock before its completion was recorded leaves a receipt that only recovery settles:
 // View reports it as ErrRecoveryRequired, so GetUpdate records it and reads the view again instead of failing (issue #4517).
 func TestViewOfAnUnrecordedReleasedReceiptRequiresRecovery(t *testing.T) {
+	t.Parallel()
 	log := independentLog(t)
 	finished, exitCode := int64(200), 0
 	if err := writeWorkerState(log.Name()+".status", workerState{
@@ -151,6 +154,7 @@ func TestViewOfAnUnrecordedReleasedReceiptRequiresRecovery(t *testing.T) {
 // A worker that died before publishing completion leaves a receipt that only recovery salvages: View reports it as
 // ErrRecoveryRequired, so GetUpdate records the failure and reads the view again.
 func TestViewOfAnUnpublishedReleasedReceiptRequiresRecovery(t *testing.T) {
+	t.Parallel()
 	log := independentLog(t)
 	if err := os.WriteFile(log.Name()+".status", []byte(validWorkerJSON(t)), 0o600); err != nil {
 		t.Fatal(err)
