@@ -435,12 +435,13 @@ func (s *Stage) sourceIdentity(l *feedset.List) (string, bool) {
 	return hex.EncodeToString(sum[:]), true
 }
 
-// mirrorsOf returns Source and Mirrors when a download feed has mirrors and no credentials (the single guard keeping credentials off mirrors).
+// mirrorsOf returns Source and Mirrors, the addresses in the order Core tries them, when a download feed has mirrors and no credentials (the
+// single guard keeping credentials off mirrors).
 func mirrorsOf(l *feedset.List) []string {
 	if l.Origin != feedset.Download || l.Request != nil || l.Username != "" || l.Password != "" || len(l.Mirrors) == 0 {
 		return nil
 	}
-	return l.Sources()
+	return append([]string{l.Source}, l.Mirrors...)
 }
 
 // OfAnotherSource reports whether the saved copy of l came from another source than any address l has now. Without a record of it, it counts
@@ -450,7 +451,7 @@ func (s *Stage) OfAnotherSource(l *feedset.List) bool {
 	if err != nil {
 		return false
 	}
-	if addrs := mirrorsOf(l); len(addrs) > 1 {
+	if addrs := mirrorsOf(l); addrs != nil {
 		for _, addr := range addrs {
 			one := *l
 			one.Source, one.Mirrors = addr, nil

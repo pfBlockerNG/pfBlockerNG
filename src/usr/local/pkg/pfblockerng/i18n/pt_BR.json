@@ -105,7 +105,6 @@
 	"core.reason.ip_unlock_kept": "o endereço {address} é bloqueado pelo GeoIP ou por uma lista personalizada e por isso não pode ser desbloqueado na tabela {table}",
 	"core.reason.ip_unlock_not_blocked": "não há nada a desbloquear para o endereço {address} no momento",
 	"core.reason.local_feed_unreadable": "não foi possível ler este arquivo. Ele deve ser um arquivo comum, diretamente em uma pasta permitida pelo pfBlockerNG, por exemplo /var/db/pfblockerng.",
-	"core.reason.mirrors_with_credentials": "Não é possível usar espelhos com login, cabeçalhos ou um conjunto de credenciais.",
 	"core.reason.name_taken": "já está em uso",
 	"core.reason.no_dnsbl_build": "o DNSBL ainda não tem listas. Execute uma atualização primeiro.",
 	"core.reason.pattern_mismatch": "não está no formato exigido",

@@ -161,12 +161,17 @@ func TestMirrorsEachFailureKindAndEmptyListStops(t *testing.T) {
 
 		stage := testStage(t)
 		stage.ConverterScripts = true
+		var errLog strings.Builder
+		stage.Errors = &errLog
 		feed := testFeed("ipv4", "enabled", "auto", htmlSrv.URL+"/list")
 		feed.Mirrors = []string{mirrorURL}
 		// Seed a prior copy so Check runs Probe then Ingest on the HTML primary.
 		writeFile(t, filepath.Join(stage.Dirs["ipv4"], feed.Stem+".orig"), "198.51.100.1\n")
 		if got := runs(stage, feed, "none"); got.Outcome != Changed || parsedList(t, stage, &feed) != "203.0.113.42\n" {
 			t.Fatalf("run = %+v; want HTML rejection fallback to mirror without publishing HTML probe body", got)
+		}
+		if errLog.Len() != 0 {
+			t.Errorf("error log = %q, want empty: the mirror answered", errLog.String())
 		}
 	})
 
@@ -933,8 +938,14 @@ func TestAFeedWithALoginAsksNoMirror(t *testing.T) {
 		feed := testFeed("ipv4", "enabled", "auto", srv.URL+"/primary")
 		feed.Mirrors = []string{hostURL(srv.URL, "feed.example", "/mirror")}
 		login(&feed)
-		if got := runs(testStage(t), feed, "none"); got.Outcome != Failed || mirrorHits.Load() != 0 {
+		stage := testStage(t)
+		var log strings.Builder
+		stage.Log = &log
+		if got := runs(stage, feed, "none"); got.Outcome != Failed || mirrorHits.Load() != 0 {
 			t.Errorf("%s: run = %+v with %d requests to the mirror, want failed and none", name, got, mirrorHits.Load())
+		}
+		if strings.Contains(log.String(), "all addresses failed") {
+			t.Errorf("%s: log = %q, want url alone tried", name, log.String())
 		}
 	}
 }
@@ -996,24 +1007,35 @@ func TestAMirrorIsAskedWithTheETagOfItsOwnCopyOnly(t *testing.T) {
 	}
 }
 
-// GIVEN url that answers with text whose every line holds a NUL WHEN the feed runs THEN the mirror's list is taken (#6713).
-func TestTextWithANULInEveryLineAsksTheMirror(t *testing.T) {
+// GIVEN url that fails and two mirrors WHEN the run is cancelled during the first mirror's request THEN the second is not asked, and the log
+// blames no address (#6713).
+func TestCancelDuringAMirrorsRequestStopsTheRun(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var second atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/primary" {
-			_, _ = w.Write([]byte("2\x000\x003\x00\n"))
-			return
+		switch r.URL.Path {
+		case "/first":
+			cancel()
+			<-r.Context().Done()
+		case "/second":
+			second.Add(1)
+		default:
+			http.Error(w, "gone", http.StatusNotFound)
 		}
-		_, _ = w.Write([]byte("203.0.113.1\n"))
 	}))
 	defer srv.Close()
 
 	stage := testStage(t)
-	var errLog strings.Builder
-	stage.Errors = &errLog
+	var log strings.Builder
+	stage.Log = &log
 	feed := testFeed("ipv4", "enabled", "auto", srv.URL+"/primary")
-	feed.Mirrors = []string{hostURL(srv.URL, "feed.example", "/mirror")}
-	if got := runs(stage, feed, "none"); got.Outcome != Changed || parsedList(t, stage, &feed) != "203.0.113.1\n" || errLog.Len() != 0 {
-		t.Errorf("run = %+v with the error log %q, want the mirror's list and an empty log", got, errLog.String())
+	feed.Mirrors = []string{hostURL(srv.URL, "feed.example", "/first"), hostURL(srv.URL, "feed.example", "/second")}
+	if got := stage.Run(ctx, &feed, Job{Ask: Check}); got.Reason != "cancelled" || second.Load() != 0 {
+		t.Errorf("run = %+v with %d requests to the second mirror, want cancelled and none", got, second.Load())
+	}
+	if strings.Contains(log.String(), "addresses failed") || strings.Contains(log.String(), "using mirror") {
+		t.Errorf("log = %q, want no word on the addresses", log.String())
 	}
 }
 

@@ -988,8 +988,8 @@ function pfb_shared_feed_native(array $stored, string $gtype, callable $interfac
 		if (!is_string($mirror)) {
 			continue;
 		}
-		$m = pfb_feed_url_unescape($mirror, $format);
-		$mirrors[] = ['url' => str_starts_with($m, '/') ? "file://{$m}" : $m];
+		[$address, $login] = pfb_core_feed_url_read($mirror, $format);
+		$mirrors[] = ['url' => $login === '' ? $address : pfb_feed_url_unescape($mirror, $format)];	// with its login, it is a fault
 	}
 	$tls = pfb_feed_tls_cells($stored);
 	return $native + ['catalogFeed' => $cell('catalog_feed'), 'state' => array_search($cell('state'), PFB_CORE_FEED_STATES, TRUE) ?: 'enabled',

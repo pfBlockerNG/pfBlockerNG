@@ -284,7 +284,7 @@ function pfb_core_reason_text(array $fault): string {
 		'ip_unlock_kept'         => pfb_text('core.reason.ip_unlock_kept', ['address' => $param('address'), 'table' => $param('table')]),
 		'ip_unlock_not_blocked'  => pfb_text('core.reason.ip_unlock_not_blocked', ['address' => $param('address')]),
 		'local_feed_unreadable'  => pfb_text('core.reason.local_feed_unreadable'),
-		'mirrors_with_credentials' => pfb_text('core.reason.mirrors_with_credentials'),
+		'mirrors_with_credentials' => pfb_text('feed.mirrors.credentials'),
 		'name_taken'             => pfb_text('core.reason.name_taken'),
 		'no_aaaa_source'         => pfb_text('group.error.no_aaaa_source'),
 		'no_country_data'        => pfb_text('group.error.no_country_data', ['country' => $param('country')]),

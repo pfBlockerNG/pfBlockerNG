@@ -105,7 +105,6 @@
 	"core.reason.ip_unlock_kept": "GeoIP or a Custom List blocks {address}, so it cannot be unlocked from the table {table}",
 	"core.reason.ip_unlock_not_blocked": "there is nothing to unlock for {address} at the moment",
 	"core.reason.local_feed_unreadable": "this file cannot be read. It must be a regular file directly in a folder that pfBlockerNG allows, such as /var/db/pfblockerng.",
-	"core.reason.mirrors_with_credentials": "Mirrors cannot be used with a login, headers or a credential set.",
 	"core.reason.name_taken": "is already in use",
 	"core.reason.no_dnsbl_build": "DNSBL has no lists yet. Run an Update first.",
 	"core.reason.pattern_mismatch": "does not have the required format",

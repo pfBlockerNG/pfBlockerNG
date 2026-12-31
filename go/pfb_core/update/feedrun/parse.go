@@ -32,9 +32,7 @@ func (r *run) parse() Result {
 	}
 	// A list whose every line but blank ones holds a NUL is text the normalizer does not decode, such as UTF-16 without a byte-order mark.
 	if norm.DroppedNUL > 0 && norm.Kept == 0 {
-		r.refusing(func() {
-			r.say(l, true, "refused: every one of its %d lines holds a NUL (for example UTF-16 without a byte-order mark); the last list stays", norm.DroppedNUL)
-		})
+		r.say(l, true, "refused: every one of its %d lines holds a NUL (for example UTF-16 without a byte-order mark); the last list stays", norm.DroppedNUL)
 		return failed("normalize", "nul_in_every_line")
 	}
 	if norm.DroppedNUL > 0 {

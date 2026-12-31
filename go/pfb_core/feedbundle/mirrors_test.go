@@ -48,6 +48,18 @@ func TestBundleMirrorsValidation(t *testing.T) {
 			alternate(c)["basic"] = []any{"u", "p"}
 			alternate(c)["mirrors"] = []any{"https://m.example/list"}
 		},
+		`C: a feed with credentials`: func(c tree) {
+			plain(c)["url"] = "https://u:p@c.example/list"
+			plain(c)["mirrors"] = []any{"https://m.example/list"}
+		},
+		`"https://u:p@m.example/list" has a login`: func(c tree) { plain(c)["mirrors"] = []any{"https://u:p@m.example/list"} },
+		`"https://m.example/list" is there twice`: func(c tree) {
+			plain(c)["mirrors"] = []any{"https://m.example/list", "https://m.example/list"}
+		},
+		`"https://c.example/moved" is there twice`: func(c tree) {
+			plain(c)["url"] = "https://c.example/moved"
+			plain(c)["mirrors"] = []any{"https://c.example/moved"}
+		},
 		`within "/ipv6/G6/feeds/0/mirrors"`: func(c tree) { plain(c)["mirrors"] = "https://m.example/list" },
 	} {
 		c := content(t)

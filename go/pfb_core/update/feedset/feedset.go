@@ -72,14 +72,6 @@ type List struct {
 // Keeps reports whether l is not downloaded again once it has a copy.
 func (l *List) Keeps() bool { return l.Never || l.State == "hold" }
 
-// Sources are the addresses of a download, in the order Core tries them: Source, then Mirrors.
-func (l *List) Sources() []string {
-	if l.Source == "" {
-		return nil
-	}
-	return append([]string{l.Source}, l.Mirrors...)
-}
-
 // LogName is what the logs call l: an IPv4 and an IPv6 feed can have one name.
 func (l *List) LogName() string {
 	return l.Name + map[string]string{"ipv4": "_v4", "ipv6": "_v6"}[l.Kind]

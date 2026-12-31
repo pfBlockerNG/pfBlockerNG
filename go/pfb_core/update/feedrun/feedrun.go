@@ -155,7 +155,7 @@ func (s *Stage) run(ctx context.Context, l *feedset.List, job Job) (result Resul
 	if orig == nil && job.Ask == Saved && l.Origin != feedset.Typed {
 		return Result{Outcome: Held}
 	}
-	if addrs := mirrorsOf(l); len(addrs) > 1 && job.Ask != Saved {
+	if addrs := mirrorsOf(l); addrs != nil && job.Ask != Saved {
 		return s.runMirrors(ctx, l, job, addrs)
 	}
 	return s.inFolder(ctx, l, job, func(r *run) (Result, bool) { return r.make(), true })
@@ -184,7 +184,7 @@ func (s *Stage) inFolder(ctx context.Context, l *feedset.List, job Job, work fun
 }
 
 // runMirrors runs l with each address of addrs in turn, until one gives a list that Core can use (issue #6713). When all fail, the feed is as
-// if it had the first alone. Why an address was refused shows only then, and for the first.
+// if it had the first alone, but keeps the validators of its copy. Why an address was refused shows only then, and for the first.
 func (s *Stage) runMirrors(ctx context.Context, l *feedset.List, job Job, addrs []string) Result {
 	var failures []string
 	var first Result
@@ -232,7 +232,7 @@ func (s *Stage) runMirrors(ctx context.Context, l *feedset.List, job Job, addrs 
 
 // addressFailed reports whether a mirror is to be asked: the address gave nothing, or no list.
 func addressFailed(r Result) bool {
-	return r.Outcome == Failed && (r.Stage == "probe" || r.Stage == "fetch" || r.Reason == "converter_script_needed" || r.Reason == "nul_in_every_line")
+	return r.Outcome == Failed && (r.Stage == "probe" || r.Stage == "fetch" || r.Reason == "converter_script_needed")
 }
 
 // run is one run of a list.

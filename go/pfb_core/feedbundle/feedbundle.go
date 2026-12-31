@@ -340,12 +340,17 @@ func (b *Bundle) checkFeed(c catalog, f feed, discontinued bool) error {
 		return fmt.Errorf("%s: %q is not a web address", f.Header, f.URL)
 	}
 	if len(f.Mirrors) > 0 {
-		if f.Credential != "" || f.Basic[0] != "" || f.Basic[1] != "" || len(f.Headers) > 0 {
+		if f.Credential != "" || f.Basic[0] != "" || f.Basic[1] != "" || len(f.Headers) > 0 || login(f.URL) {
 			return fmt.Errorf("%s: a feed with credentials or headers has no mirrors", f.Header)
 		}
-		for _, m := range f.Mirrors {
-			if !link(m) || strings.HasPrefix(m, "mailto:") {
+		for i, m := range f.Mirrors {
+			switch {
+			case !link(m) || strings.HasPrefix(m, "mailto:"):
 				return fmt.Errorf("%s: %q is not a web address", f.Header, m)
+			case login(m):
+				return fmt.Errorf("%s: the mirror %q has a login", f.Header, m)
+			case m == f.URL || slices.Contains(f.Mirrors[:i], m):
+				return fmt.Errorf("%s: %q is there twice", f.Header, m)
 			}
 		}
 	}
@@ -366,6 +371,12 @@ func (b *Bundle) checkFeed(c catalog, f feed, discontinued bool) error {
 		return fmt.Errorf("%s: %s: no credential set has this ID", f.Header, f.Credential)
 	}
 	return nil
+}
+
+// login is whether l, a link, names a user.
+func login(l string) bool {
+	u, err := url.Parse(l)
+	return err == nil && u.User != nil
 }
 
 // link is whether a GUI may put l in a link: a web or mail address, without a character that could end the attribute.

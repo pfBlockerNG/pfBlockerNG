@@ -194,6 +194,24 @@ final class FeedMirrorsTest extends TestCase
 		$this->assertSame(pfb_text('feed.mirrors.credentials'), trim((string) $dom->querySelector('.pfb-mirrors-none')?->textContent));
 	}
 
+	/** Save compares addresses as Core reads them: a feed that it stores always reaches Core, which refuses an address that is there twice. */
+	public function testAFeedThatSaveAcceptsReachesCoreWithItsMirrors(): void
+	{
+		$local = '/var/db/pfblockerng/x.txt';
+		foreach (['the address' => [$local, ["file://{$local}"]], 'another mirror' => ['https://mine.example/list', [$local, "file://{$local}"]],
+			'the address, with an empty login' => ['https://mine.example/list', ['https://@mine.example/list']]] as $what => [$url, $mirrors]) {
+			$result = pfb_feed_save(self::post(['url' => $url, 'mirrors' => $mirrors]), 'ipv4');
+			$this->assertSame([pfb_text('feed.error.mirror_duplicate', ['address' => end($mirrors)])], $result['errors'], $what);
+		}
+
+		[$feed, $errors] = pfb_feed_posted(self::post(['mirrors' => ['https://@m.example/list', $local]]), 'ipv4', ['id' => self::OWN],
+			['catalog' => [], 'scripts' => ['pre' => [], 'post' => []], 'interfaces' => [], 'names' => [], 'on' => TRUE]);
+		$this->assertSame([], $errors);
+		$native = pfb_shared_feed_native($feed, 'ipv4', static fn(): array => []);
+		$this->assertSame([], pfb_shared_feed_faults($native, 'ipv4', 'feeds[0]', static fn(): array => [], []));
+		$this->assertSame([['url' => 'https://m.example/list'], ['url' => "file://{$local}"]], $native['mirrors']);
+	}
+
 	public function testCatalogFeedMirrorsAreLockedAndVariantCopiesThem(): void
 	{
 		$catalog = pfb_catalog_feeds('ipv4');

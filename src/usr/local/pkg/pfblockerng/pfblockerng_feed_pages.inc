@@ -225,26 +225,26 @@ function pfb_feed_posted(array $post, string $gtype, array $stored, array $with)
 			$mirrors = array_map(static fn(string $mirror): string => pfb_feed_url_unescape(pfb_sanitize_text($mirror), $feed['format']), pfb_feed_posted_mirrors($post));
 			$mirrors = array_values(array_filter($mirrors, static fn(string $mirror): bool => $mirror !== ''));
 			if ($mirrors !== []) {
-				$has_login = pfb_core_feed_url_read($source['url'], $feed['format'])[1] !== '';
-				$has_cred = ($source['credential'] ?? '') !== '';
-				if ($has_login || $has_cred) {
+				[$address, $login] = pfb_core_feed_url_read($source['url'], $feed['format']);
+				if ($login !== '' || ($source['credential'] ?? '') !== '') {
 					$errors[] = pfb_text('feed.mirrors.credentials');
 				}
-				$seen = [$source['url'] => TRUE];
+				$seen = [$address => TRUE];	// as Core reads them, which refuses a feed with an address twice
 				foreach ($mirrors as $mirror) {
 					if (preg_match('/[\p{C}<>"]/u', $mirror) !== 0) {
 						$errors[] = pfb_text('feed.error.mirror_characters');
 						continue;
 					}
-					if (pfb_core_feed_url_read($mirror, $feed['format'])[1] !== '') {
+					[$address, $login] = pfb_core_feed_url_read($mirror, $feed['format']);
+					if ($login !== '') {
 						$errors[] = pfb_text('feed.mirrors.credentials');
 						continue;
 					}
-					if (isset($seen[$mirror])) {
+					if (isset($seen[$address])) {
 						$errors[] = pfb_text('feed.error.mirror_duplicate', ['address' => $mirror]);
 						continue;
 					}
-					$seen[$mirror] = TRUE;
+					$seen[$address] = TRUE;
 					$refusal = pfb_feed_url_core_refusal($mirror, $feed['format']);
 					if ($refusal !== NULL) {
 						$errors[] = pfb_text('feed.error.mirror', ['address' => $mirror, 'reason' => $refusal]);
