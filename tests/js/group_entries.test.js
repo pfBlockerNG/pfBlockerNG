@@ -79,6 +79,12 @@ test('an entry that is there already is not added again', () => {
 	assert.equal(document.rows.length, 1);
 });
 
+test('two new Custom Lists with the same lines are two lists', () => {
+	const document = page(row(0, 'new|domains|MQ==', true));
+	context.pfb_group_entry_add(document, { value: 'new|domains|MQ==', name: 'Lab', kind: 'New Custom List', ref: '1' });
+	assert.equal(document.rows.length, 2);
+});
+
 test('a found feed starts with its action, where the table has one (#6558)', () => {
 	const document = pageOf(true);
 	const add = (value, action) => context.pfb_group_entry_add(document, { value, name: 'A', kind: 'Feed', action });

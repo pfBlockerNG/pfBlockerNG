@@ -50,7 +50,7 @@ pytestmark = pytest.mark.ui_browser
 
 PHONE: ViewportSize = {"width": 390, "height": 844}
 # feeds of the catalog whose name differs from the one in the logs
-FOUND_FEED = {"ipv4": "abuse_feodo_c2", "dnsbl": "easylist_adware"}
+FOUND_FEED = {"ipv4": "abuse_feodo_c2", "dnsbl": "easylist_german"}
 
 
 def _save(page: Page) -> None:
@@ -482,10 +482,11 @@ def test_a_new_custom_list_is_checked_then_added_and_saved_with_the_group(
     """Issue #6714: a Custom List is typed in the group's own page.
 
     Given: the editor of a group, with a change that is not saved
-    When:  a new Custom List with a wrong line is added, then the line is corrected and the list added again, and the
-           group is saved
-    Then:  the panel names the wrong line and nothing joins the table; the corrected list does, and is stored with the
-           group, with its content and its text
+    When:  the group is saved while a new Custom List is typed but not added; the list, which has a wrong line, is
+           added, then the line is corrected and the list added again, and the group is saved
+    Then:  the first save is stopped and the panel says why; the panel names the wrong line and nothing joins the table;
+           the corrected list does, the keyboard is back at the name, and the list is stored with the group, with its
+           content and its text
     """
     page, vm = browser_page, smoke_vm
     config, payload = (CFG_IPV4, _ipv4_payload) if gtype == "ipv4" else (CFG_DNSBL, _dnsbl_payload)
@@ -505,6 +506,13 @@ def test_a_new_custom_list_is_checked_then_added_and_saved_with_the_group(
         if gtype == "dnsbl":
             form.locator("#pfb_new_content").select_option("regex")
         form.locator("#pfb_new_text").fill(wrong)
+        page.locator("#pfb_add_close").click()
+        page.locator("#save").click()
+        expect(form.locator("#pfb_new_errors")).to_have_text(
+            "This list is not in the group yet. Click Add to Group, or clear its entries."
+        )
+        expect(form.locator("#pfb_new_text")).to_have_value(wrong)
+        expect(form.locator("#pfb_new_text")).to_be_focused()
         form.locator("#pfb_new_add").click()
         expect(form.locator("#pfb_new_errors")).to_contain_text(what, timeout=JS_TIMEOUT_MS)
         expect(rows).to_have_count(0)
@@ -515,6 +523,7 @@ def test_a_new_custom_list_is_checked_then_added_and_saved_with_the_group(
         expect(rows).to_have_count(1, timeout=JS_TIMEOUT_MS)
         expect(form.locator("#pfb_new_errors")).to_be_hidden()
         expect(form.locator("#pfb_new_text")).to_have_value("")
+        expect(form.locator("#pfb_new_name")).to_be_focused()
         expect(rows.locator("[name^=name-]")).to_have_value("smktyped")
         expect(rows).to_contain_text("New Custom List, saved with this group")
         ends = page.locator("#pfb_entries").evaluate(

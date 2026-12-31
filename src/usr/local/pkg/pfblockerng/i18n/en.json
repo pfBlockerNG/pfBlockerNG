@@ -1658,6 +1658,7 @@
 	"group.add.entries.label": "Entries (One per Line)",
 	"group.add.error.empty": "Enter at least one line.",
 	"group.add.error.failed": "The list could not be checked, so it was not added. Try again.",
+	"group.add.error.pending": "This list is not in the group yet. Click {button}, or clear its entries.",
 	"group.add.feed.help": "Type part of a name or address, and choose the feed to add it.",
 	"group.add.feed.label": "Find a Feed",
 	"group.add.list": "Existing Custom List",

@@ -1658,6 +1658,7 @@
 	"group.add.entries.label": "Éléments (un par ligne)",
 	"group.add.error.empty": "Saisissez au moins une ligne.",
 	"group.add.error.failed": "La liste n'a pas pu être vérifiée et n'a donc pas été ajoutée. Réessayez.",
+	"group.add.error.pending": "Cette liste n'est pas encore dans le groupe. Cliquez sur {button} ou effacez ses entrées.",
 	"group.add.feed.help": "Saisissez une partie du nom ou de l'adresse, puis sélectionnez la liste à ajouter.",
 	"group.add.feed.label": "Rechercher une liste",
 	"group.add.list": "Liste personnalisée existante",

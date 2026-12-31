@@ -41,11 +41,11 @@ window.onload = function() {
 }
 
 // Issue #6119: put an item of pfb_group_entry_search() or pfb_group_new_list() in the table of the group editor, and give its row. An entry that
-// is there already stays the only one of its kind.
+// is there already stays the only one of its kind, but two new Custom Lists may have the same lines.
 function pfb_group_entry_add(document, item) {
 	var body = document.querySelector('#pfb_entries tbody');
 	var inputs = Array.from(body.querySelectorAll('[name^="entry-"]'));
-	var there = inputs.find(function(input) { return input.value === item.value; });
+	var there = inputs.find(function(input) { return input.value === item.value && !/^new\|/.test(item.value); });
 	if (there) {
 		return there.closest('tr');
 	}

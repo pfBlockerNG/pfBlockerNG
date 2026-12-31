@@ -472,11 +472,20 @@ events.push(function() {
 	}
 	$('#pfb_new_content').on('change', syncContent);
 	syncContent();
+	function say(errors) {
+		$('#pfb_new_errors').prop('hidden', errors.length === 0).empty().append(errors.map(function(error) { return $('<div>').text(error); }));
+	}
+	panel.closest('form').on('submit', function(event) {
+		if ($('#pfb_new_text').val().trim() !== '') {	// the save would lose what the user typed
+			event.preventDefault();
+			choose('new');
+			open(true);
+			say([<?=$json(pfb_text('group.add.error.pending', array('button' => pfb_text('group.add.submit'))))?>]);
+			$('#pfb_new_text').trigger('focus');
+		}
+	});
 	$('#pfb_new_add').click(function() {
 		const button = $(this).prop('disabled', true);
-		const say = function(errors) {
-			$('#pfb_new_errors').prop('hidden', errors.length === 0).empty().append(errors.map(function(error) { return $('<div>').text(error); }));
-		};
 		$.ajax({type: 'POST', url: <?=$json("/pfblockerng/pfblockerng_category_edit.php?type={$gtype}")?>, dataType: 'json',
 			data: {newlist: 1, name: $('#pfb_new_name').val(), text: $('#pfb_new_text').val(), contentkind: $('#pfb_new_content').val()}
 		}).done(function(checked) {
@@ -484,6 +493,7 @@ events.push(function() {
 			if (checked.item) {
 				add(checked.item);
 				$('#pfb_new_name, #pfb_new_text').val('');
+				$('#pfb_new_name')[0].focus({preventScroll: true});	// the disabled button lost it
 			}
 		}).fail(function() {
 			say([<?=$json(pfb_text('group.add.error.failed'))?>]);

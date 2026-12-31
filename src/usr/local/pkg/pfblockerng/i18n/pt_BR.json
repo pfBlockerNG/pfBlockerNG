@@ -1658,6 +1658,7 @@
 	"group.add.entries.label": "Itens (um por linha)",
 	"group.add.error.empty": "Digite ao menos uma linha.",
 	"group.add.error.failed": "Não foi possível verificar a lista, por isso ela não foi adicionada. Tente novamente.",
+	"group.add.error.pending": "Esta lista ainda não está no grupo. Clique em {button} ou apague as entradas dela.",
 	"group.add.feed.help": "Digite parte do nome ou endereço e selecione o feed para adicioná-lo.",
 	"group.add.feed.label": "Encontrar um feed",
 	"group.add.list": "Lista personalizada existente",

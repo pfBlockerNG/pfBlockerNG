@@ -553,6 +553,9 @@ final class FeedPagesTest extends TestCase
 		$this->assertSame($opened, $found('feed', 'opened'), 'the name in the logs finds it too, and changes nothing in what is shown');
 		$this->assertSame([['value' => 'feed|' . self::KEYED, 'name' => 'The Keyed list', 'kind' => 'Predefined feed, added with this group', 'tag' => 'Predefined', 'notes' => ['short name: <code>Keyed</code>', 'Account needed']]], $found('feed', 'keyed'));
 		$this->assertSame([], $found('feed', 'typed'), 'a Custom List has a choice of its own');
+		self::store([self::own(['id' => self::ASK, 'name' => 'Ask', 'url' => 'https://ask.example/?k=SECRET'])]);
+		$this->assertSame(['short name: <code>Ask</code>', 'address: <code>https://ask.example/?k=_API_KEY_</code>'], $found('feed', 'ask')[0]['notes'], 'not the key that the user typed');
+		self::store([self::own(), self::typed()]);
 		$this->assertSame([['value' => 'feed|' . self::TYPED, 'name' => 'Typed', 'kind' => 'Custom List']], $found('list', ''));
 
 		$this->assertSame([['value' => 'country|DE', 'name' => 'DE', 'kind' => 'Country', 'ref' => 'Germany (DE)', 'title' => 'Germany', 'notes' => ['code: <code>DE</code>']], ['value' => 'country|DE_rep', 'name' => 'DE_rep', 'kind' => 'Country', 'ref' => 'Germany (DE_rep)', 'title' => 'Germany', 'notes' => ['code: <code>DE_rep</code>']]], $found('country', 'germ'));
@@ -593,6 +596,18 @@ final class FeedPagesTest extends TestCase
 		$this->answers['ValidateSettings'] = ['status' => 400, 'body' => ['error' => ['code' => 'invalid_argument', 'message' => 'x', 'fieldErrors' => [
 			['field' => 'feeds[1].text', 'code' => 'typed_line', 'params' => ['line' => 2, 'value' => 'x y']]]]], 'error' => NULL];
 		$this->assertSame(['errors' => ['Scanners: line 2: x y is no address, network, range or domain name.']], pfb_group_new_list(['name' => 'Scanners', 'text' => "192.0.2.1\nx y"], 'ipv4'));
+	}
+
+	/** Issue #6714: two new lists may have the same lines, but a name belongs to one feed, as in the editor of Custom Lists. */
+	public function testNewCustomListsAreToldApartByTheirNames(): void
+	{
+		self::store([self::own()]);
+		$post = ['entry-0' => 'new|domains|MQ==', 'name-0' => 'Office', 'entry-1' => 'new|domains|MQ==', 'name-1' => 'Lab'];
+		[$entries, $feeds, $errors] = self::entries($post, [], [self::own()]);
+		$this->assertSame([[], ['Mine', 'Office', 'Lab']], [$errors, array_column($feeds, 'name')]);
+		$this->assertSame(array_column(array_slice($feeds, 1), 'id'), array_column($entries, 'feed'), 'both are in the group');
+		$this->assertContains('Another feed already has the name Office.', self::entries(['name-1' => 'Office'] + $post, [], [self::own()])[2]);
+		$this->assertContains('Another feed already has the name Mine.', self::entries(['name-1' => 'Mine'] + $post, [], [self::own()])[2], 'renamed in the table');
 	}
 
 	/** Issue #6714: a list of regular expressions stays one, from the panel to the stored feed. */
@@ -675,14 +690,14 @@ final class FeedPagesTest extends TestCase
 	/** The Alerts page's + makes a list of its own: the address goes to a new Custom Source. */
 	public function testANewCustomSourceComesWithItsGroup(): void
 	{
-		config_set_path('installedpackages/pfblockernggroupsv4/config', [['aliasname' => 'Whitelist']]);
+		self::store([self::own(['name' => 'Whitelist_custom'])], ['Whitelist' => []]);
 		[$rowid, $group, $rows] = pfb_group_prefill('ipv4', 'addgroup', 'Whitelist|192.0.2.7|a # b', pfb_shared_feeds_stored('feeds/ipv4', 1));
 		$this->assertSame([1, 'Whitelist_2', 'Permit_Outbound'], [$rowid, $group['aliasname'], $group['action']]);
 		$post = [];
 		foreach ($rows[0] as $cell => $value) {
 			$post[($cell === 'value' ? 'entry' : $cell) . '-0'] = $value;
 		}
-		[$items, $feeds, $errors] = self::entries($post, [], [self::own(['name' => 'Whitelist_custom'])]);
+		[$items, $feeds, $errors] = self::entries($post, [], self::stored());
 		$this->assertSame([], $errors);
 		$this->assertSame(['Whitelist_custom_2', "192.0.2.7 # a # b", 'Weekly'], [$feeds[1]['name'], base64_decode($feeds[1]['text']), $feeds[1]['cron']]);
 		$this->assertSame([self::use($feeds[1]['id'])], $items);
@@ -765,8 +780,8 @@ final class FeedPagesTest extends TestCase
 
 	public function testTheRowsOfADnsblGroup(): void
 	{
-		$with = ['feeds' => [], 'catalog' => pfb_catalog_feeds('dnsbl'), 'providers' => pfb_category_providers(), 'scripts' => ['pre' => [], 'post' => []]];
-		$row = static fn(string $value): string => strip_tags(preg_replace('~<select.*</select>~', '', pfb_group_row_html('dnsbl', '0', ['value' => $value] + PFB_ENTRY_ROW, $with)));
+		$with = static fn(): array => ['feeds' => [], 'catalog' => pfb_catalog_feeds('dnsbl'), 'providers' => pfb_category_providers(), 'scripts' => ['pre' => [], 'post' => []]];
+		$row = static fn(string $value): string => strip_tags(preg_replace('~<select.*</select>~', '', pfb_group_row_html('dnsbl', '0', ['value' => $value] + PFB_ENTRY_ROW, $with())));
 		$this->assertStringContainsString('Adult (XXX)Category of UT1', $row('category|ut1/adult'));
 		$this->assertStringContainsString('ut1/gone', $row('category|ut1/gone'));
 		$off = 'the provider is off on the DNSBL Category page';
@@ -775,6 +790,10 @@ final class FeedPagesTest extends TestCase
 		pfb_category_settings_save(self::categoryPost());
 		$this->assertStringNotContainsString($off, $row('category|ut1/adult'));
 		$this->assertArrayNotHasKey('warning', pfb_group_entry_search('dnsbl', 'category', 'Adult')[0]);
+		config_set_path('installedpackages/pfblockerngblacklist/blacklist_lang', 'FR');
+		$french = pfb_group_entry_search('dnsbl', 'category', 'adult')[0]['name'];
+		$this->assertNotSame('Adult (XXX)', $french);
+		$this->assertStringContainsString("{$french}Category of UT1", $row('category|ut1/adult'), 'the row has the name that the search showed');
 		$this->assertStringContainsString('The Domains listPredefined feed', $row('feed|' . self::DOMAINS));
 		$this->assertStringContainsString('does not exist any more', $row('feed|' . self::OWN));
 	}

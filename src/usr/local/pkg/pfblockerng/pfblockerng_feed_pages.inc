@@ -403,11 +403,12 @@ function pfb_feed_interfaces(): array {
 
 /**
  * The providers of DNSBL Category by ID, one for each file: what it says of the provider, and its categories, by code, with the name and the
- * description in $language, else in English. A file that lacks a cell is left out, and Shallalist is discontinued.
+ * description in $language (the one chosen on the DNSBL Category page), else in English. A file that lacks a cell is left out, and Shallalist is discontinued.
  *
  * @return array<string, array{title: string, categories: array<string, array{name: string, info: string}>, name: string, feed: string, size: string, website: string, license: string, login: bool}>
  */
-function pfb_category_providers(string $language = 'EN', string $files = __DIR__ . '/*_global_usage'): array {
+function pfb_category_providers(?string $language = NULL, string $files = __DIR__ . '/*_global_usage'): array {
+	$language ??= (string) config_get_path('installedpackages/pfblockerngblacklist/blacklist_lang', 'EN');
 	$providers = [];
 	foreach (glob($files) ?: [] as $file) {
 		$about = array_fill_keys(['XML', 'TITLE', 'DESCR', 'FEED', 'SIZE', 'WEBSITE', 'LICENSE', 'REG'], '');
@@ -493,9 +494,9 @@ function pfb_group_entry_search(string $gtype, string $kind, string $term): arra
 				}
 				$stored[$feed['id']] = TRUE;
 				$typed = isset($feed['text']);
-				$url = $typed ? '' : (string) (pfb_feed_now($feed, $catalog)['url'] ?? '');
-				if ($typed === ($kind === 'list') && !isset($discontinued[$feed['id']]) && $has($feed['name'], $catalog[$feed['id']]['feed'] ?? $catalog[$feed['catalog_feed'] ?? '']['feed'] ?? '', $url)) {
-					$shown = pfb_feed_shown_name($feed, $catalog);
+				$url = $typed ? '' : (string) ($catalog[$feed['id']]['url'] ?? $feed['url'] ?? '');	// the stored address may hold the user's key in place of _API_KEY_
+				$shown = pfb_feed_shown_name($feed, $catalog);
+				if ($typed === ($kind === 'list') && !isset($discontinued[$feed['id']]) && $has($feed['name'], $shown, $url)) {
 					$found[] = ['value' => "feed|{$feed['id']}", 'name' => $shown, 'kind' => $typed ? pfb_text('feeds.kind.typed') : pfb_text('group.kind.feed')]
 						+ ($typed ? [] : ['notes' => [...(isset($catalog[$feed['id']]) ? $short($feed['name'], $shown) : []), pfb_text_html('group.add.note.address', ['address' => $url])]])
 						+ ['action' => (($offers[$feed['id']] ?? $offers[$feed['catalog_feed'] ?? ''] ?? [])['permit'] ?? FALSE) ? 'Permit' : 'Deny', 'noaaaa' => pfb_feed_takes_no_aaaa($feed)];
@@ -511,7 +512,7 @@ function pfb_group_entry_search(string $gtype, string $kind, string $term): arra
 			break;
 		case 'category':
 			$providers_on = pfb_category_providers_on(PfbConfig::readSection('installedpackages/pfblockerngblacklist'));
-			foreach (pfb_category_providers((string) config_get_path('installedpackages/pfblockerngblacklist/blacklist_lang', 'EN')) as $id => $provider) {
+			foreach (pfb_category_providers() as $id => $provider) {
 				$off = in_array($id, $providers_on, TRUE) ? [] : ['warning' => pfb_text('group.entry.provider_off')];
 				foreach ($provider['categories'] as $code => $category) {
 					if ($has($category['name'], "{$provider['title']}_{$code}", $category['info'])) {
@@ -652,10 +653,15 @@ function pfb_group_entries(array $rows, string $gtype, array $items, array $feed
 		[$kind, $ref] = array_pad(explode('|', $value, 2), 2, '');
 		if ($kind === 'new' && ($new = pfb_group_new_ref($ref)) !== NULL) {
 			$errors = [...$errors, ...pfb_feed_name_errors($row['name'])];
+			if (in_array($row['name'], array_column($by_id, 'name'), TRUE)) {
+				$errors[] = pfb_text('feed.error.name_taken', ['name' => $row['name']]);
+				continue;
+			}
 			$ref = pfb_feed_id_new();
-			$by_id[$ref] = $feeds[] = ['id' => $ref, 'name' => pfb_feed_free_name($row['name'], array_column($by_id, 'name')), 'text' => base64_encode(pfb_sanitize_text_area($new['text'])),
-				'state' => 'Enabled'] + ($gtype === 'dnsbl' ? array_intersect_key($new, $new['content'] === 'domains' ? [] : ['content' => '']) : ['cron' => 'Weekly']);
+			$by_id[$ref] = $feeds[] = ['id' => $ref, 'name' => $row['name'], 'text' => base64_encode(pfb_sanitize_text_area($new['text'])),
+				'state' => 'Enabled'] + ($gtype === 'dnsbl' ? [] : ['cron' => 'Weekly']) + ($gtype === 'dnsbl' && $new['content'] !== 'domains' ? ['content' => $new['content']] : []);
 			$kind = 'feed';
+			$value = "feed|{$ref}";
 		}
 		$kinds = $gtype === 'dnsbl' ? ['feed', 'category'] : ['feed', 'country', 'asn'];
 		if (!in_array($kind, $kinds, TRUE) || preg_match(PFB_ENTRY_REFS[$kind], $ref) !== 1) {
@@ -746,7 +752,7 @@ function pfb_group_prefill(string $gtype, string $action, string $what, array $g
 	if ($action === 'addgroup' && str_starts_with($what, 'Whitelist|')) {
 		[, $address, $note] = array_pad(explode('|', (string) preg_replace('/[\x00-\x1f\x7f]+/', ' ', $what), 3), 3, '');	// one line, whatever the link says
 		return [count($groups), ['aliasname' => pfb_feed_free_name('Whitelist', $names), 'description' => 'pfBlockerNG Whitelist', 'action' => 'Permit_Outbound'],
-			[['value' => 'new|domains|' . base64_encode($note === '' ? $address : "{$address} # {$note}"), 'name' => 'Whitelist_custom'] + PFB_ENTRY_ROW]];
+			[['value' => 'new|domains|' . base64_encode($note === '' ? $address : "{$address} # {$note}"), 'name' => pfb_feed_free_name('Whitelist_custom', array_column(pfb_shared_feeds_stored("feeds/{$gtype}", 0), 'name'))] + PFB_ENTRY_ROW]];
 	}
 	$feed = array_column(pfb_catalog_offers($gtype), NULL, 'id')[$what] ?? NULL;
 	if ($action !== 'add' || $feed === NULL) {
@@ -794,7 +800,7 @@ function pfb_group_add_to(string $gtype, string $id, string $category, array $gr
 /** The name that the pages show for the stored feed $feed: the catalog's for a feed of it, with the user's own after it for an own version of one. */
 function pfb_feed_shown_name(array $feed, array $catalog): string {
 	[$name, $of] = [(string) ($feed['name'] ?? ''), $catalog[$feed['catalog_feed'] ?? '']['feed'] ?? ''];
-	return ($catalog[$feed['id']]['feed'] ?? '') ?: ($of === '' ? $name : "{$of} ({$name})");
+	return ($catalog[$feed['id']]['feed'] ?? '') ?: (in_array($of, ['', $name], TRUE) ? $name : "{$of} ({$name})");
 }
 
 /** The name that the group editor shows for the entry $row. @param array<string, mixed> $with the feeds, catalog and providers of pfb_group_row_html() */
@@ -866,7 +872,7 @@ function pfb_group_row_html(string $gtype, string $n, array $row, array $with, b
  */
 function pfb_group_add_panel(string $gtype): string {
 	$button = static fn(string $kind, string $label): string => "<button type=\"button\" class=\"btn btn-sm btn-default\" data-add=\"{$kind}\" aria-pressed=\"false\">{$label}</button>";
-	$field = static fn(string $id, string $label, string $control, string $class = ''): string => "<div class=\"pfb-add-field{$class}\"><label for=\"{$id}\">{$label}</label>{$control}</div>";
+	$field = static fn(string $id, string $label, string $control): string => "<div class=\"pfb-add-field\"><label for=\"{$id}\">{$label}</label>{$control}</div>";
 	$buttons = $fields = '';
 	foreach (pfb_group_entry_kinds($gtype) as $kind) {
 		[$name, $label, $help] = match ($kind) {
