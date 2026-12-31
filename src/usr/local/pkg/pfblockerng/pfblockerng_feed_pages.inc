@@ -845,6 +845,16 @@ function pfb_feed_method_html(string $method): string {
 	};
 }
 
+/** An icon in place of the words $words, which stay for a mouse and for a screen reader. */
+function pfb_feed_icon_html(string $icon, string $words): string {
+	return "<i class=\"fa-solid {$icon}\" role=\"img\" aria-label=\"{$words}\" title=\"{$words}\"></i>";
+}
+
+/** The icon of a fact that the catalog does not have. */
+function pfb_feed_unknown_html(): string {
+	return pfb_feed_icon_html('fa-question text-muted', pfb_text_html('feeds.unknown'));
+}
+
 /** How often a feed is updated, in words: $frequency is `irregular`, or a duration of ISO 8601 with one number and one unit. */
 function pfb_feed_updates_html(string $frequency): string {
 	if ($frequency === 'irregular') {
@@ -859,7 +869,7 @@ function pfb_feed_updates_html(string $frequency): string {
 		'PD'    => $one ? pfb_text_html('feeds.updated.day') : pfb_text_html('feeds.updated.days', ['count' => $count]),
 		'PW'    => $one ? pfb_text_html('feeds.updated.week') : pfb_text_html('feeds.updated.weeks', ['count' => $count]),
 		'PM'    => $one ? pfb_text_html('feeds.updated.month') : pfb_text_html('feeds.updated.months', ['count' => $count]),
-		default => pfb_text_html('feeds.unknown'),
+		default => pfb_feed_unknown_html(),
 	};
 }
 
@@ -870,13 +880,13 @@ function pfb_feed_commercial_html(array $feed): string {
 		'no'    => ['fa-times text-danger', pfb_text_html('feeds.commercial.no')],
 		default => ['fa-question text-muted', pfb_text_html('feeds.commercial.unknown')],
 	};
-	return "<i class=\"fa-solid {$icon}\" role=\"img\" aria-label=\"{$words}\" title=\"{$words}\"></i>";
+	return pfb_feed_icon_html($icon, $words);
 }
 
 /** The license of a feed, as a link to it where the catalog has one. @param array<string, mixed> $feed */
 function pfb_feed_license_html(array $feed): string {
 	$name = match ($feed['license'] ?? 'unknown') {
-		'unknown' => pfb_text_html('feeds.unknown'),
+		'unknown' => pfb_feed_unknown_html(),
 		'custom'  => pfb_text_html('feeds.license.custom'),
 		default   => htmlspecialchars($feed['license']),
 	};
