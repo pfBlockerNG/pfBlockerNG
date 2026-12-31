@@ -27,8 +27,8 @@ final class DnsblPrecedenceHelpTest extends TestCase
 		$this->assertSame(1, preg_match('/<ol id="dnsbl_precedence">(.*?)<\/ol>/s', $source, $m), 'the DNSBL page lists the levels');
 		$last = -1;
 		foreach ([
-			'Your allows: a temporary unlock on the <strong>Alerts</strong> tab, and a <strong>Custom Source</strong>: its domains where it is set to <strong>Permit</strong>, its <code>@@</code> lines where it is set to <strong>Deny</strong>.',
-			'Your blocks: <strong>Custom Source</strong> set to <strong>Deny</strong>.',
+			'Your allows: a temporary unlock on the <strong>Alerts</strong> tab, and a <strong>Custom List</strong>: its domains where it is set to <strong>Permit</strong>, its <code>@@</code> lines where it is set to <strong>Deny</strong>.',
+			'Your blocks: <strong>Custom List</strong> set to <strong>Deny</strong>.',
 			'Blocks from your settings: <strong>TLD Allow</strong> and <strong>IDN Blocking</strong>.',
 			'Allows of a feed: <code>@@</code> lines, and the domains of a feed set to <strong>Permit</strong>.',
 			'Blocks of a feed.',
@@ -44,9 +44,9 @@ final class DnsblPrecedenceHelpTest extends TestCase
 	public function testEachSettingSaysAFeedDoesNotOpenItsNames(): void
 	{
 		$source = self::page('pfblockerng_dnsbl.php');
-		$this->assertStringContainsString('An allow of a feed does not open a name blocked here; a <strong>Custom Source</strong> set to <strong>Permit</strong> does.', $source);
+		$this->assertStringContainsString('An allow of a feed does not open a name blocked here; a <strong>Custom List</strong> set to <strong>Permit</strong> does.', $source);
 		$this->assertStringContainsString("pfb_text_html('dnsbl.tld_allow.help', ", $source);
-		$this->assertStringContainsString('An allow of a feed does not open a blocked TLD; a <strong>Custom Source</strong> set to <strong>Permit</strong> does.', pfb_text_html('dnsbl.tld_allow.help', ['count' => '1']));
+		$this->assertStringContainsString('An allow of a feed does not open a blocked TLD; a <strong>Custom List</strong> set to <strong>Permit</strong> does.', pfb_text_html('dnsbl.tld_allow.help', ['count' => '1']));
 	}
 
 	/** Issue #6096: the same holds between the Group Policies of a client and Baseline. */
@@ -96,7 +96,7 @@ final class DnsblPrecedenceHelpTest extends TestCase
 			$this->assertStringNotContainsStringIgnoringCase('baseline', $text, $name);
 		}
 		$this->assertStringContainsString("'Zero Trust (pfB-ZTA)', 'dnsbl_zta'", self::page('pfblockerng_dnsbl.php'));
-		$this->assertStringContainsString('it does not override a <strong>Custom Source</strong> set to <strong>Deny</strong> in a group of an earlier policy.', self::page('pfblockerng_dnsbl.php'));
+		$this->assertStringContainsString('it does not override a <strong>Custom List</strong> set to <strong>Deny</strong> in a group of an earlier policy.', self::page('pfblockerng_dnsbl.php'));
 	}
 
 	public function testTOP1MOfAPolicySaysItsSettingsStillBlock(): void

@@ -242,7 +242,7 @@ final class AlertsDomainListsTest extends TestCase
 		$clients = pfb_core_policy_clients_settings();
 		pfb_policy_clients_put($clients, ['policyOnlyGroups' => [['group' => 'Kids']]] + $clients);
 
-		$this->assertStringContainsString('Also removed from Custom Source(s): Stop (also changes Kids).', $this->allow('ads.example.org', ['dnsbl_wildcard' => 'true']));
+		$this->assertStringContainsString('Also removed from Custom List(s): Stop (also changes Kids).', $this->allow('ads.example.org', ['dnsbl_wildcard' => 'true']));
 
 		$this->assertSame(['Stop' => ['a.example'], 'Strict' => ['ads.example.org', 'b.example'], 'Old' => ['ads.example.org', 'c.example'], 'User_DNSBL_Whitelist' => ['.ads.example.org']], self::texts());
 	}
@@ -265,7 +265,7 @@ final class AlertsDomainListsTest extends TestCase
 		if ($still === '') {
 			$this->assertStringNotContainsString('still allowed', $says);
 		} else {
-			$this->assertStringContainsString("[ shop.example.com ] is still allowed: a Custom Source on Permit has [ {$still} ].", $says);
+			$this->assertStringContainsString("[ shop.example.com ] is still allowed: a Custom List on Permit has [ {$still} ].", $says);
 			$this->assertContains($still, self::texts()['Allow']);
 		}
 	}
@@ -441,7 +441,7 @@ final class AlertsDomainListsTest extends TestCase
 		self::store([$group => ['Mine' => [$use, "[Adblock Plus]\r\n||z.example^", '']], 'Rest' => ['Other' => [$other, 'my_shop.example', '']]]);
 		$before = self::texts();
 		$says = $use === 'Permit' ? $this->allow('my_shop.example', ['dnsbl_permitlist' => $option]) : $this->block('my_shop.example', ['dnsbl_customlist' => $option]);
-		foreach (['[ my_shop.example ] was not added', '[ Mine ]', 'Wildcard', 'another Custom Source'] as $part) {
+		foreach (['[ my_shop.example ] was not added', '[ Mine ]', 'Wildcard', 'another Custom List'] as $part) {
 			$this->assertStringContainsString($part, $says);
 		}
 		$this->assertSame($before, self::texts());
@@ -648,9 +648,9 @@ final class AlertsDomainListsTest extends TestCase
 		self::store(['Base' => ['Everybody' => $permit('a.example')], 'Both' => ['Shared' => $permit('b.example')], 'Mine' => ['Own' => $permit('c.example')], 'Theirs' => ['Other' => $permit('d.example')]]);
 		self::policies(['Base', 'Both', 'Mine'], ['Both', 'Theirs'], ['Both', 'Mine', 'Theirs']);
 
-		$this->assertSame(['DNSBL_Base:Everybody' => '(also allows it for: Baseline)', 'DNSBL_Both:Shared' => '(also allows it for: Guests)', 'DNSBL_Mine:Own' => '', 'DNSBL_Mine:+' => '(new Custom Source)'],
+		$this->assertSame(['DNSBL_Base:Everybody' => '(also allows it for: Baseline)', 'DNSBL_Both:Shared' => '(also allows it for: Guests)', 'DNSBL_Mine:Own' => '', 'DNSBL_Mine:+' => '(new Custom List)'],
 			pfb_policy_permit_choices(self::KIDS));
-		$this->assertSame(['DNSBL_Both:Shared' => '(also allows it for: Kids & Co)', 'DNSBL_Theirs:Other' => '', 'DNSBL_Theirs:+' => '(new Custom Source)'], pfb_policy_permit_choices(self::GUESTS));
+		$this->assertSame(['DNSBL_Both:Shared' => '(also allows it for: Kids & Co)', 'DNSBL_Theirs:Other' => '', 'DNSBL_Theirs:+' => '(new Custom List)'], pfb_policy_permit_choices(self::GUESTS));
 
 		$before = self::texts();
 		foreach (['', 'DNSBL_Theirs:Other', 'DNSBL_Mine:Gone', '../etc'] as $option) {
@@ -667,7 +667,7 @@ final class AlertsDomainListsTest extends TestCase
 	{
 		self::store(['Both' => ['Shared' => ['Permit', 'b.example', '']]]);
 		self::policies(['Both'], ['Both'], ['Both']);
-		$this->assertSame(['DNSBL_Both:Shared' => '(also allows it for: Guests)', 'DNSBL_Allow_Kids_Co:+' => '(new Custom Source)'], pfb_policy_permit_choices(self::KIDS));
+		$this->assertSame(['DNSBL_Both:Shared' => '(also allows it for: Guests)', 'DNSBL_Allow_Kids_Co:+' => '(new Custom List)'], pfb_policy_permit_choices(self::KIDS));
 		$this->allow('x.example.com', ['dnsbl_policy' => self::KIDS, 'dnsbl_permitlist' => 'DNSBL_Allow_Kids_Co:+', 'dnsbl_wildcard' => 'true']);
 		$this->assertSame(['Shared' => ['b.example'], 'Allow_Kids_Co_custom' => ['.x.example.com']], self::texts());
 	}
@@ -768,7 +768,7 @@ final class AlertsDomainListsTest extends TestCase
 		$this->assertStringNotContainsString('Baseline', $plus(), 'a policy with Bypass All blocks nothing');
 		self::policies([], [], []);
 		$this->assertStringContainsString('allows the domain in Baseline', $plus());
-		$this->assertStringContainsString('Custom Source', $plus());
+		$this->assertStringContainsString('Custom List', $plus());
 		$this->assertStringContainsString('"DNSBLWT|add|ads.example|DNSBL"', $plus());
 		$this->assertStringNotContainsString('Baseline', pfb_alerts_unlocked_entry_actions('ip', '192.0.2.1', 'pfB_A_v4', [])['supp'], 'an IP');
 	}
@@ -822,7 +822,7 @@ final class AlertsDomainListsTest extends TestCase
 		$this->assertSame(['delete_domainwildcard|.mart.example||' . self::KIDS], $ids);
 		$this->assertStringContainsString('(also allows it for: Guests)', $title);
 
-		$this->assertStringContainsString('still allowed: a Custom Source on Permit has [ .example ]', $this->trash('.mart.example', 'delete_domainwildcard', ['dnsbl_policy' => self::KIDS]));
+		$this->assertStringContainsString('still allowed: a Custom List on Permit has [ .example ]', $this->trash('.mart.example', 'delete_domainwildcard', ['dnsbl_policy' => self::KIDS]));
 		$this->assertSame(['Own' => [], 'Shared' => ['.example']], self::texts());
 	}
 

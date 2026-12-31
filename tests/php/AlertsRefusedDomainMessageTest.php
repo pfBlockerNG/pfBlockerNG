@@ -56,7 +56,7 @@ final class AlertsRefusedDomainMessageTest extends TestCase
 	{
 		return [
 			'a feed'                         => ['EasyList', 'EasyList'],
-			'a pattern of a Custom Source'   => ['Mine#ad_servers', 'Mine'],
+			'a pattern of a Custom List'   => ['Mine#ad_servers', 'Mine'],
 			'markup'                         => ['<b>#x', ''],
 			'an array'                       => [['Mine'], ''],
 			'none'                           => [NULL, ''],

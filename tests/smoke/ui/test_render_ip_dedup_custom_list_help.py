@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.ui_render
 
 _PAGE = "/pfblockerng/pfblockerng_ip.php"
-_HELP = "Applies to IPv4 and IPv6 Deny lists. The addresses that you enter in a Custom Source are not de-duplicated."
+_HELP = "Applies to IPv4 and IPv6 Deny lists. The addresses that you enter in a Custom List are not de-duplicated."
 
 
 def test_dedup_help_says_custom_list_entries_are_kept(webui: WebUI) -> None:

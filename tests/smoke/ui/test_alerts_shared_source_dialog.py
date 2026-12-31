@@ -60,7 +60,7 @@ def test_the_plus_offers_the_sources_and_a_new_one(
             vm,
             f"$g = config_get_path('{groups}/{first}'); $g['aliasname'] = 'ShareB';\n"
             f"config_set_path('{groups}/{second}', $g);\n"
-            "write_config('pfBlockerNG smoke: a second group with the same Custom Source');\necho 'OK';",
+            "write_config('pfBlockerNG smoke: a second group with the same Custom List');\necho 'OK';",
         )
         assert added.returncode == 0 and "OK" in added.stdout, f"the second group was not stored: {added}"
         own = _seed_source_group(vm, "v4", "ShareNone", "Permit_Inbound", ["203.0.113.2"])
@@ -90,11 +90,11 @@ def test_the_plus_offers_the_sources_and_a_new_one(
         expect(buttons).to_have_text(
             [
                 "0) pfB_ShareA_v4:ShareA_typed (also changes ShareB)",
-                "1) pfB_ShareA_v4 (new Custom Source)",
+                "1) pfB_ShareA_v4 (new Custom List)",
                 "2) pfB_ShareB_v4:ShareA_typed (also changes ShareA)",
-                "3) pfB_ShareB_v4 (new Custom Source)",
+                "3) pfB_ShareB_v4 (new Custom List)",
                 "4) pfB_ShareNone_v4:ShareNone_typed",
-                "5) pfB_ShareNone_v4 (new Custom Source)",
+                "5) pfB_ShareNone_v4 (new Custom List)",
                 "Cancel",
             ],
             timeout=JS_TIMEOUT_MS,
@@ -103,7 +103,7 @@ def test_the_plus_offers_the_sources_and_a_new_one(
         page.screenshot(path=str(screenshot_dir / "alerts_shared_source_dialog.png"), full_page=True)
         assert _source_entries(vm, "v4", "ShareA_typed") == {"203.0.113.1"}, "before-state"
 
-        buttons.filter(has_text="1) pfB_ShareA_v4 (new Custom Source)").click()
+        buttons.filter(has_text="1) pfB_ShareA_v4 (new Custom List)").click()
         with page.expect_navigation(timeout=JS_TIMEOUT_MS * 3):
             page.locator(".ui-dialog:visible .ui-dialog-buttonpane button", has_text="No").click()
 

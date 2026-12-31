@@ -5317,7 +5317,7 @@ function pfb_dnsbl_regex_upgrade_comment_out(
 	if ($more > 0) {
 		$summary .= " and {$more} more";
 	}
-	$text_notice = "pfBlockerNG commented out invalid Regex List pattern(s) at package upgrade. The list is now the Custom Source User_Regex_Blacklist on DNS > DNSBL Groups; see its '# blocked at package upgrade' {$summary}";
+	$text_notice = "pfBlockerNG commented out invalid Regex List pattern(s) at package upgrade. The list is now the Custom List User_Regex_Blacklist on DNS > DNSBL Groups; see its '# blocked at package upgrade' {$summary}";
 	$status($text_notice);
 	$notice('pfBlockerNG', $text_notice, 'pfBlockerNG', '/pfblockerng/pfblockerng_category.php?type=dnsbl', 2);
 }
@@ -9528,7 +9528,7 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 				$result['savemsg'] = pfb_text('reports.exempt.no_source', ['ip' => $ip]);
 				return $result;
 			}
-			if (pfb_dns_config_write_failed(write_config("pfBlockerNG: Added [ {$ip} ] to the Exempt Custom Source [ {$added} ]", FALSE))) {
+			if (pfb_dns_config_write_failed(write_config("pfBlockerNG: Added [ {$ip} ] to the Exempt Custom List [ {$added} ]", FALSE))) {
 				// not stored: nothing is pending and the address's temporary unlock stays
 				$result['savemsg'] = pfb_text('reports.exempt.not_added', ['ip' => $ip, 'source' => $added]) . ' ' . pfb_text('reports.error.not_saved');
 				return $result;

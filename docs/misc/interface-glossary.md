@@ -16,7 +16,7 @@ translate `en.json`; [interface-texts.md](interface-texts.md) says how to add a 
 | Predefined feed | A feed that pfBlockerNG offers. Its address follows the feeds catalog. | A feed that is already in use. | `feed.kind.catalog` |
 | Own version | A copy of a predefined feed that the user changed. It no longer follows the catalog. | A version number. | `feed.kind.variant` |
 | Feeds catalog | The list of all predefined feeds. pfBlockerNG looks for a new one each day. | The feeds of this firewall. | `feeds.catalog.updates.help` |
-| Custom Source | A feed whose content the user types. Nothing is downloaded. | A web address that the user typed: that is an own feed. **Custom Source Address**: that is the source of a firewall rule. | `feeds.help.source` |
+| Custom List | A feed whose content the user types. Nothing is downloaded. The code calls it a custom source. | A web address that the user typed: that is an own feed. **Custom Source Address**: that is the source of a firewall rule. | `feeds.help.source` |
 | Group | Feeds and other entries that are used together, with one action or one name. There are IP groups and DNSBL groups. | A User Group, which holds clients. | `group.help.entries` |
 | Entry | In a group: one feed, country, AS number or category. In a list: one line. | The act of entering. | `group.add.label` |
 | Category | A ready-made set of domains about one subject from a category provider, on **DNSBL Category**. | A group. | `category.providers.help` |
@@ -36,9 +36,9 @@ translate `en.json`; [interface-texts.md](interface-texts.md) says how to add a 
 | Match | An action that only logs the traffic. It blocks and allows nothing. | "Fits", the everyday meaning. | `group.action.help.match` |
 | Exempt (action of a group) | Takes the addresses of the group out of the block lists of all IP groups. Creates no rule. | **Permit**, which creates a rule that allows. | `ip.reserved_filter.help.exempt` |
 | Exempt (Zero Trust) | A connection that Zero Trust does not look at. | The action **Exempt**. | `dnsbl.zta_mode.help.exempt` |
-| Whitelist | To put a domain or address where it is allowed, usually in a Custom Source set to **Permit**. | A separate list: there is none with this name. | `reports.whitelist.confirm` |
+| Whitelist | To put a domain or address where it is allowed, usually in a Custom List set to **Permit**. | A separate list: there is none with this name. | `reports.whitelist.confirm` |
 | Unlock, Block Again | Unlock: stop blocking a domain or address for a short time. Block Again: end that early. | Access to an account or a file. | `reports.unlock.duration.help` |
-| Lock | Block a domain for a short time although a Custom Source allows it. | A lock on a file. | `reports.icon.end_lock` |
+| Lock | Block a domain for a short time although a Custom List allows it. | A lock on a file. | `reports.icon.end_lock` |
 | De-Duplication | An address that several Deny lists have stays in only one of them. | Deleting the address: it stays blocked. | `ip.deduplication.help` |
 | Reputation | Can block a whole `/24` range if the lists have more entries in it than the limit. | A score of one address. | `reputation.help` |
 | Max, pMax, dMax | The three searches of Reputation: each list alone, all lists together, and all lists with an action of its own for the excluded countries. | A maximum number: that is **Max Setting**. | `reputation.collective.help.block` |

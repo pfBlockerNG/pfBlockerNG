@@ -383,7 +383,7 @@ if ($pfb_rdns_seed !== null) {
 }
 
 // Read the pfBlockerNGSuppress alias of 2.x as the former Suppression list, which the feeds conversion turns into an Exempt group
-update_status(" pfBlockerNGSuppress Alias -> Custom Source for an Exempt group...");
+update_status(" pfBlockerNGSuppress Alias -> Custom List for an Exempt group...");
 $ufound = FALSE;
 
 $pfb_ip_cfg = PfbConfig::readSection('installedpackages/pfblockerngipsettings/config/0');

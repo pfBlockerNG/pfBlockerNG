@@ -24,7 +24,7 @@ _LIST_PAGES: dict[str, str] = {
     "/pfblockerng/pfblockerng_edit_hooks.php": "Load an Existing Hook Script",
     "/pfblockerng/pfblockerng_edit_list_scripts.php": "Load an Existing List Script",
     "/pfblockerng/pfblockerng_category_edit.php?type=ipv4": "Order of the Entries",
-    "/pfblockerng/pfblockerng_feed_edit.php?type=dnsbl&new=typed": "Custom Source",
+    "/pfblockerng/pfblockerng_feed_edit.php?type=dnsbl&new=typed": "Custom List",
     # issue #3035: the Feeds page paints alternating row backgrounds from
     # $tr_style. It was absent from this list, so a full-green run of this file
     # proved nothing about it -- 12 passed while no test opened the page.

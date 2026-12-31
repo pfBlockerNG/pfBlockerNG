@@ -130,8 +130,8 @@ final class NoAaaaActionTest extends TestCase
 		$GLOBALS['pfb_test_core_call'] = static fn(): array => ['status' => 400, 'body' => ['error' => ['code' => 'invalid_argument', 'message' => 'x', 'fieldErrors' => [
 			['field' => 'changes.feeds/dnsbl.groups[0].entries[0].action', 'message' => 'm', 'code' => 'no_aaaa_source'],
 			['field' => 'changes.feeds/dnsbl.feeds[0].text', 'message' => 'm', 'code' => 'no_aaaa_line', 'params' => ['line' => 2, 'value' => '/x/']]]]], 'error' => NULL];
-		$this->assertSame(['G: Only a Custom Source of the type Domains or TLDs can have the action No AAAA.',
-			'Names: line 2: /x/ is not a single domain. A Custom Source with the action No AAAA takes one domain per line.'],
+		$this->assertSame(['G: Only a Custom List of the type Domains or TLDs can have the action No AAAA.',
+			'Names: line 2: /x/ is not a single domain. A Custom List with the action No AAAA takes one domain per line.'],
 			pfb_feeds_faults('dnsbl', pfb_shared_feeds_stored('feeds/dnsbl', 0), pfb_shared_feeds_stored('feeds/dnsbl', 1)));
 	}
 

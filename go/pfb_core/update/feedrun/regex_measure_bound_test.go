@@ -59,7 +59,7 @@ func TestACustomListOverTheInstructionCeilingIsRefusedAsTheList(t *testing.T) {
 	feed := testFeed("dnsbl", "enabled", "auto", "file://"+source)
 	feed.Origin, feed.Text, feed.Source = feedset.Typed, b.String(), ""
 	got := runs(stage, feed, "none")
-	if got.Reason != "regex_cap_exceeded" || !strings.Contains(got.Detail, "the Custom Source holds regex rules of 50949 instructions") {
+	if got.Reason != "regex_cap_exceeded" || !strings.Contains(got.Detail, "the Custom List holds regex rules of 50949 instructions") {
 		t.Errorf("Run(a custom list over the instruction ceiling) = %+v; want it refused, the reason naming the custom list", got)
 	}
 }

@@ -17,7 +17,7 @@ func TestTheBuildRefusalMessageNamesTheListAndTheCap(t *testing.T) {
 	}{
 		{decider.RegexFeedRefusal{Feed: "F", Rules: 10_001, Insts: 40_004}, []string{"its download", "10001 regex rules"},
 			[]string{"custom", "instructions in all"}},
-		{decider.RegexFeedRefusal{Feed: "G_custom", Rules: 10_001, Custom: true}, []string{"the Custom Source"},
+		{decider.RegexFeedRefusal{Feed: "G_custom", Rules: 10_001, Custom: true}, []string{"the Custom List"},
 			[]string{"download"}},
 		{decider.RegexFeedRefusal{Feed: "F", Rules: 11, Insts: 54_989}, []string{"54989 instructions in all", "50000"},
 			[]string{"custom"}},

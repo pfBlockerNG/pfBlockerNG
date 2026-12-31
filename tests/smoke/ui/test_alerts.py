@@ -167,7 +167,7 @@ def _seed_source_group(vm: helpers.SmokeVM, family: str, name: str, action: str,
         f"config_set_path({feeds}, [...config_get_path({feeds}, []), {helpers._php_kv_array(source)}]);\n"
         f"config_set_path('{groups}/{rowid}', {helpers._php_kv_array(group)} + "
         f"['item' => [{helpers._php_kv_array(entry)}]]);\n"
-        "write_config('pfBlockerNG smoke: seed a group with a Custom Source');\necho 'OK';",
+        "write_config('pfBlockerNG smoke: seed a group with a Custom List');\necho 'OK';",
     )
     assert seeded.returncode == 0 and "OK" in seeded.stdout, f"group {name} not seeded: {seeded.stdout!r}"
     return rowid
@@ -1236,7 +1236,7 @@ def test_permit_add_and_delete_store_the_change_for_the_next_update_and_change_n
     try:
         # GIVEN: the seeded Custom Source holds the host, the table was never built, and nothing is pending.
         entries = _source_entries(vm, "v4", source)
-        assert entries == {host}, f"the seeded {table} Custom Source is not {{{host}}} before the add: {entries}"
+        assert entries == {host}, f"the seeded {table} Custom List is not {{{host}}} before the add: {entries}"
         tables = helpers.pfctl_tables(vm)
         assert table not in tables, f"{table} unexpectedly already exists on the box before the add: {tables}"
         _clear_pending(vm)
@@ -1260,7 +1260,7 @@ def test_permit_add_and_delete_store_the_change_for_the_next_update_and_change_n
 
         # THEN: stored and pending for the next Update; still no table.
         entries = _source_entries(vm, "v4", source)
-        assert entries == {added}, f"the {table} Custom Source is not {{{added}}} after delete_ipwhitelist: {entries}"
+        assert entries == {added}, f"the {table} Custom List is not {{{added}}} after delete_ipwhitelist: {entries}"
         assert _pending(vm), f"delete_ipwhitelist did not mark the change pending ({PENDING_MARKER} absent)"
         assert NEXT_UPDATE in resp.text, f"the page did not say {NEXT_UPDATE!r} after delete_ipwhitelist"
         tables = helpers.pfctl_tables(vm)
@@ -1968,7 +1968,7 @@ def test_ip_unlock_lifts_the_block_of_every_feed(
         assert blocked(wide, neighbour), f"{wide.alias} no longer blocks the neighbour {neighbour} {when}"
         assert target not in mirror(exact), f"the mirror of {exact.alias} holds {target} {when}"
         assert "198.18.12.0/24" not in mirror(wide), f"the mirror of {wide.alias} holds the whole range {when}"
-        assert blocked(custom), f"{custom.alias} no longer blocks {target}, which its Custom Source holds, {when}"
+        assert blocked(custom), f"{custom.alias} no longer blocks {target}, which its Custom List holds, {when}"
         assert blocked(permit), f"the Permit table {permit.alias} lost {target} {when}"
 
     helpers.inject_ip_lists(vm, [exact, wide, custom, permit])
@@ -2051,8 +2051,8 @@ def test_ip_unlock_and_exempt_are_not_offered_for_a_custom_list_entry(
         assert not looks_like_login_page(page), "the Alerts page returned the login form (session lost)"
         for icon in ("IPULCK|", "PFBIPSUP|add|"):
             assert f"{icon}{feed_host}|{spec.alias}" in page, f"the feed's alert offers no {icon}"
-            assert f"{icon}{custom_host}|" not in page, f"the Custom Source's alert offers {icon}"
-        assert f"{name}_custom_v4" in page, "the Custom Source's alert is not shown"
+            assert f"{icon}{custom_host}|" not in page, f"the Custom List's alert offers {icon}"
+        assert f"{name}_custom_v4" in page, "the Custom List's alert is not shown"
     finally:
         try:
             restored = vm.ssh("/usr/bin/truncate", "-s", size, log, timeout=15)
@@ -2355,7 +2355,7 @@ def _del_source_group(vm: helpers.SmokeVM, family: str, rowid: int) -> None:
         f"config_set_path({feeds}, array_values(array_filter(config_get_path({feeds}, []), "
         "fn($f) => !in_array($f['id'] ?? '', $ids, TRUE))));\n"
         f"config_del_path('{group}');\n"
-        "write_config('pfBlockerNG smoke: drop a seeded group with its Custom Source');\n"
+        "write_config('pfBlockerNG smoke: drop a seeded group with its Custom List');\n"
         "echo 'OK';"
     )
     result = helpers.php_eval(vm, snippet)

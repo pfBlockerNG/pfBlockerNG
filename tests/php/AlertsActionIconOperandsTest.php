@@ -187,13 +187,13 @@ final class AlertsActionIconOperandsTest extends TestCase
 		$GLOBALS['dnsbl_unlock'] = [];
 		$html = self::render($row);
 		$this->assertSame([[$asked, $mode]], self::iconOperands($html, 'DNSBL_RELCK'), $html);
-		$this->assertStringContainsString("A Custom Source on Permit allows the following Domain:\n\nDomain:&emsp;[ {$asked} ]", $html);
+		$this->assertStringContainsString("A Custom List on Permit allows the following Domain:\n\nDomain:&emsp;[ {$asked} ]", $html);
 
 		$GLOBALS['dnsbl_unlock'] = [$asked => ['type' => $mode, 'expires' => time() + 600, 'lock' => TRUE]];
 		$html = self::render($row);
 		$this->assertSame([[$asked, $mode]], self::iconOperands($html, 'DNSBL_REULCK'), $html);
 		$ends = "Domain:&emsp;[ {$asked} ]\n\nEnd its temporary lock";
-		$this->assertStringContainsString("A Custom Source on Permit allows the following Domain:\n\n{$ends}", $html);
+		$this->assertStringContainsString("A Custom List on Permit allows the following Domain:\n\n{$ends}", $html);
 
 		// a Group Policy's row: no whitelist of Baseline is told, the lock alone is
 		$html = self::render($row + [11 => 'UDP', 12 => '192.0.2.53', 13 => 'LAN', 14 => 'p.kid']);

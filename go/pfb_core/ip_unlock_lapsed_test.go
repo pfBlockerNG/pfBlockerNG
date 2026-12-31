@@ -226,7 +226,7 @@ func TestAnUnlockItsCustomListBlocksCannotBeExtended(t *testing.T) {
 	}
 	keepIn(t, store, "ip-set/Abuse/ipv4", "deny") // Spam and the aggregate still list it through a feed alone
 	if err := set(end.Add(time.Minute)); !errors.As(err, new(ipKeptError)) {
-		t.Errorf("a later end = %v, want it refused for the Custom Source", err)
+		t.Errorf("a later end = %v, want it refused for the Custom List", err)
 	}
 	if got := storedHoles(t, store); !slices.Equal(got, append(fromTables(end, "pfB_Abuse_v4"), other)) {
 		t.Errorf("Core holds %v, want the unlocks as they were", got)
@@ -429,7 +429,7 @@ func TestASetThatExtendsAnUnlockTheUpdateEndedIsAnsweredConflict(t *testing.T) {
 	h.job = (&fakeTables{}).job
 	err := setWithTheCheck(t, h, store, ipUnlockRequest{Unlocks: fromTables(now.Add(2*time.Hour), "pfB_Abuse_v4")}, func() { lapse(t, store) })
 	if !errors.As(err, new(ipKeptError)) {
-		t.Errorf("set = %v, want it refused for the Custom Source", err)
+		t.Errorf("set = %v, want it refused for the Custom List", err)
 	}
 	if got := storedHoles(t, store); len(got) != 0 {
 		t.Errorf("Core holds %v, want nothing", got)
@@ -444,7 +444,7 @@ func TestASetThatFailsForMoreThanTheCustomSourceHasNoCode(t *testing.T) {
 	exp := strconv.FormatInt(now.Add(2*time.Hour).Unix(), 10)
 	longer := `{"address":"192.0.2.1","table":"pfB_Abuse_v4","expires":` + exp + `}`
 	for _, c := range []struct{ name, unlocks, code, failure string }{
-		{"the Custom Source alone", longer, "ip_unlock_kept", ""},
+		{"the Custom List alone", longer, "ip_unlock_kept", ""},
 		{"a failed punch too", longer + `,{"address":"198.51.100.7","table":"pfB_Clean_v4","expires":` + exp + `}`, "", "pfctl failed"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -460,8 +460,8 @@ func TestASetThatFailsForMoreThanTheCustomSourceHasNoCode(t *testing.T) {
 			}, func() { lapse(t, store) })
 			var refused *apiError
 			if !errors.As(err, &refused) || refused.Code != codeConflict || refused.ReasonCode != c.code ||
-				!strings.Contains(refused.Message, "Custom Source") || !strings.Contains(refused.Message, c.failure) {
-				t.Errorf("the Set = %+v, want conflict with the reasonCode %q and a message with the Custom Source and %q", refused, c.code, c.failure)
+				!strings.Contains(refused.Message, "Custom List") || !strings.Contains(refused.Message, c.failure) {
+				t.Errorf("the Set = %+v, want conflict with the reasonCode %q and a message with the Custom List and %q", refused, c.code, c.failure)
 			}
 			if c.code != "" && (refused.ReasonParams["address"] != "192.0.2.1" || refused.ReasonParams["table"] != "pfB_Abuse_v4") {
 				t.Errorf("the Set's code has %v, want the address and the table of the unlock", refused.ReasonParams)

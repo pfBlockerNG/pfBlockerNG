@@ -156,11 +156,11 @@ def test_custom_source_editor_types_and_syncs_hidden_textarea(
     _clear_and_type(content, THREE_IPS)
 
     numbers = _line_numbers(content)
-    assert numbers == ["1", "2", "3"], f"Custom Source editor gutter: expected ['1', '2', '3'], got {numbers!r}"
+    assert numbers == ["1", "2", "3"], f"Custom List editor gutter: expected ['1', '2', '3'], got {numbers!r}"
 
     synced = textarea.input_value()
     assert synced == THREE_IPS, (
-        f"Custom Source editor: hidden textarea did not sync typed content -- expected {THREE_IPS!r}, got {synced!r}"
+        f"Custom List editor: hidden textarea did not sync typed content -- expected {THREE_IPS!r}, got {synced!r}"
     )
     _shot(page, screenshot_dir, "custom_source_editor_typed_and_synced")
 

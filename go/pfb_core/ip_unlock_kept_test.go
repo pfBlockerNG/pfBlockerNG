@@ -68,8 +68,8 @@ func TestAnIPUnlockFromATableWhoseCustomListHoldsTheAddressIsRefused(t *testing.
 			_, err := ipUnlockMethods(h)["SetTemporaryIPUnlocks"].call(t.Context(), []byte(`{"unlocks":[{"address":"192.0.2.1","table":"`+c.table+
 				`","expires":`+strconv.FormatInt(now.Add(time.Hour).Unix(), 10)+`}]}`))
 			var refused *apiError
-			if !errors.As(err, &refused) || refused.Code != codeConflict || !strings.Contains(refused.Message, "Custom Source") || !strings.Contains(refused.Message, c.table) {
-				t.Errorf("the unlock = %v, want %d naming the Custom Source and %s", err, http.StatusConflict, c.table)
+			if !errors.As(err, &refused) || refused.Code != codeConflict || !strings.Contains(refused.Message, "Custom List") || !strings.Contains(refused.Message, c.table) {
+				t.Errorf("the unlock = %v, want %d naming the Custom List and %s", err, http.StatusConflict, c.table)
 			} else if refused.ReasonCode != "ip_unlock_kept" || refused.ReasonParams["address"] != "192.0.2.1" || refused.ReasonParams["table"] != c.table { // issue #6462
 				t.Errorf("the unlock = %v with %+v, want ip_unlock_kept with the address and %s", err, refused.Why, c.table)
 			}

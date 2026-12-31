@@ -26,9 +26,9 @@ final class AlertsTldExclusionSuffixTest extends TestCase
 	private const ALERTS_PHP = __DIR__ . '/../../src/usr/local/www/pfblockerng/pfblockerng_alerts.php';
 	private const PSL = __DIR__ . '/../../src/usr/local/pkg/pfblockerng/core/share/dnsbl_psl';
 
-	private const COVERS = 'Cannot add [ %s ] to the TLD Exclusion customlist: it is a whole public suffix.';
+	private const COVERS = 'Cannot add [ %s ] to the TLD Exclusion list: it is a whole public suffix.';
 
-	private const UNREADABLE = 'Cannot add [ %s ] to the TLD Exclusion customlist: the Public Suffix List cannot be read, '
+	private const UNREADABLE = 'Cannot add [ %s ] to the TLD Exclusion list: the Public Suffix List cannot be read, '
 		. 'so it cannot be checked.';
 
 	private string $tmp;
@@ -129,7 +129,7 @@ final class AlertsTldExclusionSuffixTest extends TestCase
 			$this->assertTrue($run['changed']);
 			$this->assertSame(['x.example.com', 'cdn.example.net # CNAME for (x.example.com)'], $run['stored']);
 			// Issue #6441: the names are between brackets, with no empty entry after the last one
-			$this->assertStringStartsWith('Added Domain|CNAME(s) [ x.example.com | cdn.example.net ] to the TLD Exclusion customlist.', $run['message']);
+			$this->assertStringStartsWith('Added Domain|CNAME(s) [ x.example.com | cdn.example.net ] to the TLD Exclusion list.', $run['message']);
 		}
 	}
 

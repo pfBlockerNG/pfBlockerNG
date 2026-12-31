@@ -21,7 +21,7 @@ type Feed struct {
 }
 
 // Kind tells a Custom Source from every other list, in the order in which they get the /24 of dMax or pMax (share24). What each
-// stage does with a kind: "Custom Sources" in docs/misc/architecture-notes.md.
+// stage does with a kind: "Custom Lists" in docs/misc/architecture-notes.md.
 type Kind int
 
 const (

@@ -327,7 +327,7 @@ func (r *run) parseDNSBL(content io.ReadSeeker, post feedparse.PostScript) Resul
 	if over != "" {
 		refused, list := failed("parse", "regex_cap_exceeded"), "the download"
 		if l.Origin == feedset.Typed {
-			list = "the Custom Source"
+			list = "the Custom List"
 		}
 		refused.Detail = list + " holds " + over + ": it is refused, and the feed's last version stays"
 		r.say(l, true, "%s", refused.Detail)

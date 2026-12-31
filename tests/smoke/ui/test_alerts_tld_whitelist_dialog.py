@@ -110,7 +110,7 @@ def tld_row(smoke_vm: SmokeVM, request: pytest.FixtureRequest) -> tuple[str, str
                 f"$feeds = config_get_path({path});\n"
                 f"$at = array_search('{feed}', array_column($feeds, 'name'), TRUE);\n"
                 f"$feeds[$at]['content'] = 'tlds'; config_set_path({path}, $feeds);\n"
-                "write_config('pfBlockerNG smoke: a Custom Source of TLDs');\necho 'OK';",
+                "write_config('pfBlockerNG smoke: a Custom List of TLDs');\necho 'OK';",
             )
             assert typed.returncode == 0 and "OK" in typed.stdout, f"{feed} was not stored: {typed!r}"
 
@@ -205,7 +205,7 @@ def test_the_plus_asks_which_custom_source_gets_the_domain(
         own = f"DNSBL_{helpers.WHITELIST_NAME}"
         expect(buttons.filter(has_text=chosen)).to_have_count(1, timeout=JS_TIMEOUT_MS)
         expect(buttons.filter(has_text=f"{own}:{helpers.WHITELIST_NAME}")).to_have_count(1)
-        expect(buttons.filter(has_text="(new Custom Source)")).to_have_count(2)
+        expect(buttons.filter(has_text="(new Custom List)")).to_have_count(2)
         mask_page_identity(page)
         page.screenshot(path=str(screenshot_dir / "alerts_domain_source_dialog.png"), full_page=True)
 

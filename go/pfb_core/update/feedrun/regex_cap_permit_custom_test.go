@@ -41,7 +41,7 @@ func TestACustomListOverTheRegexCapIsRefusedAsTheList(t *testing.T) {
 	feed := testFeed("dnsbl", "enabled", "auto", "file://"+source)
 	feed.Origin, feed.Text, feed.Source = feedset.Typed, regexRules(10_001), ""
 	got := runs(stage, feed, "none")
-	if got.Reason != "regex_cap_exceeded" || !strings.Contains(got.Detail, "the Custom Source holds 10001 regex rules") ||
+	if got.Reason != "regex_cap_exceeded" || !strings.Contains(got.Detail, "the Custom List holds 10001 regex rules") ||
 		strings.Contains(got.Detail, "download") {
 		t.Errorf("Run(a custom list of 10,001 regex rules) = %+v; want it refused, the reason naming the custom list", got)
 	}
