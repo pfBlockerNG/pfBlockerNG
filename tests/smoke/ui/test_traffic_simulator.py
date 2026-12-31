@@ -407,6 +407,16 @@ def test_each_row_has_a_label_and_the_result_can_be_read_in_both_themes(
             contrast = page.locator(part).evaluate(CONTRAST)
             assert contrast >= least, (theme, part, contrast)
 
+    # A heading stands right above its cells
+    lefts = page.locator("#pfb-sim-steps [open] .pfb-sim-table").first.evaluate(
+        """table => ['th', 'td'].map(tag => {
+            const range = document.createRange();
+            range.selectNodeContents(table.querySelector(tag));
+            return range.getBoundingClientRect().left;
+        })"""
+    )
+    assert abs(lefts[0] - lefts[1]) < 1, lefts
+
     # On a phone each cell has its label, and nothing is cut off
     page.set_viewport_size({"width": 390, "height": 844})
     cell = page.locator("#pfb-sim-steps [open] .pfb-sim-table td", has_text="Kids").first

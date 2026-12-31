@@ -575,7 +575,7 @@ function pfb_simulator_resolution(array $resolution, string $target): array {
 			$rows[] = [
 				pfb_text('diagnostics.simulator.col.name') => (string) $exchange['name'],
 				pfb_text('diagnostics.simulator.col.route') => empty($exchange['cached']) ? (string) $exchange['route'] : pfb_text('diagnostics.simulator.resolution.cached'),
-				pfb_text('diagnostics.simulator.col.server') => (string) $server['server'],
+				pfb_text('diagnostics.simulator.col.server') => $server['server'] === $exchange['route'] ? '' : (string) $server['server'],
 				pfb_text('diagnostics.simulator.col.result') => (string) ($server['error'] ?? $server['rcode'] ?? ''),
 			];
 		}
@@ -585,7 +585,8 @@ function pfb_simulator_resolution(array $resolution, string $target): array {
 }
 
 /**
- * Which sets hold each address, by which entry of which feed. With one address the step has its outcome.
+ * Which sets hold each address, by which entry of which feed. With one address the step has its outcome, and the title of the firewall's
+ * step names it.
  *
  * @return list<array<string, string>>
  */
@@ -594,7 +595,7 @@ function pfb_simulator_addresses(array $addresses, string $target): array {
 	foreach ($addresses as $address) {
 		$code = (string) ($address['code'] ?? '');
 		$where = [
-			pfb_text('diagnostics.simulator.col.address') => (string) $address['address'],
+			pfb_text('diagnostics.simulator.col.address') => count($addresses) === 1 ? '' : (string) $address['address'],
 			pfb_text('diagnostics.simulator.col.country') => (string) ($address['country'] ?? ''),
 			pfb_text('diagnostics.simulator.col.outcome') => count($addresses) === 1 && in_array($code, ['blocked', 'listed', 'no_match'], TRUE) ? '' : match ($code) {
 				'blocked'          => pfb_text('diagnostics.simulator.address.blocked'),
@@ -786,6 +787,7 @@ function pfb_simulator_path(array $result, array $names, array $packet): array {
 		pfb_text('diagnostics.simulator.fw.action.reject'),
 	];
 	$last = $rows = $given = [];
+	$routed = '';
 	$before = $ends($packet);
 	foreach ($result['Steps'] ?? [] as $step) {
 		if ($step['Kind'] === 1 && $step['Why'] === '' && $step['Rule'] === '') {
@@ -805,21 +807,23 @@ function pfb_simulator_path(array $result, array $names, array $packet): array {
 		$moved = $step['Kind'] === 1 && $step['Why'] === '' && $ends($step['After']) !== $before;
 		$held = array_filter($step['Sets'] ?? [], static fn (array $set): bool => $set['Is'] === 2);
 		$assumed = $step['Assumes'] ?? [];
+		$route = $step['Why'] === '' ? $routes($step) : '';
 		$rows[] = [
 			pfb_text('diagnostics.simulator.col.where') => $where,
 			pfb_text('diagnostics.simulator.col.result') => match (TRUE) {
 				$step['Why'] !== ''  => pfb_text('diagnostics.simulator.fw.step.unknown', ['why' => pfb_simulator_fw_why($step['Why'])]),
-				$step['Kind'] === 2  => '', // the route says it
+				$step['Kind'] === 2  => $route,
 				$step['Kind'] === 1  => $moved ? pfb_text('diagnostics.simulator.fw.step.translated') : pfb_text('diagnostics.simulator.fw.step.not_translated'),
 				default              => $actions[$step['Action']] ?? '?',
 			},
 			pfb_text('diagnostics.simulator.col.rule') => $step['Kind'] === 2 ? '' : $ruleName($step['Rule']),
-			pfb_text('diagnostics.simulator.col.list') => implode(', ', array_column($held, 'Set')),
+			pfb_text('diagnostics.simulator.col.list') => implode(', ', array_map(static fn (array $set): string => trim($set['Set'], '<>'), $held)),
 			pfb_text('diagnostics.simulator.col.entry') => implode(', ', array_map(static fn (array $set): string => (string) (($set['Entry'] ?? '') === '' ? $set['Addr'] : $set['Entry']), $held)),
 			pfb_text('diagnostics.simulator.col.translated_to') => $moved ? $at($step['After']['Src']) . ' → ' . $at($step['After']['Dst']) : '',
-			pfb_text('diagnostics.simulator.col.route') => $step['Why'] === '' ? $routes($step) : '', // also of a rule with a gateway
+			pfb_text('diagnostics.simulator.col.route') => $step['Kind'] === 2 || $route === $routed ? '' : $route, // of a rule with a gateway
 			pfb_text('diagnostics.simulator.col.provided') => $result['Verdict'] === 1 ? '' : $joinAssumes($assumed), // the sentence of a pass has them
 		];
+		$routed = $step['Kind'] === 2 ? $route : $routed;
 		$before = $ends($step['After']);
 		$given = [...$given, ...$assumed];
 		$last = $step;

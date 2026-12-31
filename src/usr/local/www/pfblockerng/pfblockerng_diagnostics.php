@@ -159,6 +159,7 @@ if ($pfb_sim_linked) {
 }
 .pfb-sim-step details {
 	margin-top: 6px;
+	overflow-x: auto;
 }
 .pfb-sim-step summary {
 	display: list-item;
@@ -169,7 +170,10 @@ if ($pfb_sim_linked) {
 .pfb-sim-table {
 	width: auto;
 	margin: 4px 0 0;
-	overflow-wrap: anywhere;
+}
+.pfb-sim-table > thead > tr > th,
+.pfb-sim-table > tbody > tr > td {
+	padding: 3px 20px 3px 0;
 }
 .pfb-sim-table > thead > tr > th {
 	border-bottom-width: 1px;
@@ -189,6 +193,7 @@ if ($pfb_sim_linked) {
 		display: block;
 		padding: 1px 0;
 		border: 0;
+		overflow-wrap: anywhere;
 	}
 	.pfb-sim-table > tbody > tr > td::before {
 		content: attr(data-label) ": ";
