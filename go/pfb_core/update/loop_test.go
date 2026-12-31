@@ -20,17 +20,10 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 )
 
-// adapterEnv makes this test binary, run with no argument, stand in for the Outpost's settings adapter
-// (settings.AdapterBackend): it reads the request, appends "run" to the file runs, opens the FIFO started for writing
+// standInAdapter is this test binary as the Outpost's settings adapter (settings.AdapterBackend): it reads the request, appends "run" to the file runs, opens the FIFO started for writing
 // and then the FIFO proceed for reading when they exist (each open waits for the test), and then answers by the files
-// of its folder: block (it never answers), fail (its text on stderr, exit status 1), else reply on stdout.
-const adapterEnv = "PFB_TEST_SETTINGS_ADAPTER"
-
-func init() {
-	dir := os.Getenv(adapterEnv)
-	if dir == "" || len(os.Args) != 1 {
-		return
-	}
+// of its folder dir: block (it never answers), fail (its text on stderr, exit status 1), else reply on stdout.
+func standInAdapter(dir string) {
 	_, _ = io.ReadAll(os.Stdin)
 	appendFile(filepath.Join(dir, "runs"), "run\n")
 	for _, fifo := range []struct {
@@ -69,7 +62,7 @@ func settingsAdapter(t *testing.T, reply string) (path, dir string) {
 		t.Fatal(err)
 	}
 	path = filepath.Join(dir, "adapter.sh")
-	script(t, path, adapterEnv+"='"+dir+"' exec '"+os.Args[0]+"'")
+	standIn(t, path)
 	return path, dir
 }
 

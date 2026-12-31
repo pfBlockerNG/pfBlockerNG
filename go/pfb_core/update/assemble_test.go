@@ -29,20 +29,28 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 )
 
-// applyEnv names the folder of the stand-in apply; this test binary is the stand-in when its only argument is
-// "apply-stand-in", and the hook recorder when it is "hook-recorder" (hookEnv names the recorder's folder). Neither name
-// starts with PFB_, which the hook runner strips from a hook's environment.
-const (
-	applyEnv = "LOOPTEST_APPLY"
-	hookEnv  = "LOOPTEST_HOOK"
-)
-
+// This test binary is the stand-in that the name it is started by says (standIn), in the folder of that name.
 func init() {
-	if len(os.Args) == 2 && os.Args[1] == "apply-stand-in" {
-		os.Exit(standInApply(os.Getenv(applyEnv)))
+	dir, name := filepath.Split(os.Args[0])
+	switch name {
+	case "adapter.sh":
+		standInAdapter(dir)
+	case "apply.sh":
+		os.Exit(standInApply(dir))
+	case "hook_pre_rec.sh", "hook_post_rec.sh":
+		os.Exit(recordHook(filepath.Join(dir, "../hookrec")))
 	}
-	if len(os.Args) == 2 && os.Args[1] == "hook-recorder" {
-		os.Exit(recordHook(os.Getenv(hookEnv)))
+}
+
+// standIn has a start of path start this test binary under that name.
+func standIn(t *testing.T, path string) {
+	t.Helper()
+	self, err := os.Executable()
+	if err == nil {
+		err = os.Symlink(self, path)
+	}
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -279,11 +287,11 @@ func script(t *testing.T, path, body string) {
 	executable(t, path, "#!/bin/sh\n"+body+"\n")
 }
 
-// executable writes the program text at path, through a process of its own: a program that a test beside this one starts holds a copy
+// executable writes the program text at path, in place of a stand-in there too, and through a process of its own: a program that a test beside this one starts holds a copy
 // of what this process has open until its own exec, and a program that is open for writing does not start (ETXTBSY).
 func executable(t *testing.T, path, text string) {
 	t.Helper()
-	cmd := exec.Command("/bin/sh", "-c", `cat >"$0" && chmod 755 "$0"`, path)
+	cmd := exec.Command("/bin/sh", "-c", `rm -f "$0" && cat >"$0" && chmod 755 "$0"`, path)
 	cmd.Stdin = strings.NewReader(text)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%s cannot be written: %v: %s", path, err, out)
@@ -318,9 +326,9 @@ func newLoopFixture(t *testing.T) *loopFixture {
 		t.Fatal(err)
 	}
 	touch(t, filepath.Join(fx.applyDir, "fixture"), fixture)
-	script(t, filepath.Join(fx.applyDir, "apply.sh"), applyEnv+"='"+fx.applyDir+"' exec '"+os.Args[0]+"' apply-stand-in")
+	standIn(t, filepath.Join(fx.applyDir, "apply.sh"))
 	for _, when := range []string{"pre", "post"} {
-		script(t, filepath.Join(fx.hooks, "hook_"+when+"_rec.sh"), hookEnv+"='"+fx.hookDir+"' exec '"+os.Args[0]+"' hook-recorder")
+		standIn(t, filepath.Join(fx.hooks, "hook_"+when+"_rec.sh"))
 	}
 	for name, text := range map[string]string{"lock": fx.log.Name() + ".lock", "status": fx.log.Name() + ".status", "apply": fx.applyDir,
 		"store": fx.store} {
