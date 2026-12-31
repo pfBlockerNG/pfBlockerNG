@@ -97,8 +97,6 @@ func (r *listedRig) configure(values map[string]map[string]any) {
 
 // Scenario (#6739): the changes are those that work, and the narrowest comes first. Each is made, and the same traffic then ends the other way.
 func TestSimulateTrafficNamesWhatTurnsADomainAround(t *testing.T) {
-	simulatedHosts["dup.example"] = "free.example" // a CNAME
-	t.Cleanup(func() { delete(simulatedHosts, "dup.example") })
 	r := newSimulatorRig(t)
 	r.lists.configure(changeSettings())
 	plain := func(target string) string { return fmt.Sprintf(`{"target": %q}`, target) }
@@ -315,8 +313,6 @@ func TestSimulateTrafficNamesWhatTurnsAnAddressAround(t *testing.T) {
 func TestSimulateTrafficNamesTheChangesOfBothLayers(t *testing.T) {
 	r := newSimulatorRig(t)
 	r.lists.configure(changeSettings())
-	simulatedHosts["pair.example"] = "192.0.2.9 192.0.2.10"
-	t.Cleanup(func() { delete(simulatedHosts, "pair.example") })
 	for target, want := range map[string]string{
 		"both.example":   "dns add_entry permit both.example list=AllYes group=All for=; ip add_entry exempt 192.0.2.9 list=Free group=Free for=",
 		"listed.example": "ip add_entry exempt 192.0.2.9 list=Free group=Free for=",

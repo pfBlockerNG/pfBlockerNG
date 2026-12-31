@@ -492,7 +492,7 @@ def test_the_box_says_how_to_turn_the_result_around(
             at, link = box.bounding_box(), how.bounding_box()
             assert at and link
             assert at["x"] >= 0 and at["y"] >= 0, at
-            assert at["x"] + at["width"] <= width and at["y"] + at["height"] <= height, at
+            assert at["x"] + at["width"] <= width - 8 and at["y"] + at["height"] <= height, at
             assert at["y"] >= link["y"] + link["height"] or at["y"] + at["height"] <= link["y"], (at, link)
             page.keyboard.press("Escape")
             assert not box.is_visible()

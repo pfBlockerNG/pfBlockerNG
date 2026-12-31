@@ -233,7 +233,7 @@ if ($pfb_sim_linked) {
 @supports (position-area: bottom) {
 	.pfb-sim-change {
 		inset: auto;
-		margin: 4px 0;
+		margin: 4px 12px 4px 0;
 		max-height: calc(100% - 8px);
 		position-area: bottom span-right;
 		position-try: flip-block;
