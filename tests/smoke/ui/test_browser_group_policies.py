@@ -127,14 +127,18 @@ def test_a_setting_is_there_only_while_its_feature_uses_it(
     page.locator('[name="safeSearchDohList[]"]').select_option(index=0)
     _shot(page, screenshot_dir, "group_policy_all_settings")
 
-    # a refused save shows every setting, so the one that it names is there
+    # a refused save shows every setting, so the ones that it names are there; the browser does not stop it in silence
     page.locator("#top1mInclusions").fill("a/b")
+    page.locator("#top1mCount").fill("0")
     page.locator("#top1m").select_option("off")
     page.locator("#name").fill("Evening")
     page.locator("select[name='userGroups[]']").select_option(group)
     page.locator("#save").click()
     expect(page.locator(".input-errors")).to_contain_text("a/b")
+    expect(page.locator(".input-errors")).to_contain_text("TOP1M Domain Count")
     expect(row("top1mInclusions")).to_be_visible()
+    expect(page.locator("#top1mCount")).to_have_value("0")
+    page.locator("#top1mCount").fill("1000")
 
     page.locator("#top1mInclusions").fill("org")
     page.locator("#tldAllow").select_option("off")
