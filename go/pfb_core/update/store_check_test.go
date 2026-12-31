@@ -18,6 +18,7 @@ import (
 // names the store, and no later stage runs. A store Core can write lets every stage run and is left as it was, and a missing
 // one is created first, as the store creates its folder itself, so a fresh install is not stuck.
 func TestAStoreThatCannotBeWrittenFailsTheUpdateBeforeAnyStagePublishes(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		store func(t *testing.T) string

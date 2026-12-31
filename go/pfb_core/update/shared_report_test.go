@@ -74,6 +74,7 @@ func TestWhatAVariantStartsWith(t *testing.T) {
 // GIVEN a Custom Source with a name, whose pre-script failed on a Reload WHEN it is due and the name has the address of before
 // THEN the script runs again: its failure stays open while it fails, and closes once it works.
 func TestTheScriptOfADueCustomSourceRunsThoughItsNamesAreUnchanged(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.lookup = answersWith("93.184.220.1")
 	fx.group("ipv4")["customList"] = "one.example"
@@ -111,6 +112,7 @@ func TestTheScriptOfADueCustomSourceRunsThoughItsNamesAreUnchanged(t *testing.T)
 // GIVEN a DNSBL feed with new content whose Update was cut off, or whose apply failed, after the parse
 // WHEN the next Update applies it THEN the post hook is told of its group, and that of the Update after it of none.
 func TestThePostHookIsToldOfTheGroupsOfAnUpdateThatWasCutOff(t *testing.T) {
+	t.Parallel()
 	for _, exit := range []string{"", "1"} {
 		fx := sharedFixture(t)
 		touch(t, filepath.Join(fx.src, "D.txt"), "other.example\n")

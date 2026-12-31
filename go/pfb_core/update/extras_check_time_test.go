@@ -14,6 +14,7 @@ import (
 //	  A manual Update names no Extra: extra:dcc runs in it because the country data of the box is missing.
 //	  "retry-cap-reached" completes the occurrence and leaves the time of the last check as it is.
 func TestTheCountryCheckIsMaxMindsOwn(t *testing.T) {
+	t.Parallel()
 	row := func(kind string, ok bool) feedfetch.ExtrasRow {
 		return feedfetch.ExtrasRow{Kind: kind, Download: kind, Result: feedfetch.Result{OK: ok, Reason: map[bool]string{false: "HTTP 503"}[ok]}}
 	}

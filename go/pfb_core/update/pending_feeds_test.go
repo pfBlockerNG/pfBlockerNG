@@ -37,6 +37,7 @@ func leavePending(t *testing.T, fx *loopFixture) {
 //	When the next apply Update runs to its settle
 //	Then nothing is pending any more, and the source of A, which has changed again, is not asked: it is not due
 func TestAnApplyUpdateThatDoesNotSucceedLeavesTheFeedPending(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		fail     func(t *testing.T, fx *loopFixture)

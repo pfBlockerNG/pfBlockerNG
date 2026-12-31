@@ -38,6 +38,7 @@ func timedRun(t *testing.T, fx *loopFixture, req Request, start, end int64) erro
 // THEN the record holds the start and the end of the last one that did feed work: pfSense times no pass of a settings save,
 // and a skipped Update did nothing.
 func TestTheRecordHoldsTheTimesOfTheLastUpdateWithFeedWork(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	if got := recordOf(t, fx.state); got.LastStart != 0 || got.LastEnd != 0 {
 		t.Fatalf("before any Update: %+v, want no times", got)
@@ -75,6 +76,7 @@ func TestTheRecordHoldsTheTimesOfTheLastUpdateWithFeedWork(t *testing.T) {
 // GIVEN an earlier Update that ended
 // WHILE the next one runs THEN the record has its start and still the end of the earlier one.
 func TestTheEndStaysThePreviousOneWhileAnUpdateRuns(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	if err := timedRun(t, fx, manual(), 1000, 1010); err != nil {
 		t.Fatal(err)
@@ -114,6 +116,7 @@ func TestAKilledUpdateLeavesItsStartLaterThanTheEnd(t *testing.T) {
 // THEN the record holds both open with the labels pfSense's ledger gives them, until an apply that meets neither; an Update the
 // apply deferred leaves them open.
 func TestTheRecordHoldsTheFailuresTheLastApplyLeftOpen(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	noon := time.Date(2026, 1, 1, 12, 0, 0, 0, time.Local).Unix()
 	for _, name := range []string{"A.txt", "D.txt"} {
@@ -154,6 +157,7 @@ func TestTheRecordHoldsTheFailuresTheLastApplyLeftOpen(t *testing.T) {
 // GIVEN open failures of IP feeds and sets, of DNSBL feeds and of DNSBLIP's sets, which both scopes apply
 // WHEN a manual Update of one scope applies without a failure THEN it closes those its apply covers and no other.
 func TestAnUpdateOfOneScopeKeepsTheFailuresOfTheOther(t *testing.T) {
+	t.Parallel()
 	ip := []OpenFailure{{"ip", "geoip", "parse"}, {"ip", "ip-set/Abuse/ipv4", "download"}, {"ip", "pfB_Abuse_v4", "apply"},
 		{"ip", "pfB_DNSBLIP_vip_v4", "apply"}} // the last one is a group's of the user
 	dnsbl := []OpenFailure{openFailure("feed/custom:dnsbl:Ads", "parse"), {"dnsbl", "feed/dnsbl:D", "download"}}
@@ -180,6 +184,7 @@ func TestAnUpdateOfOneScopeKeepsTheFailuresOfTheOther(t *testing.T) {
 // WHEN the next apply runs but its result is not whole THEN the set stays open, beside what that Update and the part of the result
 // that can be read name, each once. A whole result replaces them all.
 func TestAnApplyWithoutAWholeResultClosesNoFailure(t *testing.T) {
+	t.Parallel()
 	const failed = `{"version":2,"failed":[{"id":"ip-set/Abuse/ipv4","stage":"%s","message":"not replaced"}]}`
 	set, feed := OpenFailure{"ip", "pfB_Abuse_v4", "apply"}, OpenFailure{"dnsbl", "feed/dnsbl:D", "download"}
 	for _, tc := range []struct {
@@ -215,6 +220,7 @@ func TestAnApplyWithoutAWholeResultClosesNoFailure(t *testing.T) {
 // GIVEN a feed whose failed download is open
 // WHEN it answers again with the content it had before, so that no set changes THEN the next check of it closes its entry.
 func TestAFeedThatRecoversUnchangedClosesItsEntry(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	if err := timedRun(t, fx, manual(), 1000, 1010); err != nil {
 		t.Fatal(err)
@@ -247,6 +253,7 @@ func TestAFeedThatRecoversUnchangedClosesItsEntry(t *testing.T) {
 // WHEN an Update fails before a stage writes the state THEN the file is as it was: the times alone never replace it. Once a stage
 // replaced it, the times are recorded.
 func TestTheTimesAloneNeverReplaceADamagedState(t *testing.T) {
+	t.Parallel()
 	const damaged = `{"pendingFeeds":["ipv4:A_v4"],"applyOwed":tru`
 	fx := newLoopFixture(t)
 	state := filepath.Join(fx.state, updaterStateName)
@@ -271,6 +278,7 @@ func TestTheTimesAloneNeverReplaceADamagedState(t *testing.T) {
 // GIVEN failed downloads counted on an earlier day
 // WHEN the state goes missing after the start was recorded THEN the Update does not count them as today's.
 func TestTheStartKeepsNoCountsOfAnEarlierDay(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	state := filepath.Join(fx.state, updaterStateName)
 	touch(t, state, `{"pendingFeeds":[],"failuresDay":"1969-01-01","failures":{"A_v4":3}}`)

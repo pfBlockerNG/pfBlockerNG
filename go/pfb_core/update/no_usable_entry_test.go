@@ -15,6 +15,7 @@ import (
 // the time it opened at; a Reload of the good copy says nothing about it; and it closes when the feed yields entries again, or
 // is really empty.
 func TestAFeedWithoutAUsableEntryIsOpenUntilItIsRepaired(t *testing.T) {
+	t.Parallel()
 	const a, d = "feed/ipv4:A_v4 parse no_usable_entry 1000", "feed/dnsbl:D parse no_usable_entry 1000"
 	fx := newLoopFixture(t)
 	fx.settings["ingest"]["requireConverterScripts"] = false // on, the web page fails before its parse
@@ -45,6 +46,7 @@ func TestAFeedWithoutAUsableEntryIsOpenUntilItIsRepaired(t *testing.T) {
 // WHEN its download then fails THEN both failures are open: no parse ran again. WHEN the server answers with the list it had before
 // THEN both close, though that list is the one Core has.
 func TestAFeedThatAnswersWithItsLastListAgainIsRepaired(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	must(t, fx, manual(), 500, false)
 	source, onlyA := filepath.Join(fx.src, "A.txt"), Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}
@@ -75,6 +77,7 @@ func TestAFeedThatAnswersWithItsLastListAgainIsRepaired(t *testing.T) {
 // WHEN a Reload, which has to download it, gets a sentence THEN the download's failure closes and the parse's is open, once,
 // however many Reloads and Updates find it.
 func TestAReloadThatDownloadsASentenceOpensItOnce(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	source := filepath.Join(fx.src, "A.txt")
 	lose(t, source)
@@ -92,6 +95,7 @@ func TestAReloadThatDownloadsASentenceOpensItOnce(t *testing.T) {
 // WHEN a Reload, which has to download it, gets a list over the regex cap THEN the download's failure closes and the parse's is
 // open, once, also after another Reload.
 func TestAReloadThatDownloadsARefusedListOpensItOnce(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	source := filepath.Join(fx.src, "D.txt")
 	lose(t, source)

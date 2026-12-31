@@ -78,6 +78,7 @@ func TestADamagedBodyDoesNotKeepTheApplyFromRunning(t *testing.T) {
 // Major r4671035985: what the apply was requested to load is recorded only once the settle reconciled its result, so a
 // settle that fails leaves the generation to the next quarter hour.
 func TestASettleThatFailsLeavesTheGenerationToTheNextTick(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	g := deferredActionEdit(t, fx)
 	blocker := filepath.Join(fx.store, "index.json.tmp")

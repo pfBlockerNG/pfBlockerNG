@@ -683,6 +683,7 @@ func TestThePostHookRunsAfterTheApplyUnderTheLockBeforeTheUpdateEnds(t *testing.
 // WHEN a scheduled Update names the Extra and A
 // THEN A's change detection sees the Extra's change and the set holds A's new address; the Extra is a success.
 func TestTheExtrasRunBeforeTheFeedsAreChecked(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)
@@ -758,6 +759,7 @@ func TestAFailedFeedIsAddedThoughNotNamed(t *testing.T) {
 // Ordering case: a change marked pending while the loop runs is not the Update's: the apply gets the token of the
 // Updater's own snapshot, never a later one (and never the Core API's, which reaches the Updater not at all).
 func TestTheApplyGetsTheTokenOfTheUpdatersSnapshot(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.stage = func(name string) {
 		if name == "work-list" {
@@ -801,6 +803,7 @@ func TestANarrowerScopeLeavesOtherWorkPending(t *testing.T) {
 // that never had one gets it, a new list the Extras stage downloads rebuilds DNSBL in the same Update, and so does a change
 // of the TLD inclusions an apply brings.
 func TestAChangedTop1MRebuildsTheDNSBLDataInTheSameUpdate(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	policy := fx.settings["policy/dnsbl"]
 	policy["top1m"], policy["top1mCount"] = true, int64(2)
@@ -846,6 +849,7 @@ func TestAChangedTop1MRebuildsTheDNSBLDataInTheSameUpdate(t *testing.T) {
 
 // WHEN the TOP1M whitelist cannot be rebuilt THEN DNSBL keeps the previous one and the error log says why (#4522).
 func TestATop1MWhitelistThatCannotBeRebuiltKeepsThePreviousOneAndIsAnError(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	policy := fx.settings["policy/dnsbl"]
 	policy["top1m"], policy["top1mCount"] = true, int64(2)
@@ -902,6 +906,7 @@ func TestAnApplyThatDefersMakesTheUpdateSkipped(t *testing.T) {
 
 // Scenario: an apply that refuses its request (exit status 2) fails the Update and settles nothing.
 func TestAnApplyThatRefusesFailsTheUpdate(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	touch(t, filepath.Join(fx.applyDir, "exit"), "2")
 	seen := fx.recordBoundaries()
@@ -919,6 +924,7 @@ func TestAnApplyThatRefusesFailsTheUpdate(t *testing.T) {
 
 // Scenario: an unset resource folder fails the Update before any stage publishes or touches a feed folder.
 func TestALoopWithoutAResourceFolderFailsBeforeAnyStageRuns(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	loop := fx.loop()
 	loop.ResourceDir = ""
@@ -938,6 +944,7 @@ func TestALoopWithoutAResourceFolderFailsBeforeAnyStageRuns(t *testing.T) {
 // Scenario: plan section C row 10. While DNSBL is off, the settle folds an empty report: the removed dnsbl/* bodies are
 // deleted.
 func TestWhileDNSBLIsOffTheRemovedDNSBLBodiesAreDeleted(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)

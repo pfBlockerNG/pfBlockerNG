@@ -25,6 +25,7 @@ func orig(t *testing.T, fx *loopFixture, header string) string {
 //	When the next apply, or a scheduled Update with nothing due, runs
 //	Then it loads the sets of the new lists, no source is asked, and nothing is owed any more.
 func TestAFailedApplyOfAChangedSettingAsksNoSource(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, exit, state, next string }{
 		{"a failed apply, then an apply", "1", "enabled", "apply"},
 		{"a failed apply, then a scheduled Update", "1", "enabled", "scheduled"},

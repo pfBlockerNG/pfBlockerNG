@@ -79,6 +79,7 @@ func (fx *loopFixture) atStage(name string, f func()) {
 // WHEN its apply Update runs
 // THEN the apply takes the package down all the same.
 func TestAPackageIsTakenDownWithoutARecordOfIt(t *testing.T) {
+	t.Parallel()
 	fx := newFileFixture(t)
 	fx.place(t, `"tok-A"`)
 	if err := fx.update(t, Request{Trigger: "apply"}); err != nil {
@@ -129,6 +130,7 @@ func TestTheFileAppliedLastWaitsForNoFurtherApply(t *testing.T) {
 // THEN the change still waits, and so does the file before it if it is placed again, since the firewall may hold either; the next
 // apply Update that succeeds settles the change. The apply's request names no token.
 func TestASettingsFilesTokenWaitsUntilAnApplySucceeds(t *testing.T) {
+	t.Parallel()
 	noApply := func(t *testing.T, fx *fileFixture) {
 		fx.atStage("pre-hook", func() {
 			if token := fx.record().AppliedToken; token != "" {
@@ -258,6 +260,7 @@ func TestOnlyAnUpdateOfBothScopesSettlesASettingsFilesToken(t *testing.T) {
 // WHEN the platform places a file with a new token while an Update runs THEN that Update settles the token it read, and the
 // new change waits for the next one.
 func TestATokenPlacedWhileAnUpdateRunsStillWaits(t *testing.T) {
+	t.Parallel()
 	fx := newFileFixture(t)
 	fx.place(t, `"tok-A"`)
 	fx.atStage("work-list", func() { fx.place(t, `"tok-B"`) })

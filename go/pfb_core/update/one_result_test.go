@@ -14,6 +14,7 @@ import (
 // WHEN a setting changes, and a forced download gets a list THEN nothing is open;
 // WHEN the download fails instead THEN that is the one open failure.
 func TestAFeedWhoseSettingChangedHasOneFailureAtMost(t *testing.T) {
+	t.Parallel()
 	const refused = "feed/ipv4:A_v4 parse converter_script_needed 1000"
 	for name, tc := range map[string]struct {
 		source string
@@ -45,6 +46,7 @@ func TestAFeedWhoseSettingChangedHasOneFailureAtMost(t *testing.T) {
 // GIVEN a feed whose saved copy a Reload could not read
 // WHEN its download fails, and a changed setting has the copy parsed again THEN the failure of the copy closes and that of the download is open.
 func TestTheCopyThatAChangedSettingReadsClosesItsFailure(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	file := filepath.Join(fx.src, "A.txt")
 	touch(t, file, "<html>\n<body>\n93.184.218.1\n</body>\n</html>\n")
@@ -67,6 +69,7 @@ func TestTheCopyThatAChangedSettingReadsClosesItsFailure(t *testing.T) {
 // GIVEN a new download of a Blacklist provider, and a changed setting that the parse of its categories reads
 // WHEN an Update builds them THEN the new download is built.
 func TestAChangedSettingLeavesNoCategoryUnbuilt(t *testing.T) {
+	t.Parallel()
 	for name, req := range map[string]Request{"an apply": {Trigger: "apply"}, "a retry": {Trigger: "retry"}, "a manual Update": manual(),
 		"a forced download": {Trigger: "manual", Scope: "both", Force: "download"}} {
 		t.Run(name, func(t *testing.T) {
@@ -86,6 +89,7 @@ func TestAChangedSettingLeavesNoCategoryUnbuilt(t *testing.T) {
 // WHEN the next download holds no address, so that the copy and the last list stay
 // THEN the failure of the copy stays open, and the source counts as checked and not as failed.
 func TestAnEmptyDownloadLeavesTheFailureOfTheCopyOpen(t *testing.T) {
+	t.Parallel()
 	const refused = "feed/ipv4:A_v4 parse converter_script_needed 600"
 	fx := newLoopFixture(t)
 	file, list := filepath.Join(fx.src, "A.txt"), fx.file("original", "A_v4.parsed.ip")
@@ -114,6 +118,7 @@ func TestAnEmptyDownloadLeavesTheFailureOfTheCopyOpen(t *testing.T) {
 // WHEN a download fails, or gives a web page, and a changed setting has the saved copy parsed again THEN the failure says so, and not that the
 // last list stays; WHEN no setting changed THEN it says that.
 func TestAFailureSaysWhatBecameOfTheList(t *testing.T) {
+	t.Parallel()
 	for name, page := range map[string]string{"no answer": "", "a web page": "<html>\n<body>\n93.184.219.1\n</body>\n</html>\n"} {
 		for _, changed := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s, a changed setting %v", name, changed), func(t *testing.T) {

@@ -29,6 +29,7 @@ func switchedOff(t *testing.T, fx *loopFixture) {
 // WHEN a scheduled, retry or manual Update runs
 // THEN it ends skipped after the snapshot, says why, publishes nothing and runs no apply.
 func TestAnUpdateThatIsNoApplyIsSkippedWhileThePackageIsOff(t *testing.T) {
+	t.Parallel()
 	for _, req := range []Request{{Trigger: "scheduled"}, {Trigger: "retry"}, manual()} {
 		t.Run(req.Trigger, func(t *testing.T) {
 			fx := newLoopFixture(t)

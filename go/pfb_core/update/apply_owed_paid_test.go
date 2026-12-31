@@ -12,6 +12,7 @@ import (
 //	When another Update runs and applies: a scheduled one with another feed due, or a forced download, which does not download the feeds set to Never
 //	Then the set holds the members of the new lists, as after the apply (issue #6095), and nothing is owed any more.
 func TestAnotherUpdatePaysTheOwedApply(t *testing.T) {
+	t.Parallel()
 	const oldSet, newSet = "93.184.216.0/22 93.184.220.1", "93.184.216.0 93.184.217.1 93.184.220.1"
 	scheduled := Request{Trigger: "scheduled", Feeds: []string{"dnsbl:D"}}
 	for _, tc := range []struct {
@@ -54,6 +55,7 @@ func TestAnotherUpdatePaysTheOwedApply(t *testing.T) {
 //	Then the set holds the members of the new lists, and nothing is owed;
 //	When an apply runs THEN nothing is owed any more.
 func TestAManualUpdateFollowsAChangedSetting(t *testing.T) {
+	t.Parallel()
 	const newSet = "93.184.216.0 93.184.217.1 93.184.220.1"
 	for _, tc := range []struct {
 		name, frequency, state, scope, force string

@@ -85,6 +85,7 @@ func daily() Request { return Request{Trigger: "scheduled", Extras: []string{"ex
 // WHEN the fault has passed THEN the daily run publishes the new lists and their set, and the failure closes
 // AND the daily run after it, without a new download, converts nothing.
 func TestAFailedCountryConversionIsTriedAgainAtTheNextDailyRun(t *testing.T) {
+	t.Parallel()
 	fx := conversionBox(t)
 	newCountries(t, fx, true)
 	maxMindAnswers(t, fx, true)
@@ -129,6 +130,7 @@ func TestAFailedCountryConversionIsTriedAgainAtTheNextDailyRun(t *testing.T) {
 
 // Scenario: GIVEN a database that an Update downloaded and, stopped, did not convert WHEN the next daily run comes THEN it converts it.
 func TestADatabaseAStoppedUpdateLeftIsConvertedAtTheNextDailyRun(t *testing.T) {
+	t.Parallel()
 	fx := conversionBox(t)
 	touch(t, filepath.Join(fx.geoip, feedfetch.GeoIPUnconverted), "")
 	maxMindAnswers(t, fx, false)

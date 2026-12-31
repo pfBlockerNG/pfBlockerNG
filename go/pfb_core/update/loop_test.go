@@ -214,6 +214,7 @@ func TestWithoutAnAdapterTheSnapshotReadsTheStateDirectorysSettings(t *testing.T
 
 // WHEN scheduled work is switched off THEN a scheduled Update ends skipped after the snapshot, and the other triggers run.
 func TestOnlyAScheduledUpdateIsSkippedWhenScheduledWorkIsDisabled(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		trigger string
 		want    error
@@ -247,6 +248,7 @@ func TestOnlyAScheduledUpdateIsSkippedWhenScheduledWorkIsDisabled(t *testing.T) 
 // WHEN the settings cannot be read at the snapshot (the adapter fails, runs past its timeout, answers revision 0, or the
 // state directory holds no settings) THEN the Update fails and no stage after the snapshot is reached: nothing is published.
 func TestASnapshotThatCannotBeReadFailsTheUpdateBeforeAnyLaterStage(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		prepare func(t *testing.T) *updater

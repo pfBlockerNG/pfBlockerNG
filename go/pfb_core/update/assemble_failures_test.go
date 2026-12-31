@@ -114,6 +114,7 @@ func TestOnlyAFailedTransferIsCounted(t *testing.T) {
 // WHEN a second Update runs on the same UTC day but on the next local day
 // THEN the feed is retried: the count starts again at local midnight, as pfb_failures() reads date() in the box's zone.
 func TestTheRetryCapsDayIsTheSchedulersLocalDay(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.settings["ingest"]["skipFeedLimit"] = 1
 	fx.reply(t)

@@ -17,6 +17,7 @@ import (
 // WHEN an apply Update runs
 // THEN it runs, and its request names the issue ip_unlocks_unreadable for ip-holes.
 func TestAnUnreadableIPUnlockBodyIsAnIssueOfTheUpdate(t *testing.T) {
+	t.Parallel()
 	now := time.Now().Truncate(time.Second)
 	fx := newLoopFixture(t)
 	fx.pinNow(now)

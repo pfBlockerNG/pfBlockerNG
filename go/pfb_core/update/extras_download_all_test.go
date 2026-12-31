@@ -172,6 +172,7 @@ func TestAllDownloadableDataWithoutMaxMindAccessConvertsTheDatabaseThatIsThere(t
 // WHEN MaxMind refuses its key THEN the failed download is listed as one, the feeds are downloaded, those two included, and the Update
 // reports the categories as checked.
 func TestAnUpdateDownloadsAllDataAndListsWhatFailed(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.settings["extras"] = map[string]any{"maxmindAccount": "12345678", "maxmindKey": "MMKEYsecret01"}
 	fx.settings["schedule"] = map[string]any{"categoryUpdates": true, "categoryProviders": []any{map[string]any{"id": "ut1",

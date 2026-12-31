@@ -55,6 +55,7 @@ func wantUnlocked(t *testing.T, s *resources.Store, id string, want ...string) {
 // WHEN an Update runs after the expiry
 // THEN the set holds 93.184.216.1 again, since feed A still lists it.
 func TestAnUpdateKeepsAnUnlockedIPOutOfItsTableUntilItsExpiry(t *testing.T) {
+	t.Parallel()
 	now := time.Now().Truncate(time.Second)
 	fx := newLoopFixture(t)
 	fx.pinNow(now)
@@ -93,6 +94,7 @@ func TestAnUpdateKeepsAnUnlockedIPOutOfItsTableUntilItsExpiry(t *testing.T) {
 
 // Scenario: the unlock of an address inside a listed range leaves the rest of the range blocked.
 func TestAnUnlockedIPInsideAListedRangeLeavesTheRestOfTheRangeInTheSet(t *testing.T) {
+	t.Parallel()
 	now := time.Now().Truncate(time.Second)
 	fx := newLoopFixture(t)
 	fx.pinNow(now)
@@ -115,6 +117,7 @@ func TestAnUnlockedIPInsideAListedRangeLeavesTheRestOfTheRangeInTheSet(t *testin
 
 // Scenario: a listed range written with a zero-padded length (/030), which Core publishes as /30, is carved like /30.
 func TestAnUnlockedIPInsideAZeroPaddedRangeLeavesTheRestOfTheRangeInTheSet(t *testing.T) {
+	t.Parallel()
 	now := time.Now().Truncate(time.Second)
 	fx := newLoopFixture(t)
 	fx.pinNow(now)
@@ -148,6 +151,7 @@ func TestAnIPv6UnlockIsCarvedOutOfItsRange(t *testing.T) {
 
 // Scenario: an ip-holes row that cannot be read stops no Update: the build keeps every address in its table.
 func TestAnUnreadableIPUnlockRowStopsNoUpdate(t *testing.T) {
+	t.Parallel()
 	now := time.Now().Truncate(time.Second)
 	fx := newLoopFixture(t)
 	fx.pinNow(now)
@@ -173,6 +177,7 @@ func TestAnUnreadableIPUnlockRowStopsNoUpdate(t *testing.T) {
 // THEN the set's metadata no longer names 93.184.216.1 as left out, so Core's expiry adds nothing
 // AND an Update after the expiry leaves 93.184.216.1 out.
 func TestAnExpiryAddsNothingWhenTheFeedDroppedTheAddress(t *testing.T) {
+	t.Parallel()
 	now := time.Now().Truncate(time.Second)
 	fx := newLoopFixture(t)
 	fx.pinNow(now)

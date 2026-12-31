@@ -179,6 +179,7 @@ func (fx *loopFixture) result(t *testing.T) map[string]any {
 // THEN the store, the DNSBL feeds, the lists and the failures are the same each time as those that the version before shared feeds made of the
 // settings themselves, which testdata/lists_before_shared_feeds.json holds.
 func TestSharedFeedsGiveTheListsOfEarlierSettings(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.lookup = func(_ context.Context, network, _ string) ([]netip.Addr, error) {
 		if network == "ip4" {

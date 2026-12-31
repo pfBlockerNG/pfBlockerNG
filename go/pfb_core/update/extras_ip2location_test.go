@@ -17,6 +17,7 @@ import (
 // file is gone, and the alias that stays empty since IPinfo's data is named with IP2Location as the source
 // WHEN another Update runs THEN the lists are not made again for a changed source.
 func TestTheCountryDataComesFromIP2Location(t *testing.T) {
+	t.Parallel()
 	fx := conversionBox(t)
 	groups := fx.settings["feeds/ipv4"]["groups"].([]any)
 	fx.settings["feeds/ipv4"]["groups"] = append(groups, map[string]any{"name": "Registered", "action": "Permit_Inbound", "listClass": "permit", "updateFrequency": "01hour",

@@ -10,6 +10,7 @@ import (
 // WHEN an apply runs THEN list_script_refused is open for the feed, without the feed being parsed;
 // WHEN the script is selected no more and an apply runs THEN it is closed.
 func TestAnApplyReportsARefusedScriptWithoutAParse(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	must(t, fx, manual(), 500, false)
 	list := fx.file("original", "A_v4.parsed.ip")

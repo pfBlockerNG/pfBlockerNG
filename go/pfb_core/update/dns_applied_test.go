@@ -16,6 +16,7 @@ import (
 // AND WHEN one of the DNSBL scope runs
 // THEN the record holds the change.
 func TestAnUpdateRecordsTheDNSSettingsItStartedWith(t *testing.T) {
+	t.Parallel()
 	fx := newLoopFixture(t)
 	fx.settings["dns"]["groupPolicy"], fx.settings["dns"]["groupPolicyBypassList"] = true, []any{map[string]any{"cidr": "192.0.2.1"}}
 	fx.settings["pfbdns"] = map[string]any{"ztaMode": "tag", "ztaInterfaces": "lan", "ztaExempt": "Cameras"}
