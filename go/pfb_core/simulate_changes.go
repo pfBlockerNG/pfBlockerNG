@@ -1,9 +1,14 @@
 package main
 
 import (
+	"cmp"
+	"context"
+	"math"
 	"net/netip"
+	"path/filepath"
 	"slices"
-	"strings"
+
+	"go4.org/netipx"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/clientpolicy"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/customsource"
@@ -34,6 +39,7 @@ type changer struct {
 	groups     []feedset.Group
 	policies   []clientpolicy.Policy // those that are on
 	policyOnly map[string]bool       // the DNSBL groups that Baseline leaves out
+	denying    func(context.Context, netip.Addr) ([]string, error)
 }
 
 func newChanger(conf map[string]map[string]any) changer {
@@ -50,19 +56,23 @@ func newChanger(conf map[string]map[string]any) changer {
 }
 
 // changes are the changes by the settings of now; none before there are any.
-func (l *lister) changes(trace *dns.Trace, in simulatedInput, found []finding, judged []simulatedAddress) []change {
+func (l *lister) changes(ctx context.Context, trace *dns.Trace, in simulatedInput, found []finding, judged []simulatedAddress) []change {
 	conf := map[string]map[string]any{}
-	for _, id := range []string{"feeds/ipv4", "feeds/ipv6", "feeds/dnsbl", "policy/clients", "schedule"} {
+	for _, id := range []string{"feeds/ipv4", "feeds/ipv6", "feeds/dnsbl", "policy/clients", "schedule", "ingest"} {
 		var err error
 		if conf[id], err = l.settings.GetClear(id); err != nil {
 			return []change{}
 		}
 	}
-	return newChanger(conf).changes(trace, in, found, judged)
+	c := newChanger(conf)
+	c.denying = func(ctx context.Context, a netip.Addr) ([]string, error) {
+		return update.ListsDenying(ctx, conf, filepath.Join(l.dbDir, "original"), a)
+	}
+	return c.changes(ctx, trace, in, found, judged)
 }
 
 // changes are the changes for found, the one with the narrowest effect first; none where Core cannot say with certainty that one works.
-func (c changer) changes(trace *dns.Trace, in simulatedInput, found []finding, judged []simulatedAddress) []change {
+func (c changer) changes(ctx context.Context, trace *dns.Trace, in simulatedInput, found []finding, judged []simulatedAddress) []change {
 	out := []change{}
 	if in.Direction == "ingress" {
 		return out
@@ -80,7 +90,7 @@ func (c changer) changes(trace *dns.Trace, in simulatedInput, found []finding, j
 		case "dns safesearch":
 			out = append(out, c.features(*trace)...)
 		case "ip blocked":
-			out = append(out, c.freeAddress(judged)...)
+			out = append(out, c.freeAddress(ctx, judged)...)
 		default: // the outcome is not known, or no list decides it
 			return []change{}
 		}
@@ -113,76 +123,86 @@ func judgedBy(trace dns.Trace) (layers []decider.LayerTrace, aliases []decider.A
 	return layers, aliases
 }
 
-// names has an entry for name in a Custom List with this action: in the client's first policy, and in Baseline. What the user wrote beats every
-// feed and setting of all layers, and of two such entries the first layer's stands, or the Permit of one layer.
+// names has an entry for name in a Custom List with this action: in the client's first policy, and in Baseline.
 func (c changer) names(trace dns.Trace, name, action string) (out []change) {
 	layers, aliases := judgedBy(trace)
 	if len(layers) == 0 {
 		return nil
 	}
-	first := layers[0].Policy
-	hides := func(l decider.LayerTrace) bool { return action == "permit" && l.Hides } // SafeSearch does, and no Permit lifts that
-	stands := func(policy string, t decider.NameTrace) bool {                         // against the new entry in Baseline, or in the first policy
-		if t.Strength != decider.StrengthUser {
-			return false
-		}
-		if action == "permit" {
-			return t.Blocked && policy != clientpolicy.Baseline
-		}
-		return !t.Blocked && t.Permit != ""
-	}
-	if first != clientpolicy.Baseline && !hides(layers[0]) && (action == "permit" || !stands(first, layers[0].NameTrace)) {
-		if ch, ok := c.list(first, action); ok {
-			ch.Entry = name
+	inFirst, inBaseline := overruled(layers, aliases, action)
+	if first := layers[0].Policy; first != clientpolicy.Baseline && !inFirst {
+		if ch, ok := c.list(first, action, name); ok {
 			out = append(out, ch)
 			if len(ch.Policies) == 0 { // Baseline has that list too
 				return out
 			}
 		}
 	}
-	if slices.ContainsFunc(layers, func(l decider.LayerTrace) bool { return hides(l) || stands(l.Policy, l.NameTrace) }) ||
-		action == "permit" && slices.ContainsFunc(aliases, func(a decider.AliasTrace) bool { return stands(a.Policy, a.NameTrace) }) {
+	if inBaseline {
 		return out
 	}
-	if ch, ok := c.list(clientpolicy.Baseline, action); ok {
-		ch.Entry = name
+	if ch, ok := c.list(clientpolicy.Baseline, action, name); ok {
 		out = append(out, ch)
 	}
 	return out
 }
 
-// list is the Custom List of domains with this action that policy uses, else a group of it that can have one: of several, the one that the fewest
-// policies use. ok is false when the policy has no group.
-func (c changer) list(policy, action string) (best change, ok bool) {
-	better := func(ch change) bool {
-		switch {
-		case !ok || best.List == "" && ch.List != "":
-			return true
-		case best.List != "" && ch.List == "", len(ch.Policies) == 0:
-			return false
+// overruled is whether something beats a new entry of the user with this action in the first layer, and in Baseline. What the user wrote beats
+// every feed and setting of all layers, and of two such entries the first layer's stands, or the Permit of one layer. No Permit lifts what a
+// feature hides (decider.LayerTrace.Hides).
+func overruled(layers []decider.LayerTrace, aliases []decider.AliasTrace, action string) (inFirst, inBaseline bool) {
+	if action == "deny" {
+		permitted := func(l decider.LayerTrace) bool {
+			return l.Strength == decider.StrengthUser && !l.Blocked && l.Permit != ""
 		}
-		return len(best.Policies) == 0 || len(ch.Policies) < len(best.Policies)
+		return permitted(layers[0]), slices.ContainsFunc(layers, permitted)
 	}
+	denied := func(policy string, t decider.NameTrace) bool {
+		return policy != clientpolicy.Baseline && t.Strength == decider.StrengthUser && t.Blocked
+	}
+	return layers[0].Hides, slices.ContainsFunc(layers, func(l decider.LayerTrace) bool { return l.Hides || denied(l.Policy, l.NameTrace) }) ||
+		slices.ContainsFunc(aliases, func(a decider.AliasTrace) bool { return denied(a.Policy, a.NameTrace) })
+}
+
+// list has name in a Custom List of domains with this action that policy uses, else in a group of it that can have one: of several, in the one
+// that the fewest policies use. ok is false when the policy has no group, or no list can have the name.
+func (c changer) list(policy, action, name string) (_ change, ok bool) {
+	if !takes("", name) {
+		return change{}, false
+	}
+	var lists, groups []change
 	for _, g := range c.groups {
 		if g.Kind != "dnsbl" || !c.uses(policy, g.Name) {
 			continue
 		}
-		offers := []change{{Layer: "dns", Code: "add_entry", Action: action, Group: g.Name, Policies: c.usedBy(func(o feedset.Group) bool { return o.Name == g.Name })}}
+		in := change{Layer: "dns", Code: "add_entry", Action: action, Entry: name, Group: g.Name}
+		in.Policies = c.usedBy(func(o feedset.Group) bool { return o.Name == g.Name })
+		groups = append(groups, in)
 		for _, u := range g.Uses {
-			if asTyped(u.List) && u.List.Content == "" && u.Mode == action {
-				offers = append(offers, change{Layer: "dns", Code: "add_entry", Action: action, List: u.List.Ref, Group: g.Name,
-					Policies: c.usedBy(func(o feedset.Group) bool {
-						return slices.ContainsFunc(o.Uses, func(v feedset.Use) bool { return v.List == u.List && v.Mode == action })
-					})})
-			}
-		}
-		for _, ch := range offers {
-			if better(ch) {
-				best, ok = ch, true
+			if asTyped(u.List) && u.List.Content == "" && u.Mode == action && takes(u.List.Text, name) {
+				in.List = u.List.Ref
+				in.Policies = c.usedBy(func(o feedset.Group) bool {
+					return slices.ContainsFunc(o.Uses, func(v feedset.Use) bool { return v.List == u.List && v.Mode == action })
+				})
+				lists = append(lists, in)
 			}
 		}
 	}
-	return best, ok
+	offers := lists
+	if len(offers) == 0 {
+		offers = groups
+	}
+	if len(offers) == 0 {
+		return change{}, false
+	}
+	reach := func(ch change) int { return cmp.Or(len(ch.Policies), math.MaxInt) } // none is every client
+	return slices.MinFunc(offers, func(a, b change) int { return cmp.Compare(reach(a), reach(b)) }), true
+}
+
+// takes is whether name is a rule in a Custom List of domains with this text.
+func takes(text, name string) bool {
+	lines := customsource.Read(text+"\n"+name, "dnsbl")
+	return lines[len(lines)-1].Kind == customsource.Rule
 }
 
 // asTyped is whether l is a Custom List whose lines are used as they are typed.
@@ -200,9 +220,8 @@ func (c changer) uses(policy, name string) bool {
 
 // usedBy are the policies that decide by a DNSBL group that is one of those; none when Baseline does.
 func (c changer) usedBy(those func(feedset.Group) bool) (ids []string) {
-	groups := slices.DeleteFunc(slices.Clone(c.groups), func(g feedset.Group) bool { return g.Kind != "dnsbl" || !those(g) })
 	by := func(policy string) bool {
-		return slices.ContainsFunc(groups, func(g feedset.Group) bool { return c.uses(policy, g.Name) })
+		return slices.ContainsFunc(c.groups, func(g feedset.Group) bool { return g.Kind == "dnsbl" && those(g) && c.uses(policy, g.Name) })
 	}
 	if by(clientpolicy.Baseline) {
 		return nil
@@ -247,7 +266,7 @@ func one(judged []simulatedAddress) (a simulatedAddress, addr netip.Addr, family
 }
 
 // freeAddress has the address that the sets block let through: by an Exempt group when feeds list it, or without the line that the user typed.
-func (c changer) freeAddress(judged []simulatedAddress) []change {
+func (c changer) freeAddress(ctx context.Context, judged []simulatedAddress) []change {
 	a, addr, family, ok := one(judged)
 	if !ok || slices.Contains(a.Unknown, "feeds") || slices.Contains(a.Unknown, "sets") {
 		return nil
@@ -279,6 +298,15 @@ func (c changer) freeAddress(judged []simulatedAddress) []change {
 	case len(own) != 1 || feeds: // another entry blocks it as well
 		return nil
 	}
+	by, err := c.denying(ctx, addr)
+	if err != nil || slices.ContainsFunc(by, func(list string) bool { return !own[list] }) { // so would one that De-Duplication left out of the sets
+		return nil
+	}
+	return c.withoutLine(own, family, addr)
+}
+
+// withoutLine has the only line that covers addr taken out of the Custom List own, by its name in the logs.
+func (c changer) withoutLine(own map[string]bool, family string, addr netip.Addr) []change {
 	for _, g := range c.groups {
 		for _, u := range g.Uses {
 			if g.Kind != family || !own[u.List.LogName()] || !asTyped(u.List) {
@@ -296,16 +324,14 @@ func (c changer) freeAddress(judged []simulatedAddress) []change {
 
 // covers is whether value, an address, a network or a range, has a.
 func covers(value string, a netip.Addr) bool {
+	if r, err := netipx.ParseIPRange(value); err == nil {
+		return r.Contains(a)
+	}
 	if p, err := netip.ParsePrefix(value); err == nil {
-		return p.Masked().Contains(a)
+		return p.Contains(a)
 	}
-	from, to, ranged := strings.Cut(value, "-")
-	first, err := netip.ParseAddr(from)
-	if err != nil || !ranged {
-		return err == nil && first == a
-	}
-	last, err := netip.ParseAddr(to)
-	return err == nil && first.Compare(a) <= 0 && a.Compare(last) <= 0
+	is, err := netip.ParseAddr(value)
+	return err == nil && is == a
 }
 
 // blockAddress has the address that no set blocks in a group that denies what goes out.

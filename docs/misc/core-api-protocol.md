@@ -2172,8 +2172,9 @@ pull's reconcile repairs a table that went missing.
 ### SimulateFirewall
 
 Privileged; read-only. Issue #5138: what pf, with the rules it has loaded now, would do with the first packet of a new connection.
-The Outpost answers it itself, from the kernel (`go/internal/pfread`), and Core never sees it. The body is a `fwsim.Packet` and the
-answer a `fwsim.Result` (`go/fwsim/model.go`), with Go's field names; its kinds (`Verdict`, a step's `Point`, `Kind` and
+The Outpost answers it itself, from the kernel (`go/internal/pfread`), and Core never sees it. The body is a `fwsim.Packet`, and may
+have `Tables` beside its fields: by the name of a table, whether to suppose that it holds the packet's destination, in place of what pf has
+in it (issue #6739). The answer is a `fwsim.Result` (`go/fwsim/model.go`), with Go's field names; its kinds (`Verdict`, a step's `Point`, `Kind` and
 `Action`, a route's `Kind`, a set's `Is`) are numbers, in the order that `model.go` declares them from 0. Like Core's methods it serves root
 alone, called with POST. A body that is not one packet, or a packet the simulator refuses, is `invalid_argument`; pf or the
 interfaces that cannot be read is `unavailable`, and a ruleset that the reader made and the simulator refuses is `internal`. A pf
@@ -2337,7 +2338,8 @@ firewall's own rules, the route and the server.
 **Changes.** What turns the result around (issue #6739): what lets a blocked target through, or blocks one that nothing blocks. Of the same layer each works alone, and the one that affects the fewest clients comes
 first. When DNS and an IP list both block the target, it needs one of each layer, and `diagnosis` names both layers also when one of them has no change here. The list is empty where Core is not certain that a change works:
 the outcome is not known, or a temporary lock or unlock, a bypass, No AAAA, the Resolver ACL, CrowdSec or a list of countries that is no entry of a group decides it. It is empty for `ingress` too. The settings of the last save count, and
-a change applies with the next Update. The platform adds the changes of its own firewall rules.
+a change applies with the next Update. The platform adds the changes of its own firewall rules, and leaves out an `ip` change after which its
+rules still decide as before: [SimulateFirewall](#simulatefirewall) with `Tables` says so.
 
 | Field | Meaning |
 |---|---|

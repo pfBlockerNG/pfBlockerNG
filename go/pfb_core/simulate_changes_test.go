@@ -10,7 +10,9 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/eventlog"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
 )
 
 // says is the changes of a reply in short.
@@ -121,6 +123,7 @@ func TestSimulateTrafficNamesWhatTurnsADomainAround(t *testing.T) {
 		{"no such name", plain("gone.example"), "", nil, nil, nil, nil},
 		{"blocked, and no such name", plain("vanished.example"), "", nil, nil, nil, nil},
 		{"No AAAA", `{"target": "dual.example", "qtype": "AAAA"}`, "", nil, nil, nil, nil},
+		{"a name that no list can have", kidAsks("wpad"), "", nil, nil, nil, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			state := func(extra *change) {
@@ -168,6 +171,9 @@ func TestSimulateTrafficNamesTheFeatureThatHidesAName(t *testing.T) {
 		{"by the policy", kidAsks("doh.example"), "dns turn_off safeSearchDoh policy=p.kids for=p.kids", func() { r.layers[0].Set.SafeSearch = []dnsbl.SafeSearch{doh} }},
 		{"a feed blocks it as well", `{"target": "kids.example"}`, "", func() { r.set.SafeSearch = append(r.set.SafeSearch, kids) }},
 		{"what the policy permits is no more hidden by Baseline", kidAsks("kids.example"), "dns add_entry permit kids.example list=KidsYes group=Kids for=p.kids", func() { r.set.SafeSearch = append(r.set.SafeSearch, kids) }},
+		{"nor by Baseline's No AAAA", strings.Replace(kidAsks("dual.example"), "{", `{"qtype": "AAAA", `, 1), "dns add_entry permit dual.example list=KidsYes group=Kids for=p.kids", func() {
+			r.layers[0].Set.Feeds = append(r.layers[0].Set.Feeds, blockingSet("dual.example").Feeds...)
+		}},
 		{"both in the policy", kidAsks("kids.example"), "", func() { r.layers[0].Set.SafeSearch = []dnsbl.SafeSearch{kids} }},
 	} {
 		r.build(nil, nil)
@@ -296,6 +302,10 @@ func TestSimulateTrafficNamesWhatTurnsAnAddressAround(t *testing.T) {
 	if got := said(`{"target": "192.0.2.9", "client": "203.0.113.200", "direction": "ingress"}`); got != "" {
 		t.Errorf("a connection that comes in: %s", got)
 	}
+	r.write("db/original/"+feedID("A1")+".parsed.ip", "203.0.113.70\n") // De-Duplication took it out of the feed's part of the set
+	if got := at("203.0.113.70"); got != "" {
+		t.Errorf("a feed has it too: %s", got)
+	}
 	r.crowdSec.answers = &fakeBouncer{}
 	if got := at("198.51.100.9"); got != "" {
 		t.Errorf("banned by CrowdSec too: %s", got)
@@ -322,6 +332,38 @@ func TestSimulateTrafficNamesTheChangesOfBothLayers(t *testing.T) {
 	} {
 		if got := r.simulate(fmt.Sprintf(`{"target": %q}`, target)); got.says() != want {
 			t.Errorf("%s: %s\n got %s\nwant %s", target, got.short(), got.says(), want)
+		}
+	}
+}
+
+// Scenario (#6739): an address has no change where Core does not know all that blocks it, or where something else than a list of a group does.
+func TestNoChangeForAnAddressThatCoreIsNotSureOf(t *testing.T) {
+	c := changerOf(t, listedSettings())
+	addr := func(alter func(*simulatedAddress)) []simulatedAddress {
+		a := simulatedAddress{}
+		a.Address = "192.0.2.9"
+		a.Sets = []listedSet{{SetEntry: update.SetEntry{Table: "pfB_Abuse_v4"}, Effect: "blocks", Feeds: []listedFeed{{Feed: "A1_v4", Kind: update.KindFeed}}}}
+		alter(&a)
+		return []simulatedAddress{a}
+	}
+	for _, x := range []struct {
+		name  string
+		free  bool
+		alter func(*simulatedAddress)
+		want  int
+	}{
+		{"listed", true, func(*simulatedAddress) {}, 1},
+		{"by its reputation", true, func(a *simulatedAddress) { a.Sets[0].Reputation = &eventlog.Reputed{} }, 0},
+		{"its feeds are not read", true, func(a *simulatedAddress) { a.Unknown = []string{"feeds"} }, 0},
+		{"not listed", false, func(a *simulatedAddress) { a.Sets = nil }, 1},
+		{"permitted", false, func(a *simulatedAddress) { a.Sets[0].Effect = "permits" }, 0},
+	} {
+		of := c.blockAddress
+		if x.free {
+			of = func(a []simulatedAddress) []change { return c.freeAddress(t.Context(), a) }
+		}
+		if got := of(addr(x.alter)); len(got) != x.want {
+			t.Errorf("%s: %+v, want %d changes", x.name, got, x.want)
 		}
 	}
 }

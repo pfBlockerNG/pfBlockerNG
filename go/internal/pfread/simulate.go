@@ -16,8 +16,9 @@ var ErrUnavailable = errors.New("pf cannot be read")
 // ErrInternal is for a ruleset that the reader made and the simulator refuses.
 var ErrInternal = errors.New("the reader made a ruleset that cannot be")
 
-// Simulate says what pf, with the rules it has loaded now, would do with the packet. It needs root.
-func Simulate(ctx context.Context, p fwsim.Packet) (fwsim.Result, error) {
+// Simulate says what pf, with the rules it has loaded now, would do with the packet. It needs root. suppose is whether each of these tables has
+// the packet's destination, in place of what the table holds.
+func Simulate(ctx context.Context, p fwsim.Packet, suppose map[string]bool) (fwsim.Result, error) {
 	if _, err := fwsim.Simulate(&fwsim.Ruleset{}, noEnv{}, p); err != nil {
 		return fwsim.Result{}, err // the packet cannot be
 	}
@@ -37,7 +38,7 @@ func Simulate(ctx context.Context, p fwsim.Packet) (fwsim.Result, error) {
 		}
 		var policies []Policy
 		policies, l.Under = IPsec(ctx, l.Groups["ipsec"])
-		return Env{Loaded: l, Table: c.InTable, Lookup: Lookup, IPsec: policies}, nil
+		return Env{Loaded: l, Table: supposing(c.InTable, p.Dst.Addr, suppose), Lookup: Lookup, IPsec: policies}, nil
 	})
 }
 
@@ -64,6 +65,16 @@ func answer(src Source, p fwsim.Packet, env func(*Loaded) (Env, error)) (fwsim.R
 		default:
 			return res, nil
 		}
+	}
+}
+
+// supposing is table with the answers of suppose for the address a.
+func supposing(table inTable, a netip.Addr, suppose map[string]bool) inTable {
+	return func(name string, of netip.Addr) (netip.Prefix, bool, error) {
+		if held, ok := suppose[name]; ok && of == a {
+			return netip.PrefixFrom(a, a.BitLen()), held, nil
+		}
+		return table(name, of)
 	}
 }
 

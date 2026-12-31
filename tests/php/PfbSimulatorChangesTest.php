@@ -30,6 +30,10 @@ final class PfbSimulatorChangesTest extends TestCase
 
 	private mixed $savedConfig;
 
+	/** What pf would do if tables had the target or did not, and what was supposed of them. */
+	private ?int $then = NULL;
+	private array $supposed = [];
+
 	protected function setUp(): void
 	{
 		$this->savedConfig = $GLOBALS['config'] ?? NULL;
@@ -53,7 +57,6 @@ final class PfbSimulatorChangesTest extends TestCase
 		$clients = pfb_core_policy_clients_settings();
 		pfb_policy_clients_put($clients, ['policies' => [$policy('p.kids', 'Kids'), $policy('p.tv', 'TV & co')]] + $clients);
 		$GLOBALS['pfb_test_real_interface'] = ['lan' => 'igb1'];
-		$this->set('outbound_interface', 'lan,opt1');
 	}
 
 	protected function tearDown(): void
@@ -87,10 +90,16 @@ final class PfbSimulatorChangesTest extends TestCase
 		$addresses = array_slice($address ? [$target] : ['198.51.100.7', '198.51.100.8'], 0, max(1, count($firewall)));
 		[$params, $traffic, $errors] = pfb_simulator_input($form + ['sim_target' => $target, 'sim_client' => '192.0.2.8'], static fn (): string => 'igb1', ['lan' => 'LAN']);
 		$this->assertSame([], $errors);
+		$listed = array_column($diagnosis, 'layer') === ['ip'] || in_array(self::IP, $diagnosis, TRUE)
+			? [['table' => 'pfB_Ads_v4', 'effect' => 'blocks'], ['table' => 'pfB_Free_v4', 'effect' => 'inactive']] : [];
 		$core = ['input' => ['kind' => $address ? 'address' : 'domain', 'target' => $target, 'time' => 1797595200, 'qtype' => 'A'] + $params, 'diagnosis' => $diagnosis, 'changes' => $changes,
 			'segments' => [['id' => 'ip_lists', 'status' => 'pass', 'code' => 'no_match', 'details' => array_map(static fn (string $a): array =>
-				['address' => $a, 'sets' => [], 'country' => '', 'asn' => '', 'unknown' => [], 'status' => 'pass', 'code' => 'no_match'], $addresses)]]];
-		$sim = pfb_simulate($params, $traffic, static function (string $method) use ($core, &$firewall): array {
+				['address' => $a, 'sets' => $listed, 'country' => '', 'asn' => '', 'unknown' => [], 'status' => 'pass', 'code' => 'no_match'], $addresses)]]];
+		$sim = pfb_simulate($params, $traffic, function (string $method, array $asked) use ($core, &$firewall): array {
+			if (isset($asked['Tables'])) {
+				$this->supposed[] = [$asked['Dst']['Addr'] => (array) $asked['Tables']];
+				return ['status' => 200, 'body' => ['Verdict' => $this->then ?? (in_array(TRUE, (array) $asked['Tables'], TRUE) ? 3 : 1)], 'error' => NULL];
+			}
 			return ['status' => 200, 'body' => $method === 'SimulateTraffic' ? $core : array_shift($firewall), 'error' => NULL];
 		}, static fn (): array => [11 => 'pfB_Ads_v4 auto rule', 13 => 'Block guests', 14 => 'LAN to any', 15 => 'Floating', 20 => 'Default deny rule IPv4', 21 => 'Block bogon'],
 			static fn (): array => [11 => '11', 13 => '13', 14 => '14', 15 => '15', 20 => '1000000103', 21 => '11000']);
@@ -142,27 +151,33 @@ final class PfbSimulatorChangesTest extends TestCase
 		$this->assertStringContainsString('after=-1)', $this->box([self::NONE], [], [self::firewall(FALSE, '13')], '198.51.100.7'), 'the first rule of its interface');
 	}
 
-	/** @param list<string> $want whose lines the box has */
 	#[DataProvider('orders')]
-	public function testNoLineForARuleThatTheNextUpdateMovesBehindTheOneThatDecides(string $order, string $float, bool $pass, array $want): void
+	public function testNoLineForARuleThatTheNextUpdateMovesBehindTheOneThatDecides(string $order, string $float, bool $pass, bool $shown): void
 	{
 		$this->set('pass_order', $order);
 		$this->set('enable_float', $float);
-		preg_match_all('/^(This client|Every client):/m', $this->box([self::NONE], $pass ? [self::DENY] : [], [self::firewall($pass, $pass ? '14' : '13')], '198.51.100.7'), $who);
-		$this->assertSame($want, $who[1]);
+		$box = $this->box([self::NONE], [], [self::firewall($pass, $pass ? '14' : '13')], '198.51.100.7');
+		$this->assertSame($shown, str_contains($box, 'This client: '));
 	}
 
 	public static function orders(): array
 	{
-		[$rule, $list] = ['This client', 'Every client'];
-		return [['order_0', '', TRUE, [$rule, $list]], ['order_1', '', TRUE, []], ['order_2', '', TRUE, []], ['order_3', '', TRUE, [$list]], ['order_4', '', TRUE, [$rule, $list]],
-			['order_1', 'on', TRUE, [$rule, $list]], ['order_0', '', FALSE, [$rule]], ['order_1', '', FALSE, [$rule]], ['order_4', '', FALSE, []], ['order_4', 'on', FALSE, [$rule]]];
+		return [['order_0', '', TRUE, TRUE], ['order_1', '', TRUE, FALSE], ['order_2', '', TRUE, FALSE], ['order_3', '', TRUE, FALSE], ['order_4', '', TRUE, TRUE],
+			['order_1', 'on', TRUE, TRUE], ['order_0', '', FALSE, TRUE], ['order_1', '', FALSE, TRUE], ['order_4', '', FALSE, FALSE], ['order_4', 'on', FALSE, TRUE]];
 	}
 
-	public function testAListBlocksOnlyOnTheInterfacesChosenForIt(): void
+	/** The rules of pf say whether a list turns the result around: another rule can block the target too, and not every rule of a list is for this connection. */
+	public function testAListIsNamedOnlyWherePfThenDecidesTheOtherWay(): void
 	{
-		$this->set('outbound_interface', 'opt1');
-		$this->assertStringNotContainsString('Every client', $this->box([self::NONE], [self::DENY], [self::firewall(TRUE, '14')], '198.51.100.7'));
+		$address = '198.51.100.7';
+		foreach ([[FALSE, '11', self::IP, self::EXEMPT, ['pfB_Ads_v4' => FALSE], [1 => TRUE, 0 => FALSE, 2 => FALSE, 3 => FALSE, 4 => FALSE]],
+			[TRUE, '14', self::NONE, self::DENY, ['pfB_Mine_v4' => TRUE], [1 => FALSE, 0 => FALSE, 2 => TRUE, 3 => TRUE, 4 => FALSE]]] as [$pass, $rule, $found, $change, $tables, $verdicts]) {
+			foreach ($verdicts as $verdict => $shown) {
+				[$this->then, $this->supposed] = [$verdict, []];
+				$this->assertSame($shown, str_contains($this->box([$found], [$change], [self::firewall($pass, $rule)], $address), 'Every client: '), "{$rule}: {$verdict}");
+				$this->assertSame([[$address => $tables]], $this->supposed);
+			}
+		}
 	}
 
 	/** What blocks the target twice needs both changes, and has no box when one of them is not known. */
@@ -178,6 +193,7 @@ final class PfbSimulatorChangesTest extends TestCase
 		$this->assertStringNotContainsString('Both', $this->box($both, [self::PERMIT, self::EXEMPT], [self::firewall(TRUE, '14')]), 'no rule uses the list');
 		$this->assertStringContainsString('Both', $this->box($both, [self::PERMIT, self::EXEMPT], [self::firewall(FALSE, '11')], form: ['sim_client' => '']), 'whether a rule does is not known');
 		$this->assertStringNotContainsString('198.51', $this->box([self::IP], [self::EXEMPT], [self::firewall(FALSE, '13')]), 'a rule of the user stops it first');
+		$this->assertSame('', $this->box($both, [self::PERMIT, self::EXEMPT], [self::firewall(FALSE, '11'), self::firewall(TRUE, '14')]), 'one address of two');
 	}
 
 	#[DataProvider('silences')]
@@ -217,7 +233,7 @@ final class PfbSimulatorChangesTest extends TestCase
 	{
 		$x = '<img src=x>';
 		config_set_path('filter/rule/3/descr', $x);
-		$box = pfb_simulator_rule_html(TRUE, $x, '13', $x, ['key' => 'lan', 'name' => $x])[0] . pfb_simulator_change_html(['group' => '', 'entry' => $x, 'policies' => [$x]] + self::EXEMPT);
+		$box = pfb_simulator_rule_html(TRUE, $x, '13', $x, ['key' => 'lan', 'name' => $x]) . pfb_simulator_change_html(['group' => '', 'entry' => $x, 'policies' => [$x]] + self::EXEMPT);
 		$this->assertStringNotContainsString('<img', $box);
 		$this->assertSame(4, substr_count($box, '&lt;img'));
 	}

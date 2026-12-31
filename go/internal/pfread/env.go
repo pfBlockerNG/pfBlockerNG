@@ -14,12 +14,15 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/pfnl"
 )
 
+// inTable is what holds the address in the table, and whether something does.
+type inTable func(table string, a netip.Addr) (entry netip.Prefix, held bool, err error)
+
 // Env answers the firewall simulator from what pf and the routing table hold now.
 type Env struct {
 	*Loaded
-	Table  func(table string, a netip.Addr) (entry netip.Prefix, held bool, err error) // pfnl.Conn.InTable
-	Lookup func(a netip.Addr) []fwsim.Route                                            // the routing table's route to the address, by each of its next hops
-	IPsec  []Policy                                                                    // the IPsec policies, in order
+	Table  inTable                          // pfnl.Conn.InTable
+	Lookup func(a netip.Addr) []fwsim.Route // the routing table's route to the address, by each of its next hops
+	IPsec  []Policy                         // the IPsec policies, in order
 }
 
 // Holds answers for the sets that Convert names.

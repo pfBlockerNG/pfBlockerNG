@@ -315,7 +315,7 @@ function pfb_simulate(array $params, array $traffic, callable $call, callable $r
 		'verdict' => $verdict,
 		'findings' => $findings,
 		'omit_findings' => $status === 'pass' && $onlyNone && !$unstopped,
-		'changes' => pfb_simulator_changes_html($answer, $status, $firewall, $traffic, $rules, $trackers),
+		'changes' => pfb_simulator_changes_html($answer, $status, $firewall, $traffic, $call, $rules, $trackers),
 		'steps' => [...$steps, ...$firewall],
 	];
 }
@@ -704,7 +704,7 @@ function pfb_simulator_firewall(array $lists, string $target, string $client, ar
 			$failure = pfb_core_failure_text($reply);
 			if ($failure === NULL) {
 				[$fwStatus, $fwText, $fwRows, $translated] = pfb_simulator_path($reply['body'], $rules(), $packet);
-				$steps[] = $step($address, $fwStatus, $fwText, $fwRows) + ['rule' => pfb_simulator_decider($reply['body'], $address)];
+				$steps[] = $step($address, $fwStatus, $fwText, $fwRows) + ['rule' => pfb_simulator_decider($reply['body'], $address), 'packet' => $packet];
 				if (count($tested) === 1 && $translated !== '') {
 					$finalTuple = $translated;
 				}
@@ -973,53 +973,60 @@ function pfb_simulator_finding(array $finding): string {
  *
  * @param array<string, mixed> $answer Core's
  * @param list<array<string, mixed>> $firewall pfb_simulator_firewall()'s steps
+ * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
  * @param callable(): array<int|string, string> $rules
  * @param callable(): array<int|string, string> $trackers
  */
-function pfb_simulator_changes_html(array $answer, string $status, array $firewall, array $traffic, callable $rules, callable $trackers): string {
+function pfb_simulator_changes_html(array $answer, string $status, array $firewall, array $traffic, callable $call, callable $rules, callable $trackers): string {
 	$allow = $status === 'blocked';
 	if ((!$allow && $status !== 'pass') || ($answer['input']['direction'] ?? '') === 'ingress') {
 		return '';
 	}
+	$client = (string) ($answer['input']['client'] ?? '');
 	$some = static fn (string $line): bool => $line !== '';
-	$core = static fn (string $layer): array => array_values(array_filter(array_map('pfb_simulator_change_html',
-	    array_filter($answer['changes'] ?? [], static fn (array $c): bool => $c['layer'] === $layer && (($c['action'] ?? '') === 'deny') !== $allow)), $some));
+	$changes = static fn (string $layer): array => array_filter($answer['changes'] ?? [], static fn (array $c): bool => $c['layer'] === $layer && (($c['action'] ?? '') === 'deny') !== $allow);
+	$core = static fn (string $layer): array => array_filter(array_map('pfb_simulator_change_html', $changes($layer)), $some);
+	// Only pf's rules say what becomes of the connection when the tables of the lists change: another rule can stop it too, or theirs is not for it
+	$listed = static function () use ($allow, $answer, $firewall, $client, $changes, $core, $call): array {
+		if ($changes('ip') === [] || $client === '') {
+			return $core('ip');
+		}
+		$sets = array_filter(array_column($answer['segments'], NULL, 'id')['ip_lists']['details'][0]['sets'] ?? [], static fn (array $set): bool => $set['effect'] === 'blocks');
+		$tables = $allow ? array_column($sets, 'table')
+			: array_map(static fn (array $c): string => "pfB_{$c['group']}_" . (str_contains($c['entry'], ':') ? 'v6' : 'v4'), $changes('ip'));
+		$reply = isset($firewall[0]['packet']) ? $call('SimulateFirewall', $firewall[0]['packet'] + ['Tables' => (object) array_fill_keys($tables, !$allow)], NULL, 10) : [];
+		return in_array($reply['body']['Verdict'] ?? 0, $allow ? [1] : [2, 3], TRUE) ? $core('ip') : [];
+	};
 	$stopped = array_column($answer['diagnosis'], 'layer');
-	$states = array_values(array_unique(array_column($firewall, 'status')));
-	$decided = array_values(array_unique(array_column($firewall, 'rule')));
-	$rule = count($decided) === 1 && $decided[0] !== '' ? $decided[0] : NULL;
-	[$ruled, $own] = $rule === NULL ? ['', FALSE]
-	    : pfb_simulator_rule_html($allow, $rules()[$rule] ?? '', $trackers()[$rule] ?? '', (string) ($answer['input']['client'] ?? ''), $traffic);
-	$ruled = array_filter([$ruled], $some);
+	$states = array_unique(array_column($firewall, 'status'));
+	$decided = array_unique(array_column($firewall, 'rule'));
+	$rule = count($decided) === 1 ? $decided[0] : '';
+	$ruled = array_filter([$rule === '' ? '' : pfb_simulator_rule_html($allow, $rules()[$rule] ?? '', $trackers()[$rule] ?? '', $client, $traffic)], $some);
 
 	if (!$allow) {
-		// A list blocks an address only on the interfaces chosen for that, and not where the rule that lets the connection in stands before it
-		$listed = $own && in_array($traffic['key'], explode(',', (string) PfbConfig::read('ip/outbound_interface')), TRUE)
-		    && (pfb_simulator_floats() || !in_array(PfbConfig::read('ip/pass_order'), ['order_1', 'order_2'], TRUE));
-		$parts = [$answer['input']['kind'] === 'address' ? [...$ruled, ...($listed ? $core('ip') : [])] : $core('dns')];
+		$parts = [$answer['input']['kind'] === 'address' ? [...$ruled, ...$listed()] : $core('dns')];
 	} else {
 		$parts = in_array('dns', $stopped, TRUE) ? [$core('dns')] : [];
 		if (in_array('blocked', $states, TRUE)) {
-			$parts[] = $states !== ['blocked'] ? [] : ($own ? $ruled : $core('ip'));
+			$parts[] = $states !== ['blocked'] ? [] : ($ruled ?: $listed());
 		} elseif (in_array('ip', $stopped, TRUE) && $states !== ['pass']) {
-			$parts[] = $core('ip');
+			$parts[] = $listed();
 		}
 	}
 	if ($parts === [] || in_array([], $parts, TRUE)) {
 		return '';
 	}
-	$target = (string) $answer['input']['target'];
-	$lists = array_map(static fn (array $lines): string => '<ul><li>' . implode('</li><li>', $lines) . '</li></ul>', $parts);
-	return '<button type="button" class="pfb-sim-how" popovertarget="pfb-sim-change">' . pfb_text_html('diagnostics.simulator.change.link') . '</button>'
-	    . '<div popover id="pfb-sim-change" class="alert alert-info pfb-sim-change"><strong>'
-	    . ($allow ? pfb_text_html('diagnostics.simulator.change.allow', ['target' => $target]) : pfb_text_html('diagnostics.simulator.change.block', ['target' => $target])) . '</strong>'
-	    . (count($parts) > 1 ? '<p>' . pfb_text_html('diagnostics.simulator.change.both') . '</p>' : '') . implode('', $lists)
-	    . (array_merge(...$parts) === $ruled ? '' : '<p class="small">' . pfb_text_html('diagnostics.simulator.change.applies') . '</p>') . '</div>';
+	return pfb_simulator_change_box($allow, (string) $answer['input']['target'], $parts, array_merge(...$parts) !== $ruled);
 }
 
-/** Whether pfBlockerNG's rules are floating ones, which pf reads before those of an interface. */
-function pfb_simulator_floats(): bool {
-	return PfbConfig::read('ip/enable_float') === PfbToggle::On;
+/** The link and its box. @param list<array<int, string>> $parts the lines of each change that is needed; $update is whether one waits for the next Update */
+function pfb_simulator_change_box(bool $allow, string $target, array $parts, bool $update): string {
+	$title = $allow ? pfb_text_html('diagnostics.simulator.change.allow', ['target' => $target]) : pfb_text_html('diagnostics.simulator.change.block', ['target' => $target]);
+	$both = count($parts) > 1 ? '<p>' . pfb_text_html('diagnostics.simulator.change.both') . '</p>' : '';
+	$lists = implode('', array_map(static fn (array $lines): string => '<ul><li>' . implode('</li><li>', $lines) . '</li></ul>', $parts));
+	$applies = $update ? '<p class="small">' . pfb_text_html('diagnostics.simulator.change.applies') . '</p>' : '';
+	return '<button type="button" class="pfb-sim-how" popovertarget="pfb-sim-change">' . pfb_text_html('diagnostics.simulator.change.link') . '</button>'
+	    . "<div popover id=\"pfb-sim-change\" class=\"alert alert-info pfb-sim-change\"><strong>{$title}</strong>{$both}{$lists}{$applies}</div>";
 }
 
 /** One of Core's changes: whom it affects and what to do, with the link; '' when what it names is no longer there. */
@@ -1040,7 +1047,7 @@ function pfb_simulator_change_html(array $change): string {
 			: $link(PFB_GROUP_POLICIES_PAGE . '?act=policy&id=' . rawurlencode($policy), pfb_policy_names()[$policy] ?? $policy)]);
 	}
 	if (($change['list'] ?? '') !== '') {
-		$name = array_column(array_filter(pfb_shared_feeds_stored("feeds/{$gtype}", 0), 'is_array'), 'name', 'id')[$change['list']] ?? NULL;
+		$name = array_column(pfb_shared_feeds_stored("feeds/{$gtype}", 0), 'name', 'id')[$change['list']] ?? NULL;
 		if ($name === NULL) {
 			return '';
 		}
@@ -1061,11 +1068,10 @@ function pfb_simulator_change_html(array $change): string {
 		return '';
 	}
 	$to = $link(pfb_group_url($gtype, (int) $row), $change['group']);
-	return "{$who} " . match ($change['action']) {
-		'permit' => pfb_text_html('diagnostics.simulator.change.group_permit', [], ['link' => $to]),
-		'deny' => $gtype === 'dnsbl' ? pfb_text_html('diagnostics.simulator.change.group_deny', [], ['link' => $to])
-			: pfb_text_html('diagnostics.simulator.change.group_address', ['address' => $entry], ['link' => $to]),
-		default => pfb_text_html('diagnostics.simulator.change.group_address', ['address' => $entry], ['link' => $to]),
+	return "{$who} " . match (TRUE) {
+		$gtype !== 'dnsbl'             => pfb_text_html('diagnostics.simulator.change.group_address', ['address' => $entry], ['link' => $to]),
+		$change['action'] === 'permit' => pfb_text_html('diagnostics.simulator.change.group_permit', [], ['link' => $to]),
+		default                        => pfb_text_html('diagnostics.simulator.change.group_deny', [], ['link' => $to]),
 	};
 }
 
@@ -1073,15 +1079,15 @@ function pfb_simulator_change_html(array $change): string {
  * The rule that turns around what a rule of the user's, or pfSense's default for want of one, decides.
  *
  * @param string $descr what pf calls the rule that decides
- * @return array{string, bool} the line, '' where there is none, and whether the rule that decides is the user's or the default
+ * @return string the line, '' where there is none
  */
-function pfb_simulator_rule_html(bool $allow, string $descr, string $tracker, string $client, array $traffic): array {
+function pfb_simulator_rule_html(bool $allow, string $descr, string $tracker, string $client, array $traffic): string {
 	$rules = config_get_path('filter/rule', []);
 	$who = pfb_text_html('diagnostics.simulator.change.client') . ' ';
 	$link = static fn (string $query, string $name): string => '<a href="/firewall_rules_edit.php?' . htmlspecialchars($query) . '">' . htmlspecialchars($name) . '</a>';
 	if (preg_match('/^Default deny rule IPv[46]$/D', $descr) === 1) {
-		return [$allow && $traffic['key'] !== ''
-			? $who . pfb_text_html('diagnostics.simulator.change.pass_on', ['client' => $client], ['link' => $link(http_build_query(['if' => $traffic['key']]), $traffic['name'])]) : '', TRUE];
+		return $allow && $traffic['key'] !== ''
+			? $who . pfb_text_html('diagnostics.simulator.change.pass_on', ['client' => $client], ['link' => $link(http_build_query(['if' => $traffic['key']]), $traffic['name'])]) : '';
 	}
 	$before = -1; // the user's rules of an interface are read from the top, and `after` is the place of the one above
 	foreach ($rules as $at => $rule) {
@@ -1096,12 +1102,12 @@ function pfb_simulator_rule_html(bool $allow, string $descr, string $tracker, st
 			break;
 		}
 		// The next Update can move it below the rule that decides
-		$moves = !pfb_simulator_floats() && in_array(PfbConfig::read('ip/pass_order'), $allow ? ['order_4'] : ['order_1', 'order_2', 'order_3'], TRUE);
+		$moves = PfbConfig::read('ip/enable_float') !== PfbToggle::On && in_array(PfbConfig::read('ip/pass_order'), $allow ? ['order_4'] : ['order_1', 'order_2', 'order_3'], TRUE);
 		$to = $link(http_build_query(['if' => $traffic['key'], 'after' => $before]), ($rule['descr'] ?? '') !== '' ? $rule['descr'] : $descr);
-		return [$moves ? '' : $who . ($allow ? pfb_text_html('diagnostics.simulator.change.pass_above', ['client' => $client], ['link' => $to])
-			: pfb_text_html('diagnostics.simulator.change.block_above', ['client' => $client], ['link' => $to])), TRUE];
+		return $moves ? '' : $who . ($allow ? pfb_text_html('diagnostics.simulator.change.pass_above', ['client' => $client], ['link' => $to])
+			: pfb_text_html('diagnostics.simulator.change.block_above', ['client' => $client], ['link' => $to]));
 	}
-	return ['', FALSE];
+	return '';
 }
 
 /** The simulation as plain text, to copy. */

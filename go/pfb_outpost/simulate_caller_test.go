@@ -12,7 +12,7 @@ import (
 
 // A request without the caller's credential is no root's: a server that serves the handler without ConnContext admits nobody.
 func TestSimulateFirewallRefusesARequestWithoutACaller(t *testing.T) {
-	s := &supervisor{logf: t.Logf, simulate: func(context.Context, fwsim.Packet) (fwsim.Result, error) { return fwsim.Result{}, nil }}
+	s := &supervisor{logf: t.Logf, simulate: func(context.Context, fwsim.Packet, map[string]bool) (fwsim.Result, error) { return fwsim.Result{}, nil }}
 	w := httptest.NewRecorder()
 	s.proxy().ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/SimulateFirewall", strings.NewReader(`{}`)))
 	if w.Code != http.StatusUnauthorized {

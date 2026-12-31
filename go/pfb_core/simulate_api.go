@@ -141,7 +141,7 @@ func (l *lister) simulator() method {
 		ip, judged := ipSegment(listed, known, p.Direction)
 		out.Segments = append(out.Segments, ip, dns.Segment{ID: segmentFirewall, Status: dns.Unknown, Code: "platform"})
 		out.Diagnosis = diagnose(trace, out.Input, ip, judged)
-		out.Changes = l.changes(trace, out.Input, out.Diagnosis, judged)
+		out.Changes = l.changes(ctx, trace, out.Input, out.Diagnosis, judged)
 		return out, nil
 	}}
 }

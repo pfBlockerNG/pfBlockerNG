@@ -189,11 +189,11 @@ type supervisor struct {
 	crashFile string // the crash count's file; "": in memory only
 	logf      func(string, ...any)
 	listeners *listeners
-	platform  *platformSource                                           // nil: none, as in a test
-	user      *coreUser                                                 // nil: Core runs as the Outpost
-	firewall  *filterReader                                             // nil: no filter log is read
-	feedDirs  []string                                                  // the folders a local feed may sit directly in
-	simulate  func(context.Context, fwsim.Packet) (fwsim.Result, error) // nil: pfread.Simulate
+	platform  *platformSource                                                            // nil: none, as in a test
+	user      *coreUser                                                                  // nil: Core runs as the Outpost
+	firewall  *filterReader                                                              // nil: no filter log is read
+	feedDirs  []string                                                                   // the folders a local feed may sit directly in
+	simulate  func(context.Context, fwsim.Packet, map[string]bool) (fwsim.Result, error) // nil: pfread.Simulate
 
 	link atomic.Pointer[net.UnixConn] // nil while no Core runs
 
@@ -485,7 +485,8 @@ func (s *supervisor) proxy() http.Handler {
 }
 
 // simulateFirewall answers the Outpost's own read-only method (#5138): what pf, with the rules it has loaded now, would do with the
-// first packet of a new connection. The body is an fwsim.Packet, the answer an fwsim.Result. Like Core it serves root alone, by POST.
+// first packet of a new connection. The body is an fwsim.Packet, and with Tables what to suppose of pf's tables (pfread.Simulate); the answer is
+// an fwsim.Result. Like Core it serves root alone, by POST.
 func (s *supervisor) simulateFirewall(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
@@ -503,7 +504,10 @@ func (s *supervisor) simulateFirewall(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusMethodNotAllowed, "method_not_allowed", "methods are called with POST")
 		return
 	}
-	var p fwsim.Packet
+	var p struct {
+		fwsim.Packet
+		Tables map[string]bool
+	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
 	dec.DisallowUnknownFields()
 	err := dec.Decode(&p)
@@ -520,7 +524,7 @@ func (s *supervisor) simulateFirewall(w http.ResponseWriter, r *http.Request) {
 	if simulate == nil {
 		simulate = pfread.Simulate
 	}
-	res, err := simulate(r.Context(), p)
+	res, err := simulate(r.Context(), p.Packet, p.Tables)
 	switch {
 	case errors.Is(err, pfread.ErrUnavailable):
 		fail(http.StatusServiceUnavailable, "unavailable", err.Error())

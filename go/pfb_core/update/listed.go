@@ -239,3 +239,34 @@ func ExemptLists(ctx context.Context, settings map[string]map[string]any, feedDi
 	}
 	return found, nil
 }
+
+// ListsDenying are the names of the lists of the Deny groups that have a, as they were parsed into feedDir. De-Duplication leaves an address in
+// the set of one of them alone, and gives it to another when that one loses it.
+func ListsDenying(ctx context.Context, settings map[string]map[string]any, feedDir string, a netip.Addr) (names []string, err error) {
+	family := "ipv6"
+	if a.Is4() {
+		family = "ipv4"
+	}
+	for _, g := range configuredGroups(settings, family) {
+		for _, l := range g.lists {
+			if g.class != denyClass {
+				continue
+			}
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			text, err := readList(filepath.Join(feedDir, l.stem+".parsed.ip"))
+			if err != nil {
+				return nil, err
+			}
+			rows, err := heldBy(strings.NewReader(cidrLimited(text, l.cidr)), family, []netip.Addr{a})
+			if err != nil {
+				return nil, err
+			}
+			if rows[a].IsValid() {
+				names = append(names, feedName(l.name))
+			}
+		}
+	}
+	return names, nil
+}
