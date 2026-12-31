@@ -335,7 +335,7 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 			$group('B', 'Deny_Both', ['autoaddrnot_in' => 'on', 'autoaddrnot_out' => 'on']),
 			$group('C', 'Alias_Native', ['autoaddrnot_in' => 'on']),
 			$group('D', 'Deny_Inbound', ['autoaddrnot_in' => '']),
-			$group('J', 'Deny_Inbound', ['autoaddrnot_in' => 'on', 'autoaddrnot_out' => 'on']),
+			$group('J', 'Deny_Inbound', ['autoaddrnot_in' => 'On', 'autoaddrnot_out' => 'on']),	// the box as an older version stored it
 			$group('H', 'Deny_Outbound', ['autoaddrnot_in' => 'on']),
 			$group('I', 'Alias_Deny', ['autoaddrnot_in' => 'on', 'autoaddrnot_out' => 'on']),
 			['aliasname' => 'E', 'action' => 'Deny_Inbound', 'autoaddrnot_in' => 'on', 'item' => [['kind' => 'feed', 'feed' => 'f1', 'state' => 'Disabled']]],
@@ -348,7 +348,7 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 			'not Alias Native, not a box that is off, not a group without an entry that is on, not a side or an action that gets no rule');
 		$this->assertSame([], $facts['open_permits'], 'the permit has a protocol and a port');
 
-		// the editor and the receiver read one helper: the editor refuses the box of group A, and neither minds a group that writes no rule of its own
+		// the editor and the receiver read one helper: the editor refuses the box of group A and of an Alias Deny group, which the receiver leaves out as it has no rule
 		$this->assertContains(pfb_text('group.error.invert.in'), pfb_group_rule_errors($group('A', 'Permit_Inbound', ['autoaddrnot_in' => 'on'])));
 		$this->assertSame(['in', 'out'], pfb_group_inverted_sides('Alias_Deny', ['autoaddrnot_in' => 'on', 'autoaddrnot_out' => 'on']));
 		foreach (['Disabled', 'Alias_Native', 'Exempt'] as $action) {

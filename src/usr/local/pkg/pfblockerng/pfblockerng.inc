@@ -20680,7 +20680,7 @@ function pfb_blacklist_reg_providers(string $usage_glob = '/usr/local/pkg/pfbloc
 }
 
 /*
- * Facts about received policy that needs attention on this node (what cannot take effect, and an inbound permit that is open), read from the state the apply pass
+ * Facts about received policy that needs attention on this node (what cannot take effect, an inbound permit that is open, and a group whose list is inverted), read from the state the apply pass
  * just used. A missing token is named by its provider ('': none is). Names and flags only, never a credential, VIP address or interface.
  *
  * @return array{maxmind_missing: list<string>, geoip_token_missing: string, asn_token_missing: string, top1m_token_missing: bool, reserved_headers: list<string>, blacklist_missing: list<string>, open_permits: list<string>, inverted_lists: list<array{string, string, string}>, drift: bool}
@@ -20713,16 +20713,17 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 						}
 					}
 				}
+				$label = ($gtype === 'ipv6' ? 'IPv6' : 'IPv4') . ' group ' . ($group['aliasname'] ?? '');
 				// issue #6595: a receive stores a policy without the editor's check, so the permits that check would refuse are listed here
 				if ($live && pfb_permit_inbound_errors($group['action'], $group) !== array()) {
-					$open[] = ($gtype === 'ipv6' ? 'IPv6' : 'IPv4') . ' group ' . ($group['aliasname'] ?? '');
+					$open[] = $label;
 				}
 				// issue #6646: the same for a list that is inverted; only an action with a rule on that side has one (not Alias Deny, not Deny Outbound for Invert Source)
 				if ($live && preg_match('/^(Permit|Deny|Match)_(Inbound|Outbound|Both)$/', $group['action'], $rule) === 1) {
 					foreach (pfb_group_inverted_sides($group['action'], $group) as $dir) {
 						if ($rule[2] === 'Both' || ($rule[2] === 'Inbound') === ($dir === 'in')) {
 							$inverted[] = array($dir === 'in' ? 'Invert Source' : 'Invert Destination', ($dir === 'in' ? 'inbound ' : 'outbound ') . $rule[1],
-								($gtype === 'ipv6' ? 'IPv6' : 'IPv4') . ' group ' . ($group['aliasname'] ?? ''));
+								$label);
 						}
 					}
 				}
@@ -20791,7 +20792,7 @@ function pfb_sync_finding_warns(string $line): bool {
 }
 
 /*
- * Maps the facts to fixed, value-free finding strings: unique, the open inbound permits first, each part sorted.
+ * Maps the facts to fixed, value-free finding strings: unique, the lines about a rule in effect first (pfb_sync_finding_warns()), each part sorted.
  *
  * @param array<string,mixed> $facts
  * @return list<string>
@@ -20828,8 +20829,8 @@ function pfb_sync_effective_findings(array $facts): array {
 	$findings = array_values(array_unique($findings));
 	sort($findings, SORT_STRING);
 	// a rule in effect comes before what is missing
-	return array_merge(...array_map(static fn (bool $permit): array => array_values(array_filter($findings,
-		static fn (string $line): bool => pfb_sync_finding_warns($line) === $permit)), array(TRUE, FALSE)));
+	return array_merge(...array_map(static fn (bool $warns): array => array_values(array_filter($findings,
+		static fn (string $line): bool => pfb_sync_finding_warns($line) === $warns)), array(TRUE, FALSE)));
 }
 
 // The decoded JSON object or array at $path; NULL when the file is missing, unreadable or holds anything else.

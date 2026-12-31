@@ -204,8 +204,8 @@ final class SyncPolicyStatusPanelTest extends TestCase
 		return ['accepted_digest' => str_repeat('c', 64)] + self::receive();
 	}
 
-	/** Issue #6595: an open inbound permit is in effect on this node, so its line has the page's warning mark; a missing token has none. */
-	public function testAnOpenInboundPermitHasTheWarningMark(): void
+	/** Issues #6595 and #6646: an open inbound permit or an inverted list is in effect on this node, so its line has the page's warning mark; a missing token has none. */
+	public function testALineAboutARuleInEffectHasTheWarningMark(): void
 	{
 		$permit = pfb_sync_effective_findings(['open_permits' => ['IPv4 group <G>']])[0];
 		$cell   = $this->cell($this->receiverPanel(self::accepting(), NULL, self::findings($permit, 'MaxMind: license key missing')), 'findings');
