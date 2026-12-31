@@ -20592,16 +20592,14 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 				if (!is_array($group) || !pfb_group_action_valid($group['action'] ?? NULL, $gtype) || $group['action'] === 'Disabled') {
 					continue;
 				}
-				// issue #6595: a receive stores a policy without the editor's check, so the permits that check would refuse are listed here
-				if (pfb_permit_inbound_errors($group['action'], $group) !== array()) {
-					$open[] = ($gtype === 'ipv6' ? 'IPv6' : 'IPv4') . ' group ' . ($group['aliasname'] ?? '');
-				}
 				if (!is_array($group['item'] ?? NULL)) {
 					continue;
 				}
+				$live = FALSE;	// a group gets its rule from an entry that is on
 				foreach ($group['item'] as $entry) {
 					$ref = pfb_entry_ref($entry);
 					if ($ref !== '' && ($entry['state'] ?? '') !== 'Disabled') {
+						$live = TRUE;
 						$kinds[$entry['kind']] = TRUE;
 						if ($entry['kind'] === 'feed') {
 							$used[$ref] = TRUE;
@@ -20609,6 +20607,10 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 							$providers[$entry['provider']] = TRUE;
 						}
 					}
+				}
+				// issue #6595: a receive stores a policy without the editor's check, so the permits that check would refuse are listed here
+				if ($live && pfb_permit_inbound_errors($group['action'], $group) !== array()) {
+					$open[] = ($gtype === 'ipv6' ? 'IPv6' : 'IPv4') . ' group ' . ($group['aliasname'] ?? '');
 				}
 			}
 			foreach (pfb_shared_feeds_stored("feeds/{$gtype}", 0) as $feed) {
@@ -20623,7 +20625,7 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 			$action = is_array($row) ? ($row['action'] ?? 'Disabled') : 'Disabled';
 			if ($action !== 'Disabled' && pfb_group_action_valid($action, 'geoip')) {
 				$kinds['country'] = TRUE;
-				if (pfb_permit_inbound_errors($action, $row) !== array()) {
+				if (($row['countries4'] ?? '') . ($row['countries6'] ?? '') !== '' && pfb_permit_inbound_errors($action, $row) !== array()) {	// a continent without a country gets no rule
 					$open[] = "GeoIP {$continent}";
 				}
 			}
@@ -20669,7 +20671,7 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 }
 
 /*
- * Maps the facts to fixed, value-free finding strings: sorted, unique.
+ * Maps the facts to fixed, value-free finding strings: unique, the open inbound permits first, each part sorted.
  *
  * @param array<string,mixed> $facts
  * @return list<string>
@@ -20702,7 +20704,9 @@ function pfb_sync_effective_findings(array $facts): array {
 	}
 	$findings = array_values(array_unique($findings));
 	sort($findings, SORT_STRING);
-	return $findings;
+	// a rule in effect comes before what is missing
+	return array_merge(...array_map(static fn (bool $permit): array => array_values(array_filter($findings,
+		static fn (string $line): bool => str_starts_with($line, PFB_SYNC_OPEN_PERMIT) === $permit)), array(TRUE, FALSE)));
 }
 
 // The decoded JSON object or array at $path; NULL when the file is missing, unreadable or holds anything else.

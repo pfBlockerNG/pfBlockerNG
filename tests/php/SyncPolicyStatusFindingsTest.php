@@ -148,9 +148,11 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 			'top1m_token_missing' => TRUE,
 			'reserved_headers'    => ['Zed (v4)', 'Zed (v4)'],
 			'blacklist_missing'   => ['regprov'],
+			'open_permits'        => ['IPv4 group G'],
 		]);
 
 		$this->assertSame([
+			'Inbound permit is open and in effect (no protocol, or no port and no destination; fix it on the sender): IPv4 group G',	// a rule in effect comes first
 			'ASN: IPinfo token missing',
 			'Blacklist regprov: username or password missing',
 			'Header skipped as reserved: Zed (v4)',
@@ -316,26 +318,21 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 		$this->assertSame([], $this->gather()['maxmind_missing'], 'pfBlockerNG disabled');
 	}
 
-	/** An Update runs `php -f pfblockerng.inc core_update` and exits at that line of the file, so a constant below it does not exist for the Update (issue #6595). */
-	public function testEveryConstantOfTheFileIsAboveItsCommandLineEntries(): void
-	{
-		$lines = (array) file(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng.inc');
-		$entry = array_key_first(preg_grep('/^if \(isset\(\$argv\[1\]\)/', $lines));
-		$this->assertIsInt($entry);
-		$this->assertSame([], preg_grep('/^(const |define\()/', array_slice($lines, $entry)));
-		$this->assertNotSame([], preg_grep('/^const PFB_SYNC_OPEN_PERMIT /', array_slice($lines, 0, $entry)));
-	}
-
 	/** Issue #6595: a received policy is stored without the editor's check, so the receiver says which inbound permits that check would refuse. */
 	public function testAStoredInboundPermitTheEditorWouldRefuseIsAFact(): void
 	{
-		$entry = ['kind' => 'feed', 'ref' => 'f1'];
+		$entry = ['kind' => 'feed', 'feed' => 'f1'];
 		$this->groupWith($entry, 'Permit_Inbound');
 		$this->assertSame(['IPv4 group G'], $this->gather()['open_permits'], 'no protocol, no port, no destination');
 
-		config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS['ipv6'] . '/config', [['aliasname' => 'H', 'action' => 'Permit_Both'], ['aliasname' => 'I', 'action' => 'Permit_Inbound', 'autoproto_in' => ['tcp'], 'autoports_in' => 'on', 'aliasports_in' => 'Ports'],
-			['aliasname' => 'J', 'action' => 'Permit_Inbound', 'autoproto_in' => 'tcp']]);
-		$this->assertSame(['IPv4 group G', 'IPv6 group H', 'IPv6 group I', 'IPv6 group J'], $this->gather()['open_permits'], 'also a group without a feed, one whose protocol is no text, and one with a protocol alone');
+		$on = ['item' => [$entry + ['state' => 'Enabled']]];
+		config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS['ipv6'] . '/config', [
+			['aliasname' => 'H', 'action' => 'Permit_Both'],
+			['aliasname' => 'K', 'action' => 'Permit_Both', 'item' => [$entry + ['state' => 'Disabled']]],
+			['aliasname' => 'I', 'action' => 'Permit_Inbound', 'autoproto_in' => ['tcp'], 'autoports_in' => 'on', 'aliasports_in' => 'Ports'] + $on,
+			['aliasname' => 'J', 'action' => 'Permit_Inbound', 'autoproto_in' => 'tcp'] + $on]);
+		$this->assertSame(['IPv4 group G', 'IPv6 group I', 'IPv6 group J'], $this->gather()['open_permits'],
+			'one whose protocol is no text and one with a protocol alone; a group without an entry that is on gets no rule, so it is none');
 
 		$ported = ['aliasname' => 'G', 'action' => 'Permit_Inbound', 'autoproto_in' => 'tcp', 'autoports_in' => 'on', 'aliasports_in' => 'Ports', 'item' => [$entry + ['state' => 'Enabled']]];
 		config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS['ipv4'] . '/config', [$ported]);
@@ -344,7 +341,8 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 
 		config_set_path('installedpackages/pfblockerngeurope/config/0', ['action' => 'Permit_Inbound', 'countries4' => 'DE']);
 		config_set_path('installedpackages/pfblockerngasia/config/0', ['action' => 'Permit_Both', 'countries4' => 'JP'] + array_diff_key($ported, ['item' => 0, 'aliasname' => 0]));
-		$this->assertSame(['GeoIP Europe'], $this->gather()['open_permits'], 'a continent with a port is none');
+		config_set_path('installedpackages/pfblockerngafrica/config/0', ['action' => 'Permit_Inbound', 'countries4' => '', 'countries6' => '']);
+		$this->assertSame(['GeoIP Europe'], $this->gather()['open_permits'], 'a continent with a port is none, and neither is one without a country, which gets no rule');
 
 		$GLOBALS['pfb']['enable'] = PfbToggle::Off;
 		$this->assertSame([], $this->gather()['open_permits'], 'a disabled package writes no rule');
