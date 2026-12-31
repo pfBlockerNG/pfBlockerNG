@@ -23,7 +23,7 @@ sync_api = pytest.importorskip("playwright.sync_api", reason="playwright not ins
 expect = sync_api.expect
 
 if TYPE_CHECKING:
-    from playwright.sync_api import Page
+    from playwright.sync_api import Dialog, Page
 
     from .webui import WebUI
 
@@ -60,7 +60,13 @@ def test_sync_rows_keep_their_passwords_through_delete_and_add(
     And when that last row is deleted, the password's help text moves to the row above once.
     """
     page = browser_page
-    page.on("dialog", lambda dialog: dialog.accept())
+    asked: list[str] = []
+
+    def accept(dialog: Dialog) -> None:
+        asked.append(dialog.message)
+        dialog.accept()
+
+    page.on("dialog", accept)
     _seed_sync(smoke_vm)
     try:
         _seed_row(smoke_vm, 0, _row("pfbsmoke-first"))
@@ -72,6 +78,7 @@ def test_sync_rows_keep_their_passwords_through_delete_and_add(
         page.locator("#deleterow0").click()
         expect(page.locator('input[name="varsyncpassword-1"]')).to_have_count(0, timeout=JS_TIMEOUT_MS)
         expect(page.locator('input[name="varsyncstoredrow-0"]')).to_have_value("1", timeout=JS_TIMEOUT_MS)
+        assert asked == [], "pfSense's script asks before a trash icon works, until Add takes its handlers off"
         _shot(page, screenshot_dir, "sync_rows_after_delete")
         page.locator('button[name="save"]').click()
         page.wait_for_load_state("networkidle", timeout=JS_TIMEOUT_MS * 6)
