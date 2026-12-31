@@ -61,7 +61,7 @@ final class PfblockerngSapiGuardTest extends TestCase
 	/**
 	 * Given a request under the CGI SAPI whose query string spells a verb (PHP then
 	 *   fills $_SERVER['argv'] from it, but not the $argv global),
-	 * When it comes from a remote client, or from loopback without a usable ?pfb=,
+	 * When it comes from a remote client or from loopback,
 	 * Then the process exits 0 with an empty body before the first require_once --
 	 *   pre-fix the request reaches the includes (the tripwire fires, exit 99).
 	 *
@@ -73,7 +73,7 @@ final class PfblockerngSapiGuardTest extends TestCase
 			'remote client, bare verb' => ['10.0.0.5', 'clearip'],
 			'remote client, verb with argument' => ['10.0.0.5', 'dnsbl-control+disable'],
 			'loopback client, bare verb' => ['127.0.0.1', 'clearip'],
-			'loopback client, empty pfb falls through to the verbs' => ['127.0.0.1', 'pfb=&cleardnsbl'],
+			'loopback client, verb after an empty pfb' => ['127.0.0.1', 'pfb=&cleardnsbl'],
 		];
 	}
 
