@@ -180,9 +180,9 @@ final class CatalogFeedToGroupTest extends TestCase
 		$this->assertSame(['' => ['A new group: File_sharing', NULL], 'Mine' => ['Mine', NULL], 'A<b>' => ['A<b>', 'true']], $links);
 		$button = $menu->querySelector('button');
 		$this->assertStringContainsString('A<b>', $button->textContent, 'the group that is open');
-		$this->assertSame(['Add Both to', trim($button->textContent)], array_map(static fn(string $id): string => trim($menu->querySelector("#{$id}")->textContent), explode(' ', $button->getAttribute('aria-labelledby'))));
+		$this->assertSame(['Add Both To', trim($button->textContent)], array_map(static fn(string $id): string => trim($menu->querySelector("#{$id}")->textContent), explode(' ', $button->getAttribute('aria-labelledby'))));
 		$this->assertStringContainsString('A new group: File_sharing', $choice(2)->querySelector('button')->textContent);
-		$this->assertSame('Add Both to', pfb_group_add_to('ipv4', self::BOTH, '', [], 0)->title, 'the label of its row');
+		$this->assertSame('Add Both To', pfb_group_add_to('ipv4', self::BOTH, '', [], 0)->title, 'the label of its row');
 	}
 
 	public function testALinkOfTheFeedsPageNamesItsCategory(): void

@@ -89,7 +89,7 @@ final class FeedsByCategoryTest extends TestCase
 	public function testAFeedShowsItsFactsAndAnAlternativeHasThoseOfItsFeed(): void
 	{
 		[$full, $other] = iterator_to_array(self::page()->querySelectorAll('tbody tr'));
-		$this->assertSame(['Full <list> Experimental Norwegian Bokmål, DanishFullNot proven yet. D Pre-process Script: ip_pre_pfB_Full.star Included in: Full_30dA bare list (Bare)', 'https://full.example/l', 'Honeypots',
+		$this->assertSame(['Full <list> Experimental Norwegian Bokmål, DanishFullNot proven yet. D Pre-Process Script: ip_pre_pfB_Full.star Included in: Full_30dA bare list (Bare)', 'https://full.example/l', 'Honeypots',
 			'Every 30 minutes', 'ca. 2010', "Provider's own terms", '', '', ''], self::cells($full));
 		$this->assertSame(['Full <list> Alternative Norwegian Bokmål, DanishFull_30dNot proven yet. D', 'https://full.example/30', 'Honeypots', 'Every 30 minutes', 'ca. 2010', "Provider's own terms", '', '', ''], self::cells($other));
 		$facts = ['data-first' => 'ca. 2010', 'data-license' => 'custom', 'data-commercial' => 'yes', 'data-languages' => 'nb da'];

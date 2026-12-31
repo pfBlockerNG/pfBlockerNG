@@ -225,7 +225,7 @@ class DnsblCase:
       aliasname     -> CFG_DNSBL_GROUPS/<n>/aliasname  (alias = DNSBL_<aliasname>)
       feed_url      -> the url of its feed in CFG_DNSBL_FEEDS  (a mock_feeds.feed_url)
       header        -> the name of that feed
-      pre_script    -> the Pre-process Script of that feed, "" for none
+      pre_script    -> the Pre-Process Script of that feed, "" for none
       mode          -> response shape: NULL/NULL_LOG/NXDOMAIN, set via per-list 'logging'
                        (on ``next`` python mode is always on; dnsbl_mode /
                        pfb_py_block are dead config keys)

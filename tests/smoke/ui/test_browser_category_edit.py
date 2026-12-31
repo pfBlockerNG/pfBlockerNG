@@ -207,7 +207,7 @@ def test_the_script_columns_are_there_only_for_a_country_or_an_as_number(browser
     """Issue #6700: a feed has its scripts on its own page, so a group of feeds has nothing to show in these columns."""
     page = browser_page
     _open(page, webui, f"{CATEGORY_PAGE}?type=ipv4&rowid=9999")
-    script = page.locator("#pfb_entries th", has_text="Pre-process Script")
+    script = page.locator("#pfb_entries th", has_text="Pre-Process Script")
     expect(script).to_be_hidden()
     page.evaluate(
         "() => ['feed|smk', 'country|NL'].forEach(value =>"
@@ -264,7 +264,7 @@ def test_the_entries_of_a_group_fit_a_phone(
             page.locator("#pfb_entries").evaluate("t => t.parentElement.scrollWidth - t.parentElement.clientWidth") == 0
         )
         if gtype == "ipv4":
-            assert "Pre-process Script" in rows.last.locator(".pfb-entry-script").first.evaluate(
+            assert "Pre-Process Script" in rows.last.locator(".pfb-entry-script").first.evaluate(
                 "cell => getComputedStyle(cell, '::before').content"
             )
     finally:

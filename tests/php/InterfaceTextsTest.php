@@ -212,7 +212,7 @@ final class InterfaceTextsTest extends TestCase
 		$this->assertSame([], preg_grep($retired, self::english()));
 	}
 
-	/** Issue #6719: labels, headings and columns are in title case, which is looked up by the names their keys have. */
+	/** Issue #6719: labels, headings and columns are in title case, as far as their keys say what they are. */
 	public function testAnEnglishLabelIsInTitleCase(): void
 	{
 		$names = 'ccblack|ccwhite|dMax|pMax|pfB|pfBlockerNG|px';
@@ -223,8 +223,9 @@ final class InterfaceTextsTest extends TestCase
 			ARRAY_FILTER_USE_KEY
 		);
 		$this->assertGreaterThan(400, count($labels));
+		// a remark in brackets, such as (optional), is no part of the title
 		$words = preg_replace('/\{\w+\}|\([^)]*\)/', '', $labels);
-		$this->assertSame([], preg_grep("/(?<![\\w'])(?!(?:{$names}|{$small})\\b)[a-z]/", $words));
+		$this->assertSame([], preg_grep("/(?<![\\w'])(?!(?:{$names}|{$small})\\b)[a-z]|^(?:{$small})\\b|\\b(?:{$small}):?\\s*$/", $words));
 	}
 
 	public function testEveryLanguageFileFitsTheEnglishAndThePages(): void

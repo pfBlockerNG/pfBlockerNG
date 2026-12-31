@@ -2362,7 +2362,7 @@ def test_feed_that_needs_a_script_names_it(webui: WebUI, php_error_log_guard: Ph
     result = evaluate_render(path, resp.status_code, resp.text, ("Predefined Feeds",))
     assert result.ok, f"Feeds render oracle failed: {result.detail}"
     row = row_containing(resp.text, f'href="{html.escape(catalog_feed("ipv4", "honeypot_ips")["url"])}"')
-    assert "Pre-process Script: ip_pre_pfB_ProjectHoneyPot.star" in row, row
+    assert "Pre-Process Script: ip_pre_pfB_ProjectHoneyPot.star" in row, row
 
 
 @pytest.mark.parametrize(

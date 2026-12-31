@@ -2831,7 +2831,7 @@ or when it ends, if an Update runs).
 
 The **Update page** (`www/pfblockerng/pfblockerng_update.php`) starts and views the one Update through Core (issue #3941): an explicit
 **Run Scope** selector (`pfb_scope`: ip/dnsbl/both), a **Process Again** checkbox (`pfb_force_parse`) and a **Force Download** radio group
-(`pfb_force_download`: none/scheduled/feeds/all) feeding one **Run now**, which is `StartUpdate {trigger: manual, scope, forceParse,
+(`pfb_force_download`: none/scheduled/feeds/all) feeding one **Run Now**, which is `StartUpdate {trigger: manual, scope, forceParse,
 forceDownload}` (`pfb_update_start()`, issue #5906). An Update already running is Core's `conflict`: the page says "An Update is running."
 and views it. With nothing forced, the Update is a plain detector-respecting one. **Process Again** parses every list again, a cached one
 without downloading it. **Force Download** downloads unconditionally, whether a feed is due or not: **Scheduled feeds** leaves out a feed

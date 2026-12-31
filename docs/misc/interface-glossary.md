@@ -21,8 +21,8 @@ translate `en.json`; [interface-texts.md](interface-texts.md) says how to add a 
 | Entry | In a group: one feed, country, AS number or category. In a list: one line. | The act of entering. | `group.add.label` |
 | Category | A ready-made set of domains about one subject from a category provider, on **DNSBL Category**. | A group. | `category.providers.help` |
 | Credential set | The login, key or token of one feed provider, stored once for all its feeds. | A certificate. | `credentials.help` |
-| Pre-process Script | Changes a downloaded feed before it is read. | A hook. | `feed.script.pre.warning` |
-| Post-process Script | Runs after a feed is read, on a copy. It adds and removes no entries. | A hook. | `feed.script.post` |
+| Pre-Process Script | Changes a downloaded feed before it is read. | A hook. | `feed.script.pre.warning` |
+| Post-Process Script | Runs after a feed is read, on a copy. It adds and removes no entries. | A hook. | `feed.script.post` |
 | List script | A script for one feed: pre-process or post-process. | A hook. | `hooks.lists.new` |
 | Hook | A script of the user that runs at one point of every Update. | A list script. | `hooks.about` |
 | TOP1M | A public list of the most visited domains. It keeps feeds from blocking them. | A list to block. | `dnsbl.top1m.help.scope` |

@@ -902,7 +902,7 @@ def test_software_positive_journey_on_our_repo_install(repo_vm: SmokeVM, tmp_pat
             "a second check at the same latest re-notified (de-dupe failed)"
         )
 
-        # WHEN: Update now -> same-channel pkg upgrade pulls the newer build from OUR repo.
+        # WHEN: Update Now -> same-channel pkg upgrade pulls the newer build from OUR repo.
         proc = pkg_upgrade(repo_vm)
         combined = proc.stdout + proc.stderr
         assert "Missing dependency" not in combined, f"RUN_DEPENDS did not resolve on upgrade:\n{combined}"

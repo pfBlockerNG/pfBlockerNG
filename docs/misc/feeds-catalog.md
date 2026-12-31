@@ -64,7 +64,7 @@ fails without one while **Require Converter Scripts** is on:
 ```
 
 - A feed of the catalog always runs the catalog's script ("A feed's ID" below). A user who wants another one makes their own version of the feed.
-- Each feed has its own Pre-process Script (#5976), so feeds with and without one can share a group. An install upgraded from
+- Each feed has its own Pre-Process Script (#5976), so feeds with and without one can share a group. An install upgraded from
   scripts per group has the group's script on each of its feeds, so a script that can tell its own
   provider's document passes other text on, unchanged but for the final line end. Project HoneyPot's refuses whatever else opens with a
   tag. A script reads at most 128 MiB: a larger list beside it fails.
@@ -86,7 +86,7 @@ A firewall stores each feed once per type, and its groups refer to feeds by `id`
 
 | Kind | Stored | Its source |
 |---|---|---|
-| Feed of the catalog | `id` is the catalog's ID | Core takes the address, the way the credentials are sent and the Pre-process Script from the catalog whenever it checks, downloads or builds the feed |
+| Feed of the catalog | `id` is the catalog's ID | Core takes the address, the way the credentials are sent and the Pre-Process Script from the catalog whenever it checks, downloads or builds the feed |
 | Own version of one | An `id` of its own, and `catalog_feed` with the catalog's ID | What the user stored. `catalog_feed` only tells the pages where it came from |
 | Own feed | An `id` of its own | What the user stored |
 | Custom List | An `id` of its own, and `text`. In DNSBL, `content` when that is no list of domains: `regex` or `tlds` | The typed content |
@@ -95,7 +95,7 @@ A firewall stores each feed once per type, and its groups refer to feeds by `id`
 - A stored feed of the catalog keeps its own `url`, credential cells and `script_pre` beside the ID. Core uses those when the catalog in use has no
   feed with that ID.
 - A feed whose catalog URL holds `_API_KEY_` keeps its stored address and credentials, because the user fills them in. Its script still comes from the catalog.
-- The name, state, schedule and Post-process Script of a feed are the user's. The catalog only gives a new one its name.
+- The name, state, schedule and Post-Process Script of a feed are the user's. The catalog only gives a new one its name.
 - Core records the source that a feed's saved download came from (`<feed ID>.orig.src`, with `-v6` after the ID for IPv6) and sends no `If-None-Match` or `If-Modified-Since` of one source to
   another. So the next check of a feed that moved, on its schedule, downloads the whole list, and so does a forced download that reaches the feed (one on Hold, or
   updated Never, only with all feeds). An Update that does not check the feed uses the list it has, as for any other feed, and a
@@ -109,7 +109,7 @@ How a feed gets its ID:
 
 - **Added** from the Feeds page, a group's page or the setup wizard (`pfb_feed_of_catalog()`): the catalog's.
 - **Upgraded** (`pfb_feeds_convert_stored()`): the feed that a row was becomes the catalog's feed if it downloads and reads exactly what the
-  catalog says, and otherwise the user's own version of it. A row without a Pre-process Script counts as one with the catalog's (issue #6138).
+  catalog says, and otherwise the user's own version of it. A row without a Pre-Process Script counts as one with the catalog's (issue #6138).
 
 The Feeds page finds a feed of the catalog by its ID alone, whatever its address or name. A feed's own page shows the source of a feed of the catalog and
 locks it; **Make My Own Version** opens a new feed with the same source, free to change. The pages show the source through `pfb_feed_now()`, by the same

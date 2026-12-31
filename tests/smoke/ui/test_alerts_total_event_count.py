@@ -1,4 +1,4 @@
-"""Tier-A ``ui_render`` coverage for the Alerts stats page's "Total event(s)"
+"""Tier-A ``ui_render`` coverage for the Alerts stats page's "Total Event(s)"
 count (issue #1261: ``$alert_log_total_count`` moves from ``exec("grep -c ^
 ... 2>&1")`` to ``pfb_count_lines()``).
 
