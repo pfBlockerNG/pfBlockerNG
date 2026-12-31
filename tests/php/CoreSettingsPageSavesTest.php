@@ -301,7 +301,7 @@ final class CoreSettingsPageSavesTest extends TestCase
 
 	/**
 	 * Settings of DNS > General that wait for an Update, each changed alone (issues #4798, #6100): Mode, DNS Interfaces, Protected
-	 * interfaces, and the Resolver VIPs, which the redirect rules' IPv6 target is chosen from (pfb_dns_redirect_target6()). Only the
+	 * Interfaces, and the Resolver VIPs, which the redirect rules' IPv6 target is chosen from (pfb_dns_redirect_target6()). Only the
 	 * pfB-DNS switch starts that Update.
 	 *
 	 * @return array<string, array{0: array<string, mixed>, 1: array<string, mixed>, 2?: bool}> [stored, posted, whether the Update starts]

@@ -62,7 +62,7 @@ var (
 	typedLine             = reason.New("typed_line", "line %d is nothing this type can use: %q", "line", "value")
 	typedOtherFamily      = reason.New("typed_other_family", "line %d is an address of the other family: %q", "line", "value")
 	typedRegex            = reason.New("typed_regex", "line %d is no regular expression that DNSBL can use: %s", "line", "detail")
-	typedRegexTooLong     = reason.New("typed_regex_too_long", `line %[1]d is over the %[2]d-character length cap ("Limit regex length to %[2]d characters")`, "line", "max")
+	typedRegexTooLong     = reason.New("typed_regex_too_long", `line %[1]d is over the %[2]d-character length cap ("Limit Regex Length to %[2]d Characters")`, "line", "max")
 	typedExemptSize       = reason.New("typed_exempt_size", "line %d is outside the size that an Exempt group takes, a prefix length from %d to %d: %q", "line", "min", "max", "value")
 	typedASNumber         = reason.New("typed_as_number", "line %d is an AS number, which is an entry of its own in a group: %q", "line", "value")
 	noCountryData         = reason.New("no_country_data", "there is no GeoIP data to take the country %q from: download it first", "country")

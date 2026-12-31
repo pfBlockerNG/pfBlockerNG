@@ -433,7 +433,7 @@ Three controls sit in the main **DNSBL** section of the DNSBL tab, just below
 **Global Application Mode** — how these two settings are applied:
 
 - **Default** — each group keeps its own **Block Response** and **Log
-  blocks**. A group set to *Default* follows the global setting above
+  Blocks**. A group set to *Default* follows the global setting above
 - **Override** — every group uses the global settings. The groups’ own
   choices are kept and come back when you return to Default
 
@@ -770,8 +770,8 @@ apply at the next schedule check, normally within 15 minutes, or when you
 ## Other new screens to open once
 
 - [ ] **Software** — channel, installed version, latest, status, last
-      checked, **Check Now**, **Update Now**, Uninstall. A **Last check
-      failed** line means the box could not reach the repo (not “you are up
+      checked, **Check Now**, **Update Now**, Uninstall. A **Last Check
+      Failed** line means the box could not reach the repo (not “you are up
       to date”). The version is checked in the background at most once an
       hour, also with **Scheduled Feed Updates** off; a notice is raised
       at most once per new version (**New Version Check** in the Updates

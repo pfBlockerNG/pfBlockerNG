@@ -9,8 +9,8 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/regexrules"
 )
 
-// longRules is an Adblock list of one short regex rule and of regex rules over the opt-in 200-character cap ("Limit regex
-// length to 200 characters"), of more than the 50,000-instruction ceiling per feed in all.
+// longRules is an Adblock list of one short regex rule and of regex rules over the opt-in 200-character cap ("Limit Regex
+// Length to 200 Characters"), of more than the 50,000-instruction ceiling per feed in all.
 func longRules(t *testing.T) string {
 	t.Helper()
 	var b strings.Builder

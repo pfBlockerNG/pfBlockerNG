@@ -1308,7 +1308,7 @@
 	"feed.error.no_name": "Name must not be empty.",
 	"feed.error.not_the_catalogs": "Address must be the predefined one with your key in place of _API_KEY_: {address}. To use another address, make your own version of this feed.",
 	"feed.error.regex": "line {line} is not a regular expression that DNSBL can use: {reason}",
-	"feed.error.regex_length": "line {line} is longer than {count} characters. Limit regex length to {count} characters on DNS > DNSBL refuses it.",
+	"feed.error.regex_length": "line {line} is longer than {count} characters. Limit Regex Length to {count} Characters on DNS > DNSBL refuses it.",
 	"feed.error.script": "The script {name} is not available. Choose another one, or none.",
 	"feed.format.auto": "Auto",
 	"feed.format.help.regex": "**Regex** finds the addresses in any text, such as a web page.",

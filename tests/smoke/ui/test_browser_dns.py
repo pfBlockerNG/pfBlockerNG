@@ -763,7 +763,7 @@ def test_an_invalid_pfb_dns_value_beside_a_changed_reply_logging_saves_neither_a
     browser_page: Page, webui: WebUI, smoke_vm: helpers.SmokeVM
 ) -> None:
     """Given both parts stored, When no DNS interface is selected and the reply logging is unticked and Save DNS
-    settings is clicked, Then one input-errors box shows, neither stored key changes and both fields keep the posted
+    Settings is clicked, Then one input-errors box shows, neither stored key changes and both fields keep the posted
     values.
     """
     page = browser_page

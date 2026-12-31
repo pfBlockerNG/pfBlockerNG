@@ -165,7 +165,7 @@ final class CrowdsecSettingsTest extends TestCase
 		$on = self::validate(self::post(['lapi_url' => '']), '');
 		$this->assertCount(2, $on['errors'], implode(' | ', $on['errors']));
 		$this->assertStringContainsString('LAPI URL', $on['errors'][0]);
-		$this->assertStringContainsString('API key', $on['errors'][1]);
+		$this->assertStringContainsString('API Key', $on['errors'][1]);
 	}
 
 	/** @return iterable<string, array{mixed}> */
@@ -214,7 +214,7 @@ final class CrowdsecSettingsTest extends TestCase
 	{
 		$out = self::validate(self::post(['api_key' => $key]));
 		$this->assertCount(1, $out['errors']);
-		$this->assertStringContainsString('API key', $out['errors'][0]);
+		$this->assertStringContainsString('API Key', $out['errors'][0]);
 		if (is_string($key)) {
 			$this->assertStringNotContainsString(trim($key), $out['errors'][0], 'the message never carries the key');
 		}
@@ -259,7 +259,7 @@ final class CrowdsecSettingsTest extends TestCase
 		$out = self::validate(self::post(['api_key' => $key]));
 
 		$this->assertCount(1, $out['errors'], json_encode($key));
-		$this->assertStringContainsString('API key', $out['errors'][0]);
+		$this->assertStringContainsString('API Key', $out['errors'][0]);
 		$visible = preg_replace('/[^\x21-\x7e]/', '', $key);
 		if ($visible !== '') {
 			$this->assertStringNotContainsString($visible, $out['errors'][0], 'the message never carries the key');

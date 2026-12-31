@@ -785,7 +785,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `typed_line` | `line` (number), `value` (string) | `line {line} is nothing this type can use: "{value}"` |
 | `typed_other_family` | `line` (number), `value` (string) | `line {line} is an address of the other family: "{value}"` |
 | `typed_regex` | `line` (number), `detail` (string) | `line {line} is no regular expression that DNSBL can use: {detail}` |
-| `typed_regex_too_long` | `line` (number), `max` (number) | `line {line} is over the {max}-character length cap ("Limit regex length to {max} characters")` |
+| `typed_regex_too_long` | `line` (number), `max` (number) | `line {line} is over the {max}-character length cap ("Limit Regex Length to {max} Characters")` |
 | `unknown_asn` | `asn` (string) | `the ASN data has no AS number "{asn}"` |
 | `unknown_category` | `category` (string) | `the DNSBL Category provider has no category "{category}"` |
 | `unknown_country` | `country` (string) | `the GeoIP data has no country "{country}"` |

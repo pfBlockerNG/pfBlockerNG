@@ -310,7 +310,7 @@ final class DnsblRegexUpgradeCommentOutTest extends TestCase
 			},
 		]);
 
-		$this->assertSame([TRUE], $caps, 'the "Limit regex length" setting reaches the check');
+		$this->assertSame([TRUE], $caps, 'the "Limit Regex Length" setting reaches the check');
 		$this->assertSame($list, file_get_contents($this->stdinPath()), 'the check reads the stored list');
 		$this->assertSame("^keep\\.example\\.com$\n"
 			. self::WHY . "'(?=x)y': RE2 refuses it: error parsing regexp: invalid or unsupported Perl syntax: `(?=`\n"

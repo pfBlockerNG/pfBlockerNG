@@ -46,7 +46,7 @@ Core copies both DNS CSV rows verbatim into Unified, preserving quoted commas/qu
 
 DNSBL appends receiving IP/interface at indexes **12/13** after transport; DNS Reply appends them at **11/12**.
 The existing client and Resolved IP columns keep their meanings. Reports and Unified show Receiving IP and Receiving
-interface columns; regex filter keys are DNSBL **22/23** and reply **91/92**. Missing or malformed metadata displays
+Interface columns; regex filter keys are DNSBL **22/23** and reply **91/92**. Missing or malformed metadata displays
 **—**, including historical rows and native/observer events without a supported endpoint API; `^—$` selects it.
 
 The gateway snapshots the actual receiving socket address and its pfSense address-owner description at query time.
