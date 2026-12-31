@@ -335,9 +335,11 @@ def test_no_aaaa_is_an_action_of_a_custom_source_alone(webui: WebUI, smoke_vm: h
 
 
 def _store(vm: helpers.SmokeVM, path: str, value: Any) -> None:
-    """Write ``value`` at ``path`` of the configuration."""
+    """Write ``value`` at ``path`` of the configuration; None takes the path away, as a test found it."""
     stored = helpers._php_str(json.dumps(value))
     snippet = f"config_set_path({helpers._php_str(path)}, json_decode({stored}, TRUE));\n"
+    if value is None:
+        snippet = f"config_del_path({helpers._php_str(path)});\n"
     snippet += "write_config('pfBlockerNG smoke: rule settings');\necho 'OK';"
     assert "OK" in helpers.php_eval(vm, snippet, timeout=SAVE_TIMEOUT).stdout
 
@@ -413,7 +415,7 @@ def test_a_continent_warns_about_an_inverted_alias_without_a_family(webui: WebUI
         note = re.search(r'<div class="alert alert-info[^>]*>(?:(?!</div>).)*the IPv6 rule has no effect', shown, re.S)
         assert note, "a rule without effect is a note, not a warning"
     finally:
-        _store(vm, path, before if before is not None else {"action": "Disabled"})
+        _store(vm, path, before)
         _rm_alias(vm, "smkinvnet")
 
 
@@ -440,7 +442,7 @@ def test_the_dnsbl_page_warns_about_an_inverted_alias_without_a_family(webui: We
         assert "cannot check the addresses of a URL" in shown
         assert not body_has_php_error(shown)
     finally:
-        _store(vm, path, before if before is not None else {})
+        _store(vm, path, before)
         _rm_alias(vm, "smkinvnet")
 
 

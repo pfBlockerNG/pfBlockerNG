@@ -160,7 +160,7 @@ final class InvertedAliasFamilyTest extends TestCase
 		return pfb_text($key, ['alias' => $alias, 'field' => pfb_text("rules.advanced.{$dir}.address.label"), 'family' => $family]);
 	}
 
-	/** The warning of the settings alone: a Permit or a Match with an inverted alias can open the firewall when pfSense changes the alias later. */
+	/** The warning of the settings alone: a Permit or a Match with an inverted alias applies to every address of a family once pfSense takes the last address of that family out of the alias. */
 	public function testAnInvertedPermitOrMatchIsWarnedAboutWhateverTheAliasHolds(): void
 	{
 		$standing = self::text('rules.custom_alias.warning.standing', 'ALIAS', 'in', 'IPv6');
