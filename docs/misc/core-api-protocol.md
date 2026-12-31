@@ -1069,8 +1069,8 @@ start and the Update's start read the backend again ([Update and schedule](#upda
 - **CIDR limits.** A limit beyond what the IP page offers (hand-edited config.xml: 18, 8.5, `1e1`, negative) reads as
   0, as a group's own `cidrLimit` reads a value out of its range; today's PHP applies such a number as typed. A limit
   applies only while `reservedFilter` is on.
-- **Allowlist.** Split on whitespace and commas, base64 as General stores it, an entry that is no address or subnet dropped,
-  as PHP drops it. Core's list holds an address or a CIDR with no zone and no leading zero in the prefix length, each once, so
+- **Allowlist.** Base64 as General stores it. What follows a `#` in a line is a comment and does not count (#6707). The rest is in
+  lower case and split on whitespace and commas, an entry that is no address or subnet dropped, as PHP drops it. Core's list holds an address or a CIDR with no zone and no leading zero in the prefix length, each once, so
   an entry PHP keeps and Core's list cannot hold (`fe80::1%em0`, `10.0.0.0/08`) is not listed. The list is read whether the
   filter is on or off.
 - **Self addresses.** What pfSense lists as the box's own: interface addresses, virtual IPs (CARP and IP alias) and the PPPoE
