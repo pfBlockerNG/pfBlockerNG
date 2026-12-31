@@ -1931,7 +1931,7 @@ retried after 5 seconds, doubling up to one minute. pfB-DNS reads the unlocks ag
 serves, so it stops serving an unlock at its expiry even while an Update holds the store. Deleting an entry of such a source does
 not end an unlock: it runs to its expiry.
 
-An entry with `"lock": true` is a temporary lock instead (issue #1508: the page's Relock of a permitted domain), stored as
+An entry with `"lock": true` is a temporary lock instead (issue #1508: the page's temporary block of a permitted domain), stored as
 a `lock` row: pfB-DNS blocks a name at or under that domain that its DNSBL validation would block (a feed listing, or a TLD
 Allow, IDN or block-regex match) though an allow of the user or of a feed allows it, and the entry closest to the name wins between a lock and an
 unlock. A query pfB-DNS does not validate against DNSBL (a client of a Group Policy that bypasses all) is not

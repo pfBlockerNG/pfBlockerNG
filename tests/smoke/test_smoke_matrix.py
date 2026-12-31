@@ -618,7 +618,7 @@ def test_dnsbl_resolve_block_unlock_relock_lifecycle(
       (a) BEFORE any list  -> the domain RESOLVES (forwarded to the stub sentinel);
       (b) added to a feed  -> BLOCKED (null), no longer resolves;
       (c) temporary Unlock -> RESOLVES again (forwarded to the stub sentinel);
-      (d) re-Lock          -> BLOCKED again (null).
+      (d) Block Again      -> BLOCKED again (null).
 
     Proving the domain resolves in (a) and again in (c) rules out a false-green: the
     VIP in (b)/(d) genuinely comes from the feed block, and the pass in (c) genuinely
