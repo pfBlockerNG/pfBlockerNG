@@ -742,7 +742,7 @@ final class SyncPolicyStatusPanelTest extends TestCase
 		return [
 			'changed'              => [['outcome' => 'changed'], $at . 'accepted with changes'],
 			'unchanged'            => [['outcome' => 'unchanged'], $at . 'accepted unchanged'],
-			'refused with reason'  => [['outcome' => 'refused', 'reason' => 'syncscope is not policy'], $at . 'refused: syncscope is not policy'],
+			'refused with reason'  => [['outcome' => 'refused', 'reason' => 'syncscope is not policy'], $at . 'refused: the sender uses a different Sync Scope'],
 			'refused no reason'    => [['outcome' => 'refused'], $at . 'refused'],
 			'refused array reason' => [['outcome' => 'refused', 'reason' => ['x']], $at . 'refused'],
 			'unknown accepted'     => [['outcome' => 'accepted'], $at . 'unknown outcome'],
@@ -853,7 +853,7 @@ final class SyncPolicyStatusPanelTest extends TestCase
 		$this->assertSame('none', $this->cell($this->receiverPanel(self::receive(), NULL, []), 'findings'));
 		$this->assertSame('none', $this->cell($this->receiverPanel(self::receive(), NULL, ['findings' => 'junk']), 'findings'));
 		$this->assertSame(
-			'<ul><li>MaxMind: license key missing</li><li>ASN: IPinfo token missing</li></ul>',
+			'<ul><li>The MaxMind License Key is missing</li><li>The IPinfo token for ASN is missing</li></ul>',
 			$this->cell($this->receiverPanel(self::accepting(), NULL, ['time' => 1, 'findings' => ['MaxMind: license key missing', ['x'], 5, NULL, 'ASN: IPinfo token missing']]), 'findings')
 		);
 	}

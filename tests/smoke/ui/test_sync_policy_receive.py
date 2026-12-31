@@ -80,8 +80,8 @@ if TYPE_CHECKING:
 
 # The only reasons the sender panel may give for a failed attempt (never the client's raw message).
 FAILURE_CLASSES = (
-    "authentication failed",
-    "the peer returned an XMLRPC fault",
+    "the target refused access",
+    "the target returned an XMLRPC error",
     "timeout",
     "TLS error",
     "connection error",
@@ -453,7 +453,9 @@ def test_a_received_captcha_provider_change_clears_this_nodes_secret(box: _Box, 
 _PANEL_STATE_PHP = "$r = pfb_sync_receive_state_read($pfb['outpostdir']);\n" + _emit(
     "array('receive' => $r, "
     "'drift' => pfb_sync_receive_drift($pfb['outpostdir']), "
-    "'findings' => pfb_sync_findings_read($pfb['outpostdir'])['findings'], "
+    "'findings' => array_map('pfb_sync_stored_text', pfb_sync_findings_read($pfb['outpostdir'])['findings']), "
+    "'refused_text' => pfb_sync_stored_text((string) ($r['last']['reason'] ?? '')), "
+    "'failed_text' => pfb_sync_stored_text((string) ($r['apply']['reason'] ?? '')), "
     "'receive_at' => date('Y-m-d H:i:s', (int) ($r['last']['time'] ?? 0)), "
     "'apply_at' => date('Y-m-d H:i:s', (int) ($r['apply']['time'] ?? 0)))"
 )
@@ -470,7 +472,7 @@ _APPLY_WORDING = {
 
 
 def _panel_state(vm: helpers.SmokeVM) -> dict[str, Any]:
-    """Receive record, drift, findings and the guest-formatted receive/apply times, as the package reads them."""
+    """Receive record, drift, texts of the findings and reasons, and guest-formatted times, as the package has them."""
     state: dict[str, Any] = _guest_json(vm, _PANEL_STATE_PHP)
     return state
 
@@ -495,7 +497,8 @@ def _assert_apply_and_context_rows(receiver: str, state: dict[str, Any]) -> None
                 f"apply row: expected ({state['apply_at']}) last, got {text!r}"
             )
         if apply["outcome"] == "failed" and apply.get("reason"):
-            assert plain(php_escape(apply["reason"])) in text, f"apply row: expected the escaped reason, got {text!r}"
+            told = plain(php_escape(state["failed_text"]))
+            assert told in text, f"apply row: expected the escaped text of the reason, got {text!r}"
     assert_row(receiver, "drift", re.escape(_DRIFT_WORDING[state["drift"]]))
     findings = state["findings"]
     assert_row(receiver, "findings", " ".join(_flat(f) for f in findings) if findings else "none")
@@ -505,7 +508,7 @@ def _assert_apply_and_context_rows(receiver: str, state: dict[str, Any]) -> None
 def test_refused_receive_shows_on_the_sync_page(box: _Box, webui: WebUI) -> None:
     """The real refusal reads as a refusal with its reason, and claims no digest of its own.
 
-    Red when: the receive row says accepted for a refusal; the reason differs from the state file's (or is not
+    Red when: the receive row says accepted for a refusal; the reason is not the text of the state file's (or is not
     escaped); the incoming/accepted rows show a digest the refused record never carried; the apply row stops
     mirroring the (older) apply record or drift/findings stop mirroring the state; a peer check control appears.
     The receive, findings and send files are kept and put back, mode included.
@@ -523,7 +526,9 @@ def test_refused_receive_shows_on_the_sync_page(box: _Box, webui: WebUI) -> None
 
         html = render_sync_page(box.vm, webui)
         receiver = _receiver(html)
-        assert_row(receiver, "receive", f"{re.escape(state['receive_at'])} {DASH} refused: {_flat(reason)}")
+        told = state["refused_text"]
+        assert_row(receiver, "receive", f"{re.escape(state['receive_at'])} {DASH} refused: {_flat(told)}")
+        assert re.fullmatch(rf"the received value at {GROUPS_V4}/\S+ is not valid", told), told
         assert_row(receiver, "incoming", DASH)
         assert_row(receiver, "accepted", DASH)
         assert_row(receiver, "ignored", "none")
