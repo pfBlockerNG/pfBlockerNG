@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from .. import helpers
+from .feeds_catalog import catalog_feed
 from .test_browser_category import JS_TIMEOUT_MS, _open, _shot
 from .test_browser_credentials import stored_set  # noqa: F401
 from .test_category_edit import (
@@ -167,6 +168,130 @@ def test_entries_are_found_added_moved_and_removed(
     finally:
         _del_rowid(vm, CFG_IPV4, rowid)
         _drop_feeds(vm, "ipv4", "smkone", "smktwo", "smkthree")
+
+
+@pytest.mark.parametrize("gtype", ["ipv4", "dnsbl"])
+def test_the_form_of_a_group_has_a_label_for_each_field_and_a_table_as_wide_as_its_panel(
+    browser_page: Page, webui: WebUI, screenshot_dir: Path, gtype: str
+) -> None:
+    """Issue #6700: the layout that pfSense's own pages have.
+
+    Given: the editor of a new group
+    When:  it is opened on a desktop
+    Then:  Name and Description have a row each, no row is there only for an info button, the table is as wide as its
+           panel, and nothing repeats the notice about pending changes
+    """
+    page = browser_page
+    _open(page, webui, f"{CATEGORY_PAGE}?type={gtype}&rowid=9999")
+    for field, label in (("aliasname", "Name"), ("description", "Description")):
+        row = page.locator(".form-group").filter(has=page.locator(f"#{field}"))
+        expect(row.locator("label.control-label")).to_have_text(label)
+        expect(row.locator("input")).to_have_count(1)
+
+    panel, table = page.locator("#groupentries").bounding_box(), page.locator("#pfb_entries").bounding_box()
+    assert panel is not None and table is not None
+    assert table["width"] > panel["width"] - 40, f"the table takes {table['width']}px of {panel['width']}px"
+    guide = page.locator("#groupentries [id^=showinfo]")
+    expect(guide).to_have_count(1)
+    beside, icon = page.locator("#enableall").bounding_box(), guide.bounding_box()
+    assert beside is not None and icon is not None
+    assert abs(beside["y"] - icon["y"]) < 15, "the info button is not in the row of the other buttons"
+    guide.click()
+    expect(page.get_by_text("A feed can be in several groups and is downloaded once.")).to_be_visible()
+
+    expect(page.locator(".bs-callout")).to_have_count(0)
+    _shot(page, screenshot_dir, f"group_editor_new_{gtype}")
+
+
+def test_the_script_columns_are_there_only_for_a_country_or_an_as_number(browser_page: Page, webui: WebUI) -> None:
+    """Issue #6700: a feed has its scripts on its own page, so a group of feeds has nothing to show in these columns."""
+    page = browser_page
+    _open(page, webui, f"{CATEGORY_PAGE}?type=ipv4&rowid=9999")
+    script = page.locator("#pfb_entries th", has_text="Pre-process Script")
+    expect(script).to_be_hidden()
+    page.evaluate(
+        "() => ['feed|smk', 'country|NL'].forEach(value =>"
+        " pfb_group_entry_add(document, {value: value, name: 'smk', label: 'smk', action: ''}))"
+    )
+    expect(script).to_be_visible()
+    expect(page.locator("#script_pre-1")).to_be_visible()
+    page.locator("#pfb_entries .pfb-entry-remove").last.click()
+    expect(script).to_be_hidden()
+
+
+@pytest.mark.parametrize("gtype", ["ipv4", "dnsbl"])
+def test_the_entries_of_a_group_fit_a_phone(
+    browser_page: Page, webui: WebUI, smoke_vm: helpers.SmokeVM, screenshot_dir: Path, gtype: str
+) -> None:
+    """Issue #6700: a table cut off at the edge hides the remove icon, and nothing says that it scrolls.
+
+    Given: a group in the user's own order, so that its rows have the controls to move them too
+    When:  its editor is opened on a phone, with entries of each shape
+    Then:  every control of every row is inside the table's panel, and the table does not scroll
+    """
+    page, vm = browser_page, smoke_vm
+    config, payload = (CFG_IPV4, _ipv4_payload) if gtype == "ipv4" else (CFG_DNSBL, _dnsbl_payload)
+    rowid = _free_rowid(vm, config)
+    entries = ["feed|smk_a_feed_with_a_rather_long_name_of_48_letters", "new|MjAyNg=="]
+    try:
+        _post_form(webui, payload(rowid, "smkphone", sort="no-sort"))
+        page.set_viewport_size(PHONE)
+        _open(page, webui, f"{CATEGORY_PAGE}?type={gtype}&rowid={rowid}")
+        # pfSense puts an empty row in an empty table, and there is nothing to move in it
+        expect(page.locator("#pfb_entries .pfb-reorder-ctl")).to_have_count(0)
+        page.evaluate(
+            """values => values.forEach(value => pfb_group_entry_add(document, {
+                value: value, name: value.split('|')[1], action: '',
+                label: 'Predefined feed, added with this group'}))""",
+            entries + (["country|NL"] if gtype == "ipv4" else []),
+        )
+        page.evaluate("() => pfb_reorder_init('#pfb_entries > tbody', '.pfb-entry', null, false, {})")
+        _shot(page, screenshot_dir, f"group_editor_phone_{gtype}")
+        rows = page.locator("#pfb_entries tr.pfb-entry")
+        expect(rows).to_have_count(3 if gtype == "ipv4" else 2)
+        cut = page.locator("#pfb_entries").evaluate(
+            """table => {
+                const panel = table.parentElement.getBoundingClientRect();
+                return [...table.querySelectorAll('select, button, input:not([type=hidden]), .pfb-entry-remove')]
+                    .filter(control => {
+                        const box = control.getBoundingClientRect();
+                        return box.width === 0 || box.left < panel.left || box.right > panel.right;
+                    }).map(control => control.id || control.className);
+            }"""
+        )
+        assert cut == [], cut
+        assert (
+            page.locator("#pfb_entries").evaluate("t => t.parentElement.scrollWidth - t.parentElement.clientWidth") == 0
+        )
+        if gtype == "ipv4":
+            assert "Pre-process Script" in rows.last.locator(".pfb-entry-script").first.evaluate(
+                "cell => getComputedStyle(cell, '::before').content"
+            )
+    finally:
+        _del_rowid(vm, config, rowid)
+
+
+@pytest.mark.parametrize("width", [1280, 1024, 800, 390])
+def test_the_label_of_a_feed_with_a_long_name_stays_in_its_column(
+    browser_page: Page, webui: WebUI, screenshot_dir: Path, width: int
+) -> None:
+    """Issue #6700: the label "Add <feed> to" names the feed, and a feed's name has no space to break at."""
+    page = browser_page
+    feed = catalog_feed("dnsbl", "7a8286d7-6f61-4950-8e63-f0e1856d7624")
+    page.set_viewport_size({"width": width, "height": 900})
+    _open(page, webui, f"{CATEGORY_PAGE}?type=dnsbl&act=add&atype={feed['id']}")
+    label = page.locator(".form-group", has=page.locator("#pfb_add_to")).locator("label.control-label")
+    expect(label).to_contain_text(feed["header"])
+    _shot(page, screenshot_dir, f"group_editor_long_feed_name_{width}")
+    text, column = label.evaluate(
+        """label => {
+            const range = document.createRange();
+            range.selectNodeContents(label);
+            const [text, column] = [range.getBoundingClientRect(), label.getBoundingClientRect()];
+            return [[text.left, text.right], [column.left, column.right]];
+        }"""
+    )
+    assert column[0] - 1 <= text[0] and text[1] <= column[1] + 1, f"text {text}, column {column}"
 
 
 def test_only_a_custom_source_offers_no_aaaa(

@@ -30,15 +30,16 @@ function row(n, value, named, dnsbl) {
 	const state = element({ name: `state-${n}`, id: `state-${n}`, value: 'Enabled' }, tr);
 	const name = named ? element({ name: `name-${n}`, id: `name-${n}`, value: '' }, tr) : element({}, tr);
 	const kind = element({}, tr);
+	const ref = element({}, tr);
 	const action = dnsbl ? element({ name: `action-${n}`, id: `action-${n}`, value: 'Deny' }, tr) : null;
 	const fields = [entry, state, ...(named ? [name] : []), ...(dnsbl ? [action] : [])];
 	const actions = ['Deny', 'Permit', 'NoAAAA'];
 	const option = { remove: () => actions.splice(actions.indexOf('NoAAAA'), 1) };
 	return Object.assign(tr, {
-		entry, state, name, kind, action, actions,
+		entry, state, name, kind, ref, action, actions,
 		cloneNode: () => row(n, value, named, dnsbl),
 		querySelectorAll: () => fields,
-		querySelector: (selector) => ({ '[name^="entry-"]': entry, '[name^="name-"]': name, '.pfb-entry-name': name, '.pfb-entry-kind': kind, '[name^="action-"]': action, 'option[value="NoAAAA"]': option })[selector],
+		querySelector: (selector) => ({ '[name^="entry-"]': entry, '[name^="name-"]': name, '.pfb-entry-name': name, '.pfb-entry-kind': kind, '.pfb-entry-ref': ref, '[name^="action-"]': action, 'option[value="NoAAAA"]': option })[selector],
 	});
 }
 
@@ -65,8 +66,9 @@ test('a found entry gets fields of its own, after the highest number in use', ()
 
 test('a country gets a name that can be changed, also as the first entry', () => {
 	const document = page();
-	const added = context.pfb_group_entry_add(document, { value: 'country|DE', name: 'DE', label: 'Country: Germany (DE)' });
+	const added = context.pfb_group_entry_add(document, { value: 'country|DE', name: 'DE', label: 'Country: Germany (DE)', kind: 'Country', ref: 'Germany (DE)' });
 	assert.deepEqual([added.entry.name, added.name.name, added.name.value], ['entry-0', 'name-0', 'DE']);
+	assert.deepEqual([added.kind.textContent, added.ref.textContent], ['Country', 'Germany (DE)'], 'which country it is stands with its name');
 });
 
 test('an entry that is there already is not added again', () => {

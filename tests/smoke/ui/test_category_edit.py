@@ -256,6 +256,11 @@ def test_a_group_keeps_all_that_is_set_on_its_form(webui: WebUI, smoke_vm: helpe
             ("asn", "Disabled", "AS3320"),
         ]
 
+        # Issue #6700: the user's own name of an entry does not say which country or AS number it is
+        shown = webui.get(CATEGORY_PAGE, params={"type": "ipv4", "rowid": str(rowid)}).text
+        refs = re.findall(r'<small class="pfb-entry-ref[^"]*">([^<]*)</small>', shown)
+        assert [ref for ref in refs if ref] == ["Netherlands (NL)", "AS3320"]
+
         _post_form(webui, {"type": "ipv4", "rowid": str(rowid)})
         assert _stored(vm, f"{CFG_IPV4}/{rowid}") == group
     finally:
@@ -457,7 +462,7 @@ def test_a_refused_group_is_shown_as_it_was_posted(webui: WebUI, smoke_vm: helpe
     before = [_stored(vm, path) for path in (CFG_DNSBL, CFG_FEEDS["dnsbl"])]
     rowid = _free_rowid(vm, CFG_DNSBL)
     payload = _dnsbl_payload(rowid, "bad-name") | new_source("smk-two.example", "smkrefused")
-    _post_form(webui, payload, expect_rejection="letters, digits")
+    _post_form(webui, payload, expect_rejection="letters without accents, digits")
     assert [_stored(vm, path) for path in (CFG_DNSBL, CFG_FEEDS["dnsbl"])] == before
 
 

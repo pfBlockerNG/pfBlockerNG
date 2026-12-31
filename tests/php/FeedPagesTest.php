@@ -540,7 +540,7 @@ final class FeedPagesTest extends TestCase
 	public function testTheSearchFindsEverythingThatAGroupCanHave(): void
 	{
 		self::store([self::own(), self::typed(), self::own(['id' => self::OPEN, 'name' => 'Opened'])]);
-		$this->answers['GetGeoISOs'] = ['status' => 200, 'body' => ['isos' => 'DE [ Germany ],DE_rep [ Germany ],FR [ France ],Africa [Continent]'], 'error' => NULL];
+		$this->answers['GetGeoISOs'] = ['status' => 200, 'body' => ['isos' => 'DE [ Germany ],DE_rep [ Germany ],FR [ France ],BQ [ Bonaire, Saint Eustatius and Saba ],Africa [Continent],Proxy_and_Satellite [GeoIP]'], 'error' => NULL];
 		$this->answers['SearchASN'] = ['status' => 200, 'body' => ['asns' => ['AS64500 [ Example Net ]', 'nonsense']], 'error' => NULL];
 		$values = static fn(string $term, string $gtype = 'ipv4'): array => array_column(pfb_group_entry_search($gtype, $term), 'label', 'value');
 		$this->assertSame(['feed|' . self::OWN => 'Feed: Mine'], array_slice($values('mine.ex'), 0, 1));
@@ -550,6 +550,14 @@ final class FeedPagesTest extends TestCase
 		$german = $values('germ');
 		$this->assertSame(['country|DE' => 'Country: Germany (DE)', 'country|DE_rep' => 'Country: Germany (DE_rep)'], array_slice($german, 0, 2));
 		$this->assertStringContainsString('AS64500 Example Net', $values('example net')['asn|AS64500']);
+		$shown = static fn(string $term): array => array_intersect_key(pfb_group_entry_search('ipv4', $term)[0], ['kind' => 0, 'ref' => 0]);
+		$this->assertSame([['kind' => 'Country', 'ref' => 'Germany (DE)'], ['kind' => 'AS number', 'ref' => 'AS64500 Example Net']], [$shown('germ'), $shown('example net')],
+			'what the new row shows as its kind, and what as its own');
+		$first = static fn(string $term): array => array_slice($values($term), 0, 1);
+		$this->assertSame(['country|DE_rep'], array_keys($first('de_REP')), 'a country is found by its code too');
+		$this->assertSame(['country|BQ' => 'Country: Bonaire, Saint Eustatius and Saba (BQ)'], $first('bonaire'), 'a comma does not end a name');
+		$this->assertSame([['country|Africa' => 'Continent (Africa)'], ['kind' => 'Continent', 'ref' => '']], [$first('africa'), $shown('africa')], 'a continent is no country');
+		$this->assertSame([['country|Proxy_and_Satellite' => 'GeoIP (Proxy_and_Satellite)'], ['kind' => 'GeoIP', 'ref' => '']], [$first('satellite'), $shown('satellite')]);
 		$this->calls = [];
 		$this->assertCount(5, $values(''), 'feeds only, without a term');
 		$this->assertSame([], $this->calls);
@@ -651,6 +659,34 @@ final class FeedPagesTest extends TestCase
 		$this->assertSame(['', 'Remove from this group', 'Remove from this group', 'button'], [trim($remove->textContent), $remove->getAttribute('title'), $remove->getAttribute('aria-label'), $remove->getAttribute('type')]);
 	}
 
+	/** Issue #6700: the kind of an entry is Country or AS number, and which one it is stands with its name. */
+	public function testACountryAndAnAsNumberShowWhichOneTheyAre(): void
+	{
+		$cells = static function (string $value, string $name, array $countries): array {
+			$html = pfb_group_row_html('ipv4', '0', ['value' => $value, 'name' => $name] + PFB_ENTRY_ROW, ['feeds' => [], 'catalog' => [], 'providers' => [], 'scripts' => ['pre' => [], 'post' => []], 'countries' => $countries]);
+			$dom = Dom\HTMLDocument::createFromString("<!DOCTYPE html><table>{$html}</table>", LIBXML_NOERROR);
+			return [$dom->querySelector('.pfb-entry-kind')->textContent, $dom->querySelector('td:first-child .pfb-entry-ref')->textContent];
+		};
+		$this->assertSame(['Country', 'Netherlands (NL)'], $cells('country|NL', 'NL', ['NL' => 'Netherlands']));
+		$this->assertSame(['Country', 'NL'], $cells('country|NL', 'Dutch', []), 'without the country database, its code');
+		$this->assertSame(['Country', ''], $cells('country|NL', 'NL', []), 'and nothing twice');
+		$this->assertSame(['Continent', ''], $cells('country|Africa', 'Africa', ['Africa' => 'Continent']), 'a continent is no country');
+		$this->assertSame(['Continent', 'Africa'], $cells('country|Africa', 'South', ['Africa' => 'Continent']));
+		$this->assertSame(['GeoIP', ''], $cells('country|Proxy_and_Satellite', 'Proxy_and_Satellite', ['Proxy_and_Satellite' => 'GeoIP']));
+		$this->assertSame(['AS number', 'AS64500'], $cells('asn|AS64500', 'Net', []));
+		$this->assertSame(['AS number', ''], $cells('asn|AS64500', 'AS64500', []));
+	}
+
+	public function testTheHelpAndTheErrorOfTheNameSayWhichLetters(): void
+	{
+		$this->assertSame([pfb_text('group.error.name')], pfb_group_save(self::form('ipv4', 0, ['aliasname' => 'Réseaux']), 'ipv4', 0)['errors']);
+		foreach (['en' => 'Letters without accents,', 'fr' => 'lettres sans accent,', 'pt_BR' => 'letras sem acento,'] as $language => $words) {
+			$texts = json_decode((string) file_get_contents(__DIR__ . "/../../src/usr/local/pkg/pfblockerng/i18n/{$language}.json"), TRUE);
+			$this->assertStringContainsStringIgnoringCase($words, $texts['group.name.help']);
+			$this->assertStringContainsString(lcfirst($words), $texts['group.error.name']);
+		}
+	}
+
 	public function testTheRowsOfADnsblGroup(): void
 	{
 		$with = ['feeds' => [], 'catalog' => pfb_catalog_feeds('dnsbl'), 'providers' => pfb_category_providers(), 'scripts' => ['pre' => [], 'post' => []]];
@@ -732,7 +768,7 @@ final class FeedPagesTest extends TestCase
 	#[TestWith([['aliasname_loaded' => 'Other'], 'changed by another save'])]
 	#[TestWith([['aliasname_loaded' => ['A']], 'changed by another save'])]
 	#[TestWith([['aliasname' => ''], 'needs a name'])]
-	#[TestWith([['aliasname' => 'a b'], 'letters, digits'])]
+	#[TestWith([['aliasname' => 'a b'], 'letters without accents, digits'])]
 	#[TestWith([['aliasname' => 'abcdefghijklmnopqrstuvwxy'], '24 characters'])]
 	#[TestWith([['aliasname' => ''], 'needs a name'])]
 	#[TestWith([['aliasname' => '0'], 'needs a name'])]	// a sync refuses it, with all that it sends
@@ -1495,7 +1531,7 @@ final class FeedPagesTest extends TestCase
 		$page = self::page('category_edit', ['type' => 'dnsbl', 'rowid' => '0']);
 		$group = self::text($page);
 		$this->assertStringContainsString('Permit allows them. A Custom Source on Permit opens every block: example.com allows that name and www.example.com, and .example.com all its subdomains too. A feed on Permit only opens ordinary feed blocks: those of Custom Sources, your settings and rules marked $important stay.', $group);
-		$this->assertStringContainsString('Select Enable to activate this DNSBL group.', $group);
+		$this->assertStringContainsString('When the group is enabled, the Action of each entry blocks or allows its domains.', $group);
 		$this->assertStringContainsString((string) preg_replace('/\s+/', ' ', strip_tags(pfb_dnsbl_block_response_help())), $group);
 		$this->assertSame(['Disabled' => 'Disabled', 'unbound' => 'Enable'], pfb_group_choices('dnsbl', [])['action']);
 		$this->assertSame(['default' => 'Default (Null address)'] + pfb_dnsbl_block_response_labels(), pfb_group_choices('dnsbl', [])['block_response']);
