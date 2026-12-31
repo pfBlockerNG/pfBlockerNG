@@ -232,6 +232,8 @@ final class PfbSimulatorChangesTest extends TestCase
 	{
 		$this->unlocked = [['table' => 'pfB_Ads_v4', 'state' => 'unlocked', 'effect' => '']];
 		$this->assertSame('', $this->box([self::NONE], [], [self::firewall(TRUE, '14')], '198.51.100.7'));
+		$deny = ['action' => 'deny', 'list' => self::NO] + self::PERMIT;
+		$this->assertStringStartsWith('Block ads.example', $this->box([self::NONE], [$deny], [self::firewall(TRUE, '14')]), 'DNS stops the name either way');
 	}
 
 	public function testWhatBlocksADomainThatPasses(): void

@@ -306,6 +306,13 @@ func TestSimulateTrafficNamesWhatTurnsAnAddressAround(t *testing.T) {
 	if got := at("203.0.113.70"); got != "" {
 		t.Errorf("a feed has it too: %s", got)
 	}
+	conf["policy/dnsbl"] = map[string]any{"enabled": true, "dnsblIpAction": "Deny_Both"}
+	conf["dns"] = map[string]any{"pfbDnsEnabled": true}
+	r.configure(conf)
+	r.write("db/DNSBLIP_v4.txt", "203.0.113.72\n")
+	if got := at("203.0.113.72"); got != "" {
+		t.Errorf("DNSBLIP has it too: %s", got)
+	}
 	r.crowdSec.answers = &fakeBouncer{}
 	if got := at("198.51.100.9"); got != "" {
 		t.Errorf("banned by CrowdSec too: %s", got)

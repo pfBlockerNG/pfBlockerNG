@@ -5,7 +5,6 @@ import (
 	"context"
 	"math"
 	"net/netip"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -83,7 +82,7 @@ func newChanger(conf map[string]map[string]any) changer {
 // changes are the changes by the settings of now; none before there are any.
 func (l *lister) changes(ctx context.Context, trace *dns.Trace, in simulatedInput, found []finding, judged []simulatedAddress) []change {
 	conf := map[string]map[string]any{}
-	for _, id := range []string{"feeds/ipv4", "feeds/ipv6", "feeds/dnsbl", "policy/clients", "schedule", "ingest"} {
+	for _, id := range []string{"feeds/ipv4", "feeds/ipv6", "feeds/dnsbl", "policy/clients", "policy/dnsbl", "dns", "schedule", "ingest"} {
 		var err error
 		if conf[id], err = l.settings.GetClear(id); err != nil {
 			return []change{}
@@ -91,7 +90,7 @@ func (l *lister) changes(ctx context.Context, trace *dns.Trace, in simulatedInpu
 	}
 	c := newChanger(conf)
 	c.denying = func(ctx context.Context, a netip.Addr) ([]string, error) {
-		return update.ListsDenying(ctx, conf, filepath.Join(l.dbDir, "original"), a)
+		return update.ListsDenying(ctx, conf, l.dbDir, a)
 	}
 	return c.changes(ctx, trace, in, found, judged)
 }

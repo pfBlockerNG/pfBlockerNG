@@ -240,31 +240,41 @@ func ExemptLists(ctx context.Context, settings map[string]map[string]any, feedDi
 	return found, nil
 }
 
-// ListsDenying are the names of the lists of the Deny groups that have a, as they were parsed into feedDir. De-Duplication leaves an address in
+// ListsDenying are the names of the lists of the Deny groups, and of DNSBLIP on Deny, that have a, as the last Update wrote them in dbDir. De-Duplication leaves an address in
 // the set of one of them alone, and gives it to another when that one loses it.
-func ListsDenying(ctx context.Context, settings map[string]map[string]any, feedDir string, a netip.Addr) (names []string, err error) {
+func ListsDenying(ctx context.Context, settings map[string]map[string]any, dbDir string, a netip.Addr) (names []string, err error) {
 	family := "ipv6"
 	if a.Is4() {
 		family = "ipv4"
+	}
+	add := func(name, path string, limit int) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		text, err := readList(path)
+		if err != nil {
+			return err
+		}
+		rows, err := heldBy(strings.NewReader(cidrLimited(text, limit)), family, []netip.Addr{a})
+		if rows[a].IsValid() {
+			names = append(names, name)
+		}
+		return err
 	}
 	for _, g := range configuredGroups(settings, family) {
 		for _, l := range g.lists {
 			if g.class != denyClass {
 				continue
 			}
-			if err := ctx.Err(); err != nil {
+			if err := add(feedName(l.name), filepath.Join(dbDir, "original", l.stem+".parsed.ip"), l.cidr); err != nil {
 				return nil, err
 			}
-			text, err := readList(filepath.Join(feedDir, l.stem+".parsed.ip"))
-			if err != nil {
+		}
+	}
+	for _, s := range standingDNSBLIP(settings, dbDir) {
+		if s.Family == family && s.ListClass == denyClass {
+			if err := add(s.Alias, s.Path, cidrLimit(settings["ingest"], family)); err != nil {
 				return nil, err
-			}
-			rows, err := heldBy(strings.NewReader(cidrLimited(text, l.cidr)), family, []netip.Addr{a})
-			if err != nil {
-				return nil, err
-			}
-			if rows[a].IsValid() {
-				names = append(names, feedName(l.name))
 			}
 		}
 	}

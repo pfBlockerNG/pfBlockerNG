@@ -984,7 +984,7 @@ function pfb_simulator_changes_html(array $answer, string $status, array $firewa
 	}
 	$client = (string) ($answer['input']['client'] ?? '');
 	$sets = array_column($answer['segments'], NULL, 'id')['ip_lists']['details'][0]['sets'] ?? [];
-	if (!$allow && in_array('unlocked', array_column($sets, 'state'), TRUE)) { // a temporary unlock ends by itself
+	if (!$allow && $answer['input']['kind'] === 'address' && in_array('unlocked', array_column($sets, 'state'), TRUE)) { // a temporary unlock ends by itself
 		return '';
 	}
 	$some = static fn (string $line): bool => $line !== '';
