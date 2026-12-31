@@ -2088,7 +2088,7 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD) {
 			. ($entry[0] === '.' ? 'delete_domainwildcard|' : 'delete_domain|') . pfb_alerts_id_token($entry[0] === '.' ? $entry : pfb_alerts_whitelist_name($entry))
 			. ($by === '' ? '' : '||' . pfb_alerts_id_token($by)) . '" title="' . $s_txt . '"></i>';
 	}
-	elseif ($policy !== '') {	// the name asked, as the TLD Exclusion List that the choices for a zone are about is Baseline's
+	elseif ($policy !== '' && $fields[6] !== 'Unknown') {	// the name asked, as the TLD Exclusion List that the choices for a zone are about is Baseline's
 		$s_txt = $note . ($own_block ? pfb_text_html('reports.blocked.by_policy_own', ['policy' => $policy_name]) : pfb_text_html('reports.blocked.by_policy', ['policy' => $policy_name])) . "\n\n{$blocked}{$options}";
 		$supp_dom = '<i class="fa-solid fa-plus icon-pointer" id="DNSBLWT|' . 'add|'
 			. pfb_alerts_id_token($asked) . '|' . pfb_alerts_id_token($fields[8]) . '||' . pfb_alerts_id_token($policy) . ($own_block ? '' : '|everyone') . '" title="' . $s_txt . '"></i>';
@@ -2178,6 +2178,7 @@ function pfb_alerts_unlocked_entry_actions(string $kind, string $entry, string $
 			. $h_entry . '" title="' . pfb_text_html('reports.icon.lookup_domain', [], ['domain' => $h_entry]) . '"></a>';
 		$supp_txt = pfb_text_html('reports.whitelist.confirm', [], ['domain' => $h_entry]) . "\n\n"
 			. pfb_text_html('reports.note') . '&emsp;' . pfb_text_html('reports.whitelist.next_update') . "\n\n"
+			. (pfb_policy_group_takers() === array() ? '' : pfb_text_html('reports.unlocked.baseline') . "\n\n")
 			. pfb_text_html('reports.whitelist.options') . "\n\n"
 			. pfb_text_html('reports.whitelist.option.wildcard', [], ['domain' => $h_entry]) . "\n"
 			. pfb_text_html('reports.whitelist.option.only', [], ['domain' => $h_entry]) . "\n";
@@ -2620,8 +2621,10 @@ function convert_dns_reply_log($mode, $fields) {
 	// Determine Whitelist type
 	else {
 
-		// dnsbl_whitelist_type() reads keys 5, 7 and 8 too, which a DNS reply row does not have (issue #1777)
-		$dns_fields = array ('2' => $fields[6], '5' => '', '6' => 'Unknown', '7' => '', '8' => '');
+		// dnsbl_whitelist_type() reads keys 5, 7 and 8 too, which a DNS reply row does not have (issue #1777), and at 14 the row's Group Policy: none for one that
+		// is gone or has Bypass All, so that the row keeps Baseline's trash
+		$policy = $fields[13] ?? '';
+		$dns_fields = array ('2' => $fields[6], '5' => '', '6' => 'Unknown', '7' => '', '8' => '', '14' => isset(pfb_policy_group_takers()[$policy]) ? $policy : '');
 		list($supp_dom, $ex_dom, $isWhitelist_found) = dnsbl_whitelist_type($dns_fields, $clists, $isExclusion, FALSE);
 
 		// Threat Lookup Icon

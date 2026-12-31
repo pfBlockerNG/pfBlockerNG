@@ -20,6 +20,7 @@ require_once __DIR__ . '/PageStatementLoader.php';
 #[CoversFunction('pfb_whitelist_remove')]
 #[CoversFunction('dnsbl_whitelist_type')]
 #[CoversFunction('dnsbl_log_details')]
+#[CoversFunction('pfb_alerts_unlocked_entry_actions')]
 final class AlertsDomainListsTest extends TestCase
 {
 	private const PAGE = 'src/usr/local/www/pfblockerng/pfblockerng_alerts.php';
@@ -698,6 +699,62 @@ final class AlertsDomainListsTest extends TestCase
 		$this->assertStringContainsString('Removed [ .shop.example ]', $this->trash('.shop.example', 'delete_domainwildcard', ['dnsbl_policy' => self::KIDS]));
 		$this->assertSame(['Shared' => ['b.example'], 'Other' => ['.shop.example'], 'Everybody' => ['ads.shop.example']], self::texts());
 		$this->assertSame([['delete_domain|ads.shop.example'], TRUE], array_slice(self::icons($row), 0, 2), "Baseline's lifts the block of a feed");
+	}
+
+	/** The operands of the icons of a dns_reply.log row, as the page has them. @param list<string> $said its columns after the listener's */
+	private static function replyIcons(string $domain, array $said): array
+	{
+		$globals = ['local_hosts' => ['192.0.2.5' => ''], 'filterfieldsarray' => [], 'counter' => ['DNS' => 0, 'Unified' => 0], 'pfbentries' => 10, 'skipcount' => 0, 'dnsfilterlimit' => FALSE, 'dnsfilterlimitentries' => 0,
+			'clists' => ['dnsbl' => ['options' => []], 'dnsblwhitelist' => ['data' => pfb_whitelisted()], 'dnsblpolicies' => array_map(pfb_whitelisted(...), array_combine($ids = array_keys(pfb_policy_group_takers()), $ids)),
+				'tld_wildcard_exclusion' => ['data' => []]]];
+		$prior = array_intersect_key($GLOBALS, $globals);
+		foreach ($globals as $name => $value) {
+			$GLOBALS[$name] = $value;
+		}
+		$GLOBALS['pfb']['filterlogentries'] = FALSE;
+		ob_start();
+		try {
+			convert_dns_reply_log('Reports', ['DNS-reply', '2026-01-01 00:00:00', 'reply', 'A', 'A', '300', $domain, '192.0.2.5', '198.51.100.9', 'US', 'UDP', '192.0.2.1', 'em0', ...$said]);
+		} finally {
+			$html = (string) ob_get_clean();
+			foreach (array_keys($globals) as $name) {
+				$GLOBALS[$name] = $prior[$name] ?? NULL;
+			}
+		}
+		return preg_match_all('/id="DNSBLWT\|([^"]*)"/', $html, $m) ? $m[1] : [];
+	}
+
+	/** Issue #6531: a DNS Reply row knows its policy, as a DNSBL row does: a name that only the policy allows has the trash for it, and a name that no list allows has the "+" that blocks. */
+	public function testAReplyRowOfAPolicyHasTheTrashOfThePolicy(): void
+	{
+		self::store(['Both' => ['Shared' => ['Permit', "shop.example\r\n.wide.example", '']], 'Base' => ['Everybody' => ['Permit', 'all.example', '']]]);
+		self::policies(['Both'], [], ['Both']);
+
+		$this->assertSame(['delete_domain|shop.example||' . self::KIDS], self::replyIcons('Shop.example', [self::KIDS, 'permit', 'shop.example', 'EasyList', 'DNSBL_Ads', 'shop.example']));
+		$this->assertSame(['dnsbl_add|a.wide.example'], self::replyIcons('a.wide.example', [self::KIDS, 'permit', '.wide.example']), "only a name's own entry counts, as for Baseline");
+		$this->assertSame(['delete_domain|all.example'], self::replyIcons('all.example', [self::KIDS, 'safesearch', 'all.example']), "Baseline's");
+		$this->assertSame(['dnsbl_add|free.example'], self::replyIcons('free.example', [self::KIDS, 'noaaaa', 'free.example']), 'nothing blocked it');
+		$this->assertSame(['dnsbl_add|shop.example'], self::replyIcons('shop.example', []), 'a row of Baseline');
+		$this->assertSame(['dnsbl_add|shop.example'], self::replyIcons('shop.example', ['aaaaaaaa-aaaa-4aaa-8aaa-000000000009', 'permit', 'shop.example']), 'a deleted policy');
+		$this->assertSame(['delete_domain|all.example'], self::replyIcons('all.example', ['aaaaaaaa-aaaa-4aaa-8aaa-000000000009', 'permit', 'all.example']), "a deleted policy has Baseline's");
+		self::policies([], [], [], TRUE);
+		$this->assertSame(['delete_domain|all.example'], self::replyIcons('all.example', [self::KIDS, 'bypass', '']), "a policy with Bypass All has Baseline's");
+	}
+
+	/** Issue #6531: an unlock holds for every client, so the "+" of the panel allows the domain in Baseline, and says so where a Group Policy can still block it. */
+	public function testThePlusOfAnUnlockedDomainSaysThatItIsForBaseline(): void
+	{
+		$plus = static fn(): string => pfb_alerts_unlocked_entry_actions('dnsbl', 'ads.example', 'DNSBL', [])['supp'];
+		$this->assertStringNotContainsString('Baseline', $plus(), 'no Group Policy');
+		self::policies([], [], [], TRUE);
+		$clients = pfb_core_policy_clients_settings();
+		pfb_policy_clients_put($clients, ['policies' => array_slice($clients['policies'], 0, 1)] + $clients);
+		$this->assertStringNotContainsString('Baseline', $plus(), 'a policy with Bypass All blocks nothing');
+		self::policies([], [], []);
+		$this->assertStringContainsString('allows the domain in Baseline', $plus());
+		$this->assertStringContainsString('Custom Source', $plus());
+		$this->assertStringContainsString('"DNSBLWT|add|ads.example|DNSBL"', $plus());
+		$this->assertStringNotContainsString('Baseline', pfb_alerts_unlocked_entry_actions('ip', '192.0.2.1', 'pfB_A_v4', [])['supp'], 'an IP');
 	}
 
 	/** Issue #6111: Core refuses a policy with Bypass All that also has a DNSBL group, so an old row of one offers nothing and "+" from an old page saves nothing. */

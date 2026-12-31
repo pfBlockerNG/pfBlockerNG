@@ -14,6 +14,7 @@ Marker ``ui_e2e``: the pages are driven through their real forms (CSRF round tri
 * Baseline selects DNSBL groups as a policy does, and exists only with Group Policies.
 * A policy with nothing but a Zero Trust mode and an exempt alias is stored and shown; DNS > DNSBL names its mode.
 * On the Alerts page, "+" allows a domain for the Group Policy that blocked it, and the trash takes that back.
+* A DNS Reply row of a Group Policy has that trash too.
 * In a real browser (marker ``ui_browser``), that "+" asks for whom, then which Custom Source of the policy gets it.
 * The pickers of Users, Schedules and DNSBL groups select the stored names alone when two names are equal numbers.
 """
@@ -33,6 +34,7 @@ from .conftest import mask_page_identity
 from .render_oracle import input_errors_block
 from .test_alerts import _post_action, _seed_source_group, _source_entries
 from .test_alerts_cname_whitelist import CFG_EXTDNS
+from .test_alerts_render_verify import DNS_REPLY_LOG, _append, _backup_seeded_files, _restore_seeded_files
 from .webui import looks_like_login_page, row_containing, scrape_form_fields, selected_options
 
 if TYPE_CHECKING:
@@ -521,6 +523,32 @@ def test_the_alerts_page_allows_a_domain_for_the_policy_that_blocked_it(
     _post_action(webui, {"entry_delete": "delete_domainwildcard", "domain": f".{domain}", "dnsbl_policy": policy})
     assert _source_entries(vm, "dnsbl", "Allow_Evening_custom") == set()
     assert icons() == [f"add|{domain}|Feed6111||{policy}|everyone"]
+
+
+@pytest.mark.ui_e2e
+def test_a_dns_reply_row_of_a_policy_has_the_policys_trash(
+    webui: WebUI, policies_vm: helpers.SmokeVM, blocked_by_a_policy: tuple[str, str]
+) -> None:
+    """Issue #6531. Given a domain that only a Group Policy allows, a DNS Reply row of that policy offers to take it out
+    of the policy's Custom Source, and a row of Baseline offers to block it."""
+    vm = policies_vm
+    domain, policy = blocked_by_a_policy
+    allow = {"addwhitelistdom": "true", "domain": domain, "table": "Feed6111", "dnsbl_policy": policy}
+    _post_action(webui, allow | {"dnsbl_wildcard": "false", "dnsbl_exclude": "false"})
+    assert domain in _source_entries(vm, "dnsbl", "Allow_Evening_custom")
+    row = f"DNS-reply,2030-03-01 09:00:06,reply,A,A,300,{domain},198.51.100.7,192.0.2.9,US,UDP,192.0.2.53,LAN"
+    for said, icon in (
+        (f",{policy},permit,{domain}", f"delete_domain|{domain}||{policy}"),
+        ("", f"dnsbl_add|{domain}"),
+    ):
+        backups = _backup_seeded_files(vm, (DNS_REPLY_LOG,))
+        try:
+            _append(vm, DNS_REPLY_LOG, f"{row}{said}\n")
+            shown = row_containing(webui.get(f"{ALERTS}?view=reply").text, domain)
+            assert re.findall(r'id="DNSBLWT\|([^"]*)"', shown) == [icon], shown
+        finally:
+            errors = _restore_seeded_files(vm, backups)
+            assert not errors, errors
 
 
 @pytest.mark.ui_browser

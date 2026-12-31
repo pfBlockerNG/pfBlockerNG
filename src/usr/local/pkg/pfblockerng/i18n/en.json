@@ -2829,6 +2829,7 @@
 	"reports.unlock.readonly": "Your account has 'Deny Config Write', so it cannot change a temporary unlock.",
 	"reports.unlock.takes_effect": "It takes effect within about 10 seconds.",
 	"reports.unlock.title": "Temporary Unlock",
+	"reports.unlocked.baseline": "This allows the domain in Baseline. When the unlock ends, a Custom Source set to Deny in a Group Policy can still block it for the clients of that policy.",
 	"reports.unlocked.domains": "Unlocked Domain(s)",
 	"reports.unlocked.ips": "Unlocked IP(s)",
 	"reports.unlocked.locked_until": "(locked until {time})",

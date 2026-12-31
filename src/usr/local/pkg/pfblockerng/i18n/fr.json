@@ -2829,6 +2829,7 @@
 	"reports.unlock.readonly": "Votre compte a le privilège « Interdire l'écriture » et ne peut donc pas modifier un déblocage temporaire.",
 	"reports.unlock.takes_effect": "La modification prend effet dans un délai d'environ 10 secondes.",
 	"reports.unlock.title": "Déblocage temporaire",
+	"reports.unlocked.baseline": "La mise en liste blanche autorise le domaine dans la politique de base. À la fin du déblocage, une source personnalisée réglée sur Refuser dans une politique de groupe peut encore le bloquer pour les clients de cette politique.",
 	"reports.unlocked.domains": "Domaine(s) débloqué(s)",
 	"reports.unlocked.ips": "IP débloquée(s)",
 	"reports.unlocked.locked_until": "(bloqué jusqu'à {time})",
