@@ -232,7 +232,6 @@ func (f *Fetcher) transport(req Request, pins []netip.Addr) *http.Transport {
 		proxy := *f.Proxy
 		if proxy.Scheme == "https" {
 			// http.Transport would use the feed's TLS settings for the proxy too, which gets a login of its own: the connection to it is made here
-			strict.ServerName = proxy.Hostname()
 			if proxy.Port() == "" {
 				proxy.Host = net.JoinHostPort(proxy.Hostname(), "443")
 			}
@@ -244,7 +243,9 @@ func (f *Fetcher) transport(req Request, pins []netip.Addr) *http.Transport {
 				}
 				ctx, cancel := context.WithTimeout(ctx, connectTimeout)
 				defer cancel()
-				secure := tls.Client(c, strict)
+				named := strict.Clone()
+				named.ServerName, _, _ = net.SplitHostPort(addr) // the proxy's host as http.Transport has it for DNS
+				secure := tls.Client(c, named)
 				if err := secure.HandshakeContext(ctx); err != nil {
 					c.Close()
 					return nil, err

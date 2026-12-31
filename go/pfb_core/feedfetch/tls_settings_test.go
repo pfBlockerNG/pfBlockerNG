@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"sync/atomic"
 	"testing"
@@ -67,7 +68,7 @@ func TestEachTLSSettingWorksAlone(t *testing.T) {
 
 // Scenario (issue #6582): an HTTPS proxy needs a valid certificate and TLS 1.2 whatever the settings of the feed, or it would get the proxy's login unchecked.
 func TestNoTLSSettingAppliesToTheProxy(t *testing.T) {
-	origin, _ := tlsServer(t, tls.VersionTLS12, func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "tls\n") })
+	origin, _ := tlsServer(t, tls.VersionTLS11, func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "tls\n") }) // which the settings of the feed allow
 	for name, proxy := range map[string]struct {
 		newest      uint16
 		trusted, ok bool
@@ -113,7 +114,26 @@ func TestNoTLSSettingAppliesToTheProxy(t *testing.T) {
 			if res.OK != proxy.ok || (logins.Load() > 0) != proxy.ok {
 				t.Errorf("%s by a proxy with %s: %+v, and the proxy got its login %d times, want OK %t", target, name, res, logins.Load(), proxy.ok)
 			}
+			if f.Proxy.Scheme != "https" {
+				t.Errorf("the next request goes to the proxy over %s", f.Proxy.Scheme)
+			}
 		}
+	}
+}
+
+// Scenario (issue #6582): an HTTPS proxy whose host has letters beyond ASCII is asked for the certificate of the name that DNS has for it.
+func TestAnHTTPSProxyIsNamedAsInDNS(t *testing.T) {
+	var name atomic.Value
+	srv, _ := tlsServer(t, tls.VersionTLS12, func(http.ResponseWriter, *http.Request) {})
+	srv.TLS.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+		name.Store(hello.ServerName)
+		return nil, nil
+	}
+	f, feed := fetcherFor(t)
+	f.Proxy = &url.URL{Scheme: "https", Host: "pröxy.example:" + port(t, srv.URL)}
+	f.Ingest(context.Background(), feed, feedfetch.Request{URL: "http://feed.example/list", Timeout: 10 * time.Second, BindAddr: netip.MustParseAddr("127.0.0.1")})
+	if got := name.Load(); got != "xn--prxy-6qa.example" {
+		t.Errorf("the proxy is asked for the certificate of %v, want xn--prxy-6qa.example", got)
 	}
 }
 

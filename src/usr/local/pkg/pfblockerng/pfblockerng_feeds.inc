@@ -837,14 +837,14 @@ function pfb_user_list_made(string $text, bool $on, string $name, array $feeds, 
  * The groups of an earlier version, whose rows are their feeds, as feeds that exist once and groups that refer to them (issue #6119). It
  * runs whenever a section of an earlier version is there: at the upgrade, after a restored backup and after a sync from such a version. The
  * groups of that type are then replaced. A feed that is there already keeps its ID, by its name or else by its source. Each stored list of
- * PFB_USER_LISTS becomes a group too, unless $lists is FALSE.
+ * PFB_USER_LISTS becomes a group too, unless $lists is FALSE. A feed on Flex gets the two settings that replace it (issue #6582).
  *
  * @param array<string, mixed> $sections config paths with what is stored there: the sections of PFB_FEEDS_FORMER_SECTIONS, PFB_FEEDS_SECTIONS
  *   and PFB_GROUPS_SECTIONS, each `installedpackages/<section>/config`, `installedpackages/pfblockerngblacklist`, and the IP and the DNSBL
  *   settings, PFB_SECTIONS['ip'] and PFB_SECTIONS['dnsbl']
  * @param array<string, list<array{0: string, 1: string}>> $pairs pfb_feed_ids(): what was converted before, as a restored backup was, keeps its ID
  * @return ?array{sections: array<string, mixed>, ids: array<string, list<array{0: string, 1: string}>>, policies: array<string, string>, notes: array<string, list<string>>}
- *   NULL without such a section; else the sections that change, NULL for one to remove; by type, each name with the ID that has its files
+ *   NULL when nothing changes; else the sections that change, NULL for one to remove; by type, each name with the ID that has its files
  *   from now on; pfb_categories_convert()'s names for the policies; and what pfb_feeds_convert_notices() has to say
  */
 function pfb_feeds_convert(array $sections, array $pairs = [], bool $lists = TRUE): ?array {

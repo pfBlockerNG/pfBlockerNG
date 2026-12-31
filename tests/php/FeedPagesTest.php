@@ -367,6 +367,7 @@ final class FeedPagesTest extends TestCase
 					$this->assertSame([isset($want[$cell]), FALSE], [$box->hasAttribute('checked'), $box->hasAttribute('disabled')], $cell);
 					$this->assertSame(pfb_text('common.enable'), trim($box->closest('label')->textContent), 'pfSense shows markup in a label as text');
 				}
+				$this->assertSame([2, 0], [count($page->querySelectorAll('.pfb-tls-none[style="display: none"]')), count($page->querySelectorAll('.pfb-tls-help[style]'))], 'the warnings show');
 				$this->assertCount(2, $page->querySelectorAll('.pfb-tls-help > i.fa-triangle-exclamation + .text-danger'), 'each warning has its icon');
 				$this->assertSame(['Enabled', 'Hold'], array_map(static fn($o): string => $o->getAttribute('value'), iterator_to_array($page->querySelectorAll('[name=state] option'))));
 				$marks = pfb_feeds_rows_html('ipv4');
@@ -396,6 +397,7 @@ final class FeedPagesTest extends TestCase
 				$this->assertSame([FALSE, TRUE], [$box->hasAttribute('checked'), $box->hasAttribute('disabled')], $cell);
 			}
 			$this->assertSame([pfb_text('feed.skip_cert.set'), pfb_text('feed.old_tls.set')], array_map(static fn($why): string => $why->textContent, iterator_to_array($page->querySelectorAll('.pfb-tls-none'))), 'each says its own reason');
+			$this->assertSame([2, 0], [count($page->querySelectorAll('.pfb-tls-help[style="display: none"]')), count($page->querySelectorAll('.pfb-tls-none[style]'))], 'the reasons show, not the warnings');
 			$this->assertStringNotContainsString(pfb_text_html('feed.old_tls.mark'), pfb_feeds_rows_html('ipv4'), 'nothing of it holds for such a feed');
 		}
 	}

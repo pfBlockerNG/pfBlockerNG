@@ -119,7 +119,7 @@ func TestAHeldDownloadOfAnotherSourceIsParsedForAChangedSetting(t *testing.T) {
 }
 
 // GIVEN a download that was made without the certificate check, or over old TLS WHEN that setting is switched off (issue #6582) THEN it is a copy of
-// another source, whose validators do not stand for the next answer. What came on Flex, which had both, stays that of the same source.
+// another source, whose validators do not stand for the next answer. Without the check, old TLS makes no difference. What came on Flex, which had both, stays that of the same source.
 func TestADownloadMadeWithAWeakTLSSettingIsOfAnotherSourceWithoutIt(t *testing.T) {
 	stage := testStage(t)
 	source := func(state string, skip, old bool) string {
