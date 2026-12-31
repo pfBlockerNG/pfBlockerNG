@@ -138,7 +138,7 @@ func TestTheFeedsArePublishedInTodaysWalkOrderWithTheirAttributes(t *testing.T) 
 		dnsblGroup("UT1", "unbound", ""),
 		dnsblGroup("Ads", "unbound", "c.example", dnsblFeed("AdsA", "enabled", "deny"), dnsblFeed("AdsDis", "disabled", "deny"),
 			dnsblFeed("AdsP", "hold", "permit"), dnsblFeed("AdsNone", "enabled", "deny")),
-		dnsblGroup("Pri", "unbound", "", dnsblFeed("PriA", "flex", "deny")),
+		dnsblGroup("Pri", "unbound", "", dnsblFeed("PriA", "hold", "deny")),
 		dnsblGroup("Off", "Disabled", "", dnsblFeed("OffA", "enabled", "deny")),
 		dnsblGroup("Mal", "unbound", "", dnsblFeed("MalA", "enabled", "deny")),
 		dnsblGroup("Pri2", "unbound", "", dnsblFeed("Pri2A", "enabled", "deny")),

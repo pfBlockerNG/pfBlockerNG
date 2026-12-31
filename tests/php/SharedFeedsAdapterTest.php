@@ -97,9 +97,9 @@ final class SharedFeedsAdapterTest extends TestCase
 
 	public function testADownloadedFeed(): void
 	{
-		self::store('ipv4', [self::feed(self::A, 'A', ['url' => 'https://me:pw@a.example/l', 'format' => 'regex', 'state' => 'Flex', 'srcint' => 'em0', 'catalog_feed' => self::B,
+		self::store('ipv4', [self::feed(self::A, 'A', ['url' => 'https://me:pw@a.example/l', 'format' => 'regex', 'state' => 'Hold', 'skip_cert' => 'on', 'srcint' => 'em0', 'catalog_feed' => self::B,
 			'script_pre' => 'ip_pre_a.star', 'script_post' => 'ip_post_a.sh', 'cron' => 'Weekly', 'schedule_override' => 'on', 'schedule_weekday' => '3', 'schedule_hour' => '4', 'schedule_minute' => '45'])], []);
-		$this->assertEquals([['id' => self::A, 'catalogFeed' => self::B, 'name' => 'A', 'typed' => FALSE, 'text' => '', 'state' => 'flex', 'updateFrequency' => 'Weekly', 'ownTime' => TRUE,
+		$this->assertEquals([['id' => self::A, 'catalogFeed' => self::B, 'name' => 'A', 'typed' => FALSE, 'text' => '', 'state' => 'hold', 'skipCertificateCheck' => TRUE, 'allowOldTls' => FALSE, 'updateFrequency' => 'Weekly', 'ownTime' => TRUE,
 			'weekday' => 3, 'hour' => 4, 'minute' => 45, 'format' => 'regex', 'url' => 'https://a.example/l', 'credentials' => 'me:pw', 'credential' => '', 'basicUser' => '',
 			'basicPassword' => '', 'headers' => [], 'bindAddress' => '192.0.2.1', 'bindAddressV6' => '2001:db8::1', 'preScript' => 'ip_pre_a.star', 'postScript' => 'ip_post_a.sh']], self::read('ipv4')['feeds']);
 	}

@@ -297,6 +297,69 @@ def test_the_credential_fields_follow_the_chosen_set(browser_page: Page, webui: 
     expect(page.locator("#auth")).to_have_value("none")
 
 
+@pytest.mark.usefixtures("stored_set")
+def test_the_tls_settings_need_a_feed_without_a_credential_set(
+    browser_page: Page, webui: WebUI, smoke_vm: helpers.SmokeVM, screenshot_dir: Path
+) -> None:
+    """Issue #6582: both are off on a new feed, and what is saved is shown there and in the list of feeds.
+
+    A credential set turns them off, closes them and says why.
+    """
+    page, vm = browser_page, smoke_vm
+    _open(page, webui, f"{FEED_PAGE}?type=ipv4")
+    skip, old, why = page.locator("#skip_cert"), page.locator("#old_tls"), page.locator(".pfb-tls-none")
+
+    def expect_open(is_open: bool) -> None:
+        for box in (skip, old):
+            expect(box).to_be_enabled(enabled=is_open, timeout=JS_TIMEOUT_MS)
+            expect(box).not_to_be_checked()
+        expect(why.first).to_be_visible(visible=not is_open)
+        expect(page.locator(".pfb-tls-help").first).to_be_visible(visible=is_open)
+
+    expect_open(True)
+    skip.check()
+    old.check()
+    _shot(page, screenshot_dir, "feed_editor_tls")
+    page.locator("#credential").select_option("smokeset")
+    expect_open(False)
+    _shot(page, screenshot_dir, "feed_editor_tls_credential_set")
+    page.locator("#credential").select_option("")
+    expect_open(True)
+
+    try:
+        feeds = (("smktlsboth", ("skip_cert", "old_tls")), ("smktlsold", ("old_tls",)), ("smktlsnone", ()))
+        for name, on in feeds:
+            _open(page, webui, f"{FEED_PAGE}?type=ipv4")
+            page.locator("#name").fill(name)
+            page.locator("#url").fill("https://192.0.2.7/list.txt")
+            for cell in on:
+                page.locator(f"#{cell}").check()
+            _save(page)
+            feed = next(f for f in _stored(vm, CFG_FEEDS["ipv4"]) if f["name"] == name)
+            assert {cell: feed.get(cell) for cell in ("skip_cert", "old_tls")} == {
+                "skip_cert": "on" if "skip_cert" in on else None,
+                "old_tls": "on" if "old_tls" in on else None,
+            }
+        for size in ("desktop", "phone"):
+            if size == "phone":
+                page.set_viewport_size(PHONE)
+            _open(page, webui, f"{FEEDS_PAGE}?type=ipv4")
+            for name, on in feeds:
+                row = page.locator("#pfb_feeds tr", has_text=name)
+                expect(row.get_by_text("No certificate check")).to_have_count(int("skip_cert" in on))
+                expect(row.get_by_text("TLS 1.0 and 1.1 allowed")).to_have_count(int("old_tls" in on))
+            _no_sideways_scroll(page)
+            _shot(page, screenshot_dir, f"feeds_page_tls_{size}")
+        page.locator("#pfb_feeds a", has_text="smktlsold").first.click()
+        page.wait_for_load_state("networkidle", timeout=JS_TIMEOUT_MS * 3)
+        expect(old).to_be_checked()
+        expect(skip).not_to_be_checked()
+        _no_sideways_scroll(page)
+        _shot(page, screenshot_dir, "feed_editor_tls_phone")
+    finally:
+        _drop_feeds(vm, "ipv4", "smktlsboth", "smktlsold", "smktlsnone")
+
+
 def test_the_help_follows_the_content_of_a_custom_source(
     browser_page: Page, webui: WebUI, screenshot_dir: Path
 ) -> None:

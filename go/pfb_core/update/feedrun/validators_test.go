@@ -74,16 +74,17 @@ func TestAForcedDownloadDropsTheFormerValidators(t *testing.T) {
 	}
 }
 
-// WHEN a feed with a credential set is set to Flex, which takes any certificate, THEN its request still wants a valid one: the set's values
-// go to no other server. Without a set, Flex is what the user asked for.
-func TestFlexNeverAppliesToACredentialSet(t *testing.T) {
+// WHEN a feed that gets its credential set from the catalog has a weak TLS setting on (issue #6582) THEN its request still wants a valid certificate and TLS 1.2:
+// the set's values go to no other server. Without a set, both are what the user asked for.
+func TestNoWeakTLSSettingAppliesToACredentialSet(t *testing.T) {
 	stage := testStage(t)
-	feed := testFeed("ipv4", "flex", "auto", "https://feed.example/list")
-	if got, reason := stage.Request(&feed); !got.Flex || reason != "" {
-		t.Errorf("without a set: %+v %q, want Flex", got, reason)
+	feed := testFeed("ipv4", "enabled", "auto", "https://feed.example/list")
+	feed.SkipCertificateCheck, feed.AllowOldTLS = true, true
+	if got, reason := stage.Request(&feed); !got.SkipCertificateCheck || !got.AllowOldTLS || reason != "" {
+		t.Errorf("without a set: %+v %q, want both", got, reason)
 	}
 	feed.Credential, feed.Request = "set", &feedcred.Request{URL: "https://feed.example/list?key=1"}
-	if got, reason := stage.Request(&feed); got.Flex || reason != "" {
-		t.Errorf("with a set: Flex %v, reason %q; want a valid certificate asked for", got.Flex, reason)
+	if got, reason := stage.Request(&feed); got.SkipCertificateCheck || got.AllowOldTLS || reason != "" {
+		t.Errorf("with a set: skip %t, old TLS %t, reason %q; want neither", got.SkipCertificateCheck, got.AllowOldTLS, reason)
 	}
 }

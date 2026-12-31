@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"encoding/base64"
 	"errors"
 	"io"
@@ -55,7 +54,6 @@ func (f *Fetcher) fetchHTTP(ctx context.Context, src *source, req Request, dst s
 	var t transfer
 	current, scheme, host, port := src.path, src.scheme, src.host, src.port
 	chains := 0
-	flex := false
 	secure := false // a hop was https: no later http hop gets the credentials back
 	for hop := 0; ; hop++ {
 		secure = secure || scheme == "https"
@@ -73,7 +71,7 @@ func (f *Fetcher) fetchHTTP(ctx context.Context, src *source, req Request, dst s
 				return transfer{reason: "download file could not be reset"}
 			}
 			out.Seek(0, io.SeekStart)
-			resp, lastErr = f.attempt(ctx, req, withUser(current, src, f.NoFilter && onOrigin), pins, flex, onOrigin, headers, out)
+			resp, lastErr = f.attempt(ctx, req, withUser(current, src, f.NoFilter && onOrigin), pins, onOrigin, headers, out)
 			if lastErr == nil {
 				break
 			}
@@ -81,10 +79,6 @@ func (f *Fetcher) fetchHTTP(ctx context.Context, src *source, req Request, dst s
 				if errors.Is(lastErr, final) {
 					return transfer{reason: final.Error()}
 				}
-			}
-			if attempt == 1 && req.Flex && tlsFailure(lastErr) {
-				flex = true
-				continue
 			}
 			if attempt < attempts {
 				select {
@@ -130,7 +124,7 @@ func (f *Fetcher) fetchHTTP(ctx context.Context, src *source, req Request, dst s
 }
 
 // attempt makes one request and, for a final answer, copies its body to out under the ceiling.
-func (f *Fetcher) attempt(ctx context.Context, req Request, target string, pins []netip.Addr, flex,
+func (f *Fetcher) attempt(ctx context.Context, req Request, target string, pins []netip.Addr,
 	onOrigin bool, headers [][2]string, out *os.File) (*http.Response, error) {
 	ctx, cancel := context.WithTimeout(ctx, req.timeout())
 	defer cancel()
@@ -155,7 +149,7 @@ func (f *Fetcher) attempt(ctx context.Context, req Request, target string, pins 
 		r.SetBasicAuth(u.Username(), pw)
 	}
 
-	tr := f.transport(req, pins, flex)
+	tr := f.transport(req, pins)
 	defer tr.CloseIdleConnections()
 	resp, err := tr.RoundTrip(r)
 	if err != nil {
@@ -215,15 +209,16 @@ func (f *Fetcher) dial(ctx context.Context, req Request, pins []netip.Addr, addr
 
 // transport dials host:port at the pinned address (SNI and Host stay the URL's), through the proxy when one is set,
 // with a fresh connection per request and no Accept-Encoding offered (#2634: the digest is of the raw bytes).
-func (f *Fetcher) transport(req Request, pins []netip.Addr, flex bool) *http.Transport {
+func (f *Fetcher) transport(req Request, pins []netip.Addr) *http.Transport {
 	if f.Proxy != nil {
 		pins = nil // only the feed's own host is ever dialled here, except the proxy, which is not pinned
 	}
 	dial := func(ctx context.Context, _, addr string) (net.Conn, error) { return f.dial(ctx, req, pins, addr) }
-	tlsConf := &tls.Config{RootCAs: f.RootCAs, MinVersion: tls.VersionTLS12}
-	if flex {
-		// Opt-in per feed, only after a failed verified attempt: pfb_download_fetch()'s Flex (pfblockerng.inc:22489-22496).
-		tlsConf.InsecureSkipVerify, tlsConf.MinVersion = true, tls.VersionTLS10
+	strict := &tls.Config{RootCAs: f.RootCAs, MinVersion: tls.VersionTLS12}
+	tlsConf := strict.Clone()
+	tlsConf.InsecureSkipVerify = req.SkipCertificateCheck
+	if req.AllowOldTLS {
+		tlsConf.MinVersion = tls.VersionTLS10
 	}
 	tr := &http.Transport{
 		DialContext:         dial,
@@ -234,7 +229,30 @@ func (f *Fetcher) transport(req Request, pins []netip.Addr, flex bool) *http.Tra
 		ForceAttemptHTTP2:   true,
 	}
 	if f.Proxy != nil {
-		tr.Proxy = http.ProxyURL(f.Proxy)
+		proxy := *f.Proxy
+		if proxy.Scheme == "https" {
+			// http.Transport would use the feed's TLS settings for the proxy too, which gets a login of its own: the connection to it is made here
+			strict.ServerName = proxy.Hostname()
+			if proxy.Port() == "" {
+				proxy.Host = net.JoinHostPort(proxy.Hostname(), "443")
+			}
+			proxy.Scheme = "http"
+			tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+				c, err := dial(ctx, network, addr)
+				if err != nil {
+					return nil, err
+				}
+				ctx, cancel := context.WithTimeout(ctx, connectTimeout)
+				defer cancel()
+				secure := tls.Client(c, strict)
+				if err := secure.HandshakeContext(ctx); err != nil {
+					c.Close()
+					return nil, err
+				}
+				return secure, nil
+			}
+		}
+		tr.Proxy = http.ProxyURL(&proxy)
 		tr.RegisterProtocol("ftp", ftpViaProxy{proxy: f.Proxy, dial: dial})
 	}
 	return tr
@@ -283,17 +301,6 @@ func withUser(target string, src *source, keep bool) string {
 	}
 	u.User = src.url.User
 	return u.String()
-}
-
-// tlsFailure is what cURL reports as 35, 51 or 60: a failed handshake or certificate check.
-func tlsFailure(err error) bool {
-	var cert *tls.CertificateVerificationError
-	var host x509.HostnameError
-	var authority x509.UnknownAuthorityError
-	var alert tls.AlertError
-	var record tls.RecordHeaderError
-	return errors.As(err, &cert) || errors.As(err, &host) || errors.As(err, &authority) ||
-		errors.As(err, &alert) || errors.As(err, &record)
 }
 
 // parseHeaders parses a request's "Name: value" headers.

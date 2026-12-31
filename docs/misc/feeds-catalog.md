@@ -162,7 +162,8 @@ A feed added by an older version has its key or login in its source. The upgrade
 
 - Only a source that is exactly a catalog feed's, with a value in place of each field, is moved. Any other stays as it is and keeps
   working.
-- A feed in the state FLEX stays as it is. Core never relaxes the certificate check for a feed with a set, so it could stop downloading.
+- A feed with **Skip Certificate Check** or **Allow TLS 1.0 and 1.1** stays as it is, and so does one in the former state FLEX, which had both. A feed
+  with a set can have neither, so it could stop downloading.
 - A value already in the set stays. A feed with another key keeps that key in its source. Of two keys, an enabled feed's goes first.
 - A firewall that sends its feeds by HA sync moves nothing on its own, because an older version on another firewall cannot read the new
   source. **Feeds > Credentials** then lists the feeds and has a button that moves them (`pfb_feed_credentials_move()`). Such a feed keeps its ID.

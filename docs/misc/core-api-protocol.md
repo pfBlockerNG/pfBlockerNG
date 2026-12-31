@@ -365,7 +365,7 @@ Core's native settings (issue #3842). Core holds them in memory, loaded from a [
   `ingest.sinkholeV6`, `ingest.dnsblLenient`, `extras.maxmindCsvDisabled`); the next save stores the settings without it. The API still refuses the name. Any other
   unknown field still stops the start. Likewise a field may map a legacy stored token to its current value, as
   `PfbConfig`'s read adapters do (#4060), or a field of before may become other fields
-  (#6583: `logging` of `policy/dnsbl` loads as `blockResponse` and `logBlocks`). A `geoip` feed with `state` `hold` loads as `enabled` in the same way (#5907).*
+  (#6583: `logging` of `policy/dnsbl` loads as `blockResponse` and `logBlocks`). A feed's `state` `flex` loads as `enabled` with `skipCertificateCheck` and `allowOldTls`, or without them when it has a credential set (#6582). A `geoip` feed with `state` `hold` loads as `enabled` in the same way (#5907).*
 - **Replay and restarts.** The `requestId` memory is the process's own. After a restart, a repeated
   `InitializeSettings` gets `conflict` (the settings are initialized) instead of the first result, and a repeated
   `SaveSettings` is applied again, over whatever was stored since. A client that does not know whether its save ran reads
@@ -735,6 +735,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `not_of_a_download` | | `a feed that is downloaded has no typed content` |
 | `not_of_a_feed_entry` | | `only a country and an AS number have one in a group: it belongs to the feed` |
 | `not_of_a_typed_feed` | | `a feed whose content is typed has no such setting: it downloads nothing` |
+| `not_with_a_credential_set` | | `a feed with a credential set needs a valid certificate and TLS 1.2 or later` |
 | `pattern_mismatch` | `pattern` (string) | `must match {pattern}` |
 | `platform_refused` | `detail` (string) | `{detail}` |
 | `platform_without_aliases` | | `this platform has no aliases` |
@@ -845,7 +846,9 @@ and groups refer to it. Firewall rule options and the DNSBL build options stay w
 | `name` | string `[A-Za-z0-9_]+` | unique in the type, not `DNSBLIP` or a GeoIP continent alias; what logs and reports show |
 | `typed`, `text` | bool, `false`; UTF-8 string, `""` | a feed whose content is typed (a Custom Source, issue #6130), and that content. In a DNSBL one, a domain with a leading dot is itself and all its subdomains, and may be a top-level domain, `.lan`. As Deny, one that the Public Suffix List has (`.com`, `.co.uk`; `.github.io` while `pslIncludePrivate` is on) is itself alone. Without the dot it is, as Permit, itself and its `www.` name, and as Deny itself alone: `tldWildcard` and `tldExclusions` are for downloaded feeds. Under an Adblock header a line with a leading dot is refused |
 | `content` (DNSBL only) | enum `domains`, `regex`, `tlds`; `domains` | what the `text` of a typed feed is a list of (issue #6162); a download has `domains`. `regex`: a line is an RE2 pattern and an optional description after a `#`. `tlds`: a line is a domain name suffix, which blocks or allows every name under it and itself, on the Public Suffix List or not; what follows a `#` is a comment |
-| `state` | enum `enabled` `hold` `flex`, `enabled` | of a downloaded feed only. On and off belong to a group's entry |
+| `state` | enum `enabled` `hold`, `enabled` | of a downloaded feed only. On and off belong to a group's entry. A save that sends the former `flex` is refused (`not_allowed`, issue #6582) |
+| `skipCertificateCheck` | bool, `false` | of a downloaded feed only, not beside `credential` (`not_with_a_credential_set`): any certificate is taken, over TLS 1.2 or later (issue #6582) |
+| `allowOldTls` | bool, `false` | of a downloaded feed only, not beside `credential`: TLS 1.0 and 1.1 are taken too. The certificate must still be valid. Both settings hold from the first attempt and for the servers that the feed redirects to, but never for an HTTPS proxy. They do nothing for a transfer without TLS |
 | `updateFrequency` | enum `Never` `01hour` `02hours` `03hours` `04hours` `06hours` `08hours` `12hours` `EveryDay` `Weekly`, `Never` | of a typed feed: how often its domain names are looked up. While the text of an IP type has a domain name, `Never` is refused; else it says nothing |
 | `ownTime`, `weekday`, `hour`, `minute` | bool, `false`; as in [`schedule`](#projection-schedule) | a time of its own instead of the Default Schedule |
 | `format` | enum `auto` `rsync`, and `regex` in an IP type; `auto` | of a downloaded feed only |
@@ -925,7 +928,7 @@ a header's value, stands for the value of the set's field, percent-encoded in th
 are stored, so a secret belongs in the set. Core puts the values in place only in the request; its logs, issues and files name the template. Headers and Basic credentials need a set and an `http(s)://` url; a header
 is named once, is none the download sets itself (`Host`, `Connection`, `If-None-Match`, `Range`, ...), and `Authorization`
 excludes Basic credentials. They are sent to the feed's own scheme, host and port, and to the same host after a redirect from `http` on
-port 80 to `https` on port 443; no other redirect gets them, nor does a later `http` hop. Flex does not apply to such a feed. One
+port 80 to `https` on port 443; no other redirect gets them, nor does a later `http` hop. Such a feed always needs a valid certificate and TLS 1.2 or later: `skipCertificateCheck` and `allowOldTls` are refused beside a set, and do nothing for a feed that got its set from the catalog since. One
 whose set is missing or lacks a value is accepted (only [`--check-settings`](#checking-a-whole-settings-document-offline) refuses it) but not run: it makes no request, its last list stays, no failure is counted, and the
 Update reports the issue `credential_missing`, whose `credential` names the set and the fields. The feed stays pending, so the Update after
 the value is filled in runs it; a Reload still parses its saved download.

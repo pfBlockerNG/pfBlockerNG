@@ -188,6 +188,11 @@ func checkFeed(item map[string]any) []FieldError {
 	if why := checkCredential(item); why != nil {
 		return []FieldError{at("credential", why)}
 	}
+	for _, weak := range []string{"skipCertificateCheck", "allowOldTls"} {
+		if item["credential"] != "" && item[weak] == true {
+			return []FieldError{at(weak, notWithCredentialSet.With())}
+		}
+	}
 	switch {
 	case item["credentials"] != "" && !schemeURL.MatchString(url):
 		return []FieldError{at("credentials", credentialsNeedScheme.With())}

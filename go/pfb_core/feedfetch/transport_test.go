@@ -1,7 +1,7 @@
 package feedfetch_test
 
-// Transfer behaviour pinned beside the parity corpus. TLS Flex and the system proxy are corpus rows now (tls-*, proxy-*,
-// proxy-credentials-*); what stays here is Core's own side of them: Flex over a pinned address, the proxy's
+// Transfer behaviour pinned beside the parity corpus. A skipped certificate check and the system proxy are corpus rows now (tls-*, proxy-*,
+// proxy-credentials-*); what stays here is Core's own side of them: the skipped check over a pinned address, the proxy's
 // credentials sent on the first request (PHP sends none, a documented divergence), a body over the ceiling without a
 // declared length, and the rsync wall deadline (#2876).
 
@@ -53,7 +53,7 @@ func port(t *testing.T, raw string) string {
 	return u.Port()
 }
 
-func TestAnUntrustedCertificateFailsUnlessFlexDowngrades(t *testing.T) {
+func TestAnUntrustedCertificateFailsUnlessTheCheckIsSkipped(t *testing.T) {
 	var mu sync.Mutex
 	served := 0
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -68,13 +68,13 @@ func TestAnUntrustedCertificateFailsUnlessFlexDowngrades(t *testing.T) {
 	f, feed := fetcherFor(t)
 	res := f.Ingest(context.Background(), feed, feedfetch.Request{URL: target, Timeout: 10 * time.Second})
 	if res.OK || res.Reason != "curl_incomplete" || published(t, feed) != "<none>" || served != 0 {
-		t.Fatalf("without flex an untrusted certificate must fail every attempt: %+v, published %q, served %d",
+		t.Fatalf("an untrusted certificate must fail every attempt: %+v, published %q, served %d",
 			res, published(t, feed), served)
 	}
 
-	res = f.Ingest(context.Background(), feed, feedfetch.Request{URL: target, Timeout: 10 * time.Second, Flex: true})
+	res = f.Ingest(context.Background(), feed, feedfetch.Request{URL: target, Timeout: 10 * time.Second, SkipCertificateCheck: true})
 	if !res.OK || published(t, feed) != "tls\n" {
-		t.Fatalf("flex must downgrade verification after the first failure: %+v, published %q", res, published(t, feed))
+		t.Fatalf("a skipped check must take any certificate: %+v, published %q", res, published(t, feed))
 	}
 
 	trusted, feed2 := fetcherFor(t)

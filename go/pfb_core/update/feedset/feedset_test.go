@@ -96,6 +96,15 @@ func TestReadGivesEachFeedOnce(t *testing.T) {
 	}
 }
 
+// Scenario (issue #6582): a download gets each of its two TLS settings, and neither for the other.
+func TestReadTheTLSSettingsOfADownload(t *testing.T) {
+	set := Read(snapshot(t, fmt.Sprintf(`{"feeds/ipv4": {"feeds": [%s, %s], "groups": [{"name": "G", "action": "Deny_Both", "listClass": "deny", "entries": [{"ref": %q}, {"ref": %q}]}]}}`,
+		feed(idA, "A", `, "skipCertificateCheck": true`), feed(idB, "B", `, "allowOldTls": true`), idA, idB), nil), "")
+	if a, b := set.Lists[0], set.Lists[1]; !a.SkipCertificateCheck || a.AllowOldTLS || b.SkipCertificateCheck || !b.AllowOldTLS {
+		t.Errorf("A = %+v, B = %+v; want the skipped check for A alone and old TLS for B alone", a, b)
+	}
+}
+
 func TestReadADownload(t *testing.T) {
 	sets := map[string]map[string]any{"credentials": {"sets": []any{map[string]any{"id": "one", "values": []any{map[string]any{"name": "key", "value": "s3cret"}}}}}}
 	set := Read(snapshot(t, fmt.Sprintf(`{"feeds/ipv4": {"feeds": [%s, %s, %s], "groups": [{"name": "G", "action": "Deny_Both", "listClass": "deny", "entries": [{"ref": %q}, {"ref": %q}, {"ref": %q}]}]}}`,

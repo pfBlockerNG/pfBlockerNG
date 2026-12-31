@@ -206,7 +206,13 @@ function pfb_feed_posted(array $post, string $gtype, array $stored, array $with)
 				$errors[] = pfb_text('feed.error.address', ['reason' => $refusal]);
 			}
 		}
-		$feed += $source + ['state' => in_array($text('state'), ['Enabled', 'Hold', 'Flex'], TRUE) ? $text('state') : 'Enabled'];
+		$feed += $source + ['state' => $text('state') === 'Hold' ? 'Hold' : 'Enabled'];
+		foreach (PFB_FEED_TLS_CELLS as $cell) {
+			$feed[$cell] = $text($cell) === 'on' ? 'on' : '';
+			if ($feed[$cell] === 'on' && ($feed['credential'] ?? '') !== '') {
+				$errors[] = pfb_text('feed.tls.credential_set');
+			}
+		}
 		$interface = $text('srcint');
 		if ($interface !== '' && !in_array($interface, $with['interfaces'], TRUE) && $interface !== ($stored['srcint'] ?? '')) {
 			$errors[] = pfb_text('feed.error.interface');
@@ -781,10 +787,14 @@ function pfb_feeds_rows_html(string $gtype): string {
 		$kinds = [PFB_FEED_TYPED => pfb_text_html('feeds.kind.typed'), PFB_FEED_CATALOG => pfb_text_html('feeds.kind.catalog'),
 			PFB_FEED_VARIANT => pfb_text_html('feeds.kind.variant'), PFB_FEED_OWN => pfb_text_html('feeds.kind.own')];
 		$frequency = $kind === PFB_FEED_TYPED && $gtype === 'dnsbl' ? '' : pfb_feed_frequencies(FALSE)[$feed['cron'] ?? ''] ?? pfb_text('feed.frequency.never');
-		$state = match ($feed['state'] ?? '') { 'Hold' => ' (' . pfb_text_html('feed.state.hold') . ')', 'Flex' => ' (' . pfb_text_html('feed.state.flex') . ')', default => '' };
+		$state = ($feed['state'] ?? '') === 'Hold' ? ' (' . pfb_text_html('feed.state.hold') . ')' : '';
+		$marks = implode('', array_map(static fn(string $cell): string => '<div><i class="fa-solid fa-triangle-exclamation text-warning" aria-hidden="true"></i> ' . match ($cell) {
+			'skip_cert' => pfb_text_html('feed.skip_cert.mark'),
+			'old_tls'   => pfb_text_html('feed.old_tls.mark'),
+		} . '</div>', pfb_feed_tls_cells($feed)));
 		$delete = $uses !== [] ? '' : ' <button type="submit" name="delete" value="' . htmlspecialchars($feed['id']) . '" class="btn btn-xs btn-danger" aria-label="'
 			. pfb_text_html('feeds.delete.label', ['name' => (string) ($feed['name'] ?? '')]) . '"><i class="fa-solid fa-trash-can icon-embed-btn no-confirm" aria-hidden="true"></i>' . pfb_text_html('common.delete') . '</button>';
-		$html .= "<tr><td><a href=\"" . htmlspecialchars(pfb_feed_url($gtype, $feed['id'])) . "\">{$name}</a></td><td>{$kinds[$kind]}</td><td class=\"pfb-address\">"
+		$html .= "<tr><td><a href=\"" . htmlspecialchars(pfb_feed_url($gtype, $feed['id'])) . "\">{$name}</a>{$marks}</td><td>{$kinds[$kind]}</td><td class=\"pfb-address\">"
 			. match (TRUE) {
 				$kind === PFB_FEED_TYPED       => '',
 				($feed['credential'] ?? '') !== '' => htmlspecialchars((string) ($feed['url'] ?? '')),	// the browser would ask for it without the account

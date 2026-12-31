@@ -3361,7 +3361,7 @@ const PFB_CORE_SETTINGS_SQLITE_WAIT_MS = 500;
 const PFB_CORE_FEED_PROJECTIONS = ['feeds/ipv4', 'feeds/ipv6', 'feeds/dnsbl'];
 // The Groups editor's update frequencies, which are also those of DNSBL Category, and its feed states (native => stored)
 const PFB_CORE_FEED_CRON = ['Never', '01hour', '02hours', '03hours', '04hours', '06hours', '08hours', '12hours', 'EveryDay', 'Weekly'];
-const PFB_CORE_FEED_STATES = ['enabled' => 'Enabled', 'disabled' => 'Disabled', 'hold' => 'Hold', 'flex' => 'Flex'];
+const PFB_CORE_FEED_STATES = ['enabled' => 'Enabled', 'disabled' => 'Disabled', 'hold' => 'Hold'];
 // Kept in $pfb like the other runtime paths, so a unit test points them at its own files. The socket's directory and the socket are
 // open to unbound's group (0750, 0660; issue #4250), which pfB-DNS runs in; without that user they are root's alone (0700, 0600).
 $pfb['core_socket'] = '/var/run/pfb_core/api.sock';
@@ -21673,7 +21673,7 @@ function pfblockerng_plugin_xmlrpc_recv($new_sections) {
 	try {
 		$stored                            = pfb_sync_stored_sections([...array_values(PFB_FEEDS_SECTIONS), ...array_values(PFB_GROUPS_SECTIONS), 'pfblockerngdnsblsettings']);
 		$new_sections['installedpackages'] = pfb_sync_incoming_now($new_sections['installedpackages'], $stored);
-		$new_sections['installedpackages'] = pfb_sync_lists_local($new_sections['installedpackages'], $stored);
+		$new_sections['installedpackages'] = pfb_sync_lists_local($new_sections['installedpackages'], pfb_sync_incoming_feeds($stored));
 		if (is_array($new_sections['installedpackages']['pfblockerngipsettings']['config'][0] ?? NULL)) {
 			// the installer reads the alias of 2.x where this key is absent, as it is on a peer that never had it
 			$new_sections['installedpackages']['pfblockerngipsettings']['config'][0] += isset(PfbConfig::readSection(PFB_SECTIONS['ip'])['v4suppression']) ? ['v4suppression' => ''] : [];
