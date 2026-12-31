@@ -8,7 +8,7 @@ use PHPUnit\Framework\TestCase;
  * ADR-29 Phase 8 — www/ group C gateway routing tests.
  *
  * Covers the pages routed in Phase 8:
- *   - pfblockerng_alerts.php   (pfblockerngglobal: foreign section; tld_wildcard_exclusion/global_log: registered)
+ *   - pfblockerng_alerts.php   (pfblockerngglobal: foreign section; tld_wildcard_exclusion/block_response: registered)
  *   - pfblockerng_sync.php     (pfblockerngsync/config/0: foreign section)
  *   - pfblockerng_software.php (pfb_software_check: registered)
  *   - pfblockerng_log.php      (no pfblockerng* config access — no routing work)
@@ -93,30 +93,14 @@ final class WwwGroupCGatewayTest extends TestCase
 		$this->assertSame(PfbToggle::Off, PfbConfig::read('gen/pfb_software_check'), 'after write "off" -> Off');
 	}
 
-	/**
-	 * global_log round-trip: write a logging mode string, read it back.
-	 *
-	 * Initial state is the registered default 'disabled_log' (Null Blocking,
-	 * logging) -- issue #3288's fresh-install default, retiring the '' no-override
-	 * sentinel entirely; the round-trip behaviour itself (write X, read back X)
-	 * is unchanged.
-	 */
-	public function testGlobalLogRoundTrips(): void
+	/** Issue #6583: Off is stored as a word, so that an empty or a missing cell reads as the default, On. */
+	public function testBlockLogRoundTrips(): void
 	{
-		// Before: absent → the registered default 'disabled_log'.
-		$this->assertSame('disabled_log', PfbConfig::read('dnsbl/global_log'), 'initial absent -> "disabled_log"');
-
-		// When: write 'enabled'.
-		PfbConfig::write('dnsbl/global_log', 'enabled');
-
-		// Then: read back 'enabled'.
-		$this->assertSame('enabled', PfbConfig::read('dnsbl/global_log'), 'after write "enabled" -> "enabled"');
-
-		// When: write 'disabled_log'.
-		PfbConfig::write('dnsbl/global_log', 'disabled_log');
-
-		// Then: read back 'disabled_log'.
-		$this->assertSame('disabled_log', PfbConfig::read('dnsbl/global_log'), 'after write "disabled_log" -> "disabled_log"');
+		$this->assertSame('on', PfbConfig::read('dnsbl/block_log'), 'before: absent is the default');
+		PfbConfig::write('dnsbl/block_log', 'off');
+		$this->assertSame('off', PfbConfig::read('dnsbl/block_log'));
+		PfbConfig::write('dnsbl/block_log', 'on');
+		$this->assertSame('on', PfbConfig::read('dnsbl/block_log'));
 	}
 
 	/**

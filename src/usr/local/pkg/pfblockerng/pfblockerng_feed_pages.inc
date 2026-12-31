@@ -655,7 +655,7 @@ function pfb_group_prefill(string $gtype, string $action, string $what, array $g
 	$at = current(array_filter(array_keys($names), static fn(int $n): bool => $into !== NULL ? $into !== '' && $names[$n] === $into
 		: preg_match("/^{$name}(_\d+)?$/D", $names[$n]) === 1 && preg_match($opposite, (string) ($groups[$n]['action'] ?? '')) !== 1));
 	$group = $at !== FALSE ? $groups[$at] : ['aliasname' => pfb_feed_free_name($name, $names), 'description' => pfb_catalog_categories($gtype)[$category]['description'] ?? '',
-		'action' => $gtype === 'dnsbl' ? 'unbound' : ($feed['permit'] ? 'Disabled' : PFB_CATEGORY_ACTIONS[$category] ?? 'Disabled'), 'logging' => 'default'];
+		'action' => $gtype === 'dnsbl' ? 'unbound' : ($feed['permit'] ? 'Disabled' : PFB_CATEGORY_ACTIONS[$category] ?? 'Disabled'), 'block_response' => 'default', 'block_log' => 'default'];
 	$rows = [];
 	if (!in_array($what, array_map('pfb_entry_ref', is_array($group['item'] ?? NULL) ? $group['item'] : []), TRUE)) {	// off, when it first needs a key or a credential set
 		$stored = array_column(array_filter(pfb_shared_feeds_stored("feeds/{$gtype}", 0), 'is_array'), NULL, 'id');
@@ -982,7 +982,7 @@ function pfb_group_choices(string $gtype, array $group): array {
 	$sort = ['sort' => pfb_text('group.sort.auto'), 'no-sort' => pfb_text('group.sort.manual')];
 	if ($gtype === 'dnsbl') {
 		return ['action' => ['Disabled' => pfb_text('common.disabled'), 'unbound' => pfb_text('common.enable')], 'sort' => $sort,
-			'order' => ['default' => pfb_text('common.default_choice'), 'primary' => pfb_text('group.order.primary')], 'logging' => ['default' => pfb_text('common.default_choice')] + pfb_dnsbl_mechanism_labels()];
+			'order' => ['default' => pfb_text('common.default_choice'), 'primary' => pfb_text('group.order.primary')]] + pfb_dnsbl_group_block_choices();
 	}
 	$protocols = ['any' => pfb_text('rules.protocol.any')] + get_ipprotocols();
 	$gateways = pfb_get_gateways(...array_filter([$group['agateway_in'] ?? '', $group['agateway_out'] ?? ''], 'is_string'));
@@ -1007,8 +1007,8 @@ function pfb_group_settings_shown(string $gtype, array $group): array {
 	foreach (pfb_group_choices($gtype, $group) as $key => $choices) {
 		$shown[$key] = isset($choices[$cell($key)]) ? $cell($key) : (string) array_key_first($choices);
 	}
-	if (isset($shown['logging']) && isset($group['aliasname'])) {
-		$shown['logging'] = pfb_dnsbl_group_logging($group['logging'] ?? NULL, (bool) ($pfb['dnsbl_policy_legacy'] ?? FALSE));
+	if ($gtype === 'dnsbl' && isset($group['aliasname'])) {
+		[$shown['block_response'], $shown['block_log']] = pfb_dnsbl_block_cells($group, 'logging', (bool) ($pfb['dnsbl_policy_legacy'] ?? FALSE));
 	}
 	foreach (['aliasname', 'description', ...$aliases] as $key) {
 		$shown[$key] = $cell($key);
@@ -1087,7 +1087,7 @@ function pfb_group_save(array $post, string $gtype, int $rowid): array {
 	}
 	$items = is_array($old['item'] ?? NULL) ? $old['item'] : [];
 	[$new['item'], $feeds, $wrong] = pfb_group_entries($rows, $gtype, $items, $feeds, pfb_list_script_options('ip', pfb_list_scripts_core(), $items));
-	$group = $new + $old;
+	$group = $new + array_diff_key($old, ['logging' => 0]);	// issue #6583: the one setting of an earlier version
 	$renamed = $renamed && $loaded !== '' && !in_array($loaded, $others, TRUE);	// of a stored pair with one name, the policies and the open failures are not this one's
 	$policies = $gtype === 'dnsbl' && $renamed ? ['policy/clients' => pfb_policy_clients_renamed($loaded, $name)] : [];	// Core refuses a policy that names a group which is gone
 	$errors = [...$errors, ...$wrong] ?: pfb_feeds_faults($gtype, $feeds, array_replace($groups, [$at => $group]), $policies);
@@ -1377,7 +1377,7 @@ function pfb_policy_permit_add(string $policy, string $option, string $line, arr
 	if ($own === NULL) {
 		$own = pfb_policy_group_name($policy);
 		config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS['dnsbl'] . '/config', [...pfb_shared_feeds_stored('feeds/dnsbl', 1),
-			['aliasname' => $own, 'description' => '', 'action' => 'unbound', 'sort' => 'no-sort', 'logging' => 'default', 'order' => 'default', 'filter_top1m' => '', 'item' => []]]);
+			['aliasname' => $own, 'description' => '', 'action' => 'unbound', 'sort' => 'no-sort', 'block_response' => 'default', 'block_log' => 'default', 'order' => 'default', 'filter_top1m' => '', 'item' => []]]);
 		$clients = pfb_core_policy_clients_settings();
 		pfb_policy_clients_put($clients, ['policyOnlyGroups' => [...$clients['policyOnlyGroups'], ['group' => $own]],
 			'policies' => array_map(static fn(array $p): array => $p['id'] === $policy ? ['dnsblGroups' => [...$p['dnsblGroups'], ['group' => $own]]] + $p : $p, $clients['policies'])] + $clients);

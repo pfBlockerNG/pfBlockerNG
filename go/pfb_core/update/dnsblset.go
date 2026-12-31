@@ -108,7 +108,7 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 	var ssRefused []string
 	invalid, refused := map[string]int{}, map[string]bool{}
 	if enabled {
-		set = dnsbl.Set{BuiltinLogFlag: mechanismFlag(settingText(policy, "logging")), Top1mEnabled: settingBool(policy, "top1m"),
+		set = dnsbl.Set{BuiltinLogFlag: logFlag(policy), Top1mEnabled: settingBool(policy, "top1m"),
 			TLDWildcard: settingBool(in.Settings["dns"], "tldWildcard"), TLDExclusions: settingItems(policy["tldExclusions"], "domain")}
 		if set.Top1mEnabled {
 			b, err := os.ReadFile(s.Top1m)
@@ -414,7 +414,7 @@ func dnsblFeeds(settings map[string]map[string]any) []dnsblSource {
 		gp := policy[g.Name]
 		var list, typed []dnsblSource
 		for _, u := range g.Uses {
-			f := dnsblSource{dnsbl.Feed{Name: u.Name, Group: "DNSBL_" + g.Name, LogFlag: mechanismFlag(settingText(gp, "logging")), Mode: "deny",
+			f := dnsblSource{dnsbl.Feed{Name: u.Name, Group: "DNSBL_" + g.Name, LogFlag: logFlag(gp), Mode: "deny",
 				Top1m: settingBool(gp, "top1mFilter")}, u.List.Stem}
 			if u.Mode != "" {
 				f.Mode = u.Mode
@@ -593,12 +593,20 @@ func (s DNSBLSet) writeDNSBLIP(lists []dnsblipList) ([]GeoSet, error) {
 	return sets, nil
 }
 
-// mechanismFlag is a DNSBL logging mechanism as the manifest's log flag.
-func mechanismFlag(mechanism string) string {
-	if flag, ok := map[string]string{"disabled": "2", "nxdomain_log": "3", "nxdomain": "4", "nodata_log": "5", "nodata": "6"}[mechanism]; ok {
-		return flag
+// logFlag is how m, a DNSBL group, a policy or the global setting, answers and logs a block, as the manifest's log flag. The null address
+// with logging, 0, is also what a group that policy/dnsbl does not list has.
+func logFlag(m map[string]any) string {
+	logged, silent := "0", "2"
+	switch settingText(m, "blockResponse") {
+	case "nxdomain":
+		logged, silent = "3", "4"
+	case "nodata":
+		logged, silent = "5", "6"
 	}
-	return "0"
+	if m["logBlocks"] == false {
+		return silent
+	}
+	return logged
 }
 
 func settingText(m map[string]any, key string) string { v, _ := m[key].(string); return v }

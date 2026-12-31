@@ -1,4 +1,4 @@
-"""DNSBL mechanism selection, Default/Override policy, and group inheritance.
+"""The answer to a blocked name and its logging: the global settings, Default/Override, and the groups' own choices.
 
 Exercise real rendered controls and persisted choices across current and legacy
 configurations. Global policy changes must not erase saved group choices.
@@ -17,7 +17,17 @@ from .. import helpers
 from .render_oracle import evaluate_render
 from .test_category import DNSBL_GROUPS, _page_url, _restore_node, _seed_three_rows, _snapshot_node
 from .test_category_edit import CFG_DNSBL, _del_rowid, _dnsbl_payload, _free_rowid, _post_form
-from .test_category_edit_new_group_logging_default import _legacy_no_override_system, _seed_raw_legacy_dnsbl_group
+from .test_category_edit_new_group_logging_default import (
+    _SETTINGS,
+    FORMER_GLOBAL_CFG,
+    GLOBAL_LOG_MODE_CFG,
+    _legacy_no_override_system,
+    _seed_raw_legacy_dnsbl_group,
+    block_fields,
+    dnsbl_policy,
+    selected_block,
+    stored_block,
+)
 from .test_dns_stats_review import _stats_data
 from .webui import looks_like_login_page
 
@@ -26,11 +36,9 @@ if TYPE_CHECKING:
 
 DNSBL_PAGE = "/pfblockerng/pfblockerng_dnsbl.php"
 CATEGORY_EDIT_DNSBL_PAGE = "/pfblockerng/pfblockerng_category_edit.php?type=dnsbl"
-GLOBAL_LOG_CFG = "installedpackages/pfblockerngdnsblsettings/config/0/global_log"
-GLOBAL_LOG_MODE_CFG = "installedpackages/pfblockerngdnsblsettings/config/0/global_log_mode"
 
-# The six concrete mechanisms (issue #3288's vocabulary; issue #4053 removed the WebServer/VIP `enabled`).
-_CONCRETE_MECHANISMS = ("disabled_log", "disabled", "nxdomain_log", "nxdomain", "nodata_log", "nodata")
+# The answers of **Block Response** and their labels (issue #6583; #4053 removed the block page `enabled`).
+_RESPONSES = {"null": "Null address", "nxdomain": "NXDOMAIN", "nodata": "NODATA"}
 
 POST_TIMEOUT = 120.0
 
@@ -64,18 +72,14 @@ def _selected_value(select_block: str) -> str | None:
 
 
 @pytest.mark.ui_render
-def test_global_log_select_exposes_only_the_six_concrete_mechanisms(webui: WebUI) -> None:
-    """issue #3288: ``global_log`` is now ALWAYS a concrete mechanism -- the empty
-    'No Global mode' no-override token is GONE (split into the new
-    ``global_log_mode`` Default/Override selector below)."""
+def test_the_dnsbl_page_offers_the_three_answers_and_a_log_switch(webui: WebUI) -> None:
+    """**Block Response** offers the three answers alone, and **Log blocks** is a checkbox (issue #6583)."""
     resp = webui.get(DNSBL_PAGE)
     result = evaluate_render(DNSBL_PAGE, resp.status_code, resp.text, ("Clients That Bypass DNSBL",))
     assert result.ok, f"Tier-A render oracle failed for the DNSBL page: {result.detail}"
-
-    values = _option_values(_select_block(resp.text, "global_log"))
-    assert values == set(_CONCRETE_MECHANISMS), (
-        f"global_log select must expose exactly the six concrete mechanisms, got {sorted(values)!r}"
-    )
+    assert _option_labels(_select_block(resp.text, "block_response")) == _RESPONSES
+    box = re.search(r'<input\b[^>]*\bname="block_log"[^>]*>', resp.text)
+    assert box is not None and 'type="checkbox"' in box.group(0), "Log blocks must be a checkbox"
 
 
 @pytest.mark.ui_render
@@ -92,19 +96,13 @@ def test_global_log_mode_select_exposes_default_and_override(webui: WebUI) -> No
 
 
 @pytest.mark.ui_render
-def test_category_edit_logging_select_exposes_default_and_six_concrete(webui: WebUI) -> None:
-    """issue #3288: the per-group Logging/Blocking Mode select gains the new
-    'default' token (live inheritance of the global mechanism) alongside the
-    six concrete mechanisms; it must never carry the removed empty
-    no-override value (a group cannot defer to itself)."""
+def test_the_group_editor_offers_default_beside_each_choice(webui: WebUI) -> None:
+    """A DNSBL group can take each global setting (``default``) or has its own choice (issues #3288, #6583)."""
     resp = webui.get(CATEGORY_EDIT_DNSBL_PAGE)
     result = evaluate_render(CATEGORY_EDIT_DNSBL_PAGE, resp.status_code, resp.text, ("Entries",))
     assert result.ok, f"Tier-A render oracle failed for the DNSBL category-edit page: {result.detail}"
-
-    values = _option_values(_select_block(resp.text, "logging"))
-    assert values == {"default", *_CONCRETE_MECHANISMS}, (
-        f"logging select must expose 'default' plus the six concrete mechanisms, got {sorted(values)!r}"
-    )
+    assert _option_values(_select_block(resp.text, "block_response")) == {"default", *_RESPONSES}
+    assert _option_values(_select_block(resp.text, "block_log")) == {"default", "on", "off"}
 
 
 # --------------------------------------------------------------------------- #
@@ -133,101 +131,54 @@ def test_global_log_mode_persists_and_renders_selected(webui: WebUI, smoke_vm: h
 
 
 @pytest.mark.ui_e2e
-def test_global_log_always_concrete_persists_across_all_six_and_renders_selected(
-    webui: WebUI, smoke_vm: helpers.SmokeVM
-) -> None:
-    """issue #3288: global_log now always holds ONE of the six concrete
-    mechanisms (never the removed empty no-override token). Extends the
-    #3243/#3285 NODATA-only coverage to the full vocabulary now that '' is no
-    longer a legal stored value for this field."""
+def test_each_answer_is_saved_with_and_without_logging(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """Every answer is stored and shown again, and the log switch does not change it (issue #6583)."""
     vm = smoke_vm
-    original = helpers.config_get_state(vm, GLOBAL_LOG_CFG)
-    try:
-        for token in _CONCRETE_MECHANISMS:
-            resp = webui.post(DNSBL_PAGE, {"global_log": token}, timeout=POST_TIMEOUT)
-            assert not looks_like_login_page(resp.text), f"global_log={token} POST returned the login form"
-            stored = helpers.config_get(vm, GLOBAL_LOG_CFG)
-            assert stored == token, f"global_log must store {token!r} verbatim, got {stored!r} (coerced away)"
-
-            reload = webui.get(DNSBL_PAGE)
-            selected = _selected_value(_select_block(reload.text, "global_log"))
-            assert selected == token, f"reload must render {token!r} selected, got {selected!r}"
-    finally:
-        helpers.config_restore_state(vm, GLOBAL_LOG_CFG, original)
+    with dnsbl_policy(vm, mode="default", block=("null", "on")):
+        for response, log in ((r, x) for r in ("nxdomain", "nodata", "null") for x in ("off", "on")):
+            # A checkbox that is off posts nothing, which the page reads as an empty value
+            posted = {"block_response": response, "block_log": "on" if log == "on" else ""}
+            resp = webui.post(DNSBL_PAGE, posted, timeout=POST_TIMEOUT)
+            assert not looks_like_login_page(resp.text), f"{response}/{log} POST returned the login form"
+            assert stored_block(vm, _SETTINGS) == (response, log)
+            assert selected_block(webui.get(DNSBL_PAGE).text) == (response, "on" if log == "on" else None)
 
 
 @pytest.mark.ui_e2e
-def test_category_edit_logging_nodata_tokens_persist(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
-    """POSTing logging=nodata_log/nodata on a DNSBL group is ACCEPTED (not coerced
-    to the select-options default), mirroring the existing
-    coverage in test_category_edit.test_dnsbl_logging_select_valid_and_bogus_coerces_to_default."""
+def test_changing_the_global_settings_never_touches_the_groups_choices(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """What counts for a group is worked out when it is read, so a change of the global settings writes no group."""
     vm = smoke_vm
-    rowid = _free_rowid(vm, CFG_DNSBL)
-    cfg = f"{CFG_DNSBL}/{rowid}/logging"
+    own_rowid = _free_rowid(vm, CFG_DNSBL)
     try:
-        for token in ("nodata_log", "nodata"):
-            _post_form(webui, _dnsbl_payload(rowid, "smoke3288nodata", logging=token))
-            got = helpers.config_get(vm, cfg)
-            assert got == token, f"logging must store {token!r} verbatim, got {got!r} (coerced to the default)"
-    finally:
-        _del_rowid(vm, CFG_DNSBL, rowid)
-
-
-@pytest.mark.ui_e2e
-def test_changing_global_mechanism_never_touches_group_stored_values(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
-    """issue #3288: resolution (Default inheritance / Override) is LIVE --
-    computed at read/render time -- never baked into a group's own stored
-    'logging' value. Changing the global mechanism AND/OR mode must never
-    write to any group's config, regardless of which policy is active."""
-    vm = smoke_vm
-    explicit_rowid = _free_rowid(vm, CFG_DNSBL)
-    try:
-        _post_form(webui, _dnsbl_payload(explicit_rowid, "smoke3288untouched", logging="nxdomain_log"))
+        _post_form(webui, _dnsbl_payload(own_rowid, "smoke3288untouched", **block_fields("nxdomain", "on")))
         default_rowid = _free_rowid(vm, CFG_DNSBL)
         try:
-            _post_form(webui, _dnsbl_payload(default_rowid, "smoke3288defaultuntouched", logging="default"))
-            explicit_cfg = f"{CFG_DNSBL}/{explicit_rowid}/logging"
-            default_cfg = f"{CFG_DNSBL}/{default_rowid}/logging"
-            assert helpers.config_get(vm, explicit_cfg) == "nxdomain_log", "seed did not land the explicit choice"
-            assert helpers.config_get(vm, default_cfg) == "default", "seed did not land the 'default' token"
-
-            mode_original = helpers.config_get_state(vm, GLOBAL_LOG_MODE_CFG)
-            mechanism_original = helpers.config_get_state(vm, GLOBAL_LOG_CFG)
-            try:
-                for mode, mechanism in (("override", "nodata_log"), ("default", "disabled"), ("override", "nxdomain")):
-                    resp = webui.post(
-                        DNSBL_PAGE, {"global_log_mode": mode, "global_log": mechanism}, timeout=POST_TIMEOUT
-                    )
-                    assert not looks_like_login_page(resp.text), f"mode={mode}/mechanism={mechanism} POST failed"
+            default = block_fields("default", "default")
+            _post_form(webui, _dnsbl_payload(default_rowid, "smoke3288defaultuntouched", **default))
+            with dnsbl_policy(vm, mode="default", block=("null", "on")):
+                for mode, response in (("override", "nodata"), ("default", "null"), ("override", "nxdomain")):
+                    posted = {"global_log_mode": mode, "block_response": response, "block_log": ""}
+                    resp = webui.post(DNSBL_PAGE, posted, timeout=POST_TIMEOUT)
+                    assert not looks_like_login_page(resp.text), f"{posted} POST failed"
                     assert helpers.config_get(vm, GLOBAL_LOG_MODE_CFG) == mode
-                    assert helpers.config_get(vm, GLOBAL_LOG_CFG) == mechanism
-                    # The two groups' OWN stored choices are untouched by every global transition.
-                    assert helpers.config_get(vm, explicit_cfg) == "nxdomain_log", (
-                        f"an explicit group choice must survive a global change to mode={mode}/mechanism={mechanism}"
-                    )
-                    assert helpers.config_get(vm, default_cfg) == "default", (
-                        f"a 'default' group token must survive a global change to mode={mode}/mechanism={mechanism} "
-                        "(Default is live inheritance, never copied into the group when the global changes)"
-                    )
-            finally:
-                helpers.config_restore_state(vm, GLOBAL_LOG_MODE_CFG, mode_original)
-                helpers.config_restore_state(vm, GLOBAL_LOG_CFG, mechanism_original)
+                    assert stored_block(vm, _SETTINGS) == (response, "off")
+                    assert stored_block(vm, f"{CFG_DNSBL}/{own_rowid}") == ("nxdomain", "on"), posted
+                    assert stored_block(vm, f"{CFG_DNSBL}/{default_rowid}") == ("default", "default"), posted
         finally:
             _del_rowid(vm, CFG_DNSBL, default_rowid)
     finally:
-        _del_rowid(vm, CFG_DNSBL, explicit_rowid)
+        _del_rowid(vm, CFG_DNSBL, own_rowid)
 
 
 @pytest.mark.ui_e2e
 def test_dnsbl_page_renders_registered_defaults_when_absent(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
     """A genuinely empty DNSBL domain uses the fresh Null/Default policy."""
     vm = smoke_vm
-    settings_path = GLOBAL_LOG_CFG.rsplit("/", 1)[0]
-    snapshots = {path: _snapshot_node(vm, path) for path in (settings_path, CFG_DNSBL)}
+    snapshots = {path: _snapshot_node(vm, path) for path in (_SETTINGS, CFG_DNSBL)}
     try:
         result = helpers.php_eval(
             vm,
-            f"config_del_path({helpers._php_str(settings_path)}); "
+            f"config_del_path({helpers._php_str(_SETTINGS)}); "
             f"config_del_path({helpers._php_str(CFG_DNSBL)}); "
             "write_config('pfBlockerNG smoke: empty DNSBL domain'); echo 'OK';",
         )
@@ -235,9 +186,9 @@ def test_dnsbl_page_renders_registered_defaults_when_absent(webui: WebUI, smoke_
         resp = webui.get(DNSBL_PAGE)
         rendered = evaluate_render(DNSBL_PAGE, resp.status_code, resp.text, ("Clients That Bypass DNSBL",))
         assert rendered.ok, f"fresh DNSBL page failed to render: {rendered.detail}"
-        assert _selected_value(_select_block(resp.text, "global_log")) == "disabled_log"
+        assert selected_block(resp.text) == ("null", "on")
         assert _selected_value(_select_block(resp.text, "global_log_mode")) == "default"
-        assert helpers.config_get_state(vm, GLOBAL_LOG_CFG) == (False, ""), "GET must not initialize settings"
+        assert helpers.config_get_state(vm, f"{_SETTINGS}/block_response") == (False, ""), "GET must not store settings"
         assert helpers.config_get_state(vm, GLOBAL_LOG_MODE_CFG) == (False, ""), "GET must not write the marker"
     finally:
         for path, snapshot in snapshots.items():
@@ -248,63 +199,32 @@ def test_dnsbl_page_renders_registered_defaults_when_absent(webui: WebUI, smoke_
 def test_dnsbl_page_legacy_prefill_get_and_unchanged_save_migrates_groups(
     webui: WebUI, smoke_vm: helpers.SmokeVM
 ) -> None:
-    """Main's lifecycle contract, dnsbl.php's own facade call site (PolicyCore:
-    "a call site in your DNSBL settings page's Save handler, invoked BEFORE it
-    persists the posted global_log/global_log_mode -- closes a gap where an
-    ordinary Global Save on a restored/legacy box would mark the box migrated
-    without ever converting its legacy groups").
+    """A save of the DNSBL page on a box from before #3288 converts the settings and every group.
 
-    On a genuinely legacy, established "old no-global-override" system
-    (dnsbl/global_log_mode absent, dnsbl/global_log present-but-empty -- an
-    old release that WAS saved at least once, distinct from a truly fresh
-    install which reads the plain registry default 'disabled_log', see
-    test_dnsbl_page_renders_registered_defaults_when_absent):
-
-    1. GET must PREFILL the grandfathered EFFECTIVE values -- global_log=
-       'disabled_log' (issue #4053: no longer the VIP), global_log_mode='default',
-       not blank/absent selects. This is READ-ONLY: the raw config stays
-       byte-identical (marker absent, global_log still present-empty).
-    2. An UNCHANGED Save (re-submitting exactly the prefilled/rendered form)
-       runs the facade FIRST: it persists global_log_mode='default' and
-       global_log='disabled_log' AND converts an untouched raw-legacy DNSBL group
-       to the 'default' token -- proving the facade reaches every group, not
-       just the two fields this page itself edits.
+    1. A GET shows the null address, logged, and **Default**, and stores nothing.
+    2. A save without a change stores those, and ``default`` for a group that had no choice of its own.
     """
     vm = smoke_vm
     with _legacy_no_override_system(vm):
         rowid = _free_rowid(vm, CFG_DNSBL)
-        base = f"{CFG_DNSBL}/{rowid}"
         try:
             _seed_raw_legacy_dnsbl_group(vm, rowid, "smoke3288dnsblprefill")
+            before = _snapshot_node(vm, _SETTINGS)
 
-            # (1) GET prefills the grandfathered effective values, read-only.
-            mode_before = helpers.config_get_state(vm, GLOBAL_LOG_MODE_CFG)
-            mechanism_before = helpers.config_get_state(vm, GLOBAL_LOG_CFG)
             resp = webui.get(DNSBL_PAGE)
             result = evaluate_render(DNSBL_PAGE, resp.status_code, resp.text, ("Clients That Bypass DNSBL",))
             assert result.ok, f"Tier-A render oracle failed for the DNSBL page: {result.detail}"
-            assert _selected_value(_select_block(resp.text, "global_log")) == "disabled_log", (
-                "a legacy no-override system must PREFILL global_log='disabled_log' (issue #4053: never the VIP)"
-            )
-            assert _selected_value(_select_block(resp.text, "global_log_mode")) == "default", (
-                "a legacy no-override system must PREFILL global_log_mode='default'"
-            )
-            assert helpers.config_get_state(vm, GLOBAL_LOG_MODE_CFG) == mode_before, "a GET must never migrate"
-            assert helpers.config_get_state(vm, GLOBAL_LOG_CFG) == mechanism_before, "a GET must never write global_log"
+            assert selected_block(resp.text) == ("null", "on")
+            assert _selected_value(_select_block(resp.text, "global_log_mode")) == "default"
+            assert _snapshot_node(vm, _SETTINGS) == before, "a GET must never store anything"
 
-            # (2) An UNCHANGED Save runs the facade: persists the grandfather values
-            # AND converts the untouched legacy group to 'default'.
             resp = webui.post(DNSBL_PAGE, {}, timeout=POST_TIMEOUT)
             assert not looks_like_login_page(resp.text), "unchanged DNSBL settings Save returned the login form"
-            assert helpers.config_get(vm, GLOBAL_LOG_MODE_CFG) == "default", (
-                "the unchanged Save must persist the prefilled global_log_mode='default'"
-            )
-            assert helpers.config_get(vm, GLOBAL_LOG_CFG) == "disabled_log", (
-                "the unchanged Save must persist the prefilled global_log='disabled_log'"
-            )
-            assert helpers.config_get(vm, f"{base}/logging") == "default", (
-                "the facade must reach and convert an untouched raw-legacy DNSBL group to 'default', "
-                "not just persist the two fields this page itself edits"
+            assert helpers.config_get(vm, GLOBAL_LOG_MODE_CFG) == "default"
+            assert stored_block(vm, _SETTINGS) == ("null", "on")
+            assert not helpers.config_get_state(vm, FORMER_GLOBAL_CFG)[0], "the former global cell must go"
+            assert stored_block(vm, f"{CFG_DNSBL}/{rowid}") == ("default", "default"), (
+                "the save must convert every group, not only the settings that this page edits"
             )
         finally:
             _del_rowid(vm, CFG_DNSBL, rowid)
@@ -315,14 +235,6 @@ def test_dnsbl_page_legacy_prefill_get_and_unchanged_save_migrates_groups(
 # offered it.
 # --------------------------------------------------------------------------- #
 
-_MECHANISM_LABELS = {
-    "disabled_log": "Null address (logging)",
-    "disabled": "Null address (no logging)",
-    "nxdomain_log": "NXDOMAIN (logging)",
-    "nxdomain": "NXDOMAIN (no logging)",
-    "nodata_log": "NODATA (logging)",
-    "nodata": "NODATA (no logging)",
-}
 _OPTION_RE = re.compile(r"<option\b([^>]*)>(.*?)</option>", re.IGNORECASE | re.DOTALL)
 _WIZARD_DNSBL_STEP = "/wizard.php?xml=pfblockerng_wizard.xml&stepid=3"
 ALERTS_DNSBL_STAT_PAGE = "/pfblockerng/pfblockerng_alerts.php?view=dnsbl_stat"
@@ -339,23 +251,12 @@ def _option_labels(select_block: str) -> dict[str, str]:
     return labels
 
 
-def _assert_no_vip_choice(select_block: str, where: str) -> None:
-    """No `enabled` option, and the six remaining labels are exact."""
-    labels = _option_labels(select_block)
-    assert "enabled" not in labels, f"{where}: still offers the removed WebServer/VIP option: {labels!r}"
-    for token, expected in _MECHANISM_LABELS.items():
-        assert labels.get(token) == expected, (
-            f"{where}: the {token!r} label must stay {expected!r}, got {labels.get(token)!r}"
-        )
-
-
 @pytest.mark.ui_render
 def test_dnsbl_page_offers_no_vip_mechanism_or_webserver_section(webui: WebUI) -> None:
     """issue #4053: the DNSBL page has no VIP choice, no VIP help and no web server settings."""
     resp = webui.get(DNSBL_PAGE)
     result = evaluate_render(DNSBL_PAGE, resp.status_code, resp.text, ("Clients That Bypass DNSBL",))
     assert result.ok, f"Tier-A render oracle failed for the DNSBL page: {result.detail}"
-    _assert_no_vip_choice(_select_block(resp.text, "global_log"), "DNSBL page global_log")
     assert "WebServer/VIP" not in resp.text, "the DNSBL page still names the WebServer/VIP response"
     assert "DNSBL Webserver Configuration" not in resp.text, "the web server section is still rendered"
     for name in ("dnsbl_interface", "pfb_dnsvip4", "pfb_dnsvip6", "pfb_dnsport", "dnsbl_webpage", "pfb_dnsvip_auto"):
@@ -365,12 +266,11 @@ def test_dnsbl_page_offers_no_vip_mechanism_or_webserver_section(webui: WebUI) -
 
 
 @pytest.mark.ui_render
-def test_category_edit_logging_offers_no_vip_choice(webui: WebUI) -> None:
-    """issue #4053: the group editor's select and help no longer name the VIP response."""
+def test_category_edit_names_no_vip_response(webui: WebUI) -> None:
+    """issue #4053: the group editor no longer names the VIP response."""
     resp = webui.get(CATEGORY_EDIT_DNSBL_PAGE)
     result = evaluate_render(CATEGORY_EDIT_DNSBL_PAGE, resp.status_code, resp.text, ("Entries",))
     assert result.ok, f"Tier-A render oracle failed for the DNSBL category-edit page: {result.detail}"
-    _assert_no_vip_choice(_select_block(resp.text, "logging"), "category-edit logging")
     assert "WebServer/VIP" not in resp.text, "the group editor still names the WebServer/VIP response"
 
 
@@ -433,22 +333,23 @@ def test_alerts_dnsbl_stat_unknown_blocking_type_rows_are_labelled_unknown(
 
 
 @pytest.mark.ui_e2e
-def test_category_list_logging_offers_no_vip_choice(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
-    """issue #4053: the DNSBL category list's per-group Logging select has no VIP choice."""
+def test_the_groups_page_names_what_default_is_now(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """Each row offers the choices of the group editor and names the global setting beside **Default** (#6583)."""
     vm = smoke_vm
     dnsbl_snap = _snapshot_node(vm, DNSBL_GROUPS)
-    mode_state = helpers.config_get_state(vm, GLOBAL_LOG_MODE_CFG)
-    mechanism_state = helpers.config_get_state(vm, GLOBAL_LOG_CFG)
     try:
-        _seed_three_rows(vm, DNSBL_GROUPS, "dnsbl", ["pfb4053label"])
-        helpers.config_set(vm, GLOBAL_LOG_MODE_CFG, "default")
-        helpers.config_set(vm, GLOBAL_LOG_CFG, "nodata_log")
-        resp = webui.get(_page_url("dnsbl"))
-        assert not looks_like_login_page(resp.text), "category GET returned the login form (session lost)"
-        assert "enabled" not in _option_labels(_select_block(resp.text, "logging-0")), (
-            "the category list still offers the removed WebServer/VIP option"
-        )
+        with dnsbl_policy(vm, mode="default", block=("nodata", "off")):
+            _seed_three_rows(vm, DNSBL_GROUPS, "dnsbl", ["pfb4053label"])
+            resp = webui.get(_page_url("dnsbl"))
+            assert not looks_like_login_page(resp.text), "category GET returned the login form (session lost)"
+            responses = _option_labels(_select_block(resp.text, "block_response-0"))
+            assert responses == {"default": "Default (NODATA)", **_RESPONSES}
+            for field, label in (("block_response", "Block Response"), ("block_log", "Log blocks")):
+                assert f'aria-label="{label}: pfb4053label"' in _select_block(resp.text, f"{field}-0")
+            assert _option_labels(_select_block(resp.text, "block_log-0")) == {
+                "default": "Default (Off)",
+                "on": "On",
+                "off": "Off",
+            }
     finally:
-        helpers.config_restore_state(vm, GLOBAL_LOG_MODE_CFG, mode_state)
-        helpers.config_restore_state(vm, GLOBAL_LOG_CFG, mechanism_state)
         _restore_node(vm, DNSBL_GROUPS, dnsbl_snap)

@@ -468,14 +468,14 @@ final class DnsblPolicyMigrationTest extends TestCase
 
 	// A valid write upgrades the policy before persisting current-schema group choices.
 
-	public function testUpgradeFreshInitMaterialisesTheTwoPolicyFields(): void
+	public function testUpgradeFreshInitMaterialisesThePolicyFields(): void
 	{
 		// DNSBL_SECTION and GROUPS_SECTION both start genuinely absent from config.
 		$ran = pfb_dnsbl_policy_upgrade();
 
 		$this->assertTrue($ran, 'a fresh domain must report a real initialization');
 		$this->assertSame('default', config_get_path(self::DNSBL_SECTION . '/global_log_mode'));
-		$this->assertSame('disabled_log', config_get_path(self::DNSBL_SECTION . '/global_log'));
+		$this->assertSame(['null', 'on'], [config_get_path(self::DNSBL_SECTION . '/block_response'), config_get_path(self::DNSBL_SECTION . '/block_log')]);
 		$this->assertSame([], config_get_path(self::GROUPS_SECTION, []),
 			'a genuinely fresh groups list must stay untouched -- there is nothing to seed there');
 	}
@@ -500,7 +500,7 @@ final class DnsblPolicyMigrationTest extends TestCase
 		$this->assertSame('4.0', config_get_path(self::DNSBL_SECTION . '/settings_family'),
 			'the pre-existing metadata-only key must survive byte-identical, never erased by the init write');
 		$this->assertSame('default', config_get_path(self::DNSBL_SECTION . '/global_log_mode'));
-		$this->assertSame('disabled_log', config_get_path(self::DNSBL_SECTION . '/global_log'));
+		$this->assertSame(['null', 'on'], [config_get_path(self::DNSBL_SECTION . '/block_response'), config_get_path(self::DNSBL_SECTION . '/block_log')]);
 	}
 
 	public function testUpgradeFreshInitNeverTouchesUnrelatedSections(): void

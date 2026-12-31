@@ -4,7 +4,7 @@ Issues #3291 / #3332: TLD Allow, All-IDN, Confusable-IDN, and user-regex blocks
 (plus TLD Blacklist, a separate build-time site; both lists are Custom Sources
 since issue #6162) used to hardcode
 ``log_type = "1"`` (VIP+log) in ``pfb_unbound.py``, ignoring the operator's
-configured DNSBL Logging/Blocking mechanism (``dnsbl/global_log``). They now
+configured DNSBL answer and logging (``dnsbl/block_response`` and ``dnsbl/block_log``). They now
 read ``cfg["builtin_log_flag"]`` — the SAME flag that Core
 computes for ordinary per-list blocks — carried manifest -> ``BuildResult`` ->
 ``Snapshot`` -> ``_evaluate_cfg``.
@@ -21,7 +21,7 @@ loading a feed-regex here would silently swap which code path this module
 exercises and leave the fast path unprobed live.
 
 This module drives the shared mechanism through four concrete values
-(``nxdomain``/``disabled_log``/``nxdomain_log``/``nodata_log``; issue #4053 removed ``enabled``) and asserts every
+(``nxdomain`` without logging, and ``null``, ``nxdomain`` and ``nodata`` with it) and asserts every
 built-in tracks it, on a REAL pfSense VM. Three built-ins get their own test
 instead of sharing the main settings write:
 
@@ -48,7 +48,7 @@ from tests.test_issue3222_soa_wire import rr_has_type
 
 from . import helpers as h
 from .conftest import SmokeVM, _StubDnsServer
-from .test_smoke_dnsbl_policy_default_override import _group_php, _hermetic_probe
+from .test_smoke_dnsbl_policy_default_override import _group_php, _hermetic_probe, block_cells
 from .test_smoke_matrix import _header_counts, _raw_dig, _raw_drill
 from .test_smoke_matrix import deployed_vm as deployed_vm
 
@@ -143,7 +143,7 @@ def _write_builtin_config(
     regex_patterns: list[str],
     tld_blacklist: str,
     global_log_mode: str,
-    global_log: str,
+    block: tuple[str, str],
     timeout: float = 90.0,
 ) -> None:
     """One-shot write: the inert group, EVERY built-in this module exercises
@@ -151,7 +151,7 @@ def _write_builtin_config(
     package convert to Custom Sources on Default Logging), and the shared policy fields.
 
     Mirrors ``test_smoke_dnsbl_policy_default_override._write_policy_config``'s
-    shape (a raw ``config_set_path`` write — ``inject()`` derives ``global_log``
+    shape (a raw ``config_set_path`` write — ``inject()`` derives ``block_response``
     from the case's mode (``helpers._dnsbl_mode_settings``), so this module writes
     the policy fields directly to drive all four mechanism values.
     """
@@ -159,7 +159,7 @@ def _write_builtin_config(
     group_php = _group_php(aliasname=alias, header=hdr, url=url, logging="default")
     settings = {
         "global_log_mode": global_log_mode,
-        "global_log": global_log,
+        **block_cells(block),
         "pfb_dnsbl": "on",
         "pfb_regex": "on",
         "pfb_regex_list": h._b64_textarea(regex_patterns),
@@ -186,7 +186,7 @@ def _write_tld_allow_config(
     *,
     group: tuple[str, str, str],
     global_log_mode: str,
-    global_log: str,
+    block: tuple[str, str],
     timeout: float = 90.0,
 ) -> None:
     """One-shot write for the TLD Allow test: the inert group + TLD Allow (only
@@ -195,7 +195,7 @@ def _write_tld_allow_config(
     group_php = _group_php(aliasname=alias, header=hdr, url=url, logging="default")
     settings = {
         "global_log_mode": global_log_mode,
-        "global_log": global_log,
+        **block_cells(block),
         "pfb_dnsbl": "on",
         "tld_allow": "on",
         "tld_allow_gtld": "com",
@@ -221,7 +221,7 @@ def _write_confusable_config(
     *,
     group: tuple[str, str, str],
     global_log_mode: str,
-    global_log: str,
+    block: tuple[str, str],
     timeout: float = 90.0,
 ) -> None:
     """One-shot write for the Confusable-IDN test: the inert group + Confusable
@@ -235,7 +235,7 @@ def _write_confusable_config(
     group_php = _group_php(aliasname=alias, header=hdr, url=url, logging="default")
     settings = {
         "global_log_mode": global_log_mode,
-        "global_log": global_log,
+        **block_cells(block),
         "pfb_dnsbl": "on",
         "pfb_idn": "confusable",
         "pfb_idn_block_malicious": "on",
@@ -256,15 +256,15 @@ def _write_confusable_config(
         )
 
 
-def _set_global_mechanism(vm: SmokeVM, *, mode: str, mechanism: str, timeout: float = 60.0) -> None:
-    """Flip ONLY the shared policy fields (mode + mechanism) — every built-in
+def _set_global_mechanism(vm: SmokeVM, *, mode: str, block: tuple[str, str], timeout: float = 60.0) -> None:
+    """Flip ONLY the shared policy fields (mode, answer and logging) — every built-in
     toggle written by the ``_write_*_config`` helpers above is left untouched (a
     read-modify-write merge, mirrors
     ``test_smoke_dnsbl_policy_default_override._set_global_policy``)."""
     snippet = (
         f"$s = config_get_path({h._php_str(h.CFG_DNSBL_SETTINGS)}, array());\n"
         f"$s['global_log_mode'] = {h._php_str(mode)};\n"
-        f"$s['global_log'] = {h._php_str(mechanism)};\n"
+        f"$s = array_merge($s, {h._php_kv_array(block_cells(block))});\n"
         f"config_set_path({h._php_str(h.CFG_DNSBL_SETTINGS)}, $s);\n"
         "write_config('pfBlockerNG smoke: issue-3291/3332 global mechanism transition');\n"
         "echo 'OK';"
@@ -313,11 +313,11 @@ def test_dnsbl_builtin_mechanism_regex_idn_tld_blacklist(deployed_vm: SmokeVM, c
     blocks all track the shared DNSBL mechanism, across its four concrete
     values, exactly like an ordinary per-list block would.
 
-    Phase 1 (``nxdomain``): every built-in -> NXDOMAIN, no records.
-    Phase 2 (``disabled_log``): every built-in -> NULL.
-    Phase 3 (``nxdomain_log``, flag '3'): every built-in -> NXDOMAIN, no
+    Phase 1 (``nxdomain``, not logged): every built-in -> NXDOMAIN, no records.
+    Phase 2 (``null``, logged): every built-in -> NULL.
+    Phase 3 (``nxdomain``, logged): every built-in -> NXDOMAIN, no
       records.
-    Phase 4 (``nodata_log``, flag '5'): every built-in -> NOERROR ANSWER=0
+    Phase 4 (``nodata``, logged): every built-in -> NOERROR ANSWER=0
       AUTHORITY=1 SOA.
 
     Each phase probes EVERY row and asserts once (issue #3334 review F3): a
@@ -353,7 +353,7 @@ def test_dnsbl_builtin_mechanism_regex_idn_tld_blacklist(deployed_vm: SmokeVM, c
             regex_patterns=regex_patterns,
             tld_blacklist=blacklist_tld,
             global_log_mode="default",
-            global_log="nxdomain",
+            block=("nxdomain", "off"),
         )
         # Verify the key semantics this module relies on before trusting the DNS
         # shape below to attribute a failure correctly.
@@ -367,10 +367,10 @@ def test_dnsbl_builtin_mechanism_regex_idn_tld_blacklist(deployed_vm: SmokeVM, c
         with _hermetic_probe():
             _assert_all_rows_match_phase(client_vm, deployed_vm, rows, 1, "nxdomain")
 
-        # ---- Phase 2: disabled_log (flag '0') -> NULL. Swap-freshness observation ----
+        # ---- Phase 2: null, logged -> NULL. Swap-freshness observation ----
         # (not asserted either way — the answer change below is the load-bearing proof).
         pids_before = h.dns_host_pids(deployed_vm)
-        _set_global_mechanism(deployed_vm, mode="default", mechanism="disabled_log")
+        _set_global_mechanism(deployed_vm, mode="default", block=("null", "on"))
         h.reload(deployed_vm, "updatednsbl")
         pids_after = h.dns_host_pids(deployed_vm)
         print(
@@ -380,14 +380,14 @@ def test_dnsbl_builtin_mechanism_regex_idn_tld_blacklist(deployed_vm: SmokeVM, c
         with _hermetic_probe():
             _assert_all_rows_match_phase(client_vm, deployed_vm, rows, 2, "null")
 
-        # ---- Phase 3: nxdomain_log (flag '3') -> NXDOMAIN ----
-        _set_global_mechanism(deployed_vm, mode="default", mechanism="nxdomain_log")
+        # ---- Phase 3: nxdomain, logged -> NXDOMAIN ----
+        _set_global_mechanism(deployed_vm, mode="default", block=("nxdomain", "on"))
         h.reload(deployed_vm, "updatednsbl")
         with _hermetic_probe():
             _assert_all_rows_match_phase(client_vm, deployed_vm, rows, 3, "nxdomain")
 
-        # ---- Phase 4: nodata_log (flag '5') -> NOERROR ANSWER=0 AUTHORITY=1 SOA ----
-        _set_global_mechanism(deployed_vm, mode="default", mechanism="nodata_log")
+        # ---- Phase 4: nodata, logged -> NOERROR ANSWER=0 AUTHORITY=1 SOA ----
+        _set_global_mechanism(deployed_vm, mode="default", block=("nodata", "on"))
         h.reload(deployed_vm, "updatednsbl")
         with _hermetic_probe():
             _assert_all_rows_match_phase(client_vm, deployed_vm, rows, 4, "nodata")
@@ -425,7 +425,7 @@ def test_dnsbl_builtin_mechanism_tld_allow(deployed_vm: SmokeVM, client_vm: Smok
             deployed_vm,
             group=(inert_alias, inert_alias, inert_feed),
             global_log_mode="default",
-            global_log="nxdomain",
+            block=("nxdomain", "off"),
         )
         # Verify the key semantics this test relies on: 'tld_allow' + the gTLD
         # list are the ONLY fields that arm _tld_allow_blocks (pfb_unbound.py).
@@ -436,7 +436,7 @@ def test_dnsbl_builtin_mechanism_tld_allow(deployed_vm: SmokeVM, client_vm: Smok
         with _hermetic_probe():
             _assert_all_rows_match_phase(client_vm, deployed_vm, rows, 1, "nxdomain")
 
-        _set_global_mechanism(deployed_vm, mode="default", mechanism="disabled_log")
+        _set_global_mechanism(deployed_vm, mode="default", block=("null", "on"))
         h.reload(deployed_vm, "updatednsbl")
         with _hermetic_probe():
             _assert_all_rows_match_phase(client_vm, deployed_vm, rows, 2, "null")
@@ -447,12 +447,12 @@ def test_dnsbl_builtin_mechanism_tld_allow(deployed_vm: SmokeVM, client_vm: Smok
             kept, answer = _probe_row(client_vm, deployed_vm, f"pfballow-{uuid.uuid4().hex}.com", "null")
         assert not kept, f"a saved TLD Allow selection blocks .com before the Update that applies it: {answer}"
 
-        _set_global_mechanism(deployed_vm, mode="default", mechanism="nxdomain_log")
+        _set_global_mechanism(deployed_vm, mode="default", block=("nxdomain", "on"))
         h.reload(deployed_vm, "updatednsbl")
         with _hermetic_probe():
             _assert_all_rows_match_phase(client_vm, deployed_vm, later_rows, 3, "nxdomain")
 
-        _set_global_mechanism(deployed_vm, mode="default", mechanism="nodata_log")
+        _set_global_mechanism(deployed_vm, mode="default", block=("nodata", "on"))
         h.reload(deployed_vm, "updatednsbl")
         with _hermetic_probe():
             _assert_all_rows_match_phase(client_vm, deployed_vm, later_rows, 4, "nodata")
@@ -494,7 +494,7 @@ def test_dnsbl_builtin_mechanism_confusable_idn(
             deployed_vm,
             group=(inert_alias, inert_alias, inert_feed),
             global_log_mode="default",
-            global_log="nxdomain",
+            block=("nxdomain", "off"),
         )
         # Verify the key semantics this test relies on before trusting the DNS
         # shape below to attribute a failure correctly.
@@ -507,19 +507,19 @@ def test_dnsbl_builtin_mechanism_confusable_idn(
         with _hermetic_probe():
             _assert_all_rows_match_phase(client_vm, deployed_vm, rows, 1, "nxdomain")
 
-        _set_global_mechanism(deployed_vm, mode="default", mechanism="disabled_log")
+        _set_global_mechanism(deployed_vm, mode="default", block=("null", "on"))
         h.reload(deployed_vm, "updatednsbl")
         h.flush_unbound_name(deployed_vm, CONFUSABLE_MALICIOUS_DOMAIN)
         with _hermetic_probe():
             _assert_all_rows_match_phase(client_vm, deployed_vm, rows, 2, "null")
 
-        _set_global_mechanism(deployed_vm, mode="default", mechanism="nxdomain_log")
+        _set_global_mechanism(deployed_vm, mode="default", block=("nxdomain", "on"))
         h.reload(deployed_vm, "updatednsbl")
         h.flush_unbound_name(deployed_vm, CONFUSABLE_MALICIOUS_DOMAIN)
         with _hermetic_probe():
             _assert_all_rows_match_phase(client_vm, deployed_vm, rows, 3, "nxdomain")
 
-        _set_global_mechanism(deployed_vm, mode="default", mechanism="nodata_log")
+        _set_global_mechanism(deployed_vm, mode="default", block=("nodata", "on"))
         h.reload(deployed_vm, "updatednsbl")
         h.flush_unbound_name(deployed_vm, CONFUSABLE_MALICIOUS_DOMAIN)
         with _hermetic_probe():

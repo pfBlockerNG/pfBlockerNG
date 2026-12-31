@@ -111,7 +111,7 @@ final class DnsblWebserverRetireTest extends TestCase
 
 	public function testTheRetiredKeysLeaveTheDnsblSectionAndTheRestStays(): void
 	{
-		$stored = ['pfb_dnsbl' => 'on', 'global_log' => 'disabled_log'];
+		$stored = ['pfb_dnsbl' => 'on', 'block_response' => 'null', 'block_log' => 'on'];
 		foreach (PFB_DNSBL_RETIRED_KEYS as $key) {
 			$stored[$key] = 'x';
 		}
@@ -119,7 +119,7 @@ final class DnsblWebserverRetireTest extends TestCase
 
 		$this->assertTrue(pfb_dnsbl_vip_retire());
 
-		$this->assertSame(['pfb_dnsbl' => 'on', 'global_log' => 'disabled_log'], config_get_path(self::DNSBL));
+		$this->assertSame(['pfb_dnsbl' => 'on', 'block_response' => 'null', 'block_log' => 'on'], config_get_path(self::DNSBL));
 	}
 
 	public function testOnlyTheExactDnsblNatRowsGoAndTheServerFilesAreRemoved(): void
@@ -225,6 +225,6 @@ final class DnsblWebserverRetireTest extends TestCase
 
 	public function testTheRegistryNeverGrandfathersTheRetiredVipToken(): void
 	{
-		$this->assertNotContains('enabled', pfb_cfg_registry()['dnsbl/global_log']['grandfather'] ?? []);
+		$this->assertNotContains('enabled', pfb_cfg_registry()['dnsbl/block_response']['grandfather'] ?? []);
 	}
 }

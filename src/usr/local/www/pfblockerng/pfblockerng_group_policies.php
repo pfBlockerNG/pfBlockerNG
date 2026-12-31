@@ -222,7 +222,7 @@ if ($act === 'baseline') {
 
 // The fields: as posted after an error, else as the policy is stored, else a new one's
 $features = pfb_policy_features();
-$stored = $entry ?? array('enabled' => TRUE, 'idnBlockMalicious' => TRUE, 'top1mCount' => 1000, 'logging' => 'disabled_log') + array_fill_keys(array_keys($features), 'fallthrough');
+$stored = $entry ?? array('enabled' => TRUE, 'idnBlockMalicious' => TRUE, 'top1mCount' => 1000, 'blockResponse' => 'null', 'logBlocks' => TRUE) + array_fill_keys(array_keys($features), 'fallthrough');
 $value = static fn(string $field): string => $posted === NULL ? (string) ($stored[$field] ?? '') : (is_string($posted[$field] ?? NULL) ? $posted[$field] : '');
 $on = static fn(string $field): bool => $posted === NULL ? !empty($stored[$field]) : isset($posted[$field]);
 $labels = pfb_policy_labels();
@@ -304,8 +304,15 @@ $server_options = array_unique(array_merge(pfb_policy_doh_servers(), $servers));
 $section->addInput(new Form_Select('safeSearchDohList', $label('safeSearchDohList'), $servers, array_combine($server_options, $server_options), TRUE))
 	->setAttribute('size', '20')
 	->setHelp(pfb_text_html('policy.safe_search_doh_list.help'));
-$section->addInput(new Form_Select('logging', $label('logging'), $value('logging'), pfb_dnsbl_mechanism_labels()))
-	->setHelp(pfb_text_html('policy.logging.help') . '<div class="infoblock">' . pfb_text_html('policy.logging.help.exceptions') . '</div>');
+$form->add($section);
+
+// issue #6583: a section of its own, as these two are for every feature above
+$section = new Form_Section(pfb_text('policy.block.title'));
+$section->addClass('decides');
+$section->addInput(new Form_Select('blockResponse', $label('blockResponse'), $value('blockResponse'), pfb_dnsbl_block_response_labels()))
+	->setHelp(pfb_text_html('policy.block_response.help') . '<div class="infoblock">' . pfb_dnsbl_block_response_help() . '<p>' . pfb_text_html('policy.block_response.help.exceptions') . '</p></div>');
+$section->addInput($check('logBlocks', pfb_text('common.enable')))
+	->setHelp(pfb_text_html('policy.block_log.help'));
 $form->add($section);
 
 // issue #5744

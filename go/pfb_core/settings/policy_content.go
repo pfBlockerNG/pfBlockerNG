@@ -19,7 +19,7 @@ const (
 // and in every policy after it, Baseline included, but tldWildcard, which
 // is off for the policy's own groups alone; its list says something only while it is on.
 func policyContentFields() []Field {
-	return []Field{
+	return slices.Concat([]Field{
 		stringList("dnsblGroups", "group", clientName), // of feeds/dnsbl, or the title of a Blacklist category provider
 		feature("tldWildcard"),                         // falling through, the policy's groups are as Baseline's: no later layer builds them
 		stringList("tldExclusions", "domain", lowerToken),
@@ -37,10 +37,10 @@ func policyContentFields() []Field {
 		{Name: "safeSearchYoutube", Type: TypeEnum, Default: FallThrough, Enum: append([]string{FallThrough}, safeSearchYoutube().Enum...)},
 		feature("safeSearchDoh"),
 		stringList("safeSearchDohList", "host", listToken),
-		{Name: "logging", Type: TypeEnum, Default: "disabled_log", Enum: dnsblMechanisms},
+	}, blockFields(), []Field{
 		{Name: "ztaMode", Type: TypeEnum, Default: FallThrough, Enum: append([]string{FallThrough}, ztaModes...)},
 		{Name: "ztaExempt", Type: TypeString, Default: "", Pattern: clientNameOrNone}, // the platform's alias, by name
-	}
+	})
 }
 
 // feature is a feature that a policy can switch.

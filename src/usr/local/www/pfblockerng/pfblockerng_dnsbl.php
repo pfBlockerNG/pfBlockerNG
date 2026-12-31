@@ -56,7 +56,8 @@ $pconfig['pfb_control_legacy']	= PfbConfig::read('dnsbl/pfb_control_legacy');
 // issue #3288: the normalized, grandfather-prefilled policy cache -- NOT a bare
 // PfbConfig::read(), which would show the raw (possibly still-legacy) stored
 // bytes instead of the effective Default/Override-ready values.
-$pconfig['global_log']		= $pfb['dnsbl_global_log'];
+$pconfig['block_response']	= $pfb['dnsbl_block_response'];
+$pconfig['block_log']		= $pfb['dnsbl_block_log'] ? 'on' : 'off';
 $pconfig['global_log_mode']	= $pfb['dnsbl_global_mode']->toStored();
 
 $pconfig['pfb_psl_include_private'] = PfbConfig::read('dnsbl/pfb_psl_include_private');
@@ -163,13 +164,7 @@ $options_zta_exempt[$pconfig['pfb_zta_exempt']] ??= pfb_text('dnsbl.zta_exempt.u
 // [ ADR-37 ] DoT/DoQ Block: rule action selector (mirrors the IP-settings Rule Action).
 $options_dnsbl_dot_block_action	= [ 'block' => pfb_text('ip.rule_action.block'), 'reject' => pfb_text('ip.rule_action.reject') ];
 
-$options_global_log_txt = pfb_text_html('dnsbl.global_logging.help')
-			. '<div class="infoblock">'
-			. pfb_dnsbl_mechanism_help()
-			. '<p>' . pfb_text_html('dnsbl.global_logging.help.reports') . '</p>'
-			. '</div>';
-
-$options_global_log	= pfb_dnsbl_mechanism_labels();
+$options_block_response	= pfb_dnsbl_block_response_labels();
 
 $options_global_log_mode_txt = pfb_text_html('dnsbl.application_mode.help')
 			. '<div class="infoblock"><ul>'
@@ -2099,7 +2094,7 @@ if ($_POST) {
 		$_POST['tld_wildcard_exclusion'] = pfb_sanitize_text_area((string) ($_POST['tld_wildcard_exclusion'] ?? ''));
 
 		// Validate Select field options
-		$select_options = array(	'global_log'		=> $pconfig['global_log'],
+		$select_options = array(	'block_response'	=> $pconfig['block_response'],
 						'global_log_mode'	=> $pconfig['global_log_mode'],
 						'pfb_dnsbl_parse_mode'	=> $pconfig['pfb_dnsbl_parse_mode'],
 						'top1m_source'		=> 'tranco',
@@ -2602,12 +2597,20 @@ $section->addInput(new Form_Select(
 		. '<p>' . pfb_text_html('dnsbl.parse_mode.help.upgrade') . '</p></div>');
 
 $section->addInput(new Form_Select(
-	'global_log',
-	pfb_text('dnsbl.global_logging.label'),
-	$pconfig['global_log'],
-	$options_global_log
-))->setHelp($options_global_log_txt)
+	'block_response',
+	pfb_text('dnsbl.block_response.label'),
+	$pconfig['block_response'],
+	$options_block_response
+))->setHelp(pfb_text_html('dnsbl.block_response.help') . '<div class="infoblock">' . pfb_dnsbl_block_response_help() . '</div>')
   ->setAttribute('style', 'width: auto');
+
+$section->addInput(new Form_Checkbox(
+	'block_log',
+	pfb_text('dnsbl.block_log.label'),
+	pfb_text('common.enable'),
+	($pconfig['block_log'] ?? '') === 'on',	// a refused save has no cell for an unchecked box
+	'on'
+))->setHelp(pfb_text_html('dnsbl.block_log.help'));
 
 $section->addInput(new Form_Select(
 	'global_log_mode',

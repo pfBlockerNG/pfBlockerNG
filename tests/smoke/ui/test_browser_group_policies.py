@@ -58,7 +58,8 @@ def test_bypass_all_asks_before_it_clears_the_rest(
     page.locator("#bypassAll").click()
     expect(page.locator("#bypassAll")).to_be_checked()
     expect(page.locator("#tldAllowList")).to_be_hidden()
-    expect(page.locator("#logging")).to_be_hidden()
+    expect(page.locator("#blockResponse")).to_be_hidden()
+    expect(page.locator("#logBlocks")).to_be_hidden()
     expect(page.locator("#ztaMode")).to_be_hidden()
     _shot(page, screenshot_dir, "group_policy_bypass")
 

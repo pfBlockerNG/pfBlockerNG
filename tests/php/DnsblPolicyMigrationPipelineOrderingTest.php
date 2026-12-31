@@ -130,12 +130,12 @@ final class DnsblPolicyMigrationPipelineOrderingTest extends TestCase
 			$sections[$section] = [];
 		}
 		// What pfb_dnsbl_policy_migrate() would have just written.
-		$sections[PFB_SECTIONS['dnsbl']] = ['global_log_mode' => 'default', 'global_log' => 'enabled'];
+		$sections[PFB_SECTIONS['dnsbl']] = ['global_log_mode' => 'default', 'block_response' => 'nodata'];
 
 		$changed = pfb_registry_pass($sections, NULL, $modes);
 		$after   = $changed[PFB_SECTIONS['dnsbl']] ?? $sections[PFB_SECTIONS['dnsbl']];
 
-		$this->assertSame('disabled_log', $after['global_log'] ?? null,
+		$this->assertSame('null', $after['block_response'] ?? null,
 			'an uncorrected NEWCFG classification stamps the FRESH default over the migrated grandfathered value');
 	}
 
@@ -149,22 +149,22 @@ final class DnsblPolicyMigrationPipelineOrderingTest extends TestCase
 		foreach (PFB_SECTIONS as $section) {
 			$sections[$section] = [];
 		}
-		$sections[PFB_SECTIONS['dnsbl']] = ['global_log_mode' => 'default', 'global_log' => 'enabled'];
+		$sections[PFB_SECTIONS['dnsbl']] = ['global_log_mode' => 'default', 'block_response' => 'nodata'];
 
 		$changed = pfb_registry_pass($sections, NULL, $modes);
 		$after   = $changed[PFB_SECTIONS['dnsbl']] ?? $sections[PFB_SECTIONS['dnsbl']];
 
-		$this->assertSame('enabled', $after['global_log'] ?? null, 'OLDCFG must leave the migrated value alone');
+		$this->assertSame('nodata', $after['block_response'] ?? null, 'OLDCFG must leave the migrated value alone');
 		$this->assertSame('default', $after['global_log_mode'] ?? null, 'OLDCFG must leave the migrated mode alone');
 	}
 
 
-	public function testFreshInstallEndsWithDefaultModeAndDisabledLogMechanism(): void
+	public function testFreshInstallEndsWithDefaultModeAndTheNullAddressLogged(): void
 	{
 		$result = $this->runInstallSequence();
 
 		$this->assertSame('default', $result['dnsbl']['global_log_mode'] ?? null);
-		$this->assertSame('disabled_log', $result['dnsbl']['global_log'] ?? null);
+		$this->assertSame(['null', 'on'], [$result['dnsbl']['block_response'] ?? null, $result['dnsbl']['block_log'] ?? null]);
 	}
 
 	/**

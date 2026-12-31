@@ -59,7 +59,7 @@ func staged(t *testing.T, s DNSBLSet, name string, domains ...string) {
 }
 
 func dnsblPolicy(extra map[string]any) map[string]any {
-	p := map[string]any{"enabled": true, "logging": "disabled_log", "groups": []any{},
+	p := map[string]any{"enabled": true, "blockResponse": "null", "logBlocks": true, "groups": []any{},
 		"top1m": false, "tldExclusions": []any{}, "safeSearch": false,
 		"safeSearchYoutube": "Disable", "safeSearchDoh": false, "safeSearchDohList": []any{}, "dnsblIpAction": "Disabled"}
 	maps.Copy(p, extra)
@@ -142,12 +142,12 @@ func TestTheFeedsArePublishedInTodaysWalkOrderWithTheirAttributes(t *testing.T) 
 		dnsblGroup("Off", "Disabled", "", dnsblFeed("OffA", "enabled", "deny")),
 		dnsblGroup("Mal", "unbound", "", dnsblFeed("MalA", "enabled", "deny")),
 		dnsblGroup("Pri2", "unbound", "", dnsblFeed("Pri2A", "enabled", "deny")),
-	}, dnsblPolicy(map[string]any{"logging": "nxdomain", "groups": []any{
-		map[string]any{"name": "UT1", "logging": "nodata_log", "primary": true, "top1mFilter": false},
-		map[string]any{"name": "Ads", "logging": "disabled", "primary": false, "top1mFilter": true},
-		map[string]any{"name": "Pri", "logging": "disabled_log", "primary": true, "top1mFilter": false},
-		map[string]any{"name": "Mal", "logging": "nxdomain_log", "primary": false, "top1mFilter": false},
-		map[string]any{"name": "Pri2", "logging": "nodata", "primary": true, "top1mFilter": false},
+	}, dnsblPolicy(map[string]any{"blockResponse": "nxdomain", "logBlocks": false, "groups": []any{
+		map[string]any{"name": "UT1", "blockResponse": "nodata", "logBlocks": true, "primary": true, "top1mFilter": false},
+		map[string]any{"name": "Ads", "blockResponse": "null", "logBlocks": false, "primary": false, "top1mFilter": true},
+		map[string]any{"name": "Pri", "blockResponse": "null", "logBlocks": true, "primary": true, "top1mFilter": false},
+		map[string]any{"name": "Mal", "blockResponse": "nxdomain", "logBlocks": true, "primary": false, "top1mFilter": false},
+		map[string]any{"name": "Pri2", "blockResponse": "nodata", "logBlocks": false, "primary": true, "top1mFilter": false},
 	}}))
 	settings["schedule"] = map[string]any{"categoryUpdates": true, "categoryProviders": []any{
 		map[string]any{"id": "ut1", "selected": true, "title": "UT1"},
@@ -203,18 +203,20 @@ func TestTheFeedsArePublishedInTodaysWalkOrderWithTheirAttributes(t *testing.T) 
 }
 
 // WHEN DNSBL is configured THEN the manifest's config and TLD Exclusion rows come from the settings: the built-in log flag is
-// the global mechanism's, the TLD Exclusion List rides only while dns.tldWildcard is on, and the unlock set is empty (a full build
+// that of the global Block Response and Log blocks, the TLD Exclusion List rides only while dns.tldWildcard is on, and the unlock set is empty (a full build
 // clears it, as today's writer does).
 func TestTheManifestConfigRowsComeFromTheSettings(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
-		logging, flag string
-		wildcard      bool
-	}{{"disabled_log", "0", true}, {"disabled", "2", false}, {"nxdomain_log", "3", true}, {"nxdomain", "4", false},
-		{"nodata_log", "5", true}, {"nodata", "6", false}} {
-		t.Run(c.logging, func(t *testing.T) {
+		response string
+		log      bool
+		flag     string
+		wildcard bool
+	}{{"null", true, "0", true}, {"null", false, "2", false}, {"nxdomain", true, "3", true}, {"nxdomain", false, "4", false},
+		{"nodata", true, "5", true}, {"nodata", false, "6", false}} {
+		t.Run(fmt.Sprintf("%s, logged %t", c.response, c.log), func(t *testing.T) {
 			s := dnsblTree(t)
-			settings := dnsblSettings([]any{}, dnsblPolicy(map[string]any{"logging": c.logging,
+			settings := dnsblSettings([]any{}, dnsblPolicy(map[string]any{"blockResponse": c.response, "logBlocks": c.log,
 				"tldExclusions": []any{map[string]any{"domain": "ok.zip"}}}))
 			settings["dns"]["tldWildcard"] = c.wildcard
 			if _, err := s.Build(context.Background(), DNSBLInput{Settings: settings}); err != nil {

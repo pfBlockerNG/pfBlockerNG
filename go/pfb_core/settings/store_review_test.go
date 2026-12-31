@@ -204,29 +204,6 @@ func TestOpenDropsTheRetiredSinkholeAddresses(t *testing.T) {
 	}
 }
 
-// A standalone store that saved the DNSBL mechanism "enabled" (the VIP response #4054 removed) loads it as Null Blocking
-// (logging), "disabled_log", in a group too, as config.xml's migration and PfbConfig's read adapters take it; the API
-// still refuses "enabled" (#4060).
-func TestOpenReadsTheRemovedVipMechanismAsNullBlockingWithLogging(t *testing.T) {
-	dir := writeStore(t, `{"format":1,"revision":5,"projections":{"policy/dnsbl":{"values":{"logging":"enabled",`+
-		`"groups":[{"name":"Ads","logging":"enabled"},{"name":"Mal","logging":"nodata"}]}}}}`)
-	st, err := Open(dir, Production())
-	if err != nil {
-		t.Fatalf("Open of a store holding the VIP mechanism: %v", err)
-	}
-	policy := projection(t, get(t, st), "policy/dnsbl")
-	want := `{"groups":[{"logging":"disabled_log","name":"Ads","primary":false,"top1mFilter":false},` +
-		`{"logging":"nodata","name":"Mal","primary":false,"top1mFilter":false}],"logging":"disabled_log"}`
-	got := map[string]any{"logging": policy.Value["logging"], "groups": policy.Value["groups"]}
-	if jsonOf(t, got) != want {
-		t.Errorf("policy/dnsbl read as %s, want %s", jsonOf(t, got), want)
-	}
-	var invalid *ValidationError
-	if _, err := st.Save(t.Context(), changes(t, `{"policy/dnsbl": {"logging": "enabled"}}`)); !errors.As(err, &invalid) {
-		t.Errorf("a save of the VIP mechanism = %v, want a validation error", err)
-	}
-}
-
 // A store that holds the Blacklist mechanism, which the logging of each DNSBL group replaced (#6119), loads without it, whatever its value, and
 // the API takes it from no one.
 func TestOpenDropsTheRetiredBlacklistMechanism(t *testing.T) {

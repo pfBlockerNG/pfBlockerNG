@@ -352,16 +352,23 @@ if ($gtype === 'dnsbl') {
 			. pfb_text_html('group.order.help'))
 	  ->setAttribute('style', 'width: auto');
 
-	$log_text = '<p>' . pfb_text_html('group.logging.dnsbl.help') . '</p>'
-			. pfb_dnsbl_mechanism_help()
-			. '<p>' . pfb_text_html('group.logging.dnsbl.help.alerts') . '</p>';
+	if (($notice = pfb_dnsbl_override_notice()) !== '') {
+		$section->addInput(new Form_StaticText(pfb_text('dnsbl.application_mode.label'), $notice));
+	}
+	$section->addInput(new Form_Select(
+		'block_response',
+		pfb_text('dnsbl.block_response.label'),
+		$pconfig['block_response'],
+		$choices['block_response']
+	))->setHelp(pfb_text_html('group.block_response.help') . '<div class="infoblock">' . pfb_dnsbl_block_response_help() . '</div>')
+	  ->setAttribute('style', 'width: auto');
 
 	$section->addInput(new Form_Select(
-		'logging',
-		pfb_text('dnsbl.logging.label'),
-		$pconfig['logging'],
-		$choices['logging']
-	))->setHelp($log_text)
+		'block_log',
+		pfb_text('dnsbl.block_log.label'),
+		$pconfig['block_log'],
+		$choices['block_log']
+	))->setHelp(pfb_text_html('group.block_log.help'))
 	  ->setAttribute('style', 'width: auto');
 
 	$section->addInput(new Form_Checkbox(

@@ -12,7 +12,7 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * Issue #4031: freezes today's PHP behaviour for Core's `policy/dnsbl` projection (the DNSBL build policy: the DNSBL switch, the
- * TLD Exclusion List, TOP1M, TLD Allow, SafeSearch, the DNSBL-IP action, and the logging policy
+ * TLD Exclusion List, TOP1M, TLD Allow, SafeSearch, the DNSBL-IP action, and the answer to blocked names and their logging
  * derived from the settings and the groups) as the parity fixture tests/core/fixtures/settings_policy_dnsbl_parity.json;
  * go/pfb_core/settings passes the same file.
  *   - A case is a config.xml: the fixture's `base` (a section the DNSBL page saved: Default mode, Null Blocking) under the case's
@@ -196,10 +196,12 @@ final class CoreSettingsPolicyDnsblParityTest extends TestCase
 			$groups = static function () use (&$pfb): array {
 				$out = [];
 				foreach (config_get_path('installedpackages/pfblockernggroupsdnsbl/config', []) as $list) {
+					[$response, $log] = pfb_dnsbl_effective_block($list, ['mode' => $pfb['dnsbl_global_mode'], 'response' => $pfb['dnsbl_block_response'], 'log' => $pfb['dnsbl_block_log'], 'legacy' => $pfb['dnsbl_policy_legacy']]);
 					$filter_top1m = $list['filter_top1m'] ?? NULL;
 					$out[] = [
 						'name'        => $list['aliasname'] ?? NULL,
-						'logging'     => pfb_dnsbl_effective_logging($list['logging'] ?? NULL, $pfb['dnsbl_global_log'], $pfb['dnsbl_global_mode'], $pfb['dnsbl_policy_legacy']),
+						'blockResponse' => $response,
+						'logBlocks'   => $log,
 						'primary'     => $list['order'] == 'primary',
 						'top1mFilter' => pfb_cfg_toggle_read($filter_top1m) === PfbToggle::On,
 					];
@@ -218,7 +220,8 @@ final class CoreSettingsPolicyDnsblParityTest extends TestCase
 				'safeSearchDohList' => static fn(): array => $pfb['safesearch_doh_list'],
 				'safeSearchAny'     => static fn(): bool => $pfb['dnsbl_safe_search'],
 				'dnsblIpAction'     => static fn(): string => $pfb['dnsbl_ip'],
-				'logging'           => static fn(): string => $pfb['dnsbl_global_log'],
+				'blockResponse'     => static fn(): string => $pfb['dnsbl_block_response'],
+				'logBlocks'         => static fn(): bool => $pfb['dnsbl_block_log'],
 				'groups'            => $groups,
 			];
 			return array_combine($keys, array_map(static fn(string $key): mixed => $seen[$key](), $keys));
@@ -256,25 +259,26 @@ final class CoreSettingsPolicyDnsblParityTest extends TestCase
 		}
 		array_push($expected, 'tldAllowGtld-page-form', 'tldAllowGtld-empty-local-tld', 'tldAllowCctld-empty-token', 'tldAllowCctld-leading-space', 'tldAllowCctld-line-break-in-token');
 		foreach (['default', 'override'] as $mode) {
-			foreach (PFB_DNSBL_CONCRETE_MECHANISMS as $mechanism) {
+			foreach (array_keys(PFB_DNSBL_FORMER_LOGGING) as $mechanism) {
 				$expected[] = "logging-{$mode}-mode-{$mechanism}";
 			}
 		}
 		array_push($expected, 'logging-legacy-no-override', 'logging-legacy-global-log-empty', 'logging-legacy-global-log-set', 'logging-legacy-junk-mechanism',
 			'logging-default-mode-junk-mechanism', 'logging-trailing-space-mechanism', 'logging-null-mechanism', 'logging-array-mechanism',
-			'groups-none', 'groups-default-mode', 'groups-override-mode', 'groups-legacy-mode', 'groups-primary-order', 'groups-top1m-filter', 'groups-not-projected');
+			'block-null-on', 'block-null-off', 'block-nxdomain-on', 'block-nxdomain-off', 'block-nodata-on', 'block-nodata-off', 'block-log-empty', 'block-new-cell-wins',
+			'groups-block-cells', 'groups-block-cells-override', 'groups-none', 'groups-default-mode', 'groups-override-mode', 'groups-legacy-mode', 'groups-primary-order', 'groups-top1m-filter', 'groups-not-projected');
 		foreach ($expected as $id) {
 			$this->assertContains($id, $ids, "the coverage matrix row {$id}");
 		}
 		$refused = array_column($doc['refused'], 'id');
 		$this->assertSame(array_values(array_unique($refused)), $refused, 'a refused row id appears once');
 		foreach (['tld-exclusions-newline', 'tld-exclusions-nul', 'tld-exclusions-empty-entry', 'tld-exclusions-repeated-entry', 'top1m-count-zero', 'top1m-count-negative',
-			'top1m-count-over-range', 'top1m-count-string', 'tld-allow-comma', 'tld-allow-space', 'dnsbl-ip-action-unknown', 'logging-unknown', 'safe-search-youtube-unknown',
+			'top1m-count-over-range', 'top1m-count-string', 'tld-allow-comma', 'tld-allow-space', 'dnsbl-ip-action-unknown', 'block-response-unknown', 'safe-search-youtube-unknown',
 			'groups-repeated-name'] as $id) {
 			$this->assertContains($id, $refused, "the hostile row {$id}");
 		}
 		$this->assertSame(['enabled', 'top1m', 'top1mCount', 'top1mInclusions', 'tldExclusions', 'tldAllow', 'tldAllowGtld', 'tldAllowCctld',
-			'tldAllowItld', 'tldAllowBgtld', 'safeSearch', 'safeSearchYoutube', 'safeSearchDoh', 'safeSearchDohList', 'dnsblIpAction', 'logging',
+			'tldAllowItld', 'tldAllowBgtld', 'safeSearch', 'safeSearchYoutube', 'safeSearchDoh', 'safeSearchDohList', 'dnsblIpAction', 'blockResponse', 'logBlocks',
 			'groups'], array_keys($doc['defaults']), 'the defaults name every field in the protocol order');
 	}
 

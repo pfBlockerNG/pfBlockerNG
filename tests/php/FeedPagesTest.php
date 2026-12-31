@@ -85,7 +85,7 @@ final class FeedPagesTest extends TestCase
 		$this->assertTrue(mkdir($this->dir, 0700));
 		$GLOBALS['config'] = [];
 		$GLOBALS['pfb'] = ['feeds' => "{$this->dir}/feeds.bundle", 'core_settings_failed' => "{$this->dir}/failed", 'pending_marker' => "{$this->dir}/pending", 'geoip_provider' => 'maxmind', 'maxmind_key' => 'k', 'maxmind_account' => '1', 'asn_token' => '', 'dnsbl_policy_legacy' => FALSE, 'dnsbl_global_mode' => PfbDnsblGlobalMode::Default,
-			'dnsbl_global_log' => 'disabled_log'] + $GLOBALS['pfb'];
+			'dnsbl_block_response' => 'null', 'dnsbl_block_log' => TRUE] + $GLOBALS['pfb'];
 		$feed = static fn(string $id, string $header, string $url, array $more = []): array => ['id' => $id, 'header' => $header, 'url' => $url, 'feed' => "The {$header} list"] + $more;
 		$group = static fn(string $cron, array ...$feeds): array => ['description' => ['i18n' => 'd'], 'cron' => $cron, 'feeds' => $feeds];
 		file_put_contents($GLOBALS['pfb']['feeds'], pfb_test_feeds_bundle([
@@ -591,7 +591,7 @@ final class FeedPagesTest extends TestCase
 		$this->assertSame(['Mine', '&lt;b&gt;', 'Deny_Both', 'sort', 'Disabled', 'on', '', 'tcp'],
 			array_map(static fn(string $k): string => $group[$k], ['aliasname', 'description', 'action', 'sort', 'suppression_cidr', 'autoports_out', 'autoports_in', 'autoproto_out']));
 		$this->assertSame([self::use(pfb_shared_feeds_stored('feeds/ipv4', 0)[0]['id'])], $group['item']);
-		$this->assertArrayNotHasKey('logging', $group);
+		$this->assertSame([], array_intersect_key($group, ['block_response' => 0, 'block_log' => 0]));
 		$this->assertContains('SettingsChanged', array_column($this->calls, 0));
 	}
 
@@ -858,9 +858,9 @@ final class FeedPagesTest extends TestCase
 
 	public function testANewGroupFollowsTheGlobalModeAndAStoredOneItsOwn(): void
 	{
-		$this->assertSame('default', pfb_group_settings_shown('dnsbl', [])['logging']);
-		$this->assertSame('default', pfb_group_settings_shown('dnsbl', pfb_group_prefill('dnsbl', 'add', self::DOMAINS, [])[1])['logging']);
-		$this->assertSame('disabled_log', pfb_group_settings_shown('dnsbl', ['aliasname' => 'A'])['logging']);
+		$this->assertSame('default', pfb_group_settings_shown('dnsbl', [])['block_response']);
+		$this->assertSame('default', pfb_group_settings_shown('dnsbl', pfb_group_prefill('dnsbl', 'add', self::DOMAINS, [])[1])['block_log']);
+		$this->assertSame(['null', 'on'], array_map(static fn(string $cell): string => pfb_group_settings_shown('dnsbl', ['aliasname' => 'A'])[$cell], ['block_response', 'block_log']));
 		$this->assertSame('Gone', pfb_group_settings_shown('ipv4', ['aliasname' => 'A', 'agateway_in' => 'Gone'])['agateway_in']);
 	}
 
@@ -1212,7 +1212,7 @@ final class FeedPagesTest extends TestCase
 		$evil = '"><b class="evil">&amp;\'';
 		self::store([self::own(['name' => "N{$evil}", 'url' => "https://h.example/{$evil}", 'headers' => ['item' => [['name' => 'A', 'value' => $evil]]], 'credential' => $evil, 'srcint' => $evil,
 			'script_pre' => $evil, 'cron' => $evil, 'state' => $evil]), self::typed("192.0.2.1 # {$evil}")], ["G{$evil}" => [self::use(self::OWN), self::use(self::TYPED), self::use($evil)]], $gtype);
-		foreach (['description', 'action', 'logging', 'aliaslog', 'agateway_in', 'aliasports_in', 'sort'] as $key) {
+		foreach (['description', 'action', 'block_response', 'block_log', 'aliaslog', 'agateway_in', 'aliasports_in', 'sort'] as $key) {
 			config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS[$gtype] . "/config/0/{$key}", $evil);
 		}
 		$get = ['type' => $gtype];
@@ -1357,9 +1357,10 @@ final class FeedPagesTest extends TestCase
 		$group = self::text($page);
 		$this->assertStringContainsString('Permit allows them. A Custom Source on Permit opens every block: example.com allows that name and www.example.com, and .example.com all its subdomains too. A feed on Permit only opens ordinary feed blocks: those of Custom Sources, your settings and rules marked $important stay.', $group);
 		$this->assertStringContainsString('Select Enable to activate this DNSBL group.', $group);
-		$this->assertStringContainsString((string) preg_replace('/\s+/', ' ', strip_tags(pfb_dnsbl_mechanism_help())), $group);
+		$this->assertStringContainsString((string) preg_replace('/\s+/', ' ', strip_tags(pfb_dnsbl_block_response_help())), $group);
 		$this->assertSame(['Disabled' => 'Disabled', 'unbound' => 'Enable'], pfb_group_choices('dnsbl', [])['action']);
-		$this->assertSame(['default' => 'Default'] + pfb_dnsbl_mechanism_labels(), pfb_group_choices('dnsbl', [])['logging']);
+		$this->assertSame(['default' => 'Default (Null address)'] + pfb_dnsbl_block_response_labels(), pfb_group_choices('dnsbl', [])['block_response']);
+		$this->assertSame(['default' => 'Default (On)', 'on' => 'On', 'off' => 'Off'], pfb_group_choices('dnsbl', [])['block_log']);
 	}
 
 	/**

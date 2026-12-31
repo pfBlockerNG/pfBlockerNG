@@ -103,17 +103,17 @@ final class DnsblSuffixHandlingUiTest extends TestCase
 		$suffixPos = strpos($source, "new Form_Section('Public-suffix handling'");
 		$privatePos = strpos($source, "'Feed entries at shared-hosting suffixes (PSL PRIVATE)'");
 		$icannPos = strpos($source, "'Feed entries at public suffixes (ICANN)'");
-		$globalLogPos = strpos($source, "'Global Logging/Blocking Mode'");
+		$responsePos = strpos($source, "'Block Response'");
 		$wildcardPos = strpos($source, "'Wildcard Blocking'");
 
 		$this->assertNotFalse($suffixPos, 'Public-suffix handling section missing');
 		$this->assertNotFalse($privatePos, 'PSL PRIVATE feed-policy label missing');
 		$this->assertNotFalse($icannPos, 'ICANN feed-policy label missing');
-		$this->assertNotFalse($globalLogPos, 'Global Logging/Blocking Mode missing');
+		$this->assertNotFalse($responsePos, 'Block Response missing');
 		$this->assertNotFalse($wildcardPos, 'Wildcard Blocking missing');
 
-		$this->assertLessThan($globalLogPos, $wildcardPos, 'Wildcard Blocking stays in section 1 before Global Logging');
-		$this->assertLessThan($suffixPos, $globalLogPos, 'section 1 (Global Logging) closes before Public-suffix handling');
+		$this->assertLessThan($responsePos, $wildcardPos, 'Wildcard Blocking stays in section 1 before Block Response');
+		$this->assertLessThan($suffixPos, $responsePos, 'section 1 (Block Response) closes before Public-suffix handling');
 		$this->assertLessThan($privatePos, $suffixPos, 'PSL PRIVATE feed-policy select must be added inside Public-suffix handling');
 		$this->assertLessThan($icannPos, $suffixPos, 'ICANN feed-policy select must be added inside Public-suffix handling');
 

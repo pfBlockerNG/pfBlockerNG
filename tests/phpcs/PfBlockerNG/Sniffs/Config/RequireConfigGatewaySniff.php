@@ -172,7 +172,8 @@ class RequireConfigGatewaySniff implements Sniff
 		'installedpackages/pfblockerngdnsblsettings/config/0/top1m_inclusion',
 		// ADR-59 P5: masked Cloudflare Radar Bearer token
 		'installedpackages/pfblockerngdnsblsettings/config/0/top1m_token',
-		'installedpackages/pfblockerngdnsblsettings/config/0/global_log',
+		'installedpackages/pfblockerngdnsblsettings/config/0/block_response',
+		'installedpackages/pfblockerngdnsblsettings/config/0/block_log',
 		'installedpackages/pfblockerngdnsblsettings/config/0/global_log_mode',
 		'installedpackages/pfblockerngdnsblsettings/config/0/pfb_dnsbl_parse_mode',
 		'installedpackages/pfblockerngdnsblsettings/config/0/pfb_py_reply',

@@ -59,7 +59,8 @@ function pfb_policy_labels(): array {
 		'safeSearchYoutube'     => pfb_text('policy.safe_search_youtube.label'),
 		'safeSearchDoh'         => pfb_text('policy.safe_search_doh.label'),
 		'safeSearchDohList'     => pfb_text('policy.safe_search_doh_list.label'),
-		'logging'               => pfb_text('policy.logging.label'),
+		'blockResponse'         => pfb_text('dnsbl.block_response.label'),
+		'logBlocks'             => pfb_text('dnsbl.block_log.label'),
 		'ztaMode'               => pfb_text('policy.zta_mode.label'),
 		'ztaExempt'             => pfb_text('policy.zta_exempt.label'),
 	];

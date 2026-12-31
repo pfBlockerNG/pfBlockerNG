@@ -33,7 +33,8 @@ func TestSavingPolicyDnsblRefusesAHostileValueNamingItsFieldAndKeepsTheStoredVal
 		"a TLD exclusion with a line break": {`{"policy/dnsbl": {"tldExclusions": [{"domain": "a.example\nb.example"}]}}`, "policy/dnsbl.tldExclusions[0].domain"},
 		"a count of zero":                   {`{"policy/dnsbl": {"top1mCount": 0}}`, "policy/dnsbl.top1mCount"},
 		"a TLD with a comma":                {`{"policy/dnsbl": {"tldAllowCctld": [{"tld": "a,b"}]}}`, "policy/dnsbl.tldAllowCctld[0].tld"},
-		"a mechanism off its tokens":        {`{"policy/dnsbl": {"logging": "default"}}`, "policy/dnsbl.logging"},
+		"a block response off its tokens":   {`{"policy/dnsbl": {"blockResponse": "default"}}`, "policy/dnsbl.blockResponse"},
+		"a word for a switch":               {`{"policy/dnsbl": {"logBlocks": "on"}}`, "policy/dnsbl.logBlocks"},
 		"a repeated group":                  {`{"policy/dnsbl": {"groups": [{"name": "g"}, {"name": "g"}]}}`, "policy/dnsbl.groups[1].name"},
 	} {
 		t.Run(name, func(t *testing.T) {

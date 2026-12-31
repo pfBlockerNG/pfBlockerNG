@@ -160,7 +160,8 @@ def _seed_source_group(vm: helpers.SmokeVM, family: str, name: str, action: str,
     groups = GROUPS_OF[family]
     feeds = helpers._php_str(helpers._FEEDS_OF[family])
     rowid = _free_list_rowid(vm, groups)
-    group = {"aliasname": name, "action": action, "logging": "enabled"}
+    group = {"aliasname": name, "action": action}
+    group |= {"block_response": "null", "block_log": "on"} if family == "dnsbl" else {"aliaslog": "enabled"}
     seeded = helpers.php_eval(
         vm,
         f"config_set_path({feeds}, [...config_get_path({feeds}, []), {helpers._php_kv_array(source)}]);\n"

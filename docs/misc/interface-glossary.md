@@ -52,7 +52,7 @@ translate `en.json`; [interface-texts.md](interface-texts.md) says how to add a 
 
 | Term | Meaning here | Do not mix up with | Key |
 | --- | --- | --- | --- |
-| DNSBL | Blocking by domain name: a blocked name gets no usable answer. | Mail block lists, for which the word is also used. | `dnsbl.global_logging.help` |
+| DNSBL | Blocking by domain name: a blocked name gets no usable answer. | Mail block lists, for which the word is also used. | `dnsbl.block_response.help` |
 | DNSBL IPs | The IP addresses found in domain feeds. The firewall can block them. | The IP groups. | `policy.order.firewall_rules` |
 | pfB-DNS | The DNS server of pfBlockerNG. The name is not translated. | The DNS Resolver of pfSense. | `dns.mode.help` |
 | DNS Resolver, Unbound | The DNS server of pfSense. | pfB-DNS. | `dns.mode.help.unbound` |
@@ -60,7 +60,8 @@ translate `en.json`; [interface-texts.md](interface-texts.md) says how to add a 
 | Upstream block | Another DNS server already blocked the name. | A block by pfBlockerNG. | `dns.mode.help.unbound` |
 | Standalone | pfB-DNS answers without the DNS Resolver, which is stopped. | A firewall without a second one. | `dns.mode.help.standalone` |
 | Resolver VIP | A virtual IP address only for the DNS service. | An important person. | `dns.listen_vip.help.uses` |
-| Null address | The answer to a blocked name is the address `0.0.0.0` or `::`. | "No address". | `dnsbl.mechanism.disabled` |
+| Block Response | The answer that a client gets for a blocked name. | Whether the block is logged, which is **Log blocks**. | `dnsbl.block_response.help` |
+| Null address | The answer to a blocked name is the address `0.0.0.0` or `::`. | "No address", which is NODATA. | `dnsbl.block_response.null` |
 | DNS reply | The answer of a DNS server. | An answer of a person, or of a web server. | `dns.reply_log.help` |
 | Wildcard Blocking | Blocks a domain together with all its subdomains. | The character `*`: it is not typed here. | `dnsbl.tld_exclusions.help` |
 | TLD Allow | Allows only the domains whose last part is selected, and those of an allowed shared-hosting suffix such as `github.io`. | A list to block. | `dnsbl.tld_allow.help` |
@@ -95,7 +96,7 @@ translate `en.json`; [interface-texts.md](interface-texts.md) says how to add a 
 | Download once | A feed that is downloaded once and then kept. | A download that is started by hand. | `feed.state.help.hold` |
 | Flex | A feed that is also downloaded if its certificate is not valid. | A flexible schedule. | `feed.state.help.flex` |
 | Event | One entry of a report: a block, a permit, a match or a DNS reply. | An appointment. | `reports.event.ip_block` |
-| Alerts | The report of the latest events. | A warning that is sent. | `dnsbl.global_logging.help.reports` |
+| Alerts | The report of the latest events. | A warning that is sent. | `dnsbl.block_log.help` |
 | Threat source | A website with information about an address or domain. | The attacker. | `reports.icon.lookup_ip` |
 | Sender, receiver | The two firewalls of a sync. Seen from one of them, the other is also called the peer. | The sender of a mail. | `sync.scope.help.dot` |
 | Sync Scope | Which settings are copied to the other firewalls. | **Run Scope**, which lists an Update covers. | `dns.pfb_dns.help.ha.scope` |

@@ -117,7 +117,7 @@ final class AlertsDomainListsTest extends TestCase
 			'User_DNSBL_Blacklist' => ['ads.example.org', '.track.example.org # Eve']], self::texts());
 		$groups = array_column(pfb_shared_feeds_stored('feeds/dnsbl', 1), NULL, 'aliasname');
 		$this->assertSame(['Permit', 'Deny'], [$groups['User_DNSBL_Whitelist']['item'][0]['action'], $groups['User_DNSBL_Blacklist']['item'][0]['action']]);
-		$this->assertSame('default', $groups['User_DNSBL_Blacklist']['logging']);
+		$this->assertSame(['default', 'default'], [$groups['User_DNSBL_Blacklist']['block_response'], $groups['User_DNSBL_Blacklist']['block_log']]);
 		$this->assertCount(4, $GLOBALS['pfb_test_write_config_calls']);
 	}
 
@@ -571,7 +571,7 @@ final class AlertsDomainListsTest extends TestCase
 		$groups = static fn(array $names): array => array_map(static fn(string $n): array => ['group' => $n], $names);
 		$policy = static fn(string $id, string $name, array $uses): array => ['id' => $id, 'name' => $name, 'description' => '', 'enabled' => TRUE, 'userGroups' => [], 'schedule' => '', 'scheduleLabel' => '',
 			'bypassAll' => FALSE, 'dnsblGroups' => $groups($uses), 'tldExclusions' => [], 'tldAllowList' => [], 'top1mCount' => 1000, 'top1mInclusions' => [], 'idnBlockMalicious' => FALSE, 'idnEscalateSuspicious' => FALSE,
-			'noAaaaList' => [], 'safeSearchDohList' => [], 'logging' => 'nxdomain', 'ztaExempt' => '']
+			'noAaaaList' => [], 'safeSearchDohList' => [], 'blockResponse' => 'nxdomain', 'logBlocks' => FALSE, 'ztaExempt' => '']
 			+ array_fill_keys(['tldWildcard', 'tldAllow', 'top1m', 'idnMode', 'cnameValidation', 'noAaaa', 'safeSearch', 'safeSearchYoutube', 'safeSearchDoh', 'ztaMode'], 'fallthrough');
 		$clients = pfb_core_policy_clients_settings();
 		pfb_policy_clients_put($clients, ['policyOnlyGroups' => $groups($policyOnly), 'policies' => [['bypassAll' => $bypass] + $policy(self::KIDS, 'Kids & Co', $kids), $policy(self::GUESTS, 'Guests', $guests)]] + $clients);

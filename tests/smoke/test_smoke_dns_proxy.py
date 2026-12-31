@@ -417,7 +417,8 @@ def _configure_group_policy(vm: SmokeVM, names: Names) -> None:
         f"{own}"
         "$group = array_column(pfb_core_policy_clients_settings()['userGroups'], 'id', 'name')['Kids'] ?? '';\n"
         "$post = ['name' => 'Kids', 'enabled' => 'on', 'userGroups' => [$group], 'top1mCount' => '1000',\n"
-        "    'logging' => 'disabled_log'] + array_fill_keys(array_keys(pfb_policy_features()), 'fallthrough');\n"
+        "    'blockResponse' => 'null', 'logBlocks' => 'on']\n"
+        "    + array_fill_keys(array_keys(pfb_policy_features()), 'fallthrough');\n"
         f"$post += ['dnsblGroups' => ['{FEED_HEADER}', '{POLICY_GROUP}']];\n"
         "$no = array_merge($no, pfb_policy_save($post));\n"
         "if ($no) { throw new Exception(implode('; ', $no)); }",

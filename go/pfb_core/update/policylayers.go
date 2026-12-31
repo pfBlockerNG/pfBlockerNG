@@ -56,7 +56,7 @@ func (s DNSBLSet) policyLayers(snap map[string]map[string]any, set dnsbl.Set) (b
 		}
 		on := func(feature string) bool { return settingText(p, feature) == "on" }
 		l := decider.Layer{ID: id, DNS: maps.Clone(dns), Policy: maps.Clone(policy),
-			Set: dnsbl.Set{BuiltinLogFlag: mechanismFlag(settingText(p, "logging")), PSL: set.PSL,
+			Set: dnsbl.Set{BuiltinLogFlag: logFlag(p), PSL: set.PSL,
 				TLDWildcard: set.TLDWildcard, TLDExclusions: set.TLDExclusions, Top1mEnabled: on("top1m")}}
 		if settingText(p, "tldWildcard") != settings.FallThrough {
 			l.Set.TLDWildcard, l.Set.TLDExclusions = on("tldWildcard"), settingItems(p["tldExclusions"], "domain")

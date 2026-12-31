@@ -65,7 +65,8 @@ final class DnsblSettingsSaveTest extends TestCase
 
 		// Then each is on disk in its stored form (the page's pfb_dnsbl_policy_from_post() mapping)
 		$stored = [
-			'global_log'             => 'nxdomain',
+			'block_response'         => 'nxdomain',
+			'block_log'              => 'off',
 			'global_log_mode'        => 'override',
 			'pfb_idn'                => 'confusable',
 			'tld_allow'              => 'on',

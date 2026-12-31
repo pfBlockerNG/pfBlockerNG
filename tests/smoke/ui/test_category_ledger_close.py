@@ -113,7 +113,8 @@ def _seed_single_dnsbl_row(vm: helpers.SmokeVM, aliasname: str, action: str) -> 
     row = {
         "aliasname": aliasname,
         "action": action,
-        "logging": "disabled_log",
+        "block_response": "null",
+        "block_log": "on",
         "description": "pfBlockerNG smoke ledger-close dnsbl row",
     }
     snippet = (

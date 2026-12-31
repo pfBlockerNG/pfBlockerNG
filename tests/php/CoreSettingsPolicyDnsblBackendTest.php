@@ -17,7 +17,7 @@ use PHPUnit\Framework\TestCase;
  *   - a text area that changes its entries keeps the lines it does not own (comments, blank lines, lines holding no valid entry) and the
  *     comments of the entries that stay, drops the lines of the entries that went, and appends each new entry; a reorder alone writes nothing;
  *     the text area is read as its consumer reads it (IDN lines too);
- *   - the derived fields (logging, groups) are accepted and never stored, and the revision follows them;
+ *   - the derived fields (blockResponse, logBlocks, groups) are accepted and never stored, and the revision follows them;
  *   - a malformed projection is invalid_argument naming policy/dnsbl.<field>, changing nothing.
  */
 #[CoversFunction('pfb_core_settings_backend')]
@@ -73,9 +73,9 @@ final class CoreSettingsPolicyDnsblBackendTest extends TestCase
 			self::DNSBL => ['pfb_dnsbl' => 'on', 'top1m_enable' => '', 'top1m_count' => '500', 'top1m_inclusion' => 'com,net',
 				'tld_wildcard_exclusion' => base64_encode(self::EXCLUSIONS), 'tld_allow' => '',
 				'tld_allow_gtld' => 'arpa,,com', 'tld_allow_cctld' => 'de', 'tld_allow_itld' => '', 'tld_allow_bgtld' => '',
-				'action' => 'Deny_Both', 'global_log_mode' => 'default', 'global_log' => 'disabled_log', 'pfb_dnsport' => '8081'],
+				'action' => 'Deny_Both', 'global_log_mode' => 'default', 'block_response' => 'null', 'block_log' => 'on', 'pfb_dnsport' => '8081'],
 			self::SS => ['safesearch_enable' => 'Disable', 'safesearch_youtube' => 'Strict', 'safesearch_doh' => 'Disable', 'safesearch_doh_list' => 'dns.google'],
-			self::GROUPS => [['aliasname' => 'g1', 'action' => 'unbound', 'logging' => 'nodata', 'order' => 'primary', 'filter_top1m' => 'on']],
+			self::GROUPS => [['aliasname' => 'g1', 'action' => 'unbound', 'block_response' => 'nodata', 'block_log' => 'off', 'order' => 'primary', 'filter_top1m' => 'on']],
 		];
 		foreach ($sections as $path => $value) {
 			config_set_path($path, $value);
@@ -205,7 +205,7 @@ final class CoreSettingsPolicyDnsblBackendTest extends TestCase
 
 	public function testAStoredValueTheReadNormalizesStaysUntilCoreChangesIt(): void
 	{
-		$this->arrange([self::DNSBL => ['top1m_count' => '1e1', 'top1m_inclusion' => 'com;net', 'action' => 'Deny', 'tld_allow_cctld' => ' de,fr', 'global_log' => 'bogus', 'global_log_mode' => 'default'],
+		$this->arrange([self::DNSBL => ['top1m_count' => '1e1', 'top1m_inclusion' => 'com;net', 'action' => 'Deny', 'tld_allow_cctld' => ' de,fr', 'block_response' => 'bogus', 'global_log_mode' => 'default'],
 			self::SS => ['safesearch_enable' => 'enable', 'safesearch_youtube' => 'strict', 'safesearch_doh_list' => ' a.example ,,b.example']]);
 		$before = $GLOBALS['config'];
 		$this->assertSame(1000, $this->read()['settings']['policy/dnsbl']['top1mCount'], 'before-state: the count reads as the default');
@@ -220,11 +220,12 @@ final class CoreSettingsPolicyDnsblBackendTest extends TestCase
 	{
 		$before = $GLOBALS['config'];
 		$read = $this->read();
-		$this->assertSame([['name' => 'g1', 'logging' => 'nodata', 'primary' => TRUE, 'top1mFilter' => TRUE]], $read['settings']['policy/dnsbl']['groups'], 'before-state');
+		$this->assertSame([['name' => 'g1', 'blockResponse' => 'nodata', 'logBlocks' => FALSE, 'primary' => TRUE, 'top1mFilter' => TRUE]], $read['settings']['policy/dnsbl']['groups'], 'before-state');
 
 		$reply = $this->writePolicy(static function (array $policy): array {
-			$policy['logging'] = 'nxdomain';
-			$policy['groups'] = [['name' => 'other', 'logging' => 'disabled', 'primary' => FALSE, 'top1mFilter' => FALSE]];
+			$policy['blockResponse'] = 'nxdomain';
+			$policy['logBlocks'] = FALSE;
+			$policy['groups'] = [['name' => 'other', 'blockResponse' => 'null', 'logBlocks' => FALSE, 'primary' => FALSE, 'top1mFilter' => FALSE]];
 			return $policy;
 		});
 
@@ -240,25 +241,26 @@ final class CoreSettingsPolicyDnsblBackendTest extends TestCase
 
 		$reply = $this->writePolicy(static function (array $policy): array {
 			$policy['tldAllow'] = TRUE;
-			$policy['logging'] = 'nxdomain';
+			$policy['blockResponse'] = 'nxdomain';
+			$policy['logBlocks'] = FALSE;
 			$policy['groups'] = [];
 			return $policy;
 		});
 
 		$this->assertWrittenOnly([self::DNSBL . '/tld_allow' => ['', 'on']], $before, $reply, $revision);
-		$this->assertSame('disabled_log', $this->read()['settings']['policy/dnsbl']['logging'], 'what the client sent for a derived field never sticks');
+		$this->assertSame(['blockResponse' => 'null', 'logBlocks' => TRUE], array_intersect_key($this->read()['settings']['policy/dnsbl'], ['blockResponse' => 0, 'logBlocks' => 0]), 'what the client sent for a derived field never sticks');
 	}
 
 	public function testTheRevisionMovesWhenAGroupsStoredLoggingChangesTheDerivedValue(): void
 	{
 		$first = $this->read();
-		$this->assertSame('nodata', $first['settings']['policy/dnsbl']['groups'][0]['logging'], 'before-state');
+		$this->assertSame('nodata', $first['settings']['policy/dnsbl']['groups'][0]['blockResponse'], 'before-state');
 
-		config_set_path(self::GROUPS . '/0/logging', 'nxdomain');
+		config_set_path(self::GROUPS . '/0/block_response', 'nxdomain');
 		$this->configXmlOnDisk();
 		$second = $this->read();
 
-		$this->assertSame('nxdomain', $second['settings']['policy/dnsbl']['groups'][0]['logging']);
+		$this->assertSame('nxdomain', $second['settings']['policy/dnsbl']['groups'][0]['blockResponse']);
 		$this->assertNotSame($first['revision'], $second['revision'], 'a derived value that changed moves the revision');
 	}
 
@@ -396,11 +398,11 @@ final class CoreSettingsPolicyDnsblBackendTest extends TestCase
 			'a TLD with a comma'     => [static fn(array $p): array => ['tldAllowCctld' => [['tld' => 'a,b']]] + $p, 'policy/dnsbl.tldAllowCctld[0].tld', 'not a valid value'],
 			'a repeated item'        => [static fn(array $p): array => ['tldAllowBgtld' => [['tld' => 'app'], ['tld' => 'app']]] + $p, 'policy/dnsbl.tldAllowBgtld[1].tld', "repeats an earlier item's"],
 			'an item with a field the list lacks' => [static fn(array $p): array => ['safeSearchDohList' => [['host' => 'a.example', 'x' => 1]]] + $p, 'policy/dnsbl.safeSearchDohList[0].x', 'no such field'],
-			'a mechanism off its tokens' => [static fn(array $p): array => ['logging' => 'default'] + $p, 'policy/dnsbl.logging', 'not a valid value'],
+			'an answer off its tokens' => [static fn(array $p): array => ['blockResponse' => 'default'] + $p, 'policy/dnsbl.blockResponse', 'not a valid value'],
 			'a derived list that is a string' => [static fn(array $p): array => ['groups' => 'g1'] + $p, 'policy/dnsbl.groups', 'not a list'],
-			'a group field left out' => [static fn(array $p): array => ['groups' => [['name' => 'g', 'logging' => 'disabled', 'primary' => FALSE]]] + $p, 'policy/dnsbl.groups[0].top1mFilter', 'required'],
-			'a group name off its pattern' => [static fn(array $p): array => ['groups' => [['name' => 'a b', 'logging' => 'disabled', 'primary' => FALSE, 'top1mFilter' => FALSE]]] + $p, 'policy/dnsbl.groups[0].name', 'not a valid value'],
-			'a repeated group'       => [static fn(array $p): array => ['groups' => array_fill(0, 2, ['name' => 'g', 'logging' => 'disabled', 'primary' => FALSE, 'top1mFilter' => FALSE])] + $p, 'policy/dnsbl.groups[1].name', "repeats an earlier item's"],
+			'a group field left out' => [static fn(array $p): array => ['groups' => [['name' => 'g', 'blockResponse' => 'null', 'logBlocks' => FALSE, 'primary' => FALSE]]] + $p, 'policy/dnsbl.groups[0].top1mFilter', 'required'],
+			'a group name off its pattern' => [static fn(array $p): array => ['groups' => [['name' => 'a b', 'blockResponse' => 'null', 'logBlocks' => FALSE, 'primary' => FALSE, 'top1mFilter' => FALSE]]] + $p, 'policy/dnsbl.groups[0].name', 'not a valid value'],
+			'a repeated group'       => [static fn(array $p): array => ['groups' => array_fill(0, 2, ['name' => 'g', 'blockResponse' => 'null', 'logBlocks' => FALSE, 'primary' => FALSE, 'top1mFilter' => FALSE])] + $p, 'policy/dnsbl.groups[1].name', "repeats an earlier item's"],
 			'a projection that is no object' => [static fn(array $p): array => ['x'], 'policy/dnsbl', 'not an object'],
 		];
 	}

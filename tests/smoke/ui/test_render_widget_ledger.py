@@ -82,7 +82,8 @@ def dnsbl_demand_config(smoke_vm: helpers.SmokeVM) -> Iterator[None]:
         )
         for key, value in {
             "global_log_mode": "default",
-            "global_log": "disabled_log",
+            "block_response": "null",
+            "block_log": "on",
             "pfb_idn": "",
             "tld_allow": "",
             "tld_wildcard": "",
@@ -385,7 +386,7 @@ def test_dnsbl_row_live_states_transition_on_php_entries(
     ledger = helpers.dnsbl_status(vm).get("ledger")
     assert ledger == [], f"GetDNSStatus reports open decider ledger entries on a clean load: {ledger!r}"
 
-    # issue #4053: a real built-in block names no VIP or port either, whatever the stored mechanism says.
+    # issue #4053: a real built-in block names no VIP or port either, whatever an earlier version stored.
     helpers.config_set(vm, f"{CFG_DNSBL}/global_log", "enabled")
     helpers.config_set(vm, f"{CFG_DNSBL}/pfb_idn", "on")
     helpers.reload(vm, "updatednsbl")

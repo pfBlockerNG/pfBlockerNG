@@ -861,7 +861,7 @@ def test_dns_dimensions_and_group_lifecycle(gw: Gateway, gateway_on: State, stub
         _php_ok(
             vm,
             f"config_set_path({h._php_str(h.CFG_DNSBL_SETTINGS + '/global_log_mode')}, 'override');"
-            f"config_set_path({h._php_str(h.CFG_DNSBL_SETTINGS + '/global_log')}, 'enabled');"
+            f"config_set_path({h._php_str(h.CFG_DNSBL_SETTINGS + '/block_response')}, 'null');"
             "write_config('pfBlockerNG smoke: explicit collision block mechanism');",
             "set collision block mechanism",
         )

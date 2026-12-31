@@ -45,7 +45,7 @@ $GLOBALS['pfb'] = [];
 // the path that fatals. Seed the minimal non-fresh shape.
 $GLOBALS['config'] = [];
 config_set_path('installedpackages/pfblockerngdnsblsettings/config/0',
-	['global_log_mode' => 'override', 'global_log' => 'enabled']);
+	['global_log_mode' => 'override', 'block_response' => 'null', 'block_log' => 'on']);
 foreach (json_decode((string) getenv('PFB_TEST_CONFIG'), TRUE) ?? [] as $path => $value) {
 	config_set_path($path, $value);
 }

@@ -24,7 +24,7 @@ Handler facts pinned from the PHP source (read end to end):
   drive the config-writing handler past csrf-magic, which validates POST bodies
   only). ``$_POST['postdata']`` -- itself a urlencoded query string -- is parsed
   via ``parse_str`` into ``$post_data``. Each key shaped ``<var>-<rowid>``
-  (``var`` in {action,cron,aliaslog,logging}) is validated against that field's
+  (``var`` in {action,cron,aliaslog,block_response,block_log}) is validated against that field's
   whitelist; on success it writes
   ``config_set_path("{$rowdata_path}/{$rowid}/{$variable}", ...)``. ANY invalid
   key/value appends to ``$input_errors`` and the ``if (!$input_errors)`` guard
@@ -177,18 +177,18 @@ def _page_url(gtype: str) -> str:
 def _seed_three_rows(vm: helpers.SmokeVM, node: str, gtype: str, aliasnames: list[str]) -> None:
     """Replace ``node`` with exactly THREE known rows at indices 0, 1, 2.
 
-    Each row is fully-formed (F5): ``logging`` for dnsbl, ``aliaslog`` for
-    ipv4/ipv6. ``aliasnames`` must be word-only and its
+    Each row is fully-formed (F5): ``block_response`` and ``block_log`` for dnsbl,
+    ``aliaslog`` for ipv4/ipv6. ``aliasnames`` must be word-only and its
     order becomes the seeded row order (index i <- aliasnames[i]).
     """
-    log_field = "logging" if gtype == "dnsbl" else "aliaslog"
+    log_cells = {"block_response": "null", "block_log": "on"} if gtype == "dnsbl" else {"aliaslog": "enabled"}
     action = "unbound" if gtype == "dnsbl" else "Deny_Inbound"
     entries = []
     for name in aliasnames:
         row = {
             "aliasname": name,
             "action": action,
-            log_field: "enabled",
+            **log_cells,
             "description": f"pfBlockerNG smoke {gtype} row {name}",
         }
         entries.append(helpers._php_kv_array(row))
@@ -300,7 +300,8 @@ def test_category_update_rejects_cross_group_and_array_actions(
         row = {
             "aliasname": "pfbactdns",
             "action": "unbound",
-            "logging": "disabled_log",
+            "block_response": "null",
+            "block_log": "on",
             "description": "pfBlockerNG smoke DNSBL action row",
         }
         seed = helpers.php_eval(

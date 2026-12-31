@@ -377,8 +377,20 @@ final class SharedFeedsAdapterTest extends TestCase
 		$this->save('dnsbl', $wanted);
 		$this->assertEquals([self::feed(self::A, 'A'), self::feed(self::B, 'B', ['cron' => '04hours']),
 			['id' => self::C, 'name' => 'Mine', 'text' => base64_encode('site.example'), 'state' => 'Enabled', 'cron' => 'Never']], config_get_path('installedpackages/pfblockerngfeedsdnsbl/config'));
-		$this->assertEquals([['aliasname' => 'G', 'action' => 'unbound', 'item' => [['kind' => 'feed', 'feed' => self::C, 'state' => 'Enabled', 'action' => 'Permit'],
+		// Issue #6583: a new group follows the global settings for blocked names, as one of the group editor does
+		$this->assertEquals([['aliasname' => 'G', 'action' => 'unbound', 'block_response' => 'default', 'block_log' => 'default', 'item' => [['kind' => 'feed', 'feed' => self::C, 'state' => 'Enabled', 'action' => 'Permit'],
 			['kind' => 'category', 'provider' => 'ut1', 'category' => 'adult', 'state' => 'Disabled', 'action' => 'Deny']]]], config_get_path('installedpackages/pfblockernggroupsdnsbl/config'));
+	}
+
+	/** How a blocked name is answered (issue #6583) is a setting of DNSBL groups alone. */
+	public function testANewIpGroupHasNoAnswerForBlockedNames(): void
+	{
+		self::store('ipv4', [self::feed(self::A, 'A')], []);
+		$wanted = self::wire(self::read('ipv4'));
+		$wanted['groups'][] = ['name' => 'G', 'action' => 'Deny_Both', 'entries' => [], 'cidrLimit' => 24, 'listClass' => 'deny'];
+		$this->save('ipv4', $wanted);
+		$group = config_get_path('installedpackages/pfblockernggroupsv4/config')[0];
+		$this->assertSame(['G', FALSE, FALSE], [$group['aliasname'], isset($group['block_response']), isset($group['block_log'])]);
 	}
 
 	/** Core's order is taken, and what it was not told of keeps its place. */

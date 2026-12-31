@@ -146,7 +146,8 @@
 								"host": "dns.google"
 							}
 						],
-						"logging": "nxdomain_log",
+						"blockResponse": "nxdomain",
+						"logBlocks": true,
 						"ztaMode": "enforce",
 						"ztaExempt": "Cameras"
 					},
@@ -181,7 +182,8 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "nodata",
+						"logBlocks": false,
 						"ztaMode": "fallthrough",
 						"ztaExempt": ""
 					},
@@ -216,7 +218,8 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "null",
+						"logBlocks": true,
 						"ztaMode": "fallthrough",
 						"ztaExempt": ""
 					}
@@ -348,7 +351,8 @@
 								"host": "dns.google"
 							}
 						],
-						"logging": "nxdomain_log",
+						"blockResponse": "nxdomain",
+						"logBlocks": true,
 						"ztaMode": "enforce",
 						"ztaExempt": "Cameras"
 					},
@@ -382,7 +386,8 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "nodata",
+						"logBlocks": false,
 						"ztaMode": "fallthrough",
 						"ztaExempt": ""
 					},
@@ -416,7 +421,8 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "null",
+						"logBlocks": true,
 						"ztaMode": "fallthrough",
 						"ztaExempt": ""
 					}
@@ -479,7 +485,8 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "null",
+						"logBlocks": true,
 						"ztaMode": "fallthrough",
 						"ztaExempt": ""
 					},
@@ -514,7 +521,8 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "null",
+						"logBlocks": true,
 						"ztaMode": "fallthrough",
 						"ztaExempt": ""
 					},
@@ -549,7 +557,8 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "null",
+						"logBlocks": true,
 						"ztaMode": "fallthrough",
 						"ztaExempt": ""
 					},
@@ -584,7 +593,8 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "null",
+						"logBlocks": true,
 						"ztaMode": "fallthrough",
 						"ztaExempt": ""
 					},
@@ -619,7 +629,8 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "null",
+						"logBlocks": true,
 						"ztaMode": "fallthrough",
 						"ztaExempt": ""
 					},
@@ -654,7 +665,8 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "null",
+						"logBlocks": true,
 						"ztaMode": "fallthrough",
 						"ztaExempt": ""
 					},
@@ -689,7 +701,8 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "null",
+						"logBlocks": true,
 						"ztaMode": "fallthrough",
 						"ztaExempt": ""
 					},
@@ -724,7 +737,8 @@
 						"safeSearchYoutube": "Disable",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "null",
+						"logBlocks": true,
 						"ztaMode": "fallthrough",
 						"ztaExempt": ""
 					},
@@ -759,7 +773,8 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "off",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "null",
+						"logBlocks": true,
 						"ztaMode": "fallthrough",
 						"ztaExempt": ""
 					}
@@ -813,7 +828,8 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "null",
+						"logBlocks": true,
 						"ztaMode": "fallthrough",
 						"ztaExempt": ""
 					},
@@ -847,7 +863,8 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "null",
+						"logBlocks": true,
 						"ztaMode": "fallthrough",
 						"ztaExempt": ""
 					},
@@ -881,7 +898,8 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "null",
+						"logBlocks": true,
 						"ztaMode": "fallthrough",
 						"ztaExempt": ""
 					},
@@ -915,7 +933,8 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "null",
+						"logBlocks": true,
 						"ztaMode": "fallthrough",
 						"ztaExempt": ""
 					},
@@ -949,7 +968,8 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "null",
+						"logBlocks": true,
 						"ztaMode": "fallthrough",
 						"ztaExempt": ""
 					},
@@ -983,7 +1003,8 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "null",
+						"logBlocks": true,
 						"ztaMode": "fallthrough",
 						"ztaExempt": ""
 					},
@@ -1017,7 +1038,8 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "null",
+						"logBlocks": true,
 						"ztaMode": "fallthrough",
 						"ztaExempt": ""
 					},
@@ -1051,7 +1073,8 @@
 						"safeSearchYoutube": "Disable",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "null",
+						"logBlocks": true,
 						"ztaMode": "fallthrough",
 						"ztaExempt": ""
 					},
@@ -1085,7 +1108,8 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "off",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "null",
+						"logBlocks": true,
 						"ztaMode": "fallthrough",
 						"ztaExempt": ""
 					}
@@ -1195,7 +1219,8 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "null",
+						"logBlocks": true,
 						"ztaMode": "fallthrough",
 						"ztaExempt": ""
 					}
@@ -1376,7 +1401,8 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "null",
+						"logBlocks": true,
 						"ztaMode": "fallthrough",
 						"ztaExempt": ""
 					},
@@ -1410,7 +1436,8 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "null",
+						"logBlocks": true,
 						"ztaMode": "fallthrough",
 						"ztaExempt": ""
 					}
@@ -1798,7 +1825,8 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "null",
+						"logBlocks": true,
 						"ztaMode": "fallthrough",
 						"ztaExempt": ""
 					}
@@ -1838,7 +1866,8 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "null",
+						"logBlocks": true,
 						"ztaMode": "fallthrough",
 						"ztaExempt": ""
 					}
@@ -1896,7 +1925,8 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "null",
+						"logBlocks": true,
 						"ztaMode": "fallthrough",
 						"ztaExempt": ""
 					}
@@ -1954,7 +1984,8 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "null",
+						"logBlocks": true,
 						"ztaMode": "block",
 						"ztaExempt": ""
 					}
@@ -2012,7 +2043,8 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "null",
+						"logBlocks": true,
 						"ztaMode": "fallthrough",
 						"ztaExempt": "<b>"
 					}
@@ -2070,7 +2102,8 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "null",
+						"logBlocks": true,
 						"ztaMode": "fallthrough",
 						"ztaExempt": "pfB_Europe_v4"
 					}
@@ -2128,7 +2161,8 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "null",
+						"logBlocks": true,
 						"ztaMode": "fallthrough",
 						"ztaExempt": ""
 					}
@@ -2225,7 +2259,8 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "null",
+						"logBlocks": true,
 						"ztaMode": "fallthrough",
 						"ztaExempt": ""
 					}
@@ -2288,7 +2323,8 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "null",
+						"logBlocks": true,
 						"ztaMode": "fallthrough",
 						"ztaExempt": ""
 					}
@@ -2347,7 +2383,8 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "null",
+						"logBlocks": true,
 						"ztaMode": "fallthrough",
 						"ztaExempt": ""
 					}
@@ -2406,7 +2443,8 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "null",
+						"logBlocks": true,
 						"ztaMode": "fallthrough",
 						"ztaExempt": ""
 					}
@@ -2465,7 +2503,8 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "null",
+						"logBlocks": true,
 						"ztaMode": "fallthrough",
 						"ztaExempt": ""
 					}
@@ -2524,7 +2563,8 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "on",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "null",
+						"logBlocks": true,
 						"ztaMode": "fallthrough",
 						"ztaExempt": ""
 					}
@@ -2583,7 +2623,8 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "null",
+						"logBlocks": true,
 						"ztaMode": "fallthrough",
 						"ztaExempt": ""
 					}
@@ -2593,8 +2634,8 @@
 			"adapter": true
 		},
 		{
-			"id": "policy-logging",
-			"description": "Only a logging mechanism.",
+			"id": "policy-block-response",
+			"description": "Only an answer to a blocked name.",
 			"policyClients": {
 				"users": [],
 				"userGroups": [
@@ -2642,13 +2683,14 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "enabled",
+						"blockResponse": "enabled",
+						"logBlocks": true,
 						"ztaMode": "fallthrough",
 						"ztaExempt": ""
 					}
 				]
 			},
-			"field": "policies[0].logging",
+			"field": "policies[0].blockResponse",
 			"adapter": true
 		},
 		{
@@ -2701,7 +2743,8 @@
 						"safeSearchYoutube": "fallthrough",
 						"safeSearchDoh": "fallthrough",
 						"safeSearchDohList": [],
-						"logging": "disabled_log",
+						"blockResponse": "null",
+						"logBlocks": true,
 						"ztaMode": "fallthrough",
 						"ztaExempt": ""
 					}

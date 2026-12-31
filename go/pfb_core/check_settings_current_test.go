@@ -136,7 +136,7 @@ func TestCheckSettingsTakesAStoredValueOnlyWhereItWas(t *testing.T) {
 			`{"dns":{"control":true}}`},
 		{"a legacy token that was there", `{"policy/dnsbl":{"logging":"enabled","groups":[{"name":"g","logging":"enabled"}]}}`,
 			`{"policy/dnsbl":{"logging":"enabled","groups":[{"name":"h"},{"name":"g","logging":"enabled","primary":true}]}}`,
-			`{"policy/dnsbl":{"logging":"disabled_log","groups":[{"name":"h"},{"name":"g","logging":"disabled_log","primary":true}]}}`},
+			`{"policy/dnsbl":{"blockResponse":"null","logBlocks":true,"groups":[{"name":"h"},{"name":"g","blockResponse":"null","logBlocks":true,"primary":true}]}}`},
 		{"a legacy token moved to another group", `{"policy/dnsbl":{"groups":[{"name":"g","logging":"enabled"},{"name":"h"}]}}`,
 			`{"policy/dnsbl":{"groups":[{"name":"g"},{"name":"h","logging":"enabled"}]}}`,
 			`{"policy/dnsbl":{"groups":[{"name":"g"},{"name":"h","logging":"enabled"}]}}`},

@@ -57,7 +57,7 @@ final class SyncPolicyMergeTest extends TestCase
 	 */
 	private static function spec(string $section): array
 	{
-		$generic = ['action', 'cron', 'logging', 'dow', 'description', 'format', 'detail'];
+		$generic = ['action', 'cron', 'block_response', 'block_log', 'dow', 'description', 'format', 'detail'];
 		$none    = ['head' => [], 'tail' => [], 'fixed' => []];
 
 		return match ($section) {
@@ -72,7 +72,7 @@ final class SyncPolicyMergeTest extends TestCase
 				'head' => ['maxmind_key'], 'tail' => ['zz_unknown'], 'fixed' => [],
 			],
 			'pfblockerngdnsblsettings' => [
-				'keys' => ['pfb_dnsbl', 'pfb_dnsbl_parse_mode', 'top1m_enable', 'top1m_source', 'top1m_count', 'global_log',
+				'keys' => ['pfb_dnsbl', 'pfb_dnsbl_parse_mode', 'top1m_enable', 'top1m_source', 'top1m_count', 'block_response', 'block_log',
 					'pfb_idn_block_malicious'],
 				'head' => ['top1m_token'], 'tail' => ['zz_unknown', 'dnsbl_webpage'], 'fixed' => [],
 			],

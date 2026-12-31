@@ -120,7 +120,7 @@ final class GroupPolicyPagesTest extends TestCase
 	private function policy(string $name, array $post = []): array
 	{
 		return pfb_policy_save($post + ['loaded' => '', 'name' => $name, 'description' => '', 'enabled' => 'on', 'userGroups' => [self::stored()['userGroups'][0]['id']],
-			'dnsblGroups' => ['Ads']] + ['schedule' => '', 'top1mCount' => '1000', 'logging' => 'disabled_log']
+			'dnsblGroups' => ['Ads']] + ['schedule' => '', 'top1mCount' => '1000', 'blockResponse' => 'null', 'logBlocks' => 'on']
 			+ array_fill_keys(self::FEATURES, 'fallthrough'), $this->coreDir());
 	}
 
@@ -231,7 +231,7 @@ final class GroupPolicyPagesTest extends TestCase
 		$this->assertSame([], $this->policy('Evening', ['description' => ' late ', 'schedule' => 'School', 'dnsblGroups' => ['Ads', 'UT1'],
 			'tldWildcard' => 'on', 'tldExclusions' => "Example.net\n\n.Example.org.\nbücher.example\nexample.net", 'tldAllow' => 'on', 'tldAllowList' => ".COM\norg", 'top1m' => 'on', 'top1mCount' => '5000', 'top1mInclusions' => 'com',
 			'idnMode' => 'confusable', 'idnBlockMalicious' => 'on', 'noAaaa' => 'off', 'safeSearch' => 'off', 'safeSearchYoutube' => 'Strict',
-			'safeSearchDoh' => 'on', 'safeSearchDohList' => ['dns.google'], 'logging' => 'nxdomain', 'ztaMode' => 'enforce', 'ztaExempt' => 'Cameras']));
+			'safeSearchDoh' => 'on', 'safeSearchDohList' => ['dns.google'], 'blockResponse' => 'nxdomain', 'ztaMode' => 'enforce', 'ztaExempt' => 'Cameras']));
 		$stored = self::stored()['policies'][0];
 		$this->assertMatchesRegularExpression('/^[0-9a-f]{16}$/D', $stored['id']);
 		$list = static fn(string $key, string ...$values): array => array_map(static fn(string $v): array => [$key => $v], $values);
@@ -241,7 +241,7 @@ final class GroupPolicyPagesTest extends TestCase
 			'tldExclusions' => $list('domain', 'example.net', 'example.org', 'xn--bcher-kva.example'), 'tldAllow' => 'on', 'tldAllowList' => $list('tld', 'com', 'org'), 'top1m' => 'on', 'top1mCount' => 5000,
 			'top1mInclusions' => $list('tld', 'com'), 'idnMode' => 'confusable', 'idnBlockMalicious' => TRUE, 'idnEscalateSuspicious' => FALSE,
 			'cnameValidation' => 'fallthrough', 'noAaaa' => 'off', 'safeSearch' => 'off', 'safeSearchYoutube' => 'Strict', 'safeSearchDoh' => 'on',
-			'safeSearchDohList' => $list('host', 'dns.google'), 'logging' => 'nxdomain', 'ztaMode' => 'enforce', 'ztaExempt' => 'Cameras'], $stored);
+			'safeSearchDohList' => $list('host', 'dns.google'), 'blockResponse' => 'nxdomain', 'logBlocks' => TRUE, 'ztaMode' => 'enforce', 'ztaExempt' => 'Cameras'], $stored);
 	}
 
 	/** @return array<string, array{0: array<string, mixed>, 1: list<string>}> what a policy is posted with, words of the refusal */
