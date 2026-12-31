@@ -2,7 +2,10 @@
 
 declare(strict_types=1);
 
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
+
+require_once __DIR__ . '/PageStatementLoader.php';
 
 /**
  * issue #2123 review finding — the enable_rdns seed must be APPLIED after the registry
@@ -117,5 +120,29 @@ final class InstallRdnsSeedAfterPassTest extends TestCase
 		$this->assertSame(1, preg_match($pattern, $src, $m, PREG_OFFSET_CAPTURE));
 		$this->assertLessThan($pass, $m[0][1],
 			'the mode correction must happen before the pass consumes the mode map');
+	}
+
+	/**
+	 * Issue #6614: the installer's steps in its order, from the modes it takes before the migrations to the limits it stores after the
+	 * pass. The migrations write schedule keys into General, also on a box that never had pfBlockerNG.
+	 *
+	 * @param array<string, mixed> $general the General section before the installation
+	 * @param list<string> $stored Reverse DNS, the two CIDR limits and the suffix of auto rules
+	 */
+	#[TestWith([[], ['', '8', '32', 'autorule']])]
+	#[TestWith([['enable_cb' => 'on'], ['on', 'Disabled', 'Disabled', 'standard']])]
+	public function testANewInstallationGetsItsOwnIpSettingsAndAnUpgradeKeepsIts(array $general, array $stored): void
+	{
+		config_set_path('installedpackages/pfblockerng/config/0', $general);
+		pfb_settings_family_record('4.0');
+		$sections = static fn(): array => array_combine(PFB_SECTIONS, array_map(static fn(string $path): array => PfbConfig::readSection($path), PFB_SECTIONS));
+		$modes = pfb_registry_section_modes($sections());
+		pfb_run_migrations();
+		$seed = pfb_test_page_region('src/usr/local/pkg/pfblockerng/pfblockerng_install.inc', '$pfb_rdns_seed = ', '// Read the pfBlockerNGSuppress alias');
+		$modes = pfb_test_page_eval($seed, ['pfb_registry_modes' => $modes])['pfb_registry_modes'];
+		pfb_install_registry_writeback($sections(), $modes);
+		pfb_install_suppression_cidr_seed($modes);
+		$ip = PfbConfig::readSection(PFB_SECTIONS['ip']);
+		$this->assertSame($stored, [$ip['enable_rdns'], $ip['suppression_cidr'], $ip['suppression_cidr_v6'], $ip['autorule_suffix']]);
 	}
 }

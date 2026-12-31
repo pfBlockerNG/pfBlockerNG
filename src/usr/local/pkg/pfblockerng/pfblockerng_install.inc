@@ -365,7 +365,8 @@ update_status(" Reverse DNS lookup default...");
 // issue #1775: pfb_gconfig_operator_view() strips the installer's settings_family
 // marker so a marker-only section (General never saved -- genuine fresh install)
 // reads empty here too, same chokepoint as the #1770/#1771 grandfathers above.
-$pfb_rdns_seed = pfb_rdns_seed_value(
+// issue #6614: the migrations above write schedule keys into General on a new box too, so whether it is new is the mode captured before them.
+$pfb_rdns_seed = $pfb_registry_modes[PFB_SECTIONS['gen']] === 'NEWCFG' ? null : pfb_rdns_seed_value(
 	pfb_gconfig_operator_view(PfbConfig::readSection('installedpackages/pfblockerng/config/0')),
 	PfbConfig::readSection('installedpackages/pfblockerngipsettings/config/0')
 );
