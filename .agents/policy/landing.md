@@ -117,7 +117,7 @@ First **dedupe across reviewers** (by file:line + substance — reviewers routin
 
 - **Stale?** Read cited code as it is now; later commit may already fix it.
 - **Enforced?** Check repo lint config before "fixing" nit — finding for unenforced rule is noise; skip it.
-- **Scope, via `git blame`:** code this PR introduced, or genuinely pre-existing? Pre-existing latent bug is real but belong in own tracking issue + PR.
+- **Scope, via `git blame`:** code this PR introduced, or genuinely pre-existing? Pre-existing latent bug that passes "Before building a fix" (`AGENTS.md`) belong in own tracking issue + PR.
 - **Sanity-check the suggested fix itself** — proposed diff can be wrong or unsafe; validate suggestion, not just problem.
 - **Verdict:** **APPLY** (valid, in scope, safe) · **SKIP** (stale / unenforced / wrong-premise / suggestion-unsafe — record reason) · **DEFER** (confirmed real, passes `AGENTS.md` "Before building a fix", but pre-existing/orthogonal → tracking issue, mandatory — "deferred" reply with no issue is wasted effort). A finding that fails that test, or is HARDENING-ONLY (per the issues.md scanner gate), is SKIP with evidence kept in audit record, never DEFER.
 - **Skip asymmetry (anti self-grading):** style/lint nit may be SKIPped on config grounds alone; **correctness or security** finding — including `blocking` adversarial-review finding — closed only by APPLY (with its test) or explicit user sign-off, and SKIPped only with **demonstrated evidence its premise is wrong** (command + output in reply), never prose. The one other ground is "Before building a fix" in `AGENTS.md`, its answers in the reply. Finding citing canonical-policy mandate never self-skipped by agent whose code it flags: fix it or escalate.

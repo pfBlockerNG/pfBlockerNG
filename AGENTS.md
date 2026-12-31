@@ -40,11 +40,12 @@ reproduction on a running box), or was it only traced by reading code? What must
 where the code runs? What does the user lose, and does the system already put it right (a retry is
 refused, the next Update or Sync corrects it)? The answer goes before the verdicts in `landing.md`.
 
-- **Build:** a fault met in normal use, lost data or a lost secret, anything an outsider can reach, a
-  firewall that fails open.
-- **Rare and harmless, or it corrects itself:** close as not planned with that reason; do not build, do not ask.
-- **Review finding in code the PR did not touch:** no issue, unless someone has met it, or it means lost
-  data or something an outsider can reach. No fix of the fix of the fix.
+- **Always build,** whatever stands below: a fault met in normal use, lost data or a lost secret, anything
+  an outsider can reach, a firewall that fails open.
+- **Else, if rare and harmless or put right by itself:** close as not planned with that reason; do not
+  build, do not ask.
+- **Review finding in code the PR did not touch:** an issue only if it is on the "always build" list. No
+  fix of the fix of the fix.
 - **A warning** is one sentence in one place, not a matrix of variants.
 - **Do not build for:** a lost reply on the firewall's own network or on local IPC, when a retry is refused
   or the page polls anyway · pfb-core or a page failing to read its own files while it runs, root's regular
