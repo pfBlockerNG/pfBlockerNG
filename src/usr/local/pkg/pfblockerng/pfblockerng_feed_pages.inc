@@ -794,25 +794,25 @@ function pfb_feeds_rows_html(string $gtype): string {
 		} . '</div>', pfb_feed_tls_cells($feed)));
 		$edit = pfb_text_html('feeds.edit.label', ['name' => (string) ($feed['name'] ?? '')]);
 		$remove = pfb_text_html('feeds.delete.label', ['name' => (string) ($feed['name'] ?? '')]);
-		$delete = $uses !== [] ? '' : ' <button type="submit" name="delete" value="' . htmlspecialchars($feed['id']) . "\" class=\"btn btn-xs btn-danger\" aria-label=\"{$remove}\" title=\"{$remove}\">"
-			. '<i class="fa-solid fa-fw fa-trash-can no-confirm" aria-hidden="true"></i><span class="sr-only">' . pfb_text_html('common.delete') . '</span></button>';
+		$delete = $uses !== [] ? '' : '<button type="submit" name="delete" value="' . htmlspecialchars($feed['id']) . "\" class=\"pfb-action fa-solid fa-trash-can\" aria-label=\"{$remove}\" title=\"{$remove}\"><span class=\"sr-only\">"
+			. pfb_text_html('common.delete') . '</span></button>';
 		$html .= "<tr><td><a href=\"" . htmlspecialchars(pfb_feed_url($gtype, $feed['id'])) . "\">{$name}</a>{$marks}</td><td>{$kinds[$kind]}</td><td class=\"pfb-address\">"
 			. match (TRUE) {
 				$kind === PFB_FEED_TYPED       => '',
 				($feed['credential'] ?? '') !== '' => htmlspecialchars((string) ($feed['url'] ?? '')),	// the browser would ask for it without the account
 				default                        => pfb_feed_address_html((string) ($feed['url'] ?? '')),
 			} . '</td><td>' . htmlspecialchars($frequency) . "{$state}</td><td>"
-			. (implode(', ', pfb_feed_use_links($gtype, $uses)) ?: pfb_text_html('feeds.unused')) . '</td><td class="text-nowrap"><a class="btn btn-xs btn-info" href="'
-			. htmlspecialchars(pfb_feed_url($gtype, $feed['id'])) . "\" aria-label=\"{$edit}\" title=\"{$edit}\"><i class=\"fa-solid fa-fw fa-pencil\" aria-hidden=\"true\"></i><span class=\"sr-only\">"
-			. pfb_text_html('common.edit') . "</span></a>{$delete}</td></tr>\n";
+			. (implode(', ', pfb_feed_use_links($gtype, $uses)) ?: pfb_text_html('feeds.unused')) . '</td><td class="text-nowrap"><a class="pfb-action fa-solid fa-pencil" href="'
+			. htmlspecialchars(pfb_feed_url($gtype, $feed['id'])) . "\" aria-label=\"{$edit}\" title=\"{$edit}\"><span class=\"sr-only\">"
+			. pfb_text_html('common.edit') . "</span></a> {$delete}</td></tr>\n";
 	}
 	return $html === '' ? '<tr><td colspan="6">' . pfb_text_html('feeds.none') . '</td></tr>' : $html;
 }
 
 /** The link that opens the group editor with a feed of the catalog added, which the user found in $category. */
 function pfb_feeds_add_html(string $gtype, string $id, string $category, string $label): string {
-	return '<a class="btn btn-xs btn-success" href="' . htmlspecialchars('/pfblockerng/pfblockerng_category_edit.php?' . http_build_query(['type' => $gtype, 'act' => 'add', 'atype' => $id, 'category' => $category]))
-		. "\" aria-label=\"{$label}\" title=\"{$label}\"><i class=\"fa-solid fa-plus\" aria-hidden=\"true\"></i></a>";
+	return '<a class="pfb-action fa-solid fa-plus" href="' . htmlspecialchars('/pfblockerng/pfblockerng_category_edit.php?' . http_build_query(['type' => $gtype, 'act' => 'add', 'atype' => $id, 'category' => $category]))
+		. "\" aria-label=\"{$label}\" title=\"{$label}\"></a>";
 }
 
 /** What an alternate of the catalog has from its feed, unless it has its own. */
@@ -933,7 +933,7 @@ function pfb_feed_offer_html(string $gtype, array $feed, array $names, array $gr
 		. ($feed['alternative'] ? $label('default', pfb_text_html('feeds.alternative')) : '')
 		. (($feed['status'] ?? '') === 'experimental' ? $label('warning', pfb_text_html('feeds.experimental')) : '')
 		. ($feed['register'] === '' ? '' : ' ' . pfb_feed_link_html($feed['register'], ltrim($label('info', pfb_text_html('feeds.account')))))
-		. ($languages === [] ? '' : $label('default', htmlspecialchars(implode(', ', $languages))))
+		. ($languages === [] ? '' : $label('default pfb-languages', htmlspecialchars(implode(', ', $languages))))
 		. (isset($feed['donate']) ? ' ' . pfb_feed_link_html($feed['donate'], '<i class="fa-solid fa-cart-plus" role="img" aria-label="' . pfb_text_html('feeds.catalog.donate') . '" title="' . pfb_text_html('feeds.catalog.donate') . '"></i>') : '')
 		. ($notes === [] ? '' : '<div class="small pfb-notes">' . htmlspecialchars(implode("\n", $notes)) . '</div>')
 		. '</td><td>' . (isset($feed['credential']) ? htmlspecialchars($feed['header']) : pfb_feed_link_html($feed['url'], htmlspecialchars($feed['header']))) . '</td><td>' . pfb_feed_method_html($feed['method'] ?? '') . '</td><td>' . pfb_feed_updates_html($feed['update_frequency'] ?? '')

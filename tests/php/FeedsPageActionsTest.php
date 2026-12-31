@@ -5,8 +5,9 @@ declare(strict_types=1);
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\TestCase;
 
-/** Issue #6676 -- the actions of a row of the Feeds page are icons of one width, with their words for a mouse and for a screen reader. */
+/** Issue #6676 -- the actions of a row of the Feeds page are plain icons, with their words for a mouse and for a screen reader. */
 #[CoversFunction('pfb_feeds_rows_html')]
+#[CoversFunction('pfb_feeds_add_html')]
 final class FeedsPageActionsTest extends TestCase
 {
 	private array $prior;
@@ -27,14 +28,17 @@ final class FeedsPageActionsTest extends TestCase
 		config_set_path('installedpackages/' . PFB_FEEDS_SECTIONS['ipv4'] . '/config',
 			[['id' => '11111111-1111-4111-8111-111111111111', 'name' => 'Mine', 'url' => 'https://mine.example/l', 'format' => 'auto', 'state' => 'Enabled', 'cron' => 'EveryDay']]);
 		$dom = Dom\HTMLDocument::createFromString('<!DOCTYPE html><table>' . pfb_feeds_rows_html('ipv4') . '</table>', LIBXML_NOERROR);
-		$actions = $dom->querySelectorAll('td:last-child .btn');
-		$this->assertSame(['Edit Mine', 'Delete Mine'], array_map(static fn($b): string => $b->getAttribute('title'), iterator_to_array($actions)));
-		foreach ($actions as $action) {
+		$actions = iterator_to_array($dom->querySelectorAll('td:last-child .pfb-action'));
+		$this->assertSame(['Edit Mine', 'Delete Mine'], array_map(static fn($action): ?string => $action->getAttribute('title'), $actions));	// pfSense asks "Are you sure you wish to ...?" with the title
+		foreach (array_combine(['fa-pencil', 'fa-trash-can'], $actions) as $icon => $action) {
 			$this->assertSame($action->getAttribute('title'), $action->getAttribute('aria-label'));
-			$this->assertNotNull($action->querySelector('i.fa-fw[aria-hidden=true]'));
-			// pfSense asks "Are you sure you wish to ...?" with the text of the button, and without one with its value, the ID.
-			$this->assertSame($action->textContent, $action->querySelector('.sr-only')?->textContent);
-			$this->assertNotSame('', $action->textContent);
+			$this->assertSame(['pfb-action', 'fa-solid', $icon], explode(' ', $action->className), 'pfSense asks on a click on .fa-trash-can that is not .no-confirm');
 		}
+	}
+
+	public function testAPredefinedFeedIsAddedWithAnIconToo(): void
+	{
+		$link = Dom\HTMLDocument::createFromString('<!DOCTYPE html>' . pfb_feeds_add_html('ipv4', 'id', 'cat', 'Add X to a group'), LIBXML_NOERROR)->querySelector('a');
+		$this->assertSame(['pfb-action fa-solid fa-plus', 'Add X to a group', 'Add X to a group'], [$link->className, $link->getAttribute('title'), $link->getAttribute('aria-label')]);
 	}
 }

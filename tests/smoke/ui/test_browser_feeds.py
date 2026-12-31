@@ -322,7 +322,7 @@ def test_a_feed_is_added_to_the_group_that_the_user_chooses(
         attackers.locator("summary").click()
         row = attackers.locator("tbody tr").first
         feed = row.get_attribute("data-id")
-        row.locator("a.btn-success").click()
+        row.locator("a.fa-plus").click()
 
         into = page.locator("#pfb_add_to button")
         choices = page.locator("#pfb_add_to li a")

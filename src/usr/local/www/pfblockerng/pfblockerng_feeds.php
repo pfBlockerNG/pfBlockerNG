@@ -176,8 +176,12 @@ print ($section);
 #pfb_catalog .pfb-cat-info { cursor: default; display: block; }
 #pfb_catalog .pfb-cat-info > .alert { display: block; margin: 8px 0 0; padding: 8px 12px; }
 #pfb_catalog .pfb-first { white-space: nowrap; }
-#pfb_feeds .btn { position: relative; }	/* else the hidden words of its .sr-only make the page wider than a phone */
-#pfb_feeds .btn i, #pfb_catalog table i.fa-solid { font-size: 14px; }
+#pfb_catalog table i.fa-solid { font-size: 14px; }
+#pfb_catalog .pfb-languages { display: inline-block; text-align: left; white-space: normal; }
+.pfb-action { align-items: center; background: none; border: 0; display: inline-flex; font-size: 15px; height: 28px; justify-content: center; padding: 0; position: relative; vertical-align: middle; width: 28px; }
+.pfb-action:hover { opacity: .75; text-decoration: none; }
+button.pfb-action { color: #d9534f; }
+@media (max-width: 767px), (pointer: coarse) { .pfb-action { height: 40px; width: 40px; } }
 #pfb_catalog .fa-question { opacity: .67; }
 #pfb_catalog .pfb-notes { max-width: 75vw; opacity: .78; overflow-wrap: break-word; white-space: pre-line; }
 </style>

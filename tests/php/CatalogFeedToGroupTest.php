@@ -178,7 +178,7 @@ final class CatalogFeedToGroupTest extends TestCase
 	public function testALinkOfTheFeedsPageNamesItsCategory(): void
 	{
 		$page = Dom\HTMLDocument::createFromString('<!DOCTYPE html>' . pfb_feeds_by_category_html('ipv4'), LIBXML_NOERROR);
-		$links = array_map(static fn($a): string => $a->getAttribute('href'), iterator_to_array($page->querySelectorAll('tr[data-id="' . self::BOTH . '"] a.btn-success')));
+		$links = array_map(static fn($a): string => $a->getAttribute('href'), iterator_to_array($page->querySelectorAll('tr[data-id="' . self::BOTH . '"] a.fa-plus')));
 		$this->assertSame(array_map(static fn(string $id): string => '/pfblockerng/pfblockerng_category_edit.php?type=ipv4&act=add&atype=' . self::BOTH . "&category={$id}",
 			['cat.ip.attackers', 'cat.ip.file-sharing', 'cat.ip.later']), $links);
 	}
