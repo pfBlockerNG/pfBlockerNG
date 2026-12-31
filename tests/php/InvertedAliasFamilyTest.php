@@ -117,7 +117,28 @@ final class InvertedAliasFamilyTest extends TestCase
 		$rule = $GLOBALS['pfb'][strtolower(explode('_', $action)[0]) . '_inbound'][0] ?? NULL;
 		$this->assertSame(['address' => $alias] + ($not === 'on' ? ['not' => ''] : []), $rule['destination'] ?? NULL);
 		$this->assertSame('inet6', $rule['ipprotocol']);
-		$this->assertSame('', (string) file_get_contents($this->log), 'and nothing is logged');
+		$log = (string) file_get_contents($this->log);
+		if (!in_array($alias, ['V4', 'None'], TRUE)) {
+			$this->assertSame('', $log, 'an alias with an IPv6 address, or one that cannot be read, is not logged');
+			return;
+		}
+		$kind = explode('_', $action)[0];
+		$this->assertStringContainsString("[ pfB_List_v6 ] Custom Destination alias [ {$alias} ] has no IPv6 address: "
+			. ($not === 'on' ? "the {$kind} rule applies to every IPv6 address" : 'the IPv6 rule has no effect'), $log);
+		$this->assertSame(1, substr_count($log, 'has no IPv6 address'), 'one line for each finding');
+	}
+
+	/** The line names the field of its side, and a side the action writes no rule for is not logged. */
+	public function testTheUpdateLogNamesTheFieldOfEachSide(): void
+	{
+		$this->build('Deny_Both', '_v4', 'None', 'on', 'None', '');
+		$log = (string) file_get_contents($this->log);
+		$this->assertStringContainsString('[ pfB_List_v4 ] Custom Destination alias [ None ] has no IPv4 address: the Deny rule applies to every IPv4 address', $log);
+		$this->assertStringContainsString('[ pfB_List_v4 ] Custom Source alias [ None ] has no IPv4 address: the IPv4 rule has no effect', $log);
+
+		file_put_contents($this->log, '');
+		$this->build('Permit_Outbound', '_v4', 'None', 'on');
+		$this->assertSame('', (string) file_get_contents($this->log), 'no inbound rule, no line for its alias');
 	}
 
 	/** What an alias holds refuses no save: the check of the rule settings is that of issue #6549. */
@@ -215,22 +236,22 @@ final class InvertedAliasFamilyTest extends TestCase
 	{
 		$group = ['autoaddr_in' => 'on', 'aliasaddr_in' => 'V4', 'autonot_in' => 'on', 'autoaddr_out' => 'on', 'aliasaddr_out' => 'V4', 'autonot_out' => ''];
 		$rows = pfb_custom_alias_warnings('Permit_Both', $group, ['_v4', '_v6']);
-		$this->assertSame([['warning', 'in'], ['warning', 'in'], ['danger', 'in'], ['warning', 'out']], array_map(static fn(array $row): array => [$row['level'], $row['dir']], $rows));
-		$this->assertSame(['warning'], array_unique(array_column(pfb_custom_alias_warnings('Deny_Both', $group, ['_v4', '_v6']), 'level')), 'a Deny blocks more, it opens nothing');
-		$this->assertSame(['warning'], array_unique(array_column(pfb_custom_alias_warnings('Match_Both', $group, ['_v4', '_v6']), 'level')), 'a Match passes nothing');
+		$this->assertSame([['warning', 'in'], ['warning', 'in'], ['danger', 'in'], ['info', 'out']], array_map(static fn(array $row): array => [$row['level'], $row['dir']], $rows));
+		$this->assertSame(['warning', 'info'], array_column(pfb_custom_alias_warnings('Deny_Both', $group, ['_v4', '_v6']), 'level'), 'a Deny blocks more, it opens nothing; a rule without effect is a note');
+		$this->assertSame(['warning', 'info'], array_values(array_unique(array_column(pfb_custom_alias_warnings('Match_Both', $group, ['_v4', '_v6']), 'level'))), 'a Match passes nothing');
 
 		$boxes = pfb_custom_alias_boxes(pfb_custom_alias_warnings('Permit_Both', ['aliasaddr_in' => '<b>V4'] + $group, ['_v6']));
-		$this->assertSame(['warning'], array_keys($boxes), 'an alias that is not known is no finding');
+		$this->assertSame(['warning', 'info'], array_keys($boxes), 'an alias that is not known is no finding; the plain Custom Source is a note');
 		$this->assertStringContainsString('&lt;b&gt;V4', $boxes['warning']);
 		$this->assertStringNotContainsString('<b>V4', $boxes['warning']);
 
 		$boxes = pfb_custom_alias_boxes($rows);
-		$this->assertSame(['danger', 'warning'], array_keys($boxes), 'the danger first');
+		$this->assertSame(['danger', 'warning', 'info'], array_keys($boxes), 'the danger first, the note last');
 		$this->assertSame(1, substr_count($boxes['danger'], 'href="#aliasaddr_in"'));
 		$this->assertSame(2, substr_count($boxes['warning'], 'href="#aliasaddr_in"'));
-		$this->assertSame(1, substr_count($boxes['warning'], 'href="#aliasaddr_out"'));
-		$this->assertMatchesRegularExpression('~href="#aliasaddr_out">[^<]*' . preg_quote(pfb_text_html('rules.advanced.out.address.label'), '~') . '~', $boxes['warning'], 'the link names its own field');
-		$this->assertSame(2, substr_count($boxes['warning'], '<br />'), 'one line for each text');
+		$this->assertSame(1, substr_count($boxes['info'], 'href="#aliasaddr_out"'));
+		$this->assertMatchesRegularExpression('~href="#aliasaddr_out">[^<]*' . preg_quote(pfb_text_html('rules.advanced.out.address.label'), '~') . '~', $boxes['info'], 'the link names its own field');
+		$this->assertSame(1, substr_count($boxes['warning'], '<br />'), 'one line for each text');
 		$this->assertSame([], pfb_custom_alias_boxes([]));
 	}
 

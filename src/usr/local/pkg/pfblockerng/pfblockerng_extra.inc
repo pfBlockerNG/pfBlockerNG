@@ -3754,7 +3754,7 @@ function pfb_custom_alias_warnings(string $action, array $group, array $families
 			$texts[] = ['level' => 'warning', 'dir' => $dir, 'text' => pfb_text('rules.custom_alias.warning.standing', ['alias' => $alias, 'field' => $field, 'family' => $ip($family)])];
 		}
 		foreach (array_diff($families, pfb_alias_families($alias) ?? $families) as $family) {
-			$texts[] = ['level' => $inverted && $kind === 'Permit' ? 'danger' : 'warning', 'dir' => $dir, 'text' => match (TRUE) {
+			$texts[] = ['level' => !$inverted ? 'info' : ($kind === 'Permit' ? 'danger' : 'warning'), 'dir' => $dir, 'text' => match (TRUE) {
 				!$inverted => pfb_text('rules.custom_alias.warning.never_matches', ['alias' => $alias, 'field' => $field, 'family' => $ip($family)]),
 				$kind === 'Deny' => pfb_text('rules.custom_alias.warning.inverted_deny', ['alias' => $alias, 'field' => $field, 'family' => $ip($family)]),
 				$kind === 'Match' => pfb_text('rules.custom_alias.warning.inverted_match', ['alias' => $alias, 'field' => $field, 'family' => $ip($family)]),
@@ -3779,7 +3779,7 @@ function pfb_custom_alias_boxes(array $warnings): array {
 		$boxes[$warning['level']][] = htmlspecialchars($warning['text']) . ' <a href="#aliasaddr_' . $warning['dir'] . '">'
 			. pfb_text_html('rules.custom_alias.warning.show_field', ['field' => $label]) . '</a>';
 	}
-	ksort($boxes);	// 'danger' before 'warning'
+	$boxes = array_replace(array_intersect_key(['danger' => [], 'warning' => [], 'info' => []], $boxes), $boxes);	// what is open now first, a rule without effect last
 	return array_map(static fn(array $lines): string => implode('<br />', $lines), $boxes);
 }
 

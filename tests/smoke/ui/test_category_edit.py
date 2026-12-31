@@ -410,7 +410,8 @@ def test_a_continent_warns_about_an_inverted_alias_without_a_family(webui: WebUI
         _store(vm, path, row | {"autonot_in": ""})
         shown = webui.get("/pfblockerng/pfblockerng_Africa.php").text
         assert "the Deny rule applies to every" not in shown
-        assert "so the IPv6 rule has no effect" in shown
+        note = re.search(r'<div class="alert alert-info[^>]*>(?:(?!</div>).)*the IPv6 rule has no effect', shown, re.S)
+        assert note, "a rule without effect is a note, not a warning"
     finally:
         _store(vm, path, before if before is not None else {"action": "Disabled"})
         _rm_alias(vm, "smkinvnet")
