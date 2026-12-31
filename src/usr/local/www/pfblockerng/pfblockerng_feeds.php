@@ -178,7 +178,7 @@ print ($section);
 #pfb_catalog .pfb-first { white-space: nowrap; }
 #pfb_catalog table i.fa-solid { font-size: 14px; }
 #pfb_catalog .pfb-languages { display: inline-block; text-align: left; white-space: normal; }
-.pfb-action { align-items: center; background: none; border: 0; display: inline-flex; font-size: 15px; height: 28px; justify-content: center; padding: 0; position: relative; vertical-align: middle; width: 28px; }
+.pfb-action { align-items: center; background: none; border: 0; display: inline-flex; font-size: 15px !important; height: 28px; justify-content: center; margin: -4px 0; padding: 0; position: relative; vertical-align: middle; width: 28px; }
 .pfb-action:hover { opacity: .75; text-decoration: none; }
 button.pfb-action { color: #d9534f; }
 @media (max-width: 767px), (pointer: coarse) { .pfb-action { height: 40px; width: 40px; } }
