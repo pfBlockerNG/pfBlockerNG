@@ -29,7 +29,6 @@ function fitAutoGrow(view, minLines, maxLines) {
   const line = view.defaultLineHeight;
   const pad = view.documentPadding.top + view.documentPadding.bottom;
   view.scrollDOM.style.overflowY = n > maxLines ? "auto" : "hidden";
-  view.scrollDOM.style.overflowX = "hidden";
   const chrome = Math.max(0, view.dom.offsetHeight - view.scrollDOM.clientHeight);
   view.dom.style.height = `${lines * line + pad + chrome}px`;
 }
