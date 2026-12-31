@@ -153,7 +153,7 @@ final class FeedsConvertTest extends TestCase
 		[$feed] = self::feeds($result);
 		$this->assertMatchesRegularExpression(self::UUID, $feed['id']);
 		$this->assertEquals(['id' => $feed['id'], 'name' => 'A', 'url' => 'https://a.example/', 'format' => 'regex', 'srcint' => 'igb0',
-			'script_post' => 'ip_post_a.star', 'state' => 'Flex', 'cron' => 'Weekly', 'schedule_override' => 'on', 'schedule_weekday' => '3', 'schedule_hour' => '4',
+			'script_post' => 'ip_post_a.star', 'state' => 'Enabled', 'skip_cert' => 'on', 'old_tls' => 'on', 'cron' => 'Weekly', 'schedule_override' => 'on', 'schedule_weekday' => '3', 'schedule_hour' => '4',
 			'schedule_minute' => '15'], $feed);
 		$this->assertEquals([['aliasname' => 'Mine', 'description' => '', 'action' => 'Deny_Both', 'sort' => 'sort', 'suppression_cidr' => '8',
 			'item' => [['kind' => 'feed', 'feed' => $feed['id'], 'state' => 'Enabled']]]], self::storedGroups($result));
@@ -342,7 +342,8 @@ final class FeedsConvertTest extends TestCase
 		$this->assertSame(self::OPEN, self::feed($result, 'Open')['id'], 'the first keeps the ID of the catalog');
 		$this->assertSame(self::OPEN, self::feed($result, 'B')['catalog_feed']);
 		$this->assertNotSame(self::OPEN, self::feed($result, 'B')['id']);
-		$this->assertSame([pfb_text('feeds.convert.variants', ['names' => 'Open / B'])], pfb_feeds_convert_notices($result['notes']));
+		$flex = ($row['state'] ?? '') === 'Flex' ? [pfb_text('feeds.convert.flex', ['names' => 'B'])] : [];
+		$this->assertSame([pfb_text('feeds.convert.variants', ['names' => 'Open / B']), ...$flex], pfb_feeds_convert_notices($result['notes']));
 	}
 
 	public function testRowsWithOtherCredentialsStayTwo(): void

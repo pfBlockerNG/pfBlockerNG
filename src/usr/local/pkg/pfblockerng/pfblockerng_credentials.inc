@@ -167,7 +167,7 @@ function pfb_catalog_feed_values(string $url, array $feed): ?array {
 /**
  * The stored feeds in $sections, or the rows of the groups of an earlier version, with each key or login that is in a catalog feed's source
  * moved to the provider's credential set. A set keeps a value it has: a feed with another one stays as it is. Of two feeds with different keys, one in use goes first.
- * A FLEX feed stays as it is: Core never relaxes the certificate check for a feed with a set, so it would no longer download.
+ * A feed with one of PFB_FEED_TLS_CELLS, or on Flex, which becomes both, stays as it is: with a set it could have neither, so it could stop downloading.
  *
  * @param array<string, mixed> $sections the credential sets, and the feeds with their groups or the groups of an earlier version, by config path
  * @param bool $package by the package's catalog, without asking Core, which may be waiting for this
@@ -188,7 +188,7 @@ function pfb_feed_credentials_convert(array $sections, bool $package = FALSE): a
 	$text = static fn(mixed $v): string => is_scalar($v) ? (string) $v : '';
 	$list = static fn(string $path): array => is_array($sections[$path] ?? NULL) ? $sections[$path] : [];
 	$add = static function (string $path, array $at, mixed $row, string $name, bool $off) use (&$rows, $text): void {
-		if (is_array($row) && is_string($row['url'] ?? NULL) && ($row['credential'] ?? '') === '' && ($row['state'] ?? '') !== 'Flex'
+		if (is_array($row) && is_string($row['url'] ?? NULL) && ($row['credential'] ?? '') === '' && ($row['state'] ?? '') !== 'Flex' && pfb_feed_tls_cells($row) === []
 		    && is_string($row['format'] ?? '') && !in_array(strtolower($row['format'] ?? ''), PFB_CORE_FEED_FORMATS_WITHOUT_SET, TRUE)) {
 			$rows[] = [$path, $at, $row, "{$name} | " . $text($row['name'] ?? $row['header'] ?? ''), $off];
 		}

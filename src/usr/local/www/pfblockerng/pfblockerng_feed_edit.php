@@ -127,8 +127,21 @@ if ($typed) {
 			->setHelp(($gtype === 'dnsbl' ? '' : pfb_text_html('feed.format.help.regex') . ' ') . pfb_text_html('feed.format.help.rsync', array('address' => 'rsync://user:password@host/module/path')));
 	}
 	$section->addInput(new Form_Select('state', pfb_text('feed.state.label'), $shown['state'],
-		array('Enabled' => pfb_text('feed.state.normal'), 'Hold' => pfb_text('feed.state.hold'), 'Flex' => pfb_text('feed.state.flex'))))
-		->setHelp(pfb_text_html('feed.state.help.hold') . '<br />' . pfb_text_html('common.warning') . ' ' . pfb_text_html('feed.state.help.flex'));
+		array('Enabled' => pfb_text('feed.state.normal'), 'Hold' => pfb_text('feed.state.hold'))))
+		->setHelp(pfb_text_html('feed.state.help.hold'));
+	$tls = pfb_feed_tls_cells($shown);
+	$no_tls = $shown['credential'] !== '';
+	$tls_box = static function (string $cell, string $label, string $help, string $warning, string $set) use ($section, $tls, $no_tls): void {
+		$hidden = static fn(bool $hide): string => $hide ? ' style="display: none"' : '';
+		$box = $section->addInput(new Form_Checkbox($cell, $label, pfb_text('common.enable'), in_array($cell, $tls, TRUE), 'on'));
+		$box->setHelp('<span class="pfb-tls-help"' . $hidden($no_tls) . '>' . $help . '<br /><i class="fa-solid fa-triangle-exclamation text-warning" aria-hidden="true"></i> <span class="text-danger">' . pfb_text_html('common.warning') . '</span> ' . $warning . '</span>'
+			. '<span class="pfb-tls-none"' . $hidden(!$no_tls) . '>' . $set . '</span>');
+		if ($no_tls) {
+			$box->setAttribute('disabled', 'disabled');
+		}
+	};
+	$tls_box('skip_cert', pfb_text('feed.skip_cert.label'), pfb_text_html('feed.skip_cert.help'), pfb_text_html('feed.skip_cert.warning'), pfb_text_html('feed.skip_cert.set'));
+	$tls_box('old_tls', pfb_text('feed.old_tls.label'), pfb_text_html('feed.old_tls.help'), pfb_text_html('feed.old_tls.warning'), pfb_text_html('feed.old_tls.set'));
 }
 $form->add($section);
 
@@ -254,6 +267,13 @@ events.push(function() {
 		hideInput('basic_user', $('#auth').val() !== 'basic');
 		hideInput('basic_password', $('#auth').val() !== 'basic');
 		hideInput('bearer', $('#auth').val() !== 'bearer');
+		// a set's secrets need a valid certificate and TLS 1.2 (issue #6582)
+		$('#skip_cert, #old_tls').prop('disabled', set);
+		if (set) {
+			$('#skip_cert, #old_tls').prop('checked', false);
+		}
+		$('.pfb-tls-help').toggle(!set);
+		$('.pfb-tls-none').toggle(set);
 	}
 	if ($('#credential').length) {
 		$('#credential, #auth').on('change', syncCredentials);

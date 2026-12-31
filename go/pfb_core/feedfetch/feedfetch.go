@@ -96,7 +96,9 @@ type Request struct {
 	Headers            []string      // extra "Name: value" headers, sent to the feed's origin only, as credentials are
 	Timeout            time.Duration // whole transfer per attempt; zero is 300 s
 	MaxBytes           int64         // transfer ceiling; zero is DefaultMaxBytes
-	Flex               bool          // after a first TLS failure, retry without verification
+	// Of https, redirects included (issue #6582). Each holds alone, from the first attempt.
+	SkipCertificateCheck bool // take any certificate
+	AllowOldTLS          bool // take TLS 1.0 and 1.1 too
 	// The source addresses, of the Outpost's source interface: a connection leaves from the first one of the family of the address it goes
 	// to, and is not made without one. The zero value is none, and without either the system chooses.
 	BindAddr, BindAddrV6 netip.Addr

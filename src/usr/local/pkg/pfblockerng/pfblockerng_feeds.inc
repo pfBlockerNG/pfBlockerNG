@@ -182,6 +182,36 @@ function pfb_custom_text_split(string $text, string $gtype, bool $names, ?callab
 	return [array_values($asns), trim($left) === '' ? '' : $left, $looked_up, $off];
 }
 
+/** The settings of a feed that make its download over HTTPS less safe (issue #6582): the stored cell, `on` or none, by Core's field. */
+const PFB_FEED_TLS_CELLS = ['skipCertificateCheck' => 'skip_cert', 'allowOldTls' => 'old_tls'];
+
+/** Which of PFB_FEED_TLS_CELLS hold for the stored feed $feed: none beside a credential set, with which Core refuses both. @return list<string> */
+function pfb_feed_tls_cells(array $feed): array {
+	return in_array($feed['credential'] ?? '', ['', []], TRUE) ? array_values(array_filter(PFB_FEED_TLS_CELLS, static fn(string $cell): bool => ($feed[$cell] ?? '') === 'on')) : [];
+}
+
+/**
+ * The stored feeds $feeds without the Download Mode Flex of an earlier version (issue #6582): it becomes Enabled with both of PFB_FEED_TLS_CELLS. A
+ * feed with a credential set loses them, or keeps none: Flex did nothing for it.
+ *
+ * @param list<string> $names gets the name of each feed that got the two
+ */
+function pfb_feeds_without_flex(array $feeds, array &$names = []): array {
+	foreach ($feeds as $n => $feed) {
+		if (!is_array($feed)) {
+			continue;
+		}
+		$flex = ($feed['state'] ?? NULL) === 'Flex';
+		$feed = $flex ? ['state' => 'Enabled'] + array_fill_keys(PFB_FEED_TLS_CELLS, 'on') + $feed : $feed;
+		$on = pfb_feed_tls_cells($feed);
+		$feeds[$n] = array_diff_key($feed, array_flip(array_diff(PFB_FEED_TLS_CELLS, $on)));
+		if ($flex && $on !== []) {
+			$names[] = is_string($feed['name'] ?? NULL) ? $feed['name'] : '';
+		}
+	}
+	return $feeds;
+}
+
 /** The feeds and groups of one type while pfb_feeds_convert() makes them. */
 final class PfbFeedsConversion
 {
@@ -807,14 +837,14 @@ function pfb_user_list_made(string $text, bool $on, string $name, array $feeds, 
  * The groups of an earlier version, whose rows are their feeds, as feeds that exist once and groups that refer to them (issue #6119). It
  * runs whenever a section of an earlier version is there: at the upgrade, after a restored backup and after a sync from such a version. The
  * groups of that type are then replaced. A feed that is there already keeps its ID, by its name or else by its source. Each stored list of
- * PFB_USER_LISTS becomes a group too, unless $lists is FALSE.
+ * PFB_USER_LISTS becomes a group too, unless $lists is FALSE. A feed on Flex gets the two settings that replace it (issue #6582).
  *
  * @param array<string, mixed> $sections config paths with what is stored there: the sections of PFB_FEEDS_FORMER_SECTIONS, PFB_FEEDS_SECTIONS
  *   and PFB_GROUPS_SECTIONS, each `installedpackages/<section>/config`, `installedpackages/pfblockerngblacklist`, and the IP and the DNSBL
  *   settings, PFB_SECTIONS['ip'] and PFB_SECTIONS['dnsbl']
  * @param array<string, list<array{0: string, 1: string}>> $pairs pfb_feed_ids(): what was converted before, as a restored backup was, keeps its ID
  * @return ?array{sections: array<string, mixed>, ids: array<string, list<array{0: string, 1: string}>>, policies: array<string, string>, notes: array<string, list<string>>}
- *   NULL without such a section; else the sections that change, NULL for one to remove; by type, each name with the ID that has its files
+ *   NULL when nothing changes; else the sections that change, NULL for one to remove; by type, each name with the ID that has its files
  *   from now on; pfb_categories_convert()'s names for the policies; and what pfb_feeds_convert_notices() has to say
  */
 function pfb_feeds_convert(array $sections, array $pairs = [], bool $lists = TRUE): ?array {
@@ -867,6 +897,15 @@ function pfb_feeds_convert(array $sections, array $pairs = [], bool $lists = TRU
 			$notes['commented'][] = $made['name'];
 		}
 	}
+	$flex = [];
+	foreach (PFB_FEEDS_SECTIONS as $section) {
+		$feeds = $changed[$path($section)] ?? $list($section);
+		$now = pfb_feeds_without_flex($feeds, $flex);
+		if ($now !== $feeds) {
+			$changed[$path($section)] = $now;
+		}
+	}
+	$notes += $flex === [] ? [] : ['flex' => $flex];
 	return $changed === [] ? NULL : ['sections' => $changed, 'ids' => $ids, 'policies' => $policies, 'notes' => $notes];
 }
 
@@ -884,6 +923,7 @@ function pfb_feeds_convert_notices(array $notes): array {
 			'exempt'    => pfb_text('feeds.convert.exempt', ['names' => $list]),
 			'lists'     => pfb_text('feeds.convert.lists', ['names' => $list]),
 			'commented' => pfb_text('feeds.convert.commented', ['names' => $list]),
+			'flex'      => pfb_text('feeds.convert.flex', ['names' => $list]),
 		};
 	}, array_keys($notes), $notes));
 }
@@ -894,7 +934,7 @@ const PFB_ENTRY_REFS = ['feed' => PFB_FEED_ID, 'country' => '/^[A-Za-z][A-Za-z0-
 /** A line of a typed IP text that Core accepts and that is a domain name: an address with a letter has a colon. */
 const PFB_TYPED_NAME = '/^(?!\s*AS\d+\s*(?:#|$))[^#:\n]*\p{L}[^#:\n]*(?:#|$)/miu';
 /** Core's fields of a feed that is downloaded only, each with the value that a typed one has. */
-const PFB_FEED_DOWNLOAD_FIELDS = ['catalogFeed' => '', 'state' => 'enabled', 'format' => 'auto', 'url' => '', 'credentials' => '', 'credential' => '', 'basicUser' => '',
+const PFB_FEED_DOWNLOAD_FIELDS = ['catalogFeed' => '', 'state' => 'enabled', 'skipCertificateCheck' => FALSE, 'allowOldTls' => FALSE, 'format' => 'auto', 'url' => '', 'credentials' => '', 'credential' => '', 'basicUser' => '',
 	'basicPassword' => '', 'headers' => [], 'bindAddress' => '', 'bindAddressV6' => ''];
 
 /** What a stored entry of a group refers to, as Core's `ref`; '' for none. */
@@ -943,7 +983,9 @@ function pfb_shared_feed_native(array $stored, string $gtype, callable $interfac
 		$part = static fn(string $key): string => is_array($header) && is_string($header[$key] ?? NULL) ? $header[$key] : '';
 		$headers[] = ['name' => $part('name'), 'value' => $part('value')];
 	}
-	return $native + ['catalogFeed' => $cell('catalog_feed'), 'state' => array_search($cell('state'), PFB_CORE_FEED_STATES, TRUE) ?: 'enabled', 'format' => $format, 'url' => $url,
+	$tls = pfb_feed_tls_cells($stored);
+	return $native + ['catalogFeed' => $cell('catalog_feed'), 'state' => array_search($cell('state'), PFB_CORE_FEED_STATES, TRUE) ?: 'enabled',
+		'skipCertificateCheck' => in_array('skip_cert', $tls, TRUE), 'allowOldTls' => in_array('old_tls', $tls, TRUE), 'format' => $format, 'url' => $url,
 		'credentials' => $credentials, 'credential' => $cell('credential'), 'basicUser' => $cell('basic_user'), 'basicPassword' => $cell('basic_password'), 'headers' => $headers,
 		'bindAddress' => $bind[0], 'bindAddressV6' => $bind[1]];
 }
@@ -988,7 +1030,7 @@ function pfb_shared_feed_faults(mixed $feed, string $gtype, string $prefix, call
 	$faults = pfb_core_object_faults($feed, [
 		'id' => $id, 'name' => pfb_shared_name_check(), 'typed' => $bool, 'text' => $string,
 		'catalogFeed' => static fn(mixed $v): ?string => $v === '' ? NULL : $id($v),
-		'state' => $one(['enabled', 'hold', 'flex']), 'updateFrequency' => $one(PFB_CORE_FEED_CRON), 'ownTime' => $bool,
+		'state' => $one(['enabled', 'hold']), 'skipCertificateCheck' => $bool, 'allowOldTls' => $bool, 'updateFrequency' => $one(PFB_CORE_FEED_CRON), 'ownTime' => $bool,
 		'weekday' => $one(range(1, 7)), 'hour' => $one(range(0, 23)), 'minute' => $one([0, 15, 30, 45]),
 		'format' => $one(pfb_shared_feed_formats($gtype)), 'url' => $text, 'credentials' => $text,
 		'credential' => $of(static fn(mixed $v): bool => is_string($v) && preg_match('/^[A-Za-z0-9_-]{0,64}$/D', $v) === 1, 'not a valid value'),
@@ -1014,6 +1056,8 @@ function pfb_shared_feed_faults(mixed $feed, string $gtype, string $prefix, call
 		($feed['content'] ?? 'domains') !== 'domains' => $fault('content', 'a feed that is downloaded has none'),
 		$feed['catalogFeed'] === $feed['id'] => $fault('catalogFeed', 'a feed is no variant of itself'),
 		$credential !== NULL                => $fault('credential', $credential),
+		$feed['credential'] !== '' && $feed['skipCertificateCheck'] => $fault('skipCertificateCheck', 'a feed with a credential set has none'),
+		$feed['credential'] !== '' && $feed['allowOldTls'] => $fault('allowOldTls', 'a feed with a credential set has none'),
 		isset($on[$feed['id']]) && ($feed['url'] === '' || str_contains($feed['url'], '_API_KEY_'))
 			=> $fault('url', 'needs an address without the _API_KEY_ placeholder while a group has it on'),
 		pfb_core_feed_url_read(pfb_core_feed_url_stored($feed['url'], $feed['credentials'], $feed['format']), $feed['format']) !== [$feed['url'], $feed['credentials']]
@@ -1355,6 +1399,7 @@ function pfb_core_shared_feeds_merge(string $projection, array $wanted, callable
 			'basicUser' => ['basic_user', $feed['basicUser']], 'basicPassword' => ['basic_password', $feed['basicPassword']],
 			'headers' => ['headers', $feed['headers'] === [] ? '' : ['item' => $feed['headers']]], 'bindAddress' => ['srcint', $srcint], 'bindAddressV6' => ['srcint', $srcint],
 			'preScript' => ['script_pre', $feed['preScript']], 'postScript' => ['script_post', $feed['postScript']], 'state' => ['state', PFB_CORE_FEED_STATES[$feed['state']]],
+			'skipCertificateCheck' => ['skip_cert', $feed['skipCertificateCheck'] ? 'on' : ''], 'allowOldTls' => ['old_tls', $feed['allowOldTls'] ? 'on' : ''],
 			'updateFrequency' => ['cron', $feed['updateFrequency']], 'ownTime' => ['schedule_override', $feed['ownTime'] ? 'on' : ''], 'weekday' => ['schedule_weekday', (string) $feed['weekday']],
 			'hour' => ['schedule_hour', (string) $feed['hour']], 'minute' => ['schedule_minute', (string) $feed['minute']]]);
 		return $feed['typed'] ? $stored + ['text' => ''] : $stored;	// the cell says that it is typed
@@ -1508,7 +1553,7 @@ function pfb_feeds_convert_write(array $converted, bool $former): bool {
 	if ($clients !== NULL) {
 		PfbConfig::writeSystem('dnsbl/pfb_client_policies', $clients);
 	}
-	if (pfb_dns_config_write_failed(write_config('pfBlockerNG: converted the groups, lists and settings of an earlier version (issues #6119, #6162, #6583)'))) {
+	if (pfb_dns_config_write_failed(write_config('pfBlockerNG: converted the groups, lists and settings of an earlier version (issues #6119, #6162, #6582, #6583)'))) {
 		pfb_logger("\nThe stored groups are of an earlier version, and could not be converted: config.xml could not be written\n", 2);
 		return FALSE;
 	}
@@ -1573,10 +1618,10 @@ function pfb_sync_incoming_now(array $incoming, array $current, bool $whole = FA
 		$sections[$path('pfblockerngblacklist')] = $blacklist;
 	}
 	if ($sections === []) {
-		return pfb_sync_incoming_block(pfb_sync_incoming_lists($incoming, $current, $whole));
+		return pfb_sync_incoming_block(pfb_sync_incoming_feeds(pfb_sync_incoming_lists($incoming, $current, $whole)));
 	}
 	foreach (PFB_FEEDS_SECTIONS as $section) {
-		$sections[$path($section)] = is_array($current[$section]['config'] ?? NULL) ? $current[$section]['config'] : [];
+		$sections[$path($section)] = pfb_feeds_without_flex(is_array($current[$section]['config'] ?? NULL) ? $current[$section]['config'] : []);	// or the conversion would change, and so return, a type that was not sent
 	}
 	$sections[PFB_SECTIONS['dnsbl']] = $incoming['pfblockerngdnsblsettings']['config'][0] ?? $current['pfblockerngdnsblsettings']['config'][0] ?? [];
 	$converted = pfb_feeds_convert(array_map(static fn(mixed $list): array => is_array($list) ? $list : [], $sections), lists: FALSE);
@@ -1598,7 +1643,17 @@ function pfb_sync_incoming_now(array $incoming, array $current, bool $whole = FA
 			$now[$section]['config'] = array_values(array_filter($now[$section]['config'], static fn(array $feed): bool => isset($used[$feed['id']])));
 		}
 	}
-	return pfb_sync_incoming_block(pfb_sync_incoming_lists($now, $current, $whole));
+	return pfb_sync_incoming_block(pfb_sync_incoming_feeds(pfb_sync_incoming_lists($now, $current, $whole)));
+}
+
+/** $incoming with its feeds without the Download Mode Flex (pfb_feeds_without_flex()). */
+function pfb_sync_incoming_feeds(array $incoming): array {
+	foreach (PFB_FEEDS_SECTIONS as $section) {
+		if (is_array($incoming[$section]['config'] ?? NULL)) {
+			$incoming[$section]['config'] = pfb_feeds_without_flex($incoming[$section]['config']);
+		}
+	}
+	return $incoming;
 }
 
 /**
@@ -1704,7 +1759,7 @@ function pfb_sync_lists_local(array $incoming, array $current): array {
 		$feeds = array_values(array_filter(pfb_sync_rows($incoming, $section), static fn(array $f): bool => !isset($gone[$f['id'] ?? ''])));
 		$catalog = pfb_catalog_feeds($gtype);
 		$content = static fn(array $f): array => !isset($f['text']) && isset($catalog[$f['id']]) ? [$f['id']]
-			: array_map(static fn(string $cell): mixed => $f[$cell] ?? '', [...(isset($f['text']) ? ['name'] : []), 'text', 'content', 'url', 'format', 'state', 'srcint', ...PFB_FEED_CREDENTIAL_CELLS, ...PFB_FEED_SCRIPT_CELLS]);
+			: array_map(static fn(string $cell): mixed => $f[$cell] ?? '', [...(isset($f['text']) ? ['name'] : []), 'text', 'content', 'url', 'format', 'state', 'srcint', ...array_values(PFB_FEED_TLS_CELLS), ...PFB_FEED_CREDENTIAL_CELLS, ...PFB_FEED_SCRIPT_CELLS]);
 		$known = array_map($content, array_column(array_filter($feeds, static fn(array $f): bool => isset($f['id'], $f['name'])), NULL, 'id'));
 		$now = [];	// the ID of each source here => the one that it has from now on
 		foreach (array_filter(pfb_sync_rows($current, $section), static fn(array $f): bool => isset($mine[$f['id'] ?? ''])) as $feed) {

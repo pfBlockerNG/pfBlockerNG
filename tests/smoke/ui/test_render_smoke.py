@@ -3587,16 +3587,18 @@ def test_category_page_renders_reorder_wiring(
 
 
 @pytest.mark.parametrize("gtype", ["ipv4", "ipv6", "dnsbl"])
-def test_feed_editor_flex_help_says_what_the_retry_leaves_out(
+def test_feed_editor_warns_of_both_tls_settings(
     gtype: str, webui: WebUI, php_error_log_guard: PhpErrorLogGuard
 ) -> None:  # noqa: ARG001
-    """issue #2661: the help of Flex says that the retry checks no certificate, and what that means for the content."""
+    """issue #6582: each of the two settings that make a download less safe has a warning icon and a red Warning."""
     path = f"/pfblockerng/pfblockerng_feed_edit.php?type={gtype}"
     resp = webui.get(path)
     result = evaluate_render(path, resp.status_code, resp.text, ("Override Default Schedule",))
     assert result.ok, f"{path}: feed editor render oracle failed: {result.detail}"
-    for text in ("retries without certificate verification after a TLS failure", "the content is then unauthenticated"):
-        assert text in resp.text, f"{path}: expected the help of Flex to say {text!r}, actual: it does not"
+    for name in ("skip_cert", "old_tls"):
+        field = resp.text.partition(f'name="{name}"')[2].partition('<div class="form-group')[0]
+        for mark in ('<i class="fa-solid fa-triangle-exclamation', 'class="text-danger"', "Warning:"):
+            assert mark in field, f"{path}: expected {mark!r} at {name}, actual: {field!r}"
 
 
 # ADR-63 Phase 4 (issue #1147): the rows of a group can be moved only when its sort is manual, which a new group's is

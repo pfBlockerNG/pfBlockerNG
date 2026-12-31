@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "description": "An untrusted certificate fails every attempt without Flex; the published copy is kept and the validators dropped.",
+ "description": "An untrusted certificate fails every attempt without Skip Certificate Check; the published copy is kept and the validators dropped.",
  "hosts": {
   "feed.example": [
    "127.0.0.1",

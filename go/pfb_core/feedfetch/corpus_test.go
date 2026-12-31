@@ -51,8 +51,8 @@ package feedfetch_test
 //	  op         "ingest" (download and publish), "probe" (change detection) or "reprocess" (a Reload of an ET IQRisk
 //	             feed, #4256: its kept .raw split again with the categories now selected).
 //	  et         optional {block, match}: the ET IQRisk categories of this step, in place of the scenario's.
-//	  url, format ("rsync" or absent), username, password, headers ["Name: value"], ceiling (bytes), flex (the feed's
-//	  Flex flag, default false),
+//	  url, format ("rsync" or absent), username, password, headers ["Name: value"], ceiling (bytes),
+//	  skip_certificate_check (default false),
 //	  rsync      {exit, body}: the stand-in rsync (tests/feedfetch/fixtures/fake-rsync.sh) for this step.
 //	  expect     ok; decision (probe: changed|unchanged|failed); published (string or null); etag, lastmod, digest
 //	             (absent: unchanged by the step); mtime (the published copy's modification time, Unix seconds; checked
@@ -171,7 +171,7 @@ type step struct {
 		Exit int    `json:"exit"`
 		Body string `json:"body"`
 	} `json:"rsync"`
-	Flex      bool         `json:"flex"`
+	SkipCheck bool         `json:"skip_certificate_check"`
 	ET        *etSelection `json:"et"`
 	Expect    expect       `json:"expect"`
 	OldExpect *expect      `json:"old_expect"`
@@ -537,7 +537,7 @@ func runScenario(t *testing.T, file string) {
 		}
 		req := feedfetch.Request{
 			URL: url, Rsync: st.Format == "rsync", Username: st.Username, Password: st.Password,
-			Headers: st.Headers, Timeout: 30 * time.Second, MaxBytes: st.Ceiling, Flex: st.Flex,
+			Headers: st.Headers, Timeout: 30 * time.Second, MaxBytes: st.Ceiling, SkipCertificateCheck: st.SkipCheck,
 		}
 		selected := sc.ET
 		if st.ET != nil {

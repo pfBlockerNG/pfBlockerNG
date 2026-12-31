@@ -379,11 +379,12 @@ func savedAddresses(saved string) map[string][]string {
 
 // Request is what the download of l asks for, and "" or the reason why it cannot ask.
 func (s *Stage) Request(l *feedset.List) (feedfetch.Request, string) {
-	request := feedfetch.Request{Rsync: l.Format == "rsync", Flex: l.State == "flex", Username: l.Username, Password: l.Password,
+	request := feedfetch.Request{Rsync: l.Format == "rsync", SkipCertificateCheck: l.SkipCertificateCheck, AllowOldTLS: l.AllowOldTLS,
+		Username: l.Username, Password: l.Password,
 		URL: l.Source, BindAddr: l.BindAddress, BindAddrV6: l.BindAddressV6}
 	if r := l.Request; r != nil {
 		request.URL, request.Username, request.Password, request.Headers = r.URL, r.Username, r.Password, r.Headers
-		request.Flex = false // a set's secrets never go to a server whose certificate does not hold
+		request.SkipCertificateCheck, request.AllowOldTLS = false, false // a set's secrets never go to a server that these are for
 	}
 	switch {
 	case l.Missing != nil:
@@ -396,7 +397,7 @@ func (s *Stage) Request(l *feedset.List) (feedfetch.Request, string) {
 	return request, ""
 }
 
-// sourceIdentity names the source of l by a digest: a download's URL, user, rsync flag and FLEX. The password is no part of it, nor any value of a
+// sourceIdentity names the source of l by a digest: a download's URL, user, rsync flag and weak TLS setting. The password is no part of it, nor any value of a
 // credential set: what the same URL gave the same user is that source's content whatever the password. A feed with a credential set is named
 // by its template and its set. Core's own data is named with its size and its time, so that new data is another source. A typed list has none,
 // nor a download that cannot ask.
@@ -414,8 +415,11 @@ func (s *Stage) sourceIdentity(l *feedset.List) (string, bool) {
 			return "", false
 		default:
 			parts = []string{request.URL, request.Username, strconv.FormatBool(request.Rsync)}
-			if request.Flex { // what came without a valid certificate does not stand for what comes with one
-				parts = append(parts, "flex")
+			switch { // what came over a weak connection does not stand for what comes over a safe one
+			case request.SkipCertificateCheck:
+				parts = append(parts, "flex") // the name of before #6582: another one would download these feeds again
+			case request.AllowOldTLS:
+				parts = append(parts, "oldtls")
 			}
 		}
 	default:

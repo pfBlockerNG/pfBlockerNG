@@ -43,13 +43,15 @@ type List struct {
 	Base   string // the stem of the catalog feed that a variant was made from, "" for none
 	Ref    string // a feed's id, a country's code, an AS number, or <provider>/<category>
 
-	State   string // enabled, hold or flex
+	State   string // enabled or hold
 	Never   bool   // a download that is made once
 	Format  string // auto, regex or rsync
 	Source  string // the URL of a download, or the file of a category
 	Text    string // of a typed feed
 	Content string // what a typed DNSBL feed is a list of: "regex" or "tlds", "" for domains and rules
 	Names   bool   // the text has domain names, which are looked up
+
+	SkipCertificateCheck, AllowOldTLS bool // how a download over https may be less safe (feedfetch.Request)
 
 	Username, Password string // the download's own credentials
 	// Credential is the credential set that a download names, "" for none. With one, Template is how it sends the set's values and Request
@@ -222,6 +224,7 @@ func feedList(kind string, f, credentialSets map[string]any) *List {
 		return l
 	}
 	l.Never = text(f, "updateFrequency") == "Never"
+	l.SkipCertificateCheck, l.AllowOldTLS = f["skipCertificateCheck"] == true, f["allowOldTls"] == true
 	if set := text(f, "credential"); set != "" {
 		request, missing := Rendered(f, credentialSets)
 		l.Credential, l.Template, l.Request, l.Missing = set, Template(f), &request, missing

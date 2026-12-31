@@ -1,6 +1,8 @@
 package feedrun
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"testing"
@@ -116,16 +118,22 @@ func TestAHeldDownloadOfAnotherSourceIsParsedForAChangedSetting(t *testing.T) {
 	}
 }
 
-// GIVEN a download that was made with FLEX, so perhaps from a server without a valid certificate WHEN FLEX is switched off
-// THEN it is a copy of another source, whose validators do not stand for the next answer.
-func TestADownloadMadeWithFlexIsOfAnotherSourceWithoutIt(t *testing.T) {
+// GIVEN a download that was made without the certificate check, or over old TLS WHEN that setting is switched off (issue #6582) THEN it is a copy of
+// another source, whose validators do not stand for the next answer. Without the check, old TLS makes no difference. What came on Flex, which had both, stays that of the same source.
+func TestADownloadMadeWithAWeakTLSSettingIsOfAnotherSourceWithoutIt(t *testing.T) {
 	stage := testStage(t)
-	source := func(state string) string {
+	source := func(state string, skip, old bool) string {
 		feed := testFeed("ipv4", state, "auto", "https://feed.example/list")
+		feed.SkipCertificateCheck, feed.AllowOldTLS = skip, old
 		id, _ := stage.sourceIdentity(&feed)
 		return id
 	}
-	if source("flex") == source("enabled") || source("hold") != source("enabled") {
-		t.Errorf("flex %q, enabled %q, hold %q; want the first alone to differ", source("flex"), source("enabled"), source("hold"))
+	flex := sha256.Sum256([]byte("https://feed.example/list\x00\x00false\x00flex")) // as the version before recorded it
+	none, skip, old, both := source("enabled", false, false), source("enabled", true, false), source("enabled", false, true), source("enabled", true, true)
+	if skip != hex.EncodeToString(flex[:]) || both != skip {
+		t.Errorf("without the check %s, with both settings %s, want the digest of Flex, %x", skip, both, flex)
+	}
+	if none == skip || none == old || old == skip || source("hold", false, false) != none {
+		t.Errorf("none %s, without the check %s, old TLS %s, hold %s; want the first three to differ and hold as none", none, skip, old, source("hold", false, false))
 	}
 }

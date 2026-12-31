@@ -346,6 +346,62 @@ final class FeedPagesTest extends TestCase
 			'schedule_weekday' => '7', 'schedule_hour' => '0', 'schedule_minute' => '0'], self::stored()[0]);
 	}
 
+	/** The mark $key below a feed's name, on a line of its own behind the warning icon. */
+	private static function tlsMark(string $key): string
+	{
+		return '<div><i class="fa-solid fa-triangle-exclamation text-warning" aria-hidden="true"></i> ' . pfb_text_html($key) . '</div>';
+	}
+
+	/** Issue #6582: each of the two TLS settings alone, of a feed of the user's and of the catalog, with either Download Mode; one that is off has no cell. */
+	public function testTheTlsSettingsOfAFeed(): void
+	{
+		foreach ([self::OWN, self::OPEN] as $id) {
+			foreach ([['skip_cert' => 'on'], ['old_tls' => 'on', 'state' => 'Hold'], ['skip_cert' => 'on', 'old_tls' => 'on'], [], ['skip_cert' => 'yes', 'old_tls' => ['on']]] as $n => $posted) {
+				self::store([self::own(['id' => $id, 'old_tls' => 'on'])]);
+				$this->assertSame([], pfb_feed_save(self::post($posted + ['id' => $id]), 'ipv4')['errors']);
+				$want = $n === 4 ? [] : array_diff_key($posted, ['state' => 0]);
+				$this->assertEquals($want, array_intersect_key(self::stored()[0], ['skip_cert' => 0, 'old_tls' => 0]));
+				$page = self::page('feed_edit', ['type' => 'ipv4', 'id' => $id]);
+				foreach (['skip_cert', 'old_tls'] as $cell) {
+					$box = $page->querySelector("[name={$cell}]");
+					$this->assertSame([isset($want[$cell]), FALSE], [$box->hasAttribute('checked'), $box->hasAttribute('disabled')], $cell);
+					$this->assertSame(pfb_text('common.enable'), trim($box->closest('label')->textContent), 'pfSense shows markup in a label as text');
+				}
+				$this->assertSame([2, 0], [count($page->querySelectorAll('.pfb-tls-none[style="display: none"]')), count($page->querySelectorAll('.pfb-tls-help[style]'))], 'the warnings show');
+				$this->assertCount(2, $page->querySelectorAll('.pfb-tls-help > i.fa-triangle-exclamation + .text-danger'), 'each warning has its icon');
+				$this->assertSame(['Enabled', 'Hold'], array_map(static fn($o): string => $o->getAttribute('value'), iterator_to_array($page->querySelectorAll('[name=state] option'))));
+				$marks = pfb_feeds_rows_html('ipv4');
+				$this->assertSame([isset($want['skip_cert']), isset($want['old_tls'])], [str_contains($marks, self::tlsMark('feed.skip_cert.mark')), str_contains($marks, self::tlsMark('feed.old_tls.mark'))]);
+			}
+		}
+		$typed = self::page('feed_edit', ['type' => 'ipv4', 'new' => PFB_FEED_TYPED]);
+		$this->assertNull($typed->querySelector('[name=skip_cert], [name=old_tls]'), 'what is typed is not downloaded');
+	}
+
+	/** Issue #6582: neither goes with a credential set. The page greys both out, and a save that has both all the same is refused with the page's words. */
+	public function testNoTlsSettingGoesWithACredentialSet(): void
+	{
+		config_set_path(PFB_SECTIONS['credentials'], [['id' => 'paid', 'item' => [['name' => 'token', 'value' => 'v']]]]);
+		$set = ['url' => 'https://mine.example/{token}', 'credential' => 'paid'];
+		foreach ([self::OWN => $set, self::KEYED => []] as $id => $more) {
+			foreach (['skip_cert', 'old_tls'] as $cell) {
+				self::store([self::own(['id' => $id])]);
+				$refused = pfb_feed_save(self::post([$cell => 'on', 'id' => $id] + $more), 'ipv4')['errors'];
+				$this->assertSame([pfb_text('feed.tls.credential_set')], $refused);
+			}
+			$this->assertSame([], pfb_feed_save(self::post(['id' => $id] + $more), 'ipv4')['errors']);
+			self::store([['skip_cert' => 'on', 'old_tls' => 'on'] + self::stored()[0]]);
+			$page = self::page('feed_edit', ['type' => 'ipv4', 'id' => $id]);
+			foreach (['skip_cert', 'old_tls'] as $cell) {
+				$box = $page->querySelector("[name={$cell}]");
+				$this->assertSame([FALSE, TRUE], [$box->hasAttribute('checked'), $box->hasAttribute('disabled')], $cell);
+			}
+			$this->assertSame([pfb_text('feed.skip_cert.set'), pfb_text('feed.old_tls.set')], array_map(static fn($why): string => $why->textContent, iterator_to_array($page->querySelectorAll('.pfb-tls-none'))), 'each says its own reason');
+			$this->assertSame([2, 0], [count($page->querySelectorAll('.pfb-tls-help[style="display: none"]')), count($page->querySelectorAll('.pfb-tls-none[style]'))], 'the reasons show, not the warnings');
+			$this->assertStringNotContainsString(pfb_text_html('feed.old_tls.mark'), pfb_feeds_rows_html('ipv4'), 'nothing of it holds for such a feed');
+		}
+	}
+
 	public function testTheKeyOfACatalogFeedIsFilledIn(): void
 	{
 		self::store([self::own(['id' => self::ASK, 'name' => 'Ask'])]);

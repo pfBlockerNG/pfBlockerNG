@@ -2364,8 +2364,8 @@ if (!class_exists('Form_Section', FALSE)) {
 
 		public function __toString(): string
 		{
-			return '<label><input name="' . htmlspecialchars($this->name) . '" type="checkbox" value="' . htmlspecialchars((string) $this->value) . '"' . ($this->checked ? ' checked' : '')
-				. "/> {$this->description}</label>";
+			return '<label><input name="' . htmlspecialchars($this->name) . '" type="checkbox" value="' . htmlspecialchars((string) $this->value) . '"' . ($this->checked ? ' checked' : '') . (isset($this->attributes['disabled']) ? ' disabled' : '')
+				. '/> ' . htmlspecialchars((string) $this->description) . '</label>';
 		}
 	}
 

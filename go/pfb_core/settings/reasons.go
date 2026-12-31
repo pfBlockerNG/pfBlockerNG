@@ -40,6 +40,7 @@ var (
 	credentialSetMissing  = reason.New("credential_set_missing", "headers and Basic credentials need a credential set")
 	credentialSetAndOwn   = reason.New("credential_set_and_own", "a feed has a credential set or credentials of its own, not both")
 	credentialSetFormat   = reason.New("credential_set_format", "a feed of this format takes no credential set")
+	notWithCredentialSet  = reason.New("not_with_a_credential_set", "a feed with a credential set needs a valid certificate and TLS 1.2 or later")
 	bypassAllAlone        = reason.New("bypass_all_alone", "Bypass All permits every domain: the policy can hold nothing else that decides")
 	policyDecidesNothing  = reason.New("policy_decides_nothing", "the policy decides nothing: it needs a DNSBL group, another feature that decides, or Bypass All")
 	topListTLDRequired    = reason.New("top_list_tld_required", "TOP1M needs at least one TLD")

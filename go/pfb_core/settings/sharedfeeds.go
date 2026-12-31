@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/netip"
 	"reflect"
@@ -42,7 +43,9 @@ func sharedFeeds(kind string) Projection {
 		{Name: "id", Type: TypeString, Default: "", Pattern: `^` + uuid + `$`},               // the catalog's for a feed of the catalog, else a random one
 		{Name: "catalogFeed", Type: TypeString, Default: "", Pattern: `^(?:` + uuid + `)?$`}, // the catalog feed a variant was made from
 		{Name: "name", Type: TypeString, Default: "", Pattern: `^[A-Za-z0-9_]*$`, Reserved: reservedHeaders},
-		{Name: "state", Type: TypeEnum, Default: "enabled", Enum: []string{"enabled", "hold", "flex"}},
+		{Name: "state", Type: TypeEnum, Default: "enabled", Enum: []string{"enabled", "hold"}},
+		{Name: "skipCertificateCheck", Type: TypeBool, Default: false},
+		{Name: "allowOldTls", Type: TypeBool, Default: false},
 		{Name: "typed", Type: TypeBool, Default: false},
 		{Name: "text", Type: TypeString, Default: ""},
 		{Name: "format", Type: TypeEnum, Default: "auto", Enum: formats},
@@ -84,9 +87,25 @@ func sharedFeeds(kind string) Projection {
 		groups.Admit = admitIPGroup
 	}
 	return Projection{ID: "feeds/" + kind, Check: checkSharedFeeds, Fields: []Field{
-		{Name: "feeds", Type: TypeList, Default: []any{}, Key: "id", Items: feed, Check: func(item map[string]any) []FieldError { return checkSharedFeed(kind, feed, item) }},
+		{Name: "feeds", Type: TypeList, Default: []any{}, Key: "id", Items: feed, Upgrade: splitFlex, Check: func(item map[string]any) []FieldError { return checkSharedFeed(kind, feed, item) }},
 		groups,
 	}}
+}
+
+// splitFlex makes the state "flex" of before #6582 an enabled feed with the two settings that it stood for. It did nothing for a feed with a credential set.
+func splitFlex(feed, stored map[string]json.RawMessage) {
+	if !holds(feed["state"], "flex") || !holds(stored["state"], "flex") {
+		return
+	}
+	feed["state"] = json.RawMessage(`"enabled"`)
+	if set := feed["credential"]; len(set) > 0 && !holds(set, "") {
+		return
+	}
+	for _, name := range []string{"skipCertificateCheck", "allowOldTls"} {
+		if _, ok := feed[name]; !ok {
+			feed[name] = json.RawMessage("true")
+		}
+	}
 }
 
 // typedFields are what a typed feed has; any other field is a download's.

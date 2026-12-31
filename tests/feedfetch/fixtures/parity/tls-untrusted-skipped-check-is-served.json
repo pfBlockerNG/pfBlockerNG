@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "description": "With Flex on and a trusted certificate the first, verified attempt succeeds: one connection, no downgrade.",
+ "description": "With the certificate check skipped, a server with an untrusted certificate is served at the first connection.",
  "hosts": {
   "feed.example": [
    "127.0.0.1",
@@ -15,9 +15,14 @@
   {
    "name": "secure",
    "tls": true,
-   "cert": "trusted"
+   "cert": "untrusted"
   }
  ],
+ "seed": {
+  "published": "old\n",
+  "etag": "\"v0\"",
+  "lastmod": 1700000000
+ },
  "routes": {
   "secure": {
    "/list": {
@@ -29,7 +34,7 @@
   {
    "op": "ingest",
    "url": "https://feed.example:{port:secure}/list",
-   "flex": true,
+   "skip_certificate_check": true,
    "expect": {
     "ok": true,
     "published": "BODY\n",

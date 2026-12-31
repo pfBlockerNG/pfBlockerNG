@@ -477,7 +477,7 @@ func TestASavedFeedReachesCoreAndItsCredentialsNeverAppearInARead(t *testing.T) 
 		}
 		drop, hosts := feeds["settings/feeds/ipv4"], feeds["settings/feeds/dnsbl"]
 		if !strings.Contains(drop, `"credential":"","credentials":{"present":true},"format":"auto","headers":[]`) ||
-			!strings.Contains(drop, `"id":"`+feedID("DROP")+`","minute":0,"name":"DROP","ownTime":false,"postScript":"","preScript":"","state":"enabled"`) ||
+			!strings.Contains(drop, `"id":"`+feedID("DROP")+`","minute":0,"name":"DROP","ownTime":false,"postScript":"","preScript":"","skipCertificateCheck":false,"state":"enabled"`) ||
 			!strings.Contains(drop, `"url":"https://www.spamhaus.org/drop/drop.txt"`) ||
 			!strings.Contains(hosts, `"basicPassword":"","basicUser":"","bindAddress":"","bindAddressV6":"",`+
 				`"catalogFeed":"","content":"domains","credential":"","credentials":{"present":false}`) ||

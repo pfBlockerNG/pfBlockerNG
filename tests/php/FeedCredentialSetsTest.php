@@ -284,7 +284,7 @@ final class FeedCredentialSetsTest extends TestCase
 
 		$language->asked = 0;
 		$feed = ['id' => '00000001-1111-4111-8111-000000000001', 'name' => 'F', 'typed' => FALSE, 'text' => '', 'updateFrequency' => 'Never', 'ownTime' => FALSE, 'weekday' => 7,
-			'hour' => 0, 'minute' => 0, 'preScript' => '', 'postScript' => '', 'catalogFeed' => '', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://f.example/list',
+			'hour' => 0, 'minute' => 0, 'preScript' => '', 'postScript' => '', 'catalogFeed' => '', 'state' => 'enabled', 'skipCertificateCheck' => FALSE, 'allowOldTls' => FALSE, 'format' => 'auto', 'url' => 'https://f.example/list',
 			'credentials' => '', 'credential' => 'qfeeds', 'basicUser' => '', 'basicPassword' => '', 'headers' => [['name' => 'Host', 'value' => 'f.example']],
 			'bindAddress' => '', 'bindAddressV6' => ''];
 		$this->assertSame([['field' => 'f.credential', 'message' => 'a header is set by the download itself']],
