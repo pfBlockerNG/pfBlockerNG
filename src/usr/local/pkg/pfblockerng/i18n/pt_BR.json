@@ -3094,6 +3094,7 @@
 	"sync.apply.dnsbl_reload": "as estatísticas do DNSBL não foram salvas ou a recarga do DNSBL não foi confirmada, então as alterações continuam pendentes",
 	"sync.apply.firewall_reload": "a recarga das regras do firewall não foi confirmada, então as alterações continuam pendentes",
 	"sync.apply.part": "parte da atualização não foi aplicada, então as alterações continuam pendentes",
+	"sync.apply.pending_mark": "a atualização foi aplicada por completo, mas o pfBlockerNG não conseguiu registrar a conclusão, então as alterações continuam aparecendo como pendentes",
 	"sync.apply.result": "o serviço Core do pfBlockerNG não recebeu o resultado da atualização, então as alterações continuam pendentes",
 	"sync.apply.table": "uma tabela do firewall não foi aplicada, então as alterações continuam pendentes",
 	"sync.dnsbl_ip.help": "**Sistema > Sincronização de Alta Disponibilidade** copia regras de firewall, mas **Somente listas e configurações globais (legado)** omite as configurações DNSBL necessárias para os aliases `pfB_DNSBLIP_v4` e `pfB_DNSBLIP_v6`.",

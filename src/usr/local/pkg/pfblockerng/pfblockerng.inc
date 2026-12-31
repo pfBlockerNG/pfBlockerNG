@@ -21100,6 +21100,7 @@ function pfb_sync_stored_text(string $stored): string {
 		'pfb_sync_incoming_block: invalid incoming value for the logging of blocked names' => pfb_text('sync.refused.block_logging'),
 		'DNSBL accounting or reload not confirmed; pending changes kept' => pfb_text('sync.apply.dnsbl_reload'),
 		'firewall reload not confirmed; pending changes kept' => pfb_text('sync.apply.firewall_reload'),
+		'the pending mark could not be cleared; pending changes kept' => pfb_text('sync.apply.pending_mark'),
 		'a resource was not applied; pending changes kept' => pfb_text('sync.apply.part'),
 		'a table outside the request was not applied; pending changes kept' => pfb_text('sync.apply.table'),
 		'the result line could not be written; pending changes kept' => pfb_text('sync.apply.result'),

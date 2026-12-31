@@ -3094,6 +3094,7 @@
 	"sync.apply.dnsbl_reload": "the DNSBL statistics were not saved, or the DNSBL reload was not confirmed, so the changes stay pending",
 	"sync.apply.firewall_reload": "the reload of the firewall rules was not confirmed, so the changes stay pending",
 	"sync.apply.part": "part of the Update was not applied, so the changes stay pending",
+	"sync.apply.pending_mark": "the Update was applied in full, but pfBlockerNG could not record that it finished, so the changes are still shown as pending",
 	"sync.apply.result": "the pfBlockerNG Core service did not receive the result of the Update, so the changes stay pending",
 	"sync.apply.table": "a firewall table was not applied, so the changes stay pending",
 	"sync.dnsbl_ip.help": "**System > High Availability Sync** copies firewall rules, but **Lists and global settings only (legacy)** omits the DNSBL settings needed for the `pfB_DNSBLIP_v4` and `pfB_DNSBLIP_v6` aliases.",
