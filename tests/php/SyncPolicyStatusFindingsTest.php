@@ -83,7 +83,6 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 		return $this->dir . '/*_global_usage';
 	}
 
-	/** @return array<string,mixed> */
 	/** The interfaces of the auto rules on this node (IP tab), which are not synced. */
 	private function interfaces(string $inbound, string $outbound): void
 	{
@@ -91,6 +90,7 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 		config_set_path('installedpackages/pfblockerngipsettings/config/0/outbound_interface', $outbound);
 	}
 
+	/** @return array<string,mixed> */
 	private function gather(): array
 	{
 		return pfb_sync_effective_facts($this->usageGlob());
@@ -403,6 +403,17 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 		config_set_path('installedpackages/pfblockerngeurope/config/0', ['action' => 'Match_Outbound']);
 		$this->assertSame([], $this->gather()['rules_unwritten'], 'a continent without a country gets no rule');
 		config_set_path('installedpackages/pfblockerngeurope/config/0', ['action' => 'Match_Outbound', 'countries6' => 'DE']);
+		$this->assertSame(['inbound'], $this->gather()['rules_unwritten']);
+		config_set_path('installedpackages/pfblockerngeurope/config/0', ['action' => 'Match_Outbound', 'countries6' => 'DE', 'autoaddr_out' => 'on', 'aliasaddr_out' => 'Clients']);
+		$this->assertSame([], $this->gather()['rules_unwritten'], 'a continent with a Custom Source has no twin either');
+
+		// the sides of several rules add up
+		PfbConfig::write('ip/fw_self_outbound', PfbToggle::Off);
+		$this->interfaces('', '');
+		config_set_path($groups, [['aliasname' => 'A', 'action' => 'Deny_Outbound'] + $on]);
+		config_set_path('installedpackages/pfblockerngeurope/config/0', ['action' => 'Permit_Inbound', 'countries4' => 'DE']);
+		$this->assertSame(['inbound', 'outbound'], $this->gather()['rules_unwritten'], 'an outbound rule of a group and an inbound Permit of a continent');
+		config_set_path($groups, []);
 		$this->assertSame(['inbound'], $this->gather()['rules_unwritten']);
 	}
 
