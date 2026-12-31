@@ -226,11 +226,11 @@ block or allow at the ranks of the user, in the order of their lines and before 
 A Custom Source on Deny outranks TLD Allow and IDN Blocking there, so the log names it where they block as well; with
 nothing loaded that needs that path (an allow, a regex or an `$important` rule of a feed, a Permit
 source, a Custom Source's block of a domain with its subdomains or of a TLD, a user's regex, a Group Policy), the first match is still the one logged. As with a Custom Source
-entry, the rule that wins also gives the logging and blocking mode. The TOP1M list of a Group Policy is
+entry, the rule that wins also gives the answer and the logging. The TOP1M list of a Group Policy is
 a downloaded list, so it does not open such a name either, as in Baseline. A snapshot file from before
 has the user's rules at 5 and 6. It needs no new version: the user's allows still lift the settings,
 and a user's block ties with them, so the name stays blocked and only the rule logged, and with it the
-blocking mode of the reply, can differ. The entries of the former TLD Blacklist in it keep their band until the next
+answer and the logging, can differ. The entries of the former TLD Blacklist in it keep their band until the next
 Update.
 
 **Amended by issue #4286 (ported to devel by #4287): a `$badfilter` prunes only a rule of its own
@@ -1291,6 +1291,10 @@ NODATA.
 - **Upgrade.** The `issue4053-remove-vip-mechanism` migration turns every stored VIP marker (a global or group `enabled`,
   an absent or empty group logging after #3288's fold, an explicit Blacklist `enabled` or `''`) into Null address
   (logging), `disabled_log`. The resolver reads a VIP marker the migration never saw (a restored old backup) the same way.
+- **Two settings since #6583.** The answer (`block_response`: `null`, `nxdomain`, `nodata`) and the logging (`block_log`: `on`, `off`) are stored
+  apart, in the DNSBL settings and in each group, where both can also be `default`. `pfb_dnsbl_block_migrate()` splits the one value of before
+  (`global_log`, `logging`) after the migration above: on an upgrade, on a restored backup and on settings that a sync peer sends. A receiver of
+  before #6583 does not know the new cells, so the receiver of a sync pair is upgraded first.
 - **Cleanup.** `pfb_dnsbl_webserver_retire()` runs on install and on every apply: it removes the exact pfB DNSBL NAT rows,
   the lighttpd conf, the certificate, the retired generation marker and the service, and `pfb_dnsbl_vip_retire()` deletes
   the auto-created VIP through the ADR-13 guard (the `pfB_AUTO_VIP_v4/v6` marker AND the address the stored id resolves

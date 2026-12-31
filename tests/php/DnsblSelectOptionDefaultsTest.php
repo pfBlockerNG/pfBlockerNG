@@ -21,7 +21,7 @@ final class DnsblSelectOptionDefaultsTest extends TestCase
 	private const DEFAULT_TLDS = ['com', 'net'];
 
 	private const SCALAR_DEFAULTS = [
-		'global_log'		=> 'pconfig-log',
+		'block_response'	=> 'pconfig-response',
 		'global_log_mode'	=> 'pconfig-mode',
 		'pfb_dnsbl_parse_mode'	=> 'pconfig-parse-mode',
 		'top1m_source'		=> 'tranco',
@@ -58,7 +58,7 @@ final class DnsblSelectOptionDefaultsTest extends TestCase
 	private static function validateSelects(array $post, string $tail = '', array $stored = [], array $options = []): array
 	{
 		$vars = [
-			'pconfig'			=> $stored + ['global_log' => 'pconfig-log', 'global_log_mode' => 'pconfig-mode', 'pfb_dnsbl_parse_mode' => 'pconfig-parse-mode'],
+			'pconfig'			=> $stored + ['block_response' => 'pconfig-response', 'global_log_mode' => 'pconfig-mode', 'pfb_dnsbl_parse_mode' => 'pconfig-parse-mode'],
 			'refused_select'		=> [],
 			'default_tlds'			=> self::DEFAULT_TLDS,
 			'options_top1m_inclusion'	=> ['com' => 'COM', 'net' => 'NET', 'org' => 'ORG'],

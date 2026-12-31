@@ -1423,7 +1423,8 @@ final class CfgGatewayTest extends TestCase
 			'pfb_dns_sslcertref',
 			// issue #3694: DDR's target name and the name pfB-DNS answers A and AAAA for
 			'pfb_dns_name',
-			'global_log',
+			'block_log',
+			'block_response',
 			'pfb_dnsbl_parse_mode',
 			'pfb_py_reply',
 			'pfb_idn',
@@ -3018,8 +3019,8 @@ final class CfgGatewayTest extends TestCase
 		$alias_of_section = array_flip(PFB_SECTIONS);
 		$registry         = pfb_cfg_registry();
 		// issue #4272: pfb_dnsbl_lenient was renamed to dnsbl/pfb_dnsbl_parse_mode (registry old_name). #3977 retired pfb_cache_flush
-		// and pfb_reuse, #6162 and #6168 the lists that are Custom Sources now.
-		$retired = ['whitelist', 'pfb_regex', 'pfb_regex_list', 'tld_wildcard_blacklist', 'pfb_interval', 'pfb_min', 'pfb_hour', 'pfb_dailystart', 'pfb_dnsbl_lenient', 'pfb_cache_flush', 'pfb_reuse', 'pfb_noaaaa', 'pfb_noaaaa_list'];
+		// and pfb_reuse, #6162 and #6168 the lists that are Custom Sources now, #6583 the one setting for the answer and the logging.
+		$retired = ['whitelist', 'pfb_regex', 'pfb_regex_list', 'tld_wildcard_blacklist', 'pfb_interval', 'pfb_min', 'pfb_hour', 'pfb_dailystart', 'pfb_dnsbl_lenient', 'pfb_cache_flush', 'pfb_reuse', 'pfb_noaaaa', 'pfb_noaaaa_list', 'global_log'];
 		foreach ($retired as $bare) {
 			$this->assertArrayHasKey($bare, $fixture, "historical fixture must retain retired key '{$bare}'");
 		}
@@ -3044,7 +3045,6 @@ final class CfgGatewayTest extends TestCase
 				'pfb_dnsport' => ['', '8081', '#2994 page/save default 8081'],
 				'pfb_dnsport_ssl' => ['', '8443', '#2994 page/save default 8443'],
 				'aliaslog' => ['', 'enabled', '#2994 page/save/help default enabled'],
-				'global_log' => ['', 'disabled_log', '#3288 fresh-install default disabled_log'],
 				'settings_family' => ['3.2', '3.3', '#3710 missing marker is the 3.3 family'],
 			];
 			if (isset($deliberate[$bare])) {

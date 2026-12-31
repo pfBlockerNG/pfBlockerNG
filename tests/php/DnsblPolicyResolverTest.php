@@ -7,18 +7,15 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Global policy decoding, legacy group projection, and effective DNSBL mechanisms.
- * Defaults and overrides must preserve explicit choices without copying values.
+ * The global policy: Default or Override, and what it says of a blocked name (issues #3288, #6583). DnsblBlockSettingsTest has the groups.
  */
-#[CoversFunction('pfb_dnsbl_mechanism_normalize')]
-#[CoversFunction('pfb_dnsbl_group_logging')]
-#[CoversFunction('pfb_dnsbl_effective_logging')]
 #[CoversFunction('pfb_dnsbl_policy_config')]
 final class DnsblPolicyResolverTest extends TestCase
 {
-	/** The six concrete DNSBL blocking/logging mechanisms (issue #3288 Constraints: unchanged). */
-	private const CONCRETE_MECHANISMS = [
-		'disabled_log', 'disabled', 'nxdomain_log', 'nxdomain', 'nodata_log', 'nodata',
+	/** The values of the one setting that #6583 split: an old value => the answer, and whether the block is logged. */
+	private const FORMER = [
+		'disabled_log' => ['null', TRUE], 'disabled' => ['null', FALSE], 'nxdomain_log' => ['nxdomain', TRUE],
+		'nxdomain' => ['nxdomain', FALSE], 'nodata_log' => ['nodata', TRUE], 'nodata' => ['nodata', FALSE],
 	];
 
 	protected function setUp(): void
@@ -87,249 +84,13 @@ final class DnsblPolicyResolverTest extends TestCase
 		$this->assertSame(PfbDnsblGlobalMode::Default, PfbDnsblGlobalMode::fromStored(['not', 'a', 'string']));
 	}
 
-	// -----------------------------------------------------------------------
-	// B — pfb_dnsbl_mechanism_normalize(): the shared 7-token fail-safe normalizer
-	// -----------------------------------------------------------------------
-
-	#[DataProvider('concreteMechanismProvider')]
-	public function testMechanismNormalizePassesThroughEveryConcreteToken(string $token): void
-	{
-		$this->assertSame($token, pfb_dnsbl_mechanism_normalize($token));
-	}
-
-	/** @return array<string,array{0:string}> */
-	public static function concreteMechanismProvider(): array
-	{
-		$cases = [];
-		foreach (self::CONCRETE_MECHANISMS as $token) {
-			$cases[$token] = [$token];
-		}
-		return $cases;
-	}
-
-	/** @return array<string,array{0:string}> the six concrete tokens that are NOT the VIP marker 'enabled'. */
-	public static function nonVipConcreteMechanismProvider(): array
-	{
-		$cases = self::concreteMechanismProvider();
-		unset($cases['enabled']);
-		return $cases;
-	}
-
-	/**
-	 * Everything that is NOT one of the six concrete tokens -- absent, '', the
-	 * retired alpha-only 'default' sentinel on THIS field (global can never itself be
-	 * Default -- issue #3288 Contract), malformed non-scalars, and junk -- fails safe
-	 * to 'disabled_log' (Null Blocking, logged), never silently to the VIP 'enabled'
-	 * mechanism, another concrete token, or a TypeError (issue #3539).
-	 */
-	#[DataProvider('nonConcreteMechanismProvider')]
-	public function testMechanismNormalizeFailsSafeToNullBlocking($stored): void
-	{
-		$this->assertSame('disabled_log', pfb_dnsbl_mechanism_normalize($stored));
-	}
-
-	/** @return array<string,array{0:mixed}> baseline-safe: no enum/class references. */
-	public static function nonConcreteMechanismProvider(): array
-	{
-		return [
-			'null (absent)'                        => [null],
-			'empty string'                         => [''],
-			"'default' (global cannot be Default)" => ['default'],
-			'case variant Enabled'                 => ['Enabled'],
-			'case variant ENABLED'                 => ['ENABLED'],
-			'unrecognised junk'                    => ['sinkhole'],
-			'junk on'                              => ['on'],
-			'leading-space enabled'                => [' enabled'],
-			'trailing-space token'                 => ['disabled_log '],
-			'numeric string'                       => ['1'],
-			'Null (word)'                          => ['Null'],
-			'array (malformed)'                    => [['enabled']],
-			'int 0 (malformed)'                    => [0],
-			'int 1 (malformed)'                    => [1],
-			'float (malformed)'                    => [1.5],
-			'bool TRUE (malformed)'                => [TRUE],
-			'bool FALSE (malformed)'               => [FALSE],
-		];
-	}
-
-	// -----------------------------------------------------------------------
-	// C — pfb_dnsbl_group_logging(): group-level normalizer (default + 7 concrete)
-	// -----------------------------------------------------------------------
-
-	public function testGroupLoggingPassesThroughDefaultToken(): void
-	{
-		$this->assertSame('default', pfb_dnsbl_group_logging('default'));
-	}
-
-	#[DataProvider('concreteMechanismProvider')]
-	public function testGroupLoggingPassesThroughEveryConcreteToken(string $token): void
-	{
-		$this->assertSame($token, pfb_dnsbl_group_logging($token));
-	}
-
-	/**
-	 * issue #3288 Constraints: a historical absent/empty/Enabled VIP marker on a group the migration never converted (or
-	 * a fixture/hand-edit bypassing it) reads as a concrete mechanism, NOT the inheritance token. Issue #4053 removed the
-	 * VIP response, so that mechanism is Null address (logging).
-	 */
-	#[DataProvider('vipMarkerProvider')]
-	public function testGroupLoggingHistoricalVipMarkersReadAsNullBlockingNotDefault($stored): void
-	{
-		$this->assertSame('disabled_log', pfb_dnsbl_group_logging($stored));
-	}
-
-	/** @return array<string,array{0:mixed}> */
-	public static function vipMarkerProvider(): array
-	{
-		return [
-			'null (absent)'    => [null],
-			'empty string'     => [''],
-			'Enabled (title)'  => ['Enabled'],
-			'ENABLED (upper)'  => ['ENABLED'],
-			'enabled (lower, already canonical)' => ['enabled'],
-		];
-	}
-
-	/** Malformed group 'logging' values never TypeError and never silently become 'default' or VIP (issue #3539). */
-	#[DataProvider('malformedGroupLoggingProvider')]
-	public function testGroupLoggingMalformedValuesFailSafeToNullBlocking($stored): void
-	{
-		$this->assertSame('disabled_log', pfb_dnsbl_group_logging($stored));
-	}
-
-	/** @return array<string,array{0:mixed}> junk strings and non-strings: none is a concrete token, 'default', or a VIP marker. */
-	public static function malformedGroupLoggingProvider(): array
-	{
-		return [
-			'array'                 => [['enabled']],
-			'int 0'                 => [0],
-			'int 1'                 => [1],
-			'float 1.5'             => [1.5],
-			'bool TRUE'             => [TRUE],
-			'bool FALSE'            => [FALSE],
-			'junk string'           => ['sinkhole'],
-			'junk on'               => ['on'],
-			'leading-space enabled' => [' enabled'],
-			'trailing-space token'  => ['disabled_log '],
-			'numeric string'        => ['1'],
-			'Null (word)'           => ['Null'],
-		];
-	}
-
-	// -----------------------------------------------------------------------
-	// D — pfb_dnsbl_effective_logging(): the one resolver every consumer shares
-	// -----------------------------------------------------------------------
-
-	/**
-	 * Default policy + an explicit group mechanism: the group's OWN choice wins,
-	 * completely independent of whatever the global mechanism currently is.
-	 */
-	#[DataProvider('concreteMechanismProvider')]
-	public function testDefaultPolicyExplicitGroupKeepsItsOwnChoice(string $group_token): void
-	{
-		// A DIFFERENT global mechanism than the group's own, so a wrong resolver that
-		// silently prefers global would be caught even when both happen to coincide.
-		$global = $group_token === 'nodata' ? 'nxdomain' : 'nodata';
-
-		$effective = pfb_dnsbl_effective_logging($group_token, $global, PfbDnsblGlobalMode::Default);
-
-		$this->assertSame($group_token, $effective);
-	}
-
-	/** Default policy + a group on 'default': live inheritance of the CURRENT global mechanism. */
-	#[DataProvider('concreteMechanismProvider')]
-	public function testDefaultPolicyGroupDefaultInheritsTheGlobalMechanism(string $global_token): void
-	{
-		$effective = pfb_dnsbl_effective_logging('default', $global_token, PfbDnsblGlobalMode::Default);
-
-		$this->assertSame($global_token, $effective);
-	}
-
-	/**
-	 * Override policy forces EVERY group -- Default or an explicit mechanism -- onto
-	 * the global mechanism. "Override forces same global mechanism but never
-	 * overwrites saved group choices" (issue #3288 Contract): the group's STORED
-	 * value is untouched by this call (it is a pure function, no write), only the
-	 * EFFECTIVE result changes.
-	 */
-	#[DataProvider('concreteMechanismProvider')]
-	public function testOverridePolicyForcesTheGlobalMechanismForAnExplicitGroup(string $group_token): void
-	{
-		$global = $group_token === 'disabled' ? 'nodata_log' : 'disabled';
-
-		$effective = pfb_dnsbl_effective_logging($group_token, $global, PfbDnsblGlobalMode::Override);
-
-		$this->assertSame($global, $effective);
-	}
-
-	public function testOverridePolicyForcesTheGlobalMechanismForADefaultGroup(): void
-	{
-		$effective = pfb_dnsbl_effective_logging('default', 'nxdomain', PfbDnsblGlobalMode::Override);
-
-		$this->assertSame('nxdomain', $effective);
-	}
-
-	/**
-	 * Scenario, Given/When/Then: this is the exact transition the issue's Verification
-	 * clause names -- "WHEN policy changes to Override THEN all groups use the
-	 * selected mechanism; WHEN it returns to Default THEN saved explicit group
-	 * choices become effective again." Assert the BEFORE state first so green proves
-	 * the toggle causes the change, not merely the final state (testing.md).
-	 */
-	public function testPolicyTransitionFromOverrideBackToDefaultRestoresTheExplicitChoice(): void
-	{
-		// Given a group with an explicit, non-global mechanism.
-		$group_choice = 'nxdomain_log';
-		$global       = 'disabled_log';
-
-		// Before: under Override, the group's own choice is masked.
-		$under_override = pfb_dnsbl_effective_logging($group_choice, $global, PfbDnsblGlobalMode::Override);
-		$this->assertSame($global, $under_override, 'before: Override must mask the explicit group choice');
-
-		// When policy returns to Default (group's STORED value never changed).
-		$under_default = pfb_dnsbl_effective_logging($group_choice, $global, PfbDnsblGlobalMode::Default);
-
-		// Then the explicit choice is effective again.
-		$this->assertSame($group_choice, $under_default, 'after: Default must restore the explicit group choice');
-	}
-
-	/**
-	 * A historical VIP-marker group (never migrated) under Default policy does NOT inherit: it reads as its own concrete
-	 * choice, which since issue #4053 is Null address (logging).
-	 */
-	#[DataProvider('vipMarkerProvider')]
-	public function testDefaultPolicyUnmigratedVipMarkerResolvesToNullBlockingNotGlobal($stored): void
-	{
-		$effective = pfb_dnsbl_effective_logging($stored, 'disabled_log', PfbDnsblGlobalMode::Default);
-
-		$this->assertSame('disabled_log', $effective);
-	}
-
-	/** A junk group under Default policy never inherits the global mechanism, even a VIP one (issue #3539). */
-	#[DataProvider('malformedGroupLoggingProvider')]
-	public function testEffectiveLoggingJunkGroupNeverInheritsTheGlobalMechanism($stored): void
-	{
-		$effective = pfb_dnsbl_effective_logging($stored, 'enabled', PfbDnsblGlobalMode::Default);
-
-		$this->assertSame('disabled_log', $effective);
-	}
-
-	/** Under Override, an unmigrated VIP-marker group is masked exactly like any other -- global wins. */
-	#[DataProvider('vipMarkerProvider')]
-	public function testOverridePolicyUnmigratedVipMarkerIsStillMaskedByGlobal($stored): void
-	{
-		$effective = pfb_dnsbl_effective_logging($stored, 'nodata', PfbDnsblGlobalMode::Override);
-
-		$this->assertSame('nodata', $effective);
-	}
-
-	// Decode the mode, mechanism, and legacy state as one coherent policy.
-	public function testConfigFreshDomainIsDefaultDisabledLogNonLegacy(): void
+	// Decode the mode, the answer, the logging and the legacy state as one coherent policy.
+	public function testConfigFreshDomainIsDefaultNullAddressLoggedNonLegacy(): void
 	{
 		$config = pfb_dnsbl_policy_config([], []);
 
 		$this->assertSame(PfbDnsblGlobalMode::Default, $config['mode']);
-		$this->assertSame('disabled_log', $config['mechanism']);
+		$this->assertSame(['null', TRUE], [$config['response'], $config['log']]);
 		$this->assertFalse($config['legacy']);
 	}
 
@@ -340,7 +101,7 @@ final class DnsblPolicyResolverTest extends TestCase
 		$config = pfb_dnsbl_policy_config($dconfig, $groups);
 
 		$this->assertSame(PfbDnsblGlobalMode::Default, $config['mode']);
-		$this->assertSame('disabled_log', $config['mechanism']);
+		$this->assertSame(['null', TRUE], [$config['response'], $config['log']]);
 		$this->assertTrue($config['legacy']);
 	}
 
@@ -361,8 +122,14 @@ final class DnsblPolicyResolverTest extends TestCase
 		$config = pfb_dnsbl_policy_config(['pfb_dnsbl' => 'on', 'global_log' => $token], []);
 
 		$this->assertSame(PfbDnsblGlobalMode::Override, $config['mode']);
-		$this->assertSame($token, $config['mechanism']);
+		$this->assertSame(self::FORMER[$token], [$config['response'], $config['log']]);
 		$this->assertTrue($config['legacy']);
+	}
+
+	/** @return array<string,array{0:string}> */
+	public static function concreteMechanismProvider(): array
+	{
+		return array_map(static fn(string $token): array => [$token], array_combine(array_keys(self::FORMER), array_keys(self::FORMER)));
 	}
 
 	/**
@@ -379,7 +146,7 @@ final class DnsblPolicyResolverTest extends TestCase
 			$stored_mode === 'override' ? PfbDnsblGlobalMode::Override : PfbDnsblGlobalMode::Default,
 			$config['mode']
 		);
-		$this->assertSame('nxdomain', $config['mechanism']);
+		$this->assertSame(['nxdomain', FALSE], [$config['response'], $config['log']]);
 		$this->assertFalse($config['legacy']);
 	}
 
@@ -399,7 +166,7 @@ final class DnsblPolicyResolverTest extends TestCase
 		$config = pfb_dnsbl_policy_config(['pfb_dnsbl' => 'on', 'global_log' => $malformed], []);
 
 		$this->assertSame(PfbDnsblGlobalMode::Default, $config['mode']);
-		$this->assertSame('disabled_log', $config['mechanism']);
+		$this->assertSame(['null', TRUE], [$config['response'], $config['log']]);
 		$this->assertTrue($config['legacy']);
 	}
 
@@ -422,7 +189,7 @@ final class DnsblPolicyResolverTest extends TestCase
 		// 'sinkhole' is not one of the 7 concrete tokens, so mechanism itself fails
 		// safe to 'disabled_log' -- it is the MODE derivation, not the mechanism
 		// value, that reuses the retired scheme's !empty() truthiness.
-		$this->assertSame('disabled_log', $config['mechanism']);
+		$this->assertSame(['null', TRUE], [$config['response'], $config['log']]);
 	}
 
 	public function testConfigCurrentPolicyWithoutMechanismUsesTheFreshDefault(): void
@@ -430,7 +197,7 @@ final class DnsblPolicyResolverTest extends TestCase
 		$config = pfb_dnsbl_policy_config(['global_log_mode' => 'default'], []);
 
 		$this->assertSame(PfbDnsblGlobalMode::Default, $config['mode']);
-		$this->assertSame('disabled_log', $config['mechanism']);
+		$this->assertSame(['null', TRUE], [$config['response'], $config['log']]);
 		$this->assertFalse($config['legacy']);
 	}
 
@@ -440,103 +207,7 @@ final class DnsblPolicyResolverTest extends TestCase
 		$config = pfb_dnsbl_policy_config(['global_log_mode' => 'override', 'global_log' => 'sinkhole'], []);
 
 		$this->assertSame(PfbDnsblGlobalMode::Override, $config['mode']);
-		$this->assertSame('disabled_log', $config['mechanism']);
+		$this->assertSame(['null', TRUE], [$config['response'], $config['log']]);
 		$this->assertFalse($config['legacy']);
 	}
-
-	// Legacy projection applies only to historical VIP markers, never current choices.
-
-	#[DataProvider('vipMarkerProvider')]
-	public function testGroupLoggingLegacyProjectsVipMarkersToDefault($stored): void
-	{
-		$this->assertSame('default', pfb_dnsbl_group_logging($stored, TRUE));
-	}
-
-	/** legacy=FALSE (the parameter's default) is completely unaffected -- unchanged from Section C above. */
-	#[DataProvider('vipMarkerProvider')]
-	public function testGroupLoggingNonLegacyReadsVipMarkersAsNullBlocking($stored): void
-	{
-		$this->assertSame('disabled_log', pfb_dnsbl_group_logging($stored, FALSE));
-	}
-
-	/**
-	 * An operator's genuine explicit choice -- any of the concrete mechanisms -- must never be reinterpreted by the
-	 * legacy flag. Only the historical VIP markers project (issue #4053 removed 'enabled' from the concrete set).
-	 */
-	#[DataProvider('concreteMechanismProvider')]
-	public function testGroupLoggingLegacyNeverAffectsAnExplicitNonAbsenceToken(string $token): void
-	{
-		$expected = $token;
-
-		$this->assertSame($expected, pfb_dnsbl_group_logging($token, TRUE));
-	}
-
-	public function testGroupLoggingLegacyLeavesTheDefaultTokenAlone(): void
-	{
-		$this->assertSame('default', pfb_dnsbl_group_logging('default', TRUE));
-	}
-
-	/** Malformed values fail safe to 'disabled_log' regardless of the legacy flag -- junk is never a historical marker. */
-	#[DataProvider('malformedGroupLoggingProvider')]
-	public function testGroupLoggingLegacyDoesNotRescueMalformedValuesToNullBlocking($stored): void
-	{
-		$this->assertSame('disabled_log', pfb_dnsbl_group_logging($stored, TRUE));
-	}
-
-	/**
-	 * The load-bearing scenario itself: under legacy=TRUE, an unmigrated VIP group
-	 * under Default policy correctly LIVE-INHERITS the global mechanism -- exactly
-	 * as if it had already been converted to 'default' in storage. Effective
-	 * behaviour never depends on the migration or facade having run yet.
-	 */
-	#[DataProvider('vipMarkerProvider')]
-	public function testEffectiveLoggingLegacyMakesAnUnmigratedVipGroupInheritTheGlobalMechanism($stored): void
-	{
-		$effective = pfb_dnsbl_effective_logging($stored, 'disabled_log', PfbDnsblGlobalMode::Default, TRUE);
-
-		$this->assertSame('disabled_log', $effective);
-	}
-
-	/**
-	 * The regression this closes: WITHOUT the legacy flag (legacy=FALSE, the
-	 * default -- what an already-migrated or never-legacy box always uses), that
-	 * SAME unmigrated group resolves to its own concrete mechanism (Null address (logging) since issue #4053),
-	 * never seeing a later global mechanism change. This test documents that this
-	 * IS the pre-#3288-review behaviour for legacy=FALSE, so a future edit cannot
-	 * silently widen legacy=FALSE into also projecting -- the two call sites
-	 * (legacy-aware apply.inc/UI reads vs. anything reading an already-migrated
-	 * box) must stay genuinely distinguishable.
-	 */
-	#[DataProvider('vipMarkerProvider')]
-	public function testEffectiveLoggingNonLegacyGivesAnUnmigratedVipGroupNullBlocking($stored): void
-	{
-		$effective = pfb_dnsbl_effective_logging($stored, 'disabled_log', PfbDnsblGlobalMode::Default, FALSE);
-
-		$this->assertSame('disabled_log', $effective);
-	}
-
-	/** Override policy already forces the global mechanism regardless of the group -- legacy is irrelevant there too. */
-	#[DataProvider('vipMarkerProvider')]
-	public function testEffectiveLoggingLegacyIsIrrelevantUnderOverridePolicy($stored): void
-	{
-		$effective = pfb_dnsbl_effective_logging($stored, 'nodata', PfbDnsblGlobalMode::Override, TRUE);
-
-		$this->assertSame('nodata', $effective);
-	}
-
-	/** An explicit non-VIP mechanism keeps its own choice under Default policy, legacy or not. */
-	#[DataProvider('nonVipConcreteMechanismProvider')]
-	public function testEffectiveLoggingLegacyNeverOverridesAnExplicitNonVipChoice(string $token): void
-	{
-		$global = $token === 'nodata' ? 'nxdomain' : 'nodata';
-
-		$effective = pfb_dnsbl_effective_logging($token, $global, PfbDnsblGlobalMode::Default, TRUE);
-
-		$this->assertSame($token, $effective);
-	}
-
-	// -----------------------------------------------------------------------
-	// H — pfb_dnsbl_mechanism_flag (issue #3291: PHP token -> Python logging flag)
-	// -----------------------------------------------------------------------
-
 }

@@ -83,7 +83,7 @@ def names(deployed_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[Names]:
             f"{helpers.policy_group_php('smoke4301kids', [('Deny', [names.denied])])}"
             "$group = array_column(pfb_core_policy_clients_settings()['userGroups'], 'id', 'name')['Kids'] ?? '';\n"
             "$post = ['name' => 'Kids', 'enabled' => 'on', 'userGroups' => [$group], 'top1mCount' => '1000',\n"
-            "    'logging' => 'disabled_log', 'dnsblGroups' => ['smoke4301kids']]\n"
+            "    'blockResponse' => 'null', 'logBlocks' => 'on', 'dnsblGroups' => ['smoke4301kids']]\n"
             "    + array_fill_keys(array_keys(pfb_policy_features()), 'fallthrough');\n"
             "$no = array_merge($no, pfb_policy_save($post));\n"
             "echo $no ? 'REFUSED ' . implode('; ', $no) : 'STORED';",

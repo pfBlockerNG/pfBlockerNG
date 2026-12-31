@@ -34,7 +34,7 @@ final class WizardNewGroupLoggingDefaultTest extends TestCase
 		$use = ['kind' => 'feed', 'state' => 'Enabled', 'feed' => self::FIRST];
 		$this->assertEquals([[$feed + ['cron' => '01hour']], $group('PRI1') + ['action' => 'Deny_Outbound', 'aliaslog' => 'enabled', 'item' => [$use]]],
 			pfb_wizard_group('ipv4', 'PRI1', self::info()));
-		$this->assertEquals([[$feed + ['cron' => 'EveryDay']], $group('ADs_Basic') + ['action' => 'unbound', 'logging' => 'default', 'order' => 'default', 'item' => [$use + ['action' => 'Deny']]]],
+		$this->assertEquals([[$feed + ['cron' => 'EveryDay']], $group('ADs_Basic') + ['action' => 'unbound', 'block_response' => 'default', 'block_log' => 'default', 'order' => 'default', 'item' => [$use + ['action' => 'Deny']]]],
 			pfb_wizard_group('dnsbl', 'ADs_Basic', self::info()));
 	}
 

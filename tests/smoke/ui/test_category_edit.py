@@ -146,7 +146,8 @@ def _dnsbl_payload(rowid: int, aliasname: str, **overrides: str) -> dict[str, st
         "aliasname": aliasname,
         "description": "smoke group editor",
         "action": "unbound",
-        "logging": "disabled_log",
+        "block_response": "null",
+        "block_log": "on",
     } | overrides
 
 
@@ -292,7 +293,7 @@ def test_a_dnsbl_group_blocks_by_its_source_and_a_category(webui: WebUI, smoke_v
         "action-1": "Deny",
     }
     try:
-        settings = {"order": "primary", "logging": "nxdomain", "filter_top1m": "on"}
+        settings = {"order": "primary", "block_response": "nxdomain", "block_log": "off", "filter_top1m": "on"}
         _post_form(webui, _dnsbl_payload(rowid, "smkdnsbl", sort="no-sort", **settings, **entries))
         group = _stored(vm, f"{CFG_DNSBL}/{rowid}")
         assert {key: group.get(key) for key in settings} == settings

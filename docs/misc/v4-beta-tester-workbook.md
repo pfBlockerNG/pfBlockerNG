@@ -31,7 +31,7 @@ After the v3 → v4 jump, and after each **Run Now**, you should still have:
 
 - Your old IP and DNSBL groups listed (not wiped)
 - A name you already block still blocked (fail to resolve, or
-  “does not exist” — depending on Logging/Blocking Mode)
+  “does not exist” — depending on **Block Response**)
 - A name you allow / whitelist still resolving
 - **Update → Run** finishing: the log stops growing, and DNS on the LAN
   still answers. A brief Unbound restart is OK after a *settings* change or
@@ -419,34 +419,34 @@ a “why did this name block?” report.
 
 ### How a blocked name is answered
 
-Two controls sit in the main **DNSBL** section of the DNSBL tab, just below
+Three controls sit in the main **DNSBL** section of the DNSBL tab, just below
 **Feed Line Parsing**:
 
-**Global Logging/Blocking Mechanism** — how a blocked name is answered:
+**Block Response** — how a blocked name is answered:
 
-- **Null address (logging)** / **(no logging)** — answer `0.0.0.0`, or `::` for an AAAA query
-- **NXDOMAIN (logging)** / **(no logging)** — answer “this name does not
-  exist”
-- **NODATA (logging)** / **(no logging)** — answer “the name exists but has
-  no address” (an empty reply)
+- **Null address** — answer `0.0.0.0`, or `::` for an AAAA query
+- **NXDOMAIN** — answer “this name does not exist”
+- **NODATA** — answer “the name exists but has no address” (an empty reply)
 
-**Global Application Mode** — how that mechanism is applied:
+**Log blocks** — whether a blocked name appears in **Reports → Alerts**
 
-- **Default** — each group keeps its own **Logging / Blocking Mode**. A
-  group set to *Default* follows the global mechanism above
-- **Override** — every group uses the global mechanism. The groups’ own
+**Global Application Mode** — how these two settings are applied:
+
+- **Default** — each group keeps its own **Block Response** and **Log
+  blocks**. A group set to *Default* follows the global setting above
+- **Override** — every group uses the global settings. The groups’ own
   choices are kept and come back when you return to Default
 
-The **Blacklist** category has its own **Default** choice on the **Blacklist** tab. Default follows the global mechanism, as a DNSBL group does.
+The categories of a provider on the **Blacklist** tab are entries of DNSBL groups, and take the choice of their group.
 
-New installs start on Default with Null address (logging). An upgraded box
-keeps what it had, except that the removed DNSBL WebServer/VIP response becomes
-Null address (logging) wherever it was used (globally, on a group or on the
+New installs start on Default with **Null address** and **Log blocks** on. An
+upgraded box keeps what it had, except that the removed DNSBL WebServer/VIP
+response becomes **Null address** with **Log blocks** on wherever it was used (globally, on a group or on the
 Blacklist category); an active override stays as Override.
-After changing either control, save and run a DNSBL update (**Update → Run
+After changing any of them, save and run a DNSBL update (**Update → Run
 Now**, Scope **DNSBL** or **Both**).
 
-Each DNSBL **group** has its own **Logging / Blocking Mode** on the group
+Each DNSBL **group** has its own **Block Response** and **Log blocks** on the group
 edit page (**DNSBL → DNSBL Groups**, then the pencil on a group). New groups
 start on Default. **Group Order** (Primary) on that page decides which group
 is considered first.
@@ -457,15 +457,15 @@ is considered first.
 pfB-DNS) records replies that were *not* blocked. Useful to prove a name was
 allowed; it can fill the log.
 
-- [ ] Note your current **Global Logging/Blocking Mechanism** and **Global
+- [ ] Note your current **Block Response**, **Log blocks** and **Global
       Application Mode** after the upgrade
-- [ ] Optional: set the mechanism to **NXDOMAIN (logging)** and the
+- [ ] Optional: set **Block Response** to **NXDOMAIN** and the
       application mode to **Override**, save, DNSBL update, resolve a
       blocked name — you should see “does not exist,” not `0.0.0.0`
 - [ ] Optional: with application mode **Default**, set one group to
-      **NXDOMAIN (logging)**, update, and confirm only that group’s names
+      **NXDOMAIN**, update, and confirm only that group’s names
       answer that way
-- [ ] Put both controls back the way you found them, then update again
+- [ ] Put the controls back the way you found them, then update again
 - [ ] Optional: enable DNS Reply Logging, resolve a few names, then open
       **Reports → DNS Reply**
 

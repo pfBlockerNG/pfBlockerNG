@@ -44,7 +44,7 @@ text is shown itself.
 
 1. Add the key to `en.json`. The file is flat and sorted by key. Name the setting and the purpose, not the place on the page:
    `ip.reserved_filter.label`, `ip.reserved_filter.help`, `ip.placeholder.error.address`. A general text for more than one page,
-   such as **Save**, starts with `common.`; the texts of one feature start with its name on every page: `dnsbl.mechanism.`, `pending.`.
+   such as **Save**, starts with `common.`; the texts of one feature start with its name on every page: `dnsbl.block_response.`, `pending.`.
 2. Write whole sentences: one key for a paragraph or a list item, never half a sentence. A value is a named placeholder, such as `{min}`.
 3. Write no HTML. `**bold**` and `` `code` `` are the only markup, and only `pfb_text_html()` turns them into HTML. The page adds paragraphs,
    lists and line breaks.

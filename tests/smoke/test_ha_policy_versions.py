@@ -342,6 +342,12 @@ def test_previous_sender_keeps_legacy_semantics_on_new_receiver(
         settings = merged["pfblockerngdnsblsettings"]["config"][0]
         for key in FORMER_DNSBL_LISTS:
             assert settings.pop(key) == "", f"A's build must send an empty {key}"
+        # It also splits the one setting for the answer and the logging of blocked names in two (#6583).
+        former = settings.pop("global_log", None)
+        if former is not None:
+            answer = former.split("_")[0]
+            settings["block_response"] = answer if answer in ("nxdomain", "nodata") else "null"
+            settings["block_log"] = "off" if former in ("disabled", "nxdomain", "nodata") else "on"
     expected = {**b_start, **merged}
     stored = hv.pfb_sections(b)
     hv.assert_sections(hv.without_lists(stored), hv.without_lists(expected), f"B after a legacy {transport} sync")

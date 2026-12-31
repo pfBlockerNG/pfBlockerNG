@@ -364,8 +364,8 @@ Core's native settings (issue #3842). Core holds them in memory, loaded from a [
   drops it instead of refusing (`dns.logViaWebserver`, `dns.hstsNullBlocking`, `ingest.sinkholeV4`,
   `ingest.sinkholeV6`, `ingest.dnsblLenient`, `extras.maxmindCsvDisabled`); the next save stores the settings without it. The API still refuses the name. Any other
   unknown field still stops the start. Likewise a field may map a legacy stored token to its current value, as
-  `PfbConfig`'s read adapters do (#4060): a DNSBL mechanism `enabled`, the removed VIP response, loads as
-  `disabled_log`, and the API refuses `enabled`. A `geoip` feed with `state` `hold` loads as `enabled` in the same way (#5907).*
+  `PfbConfig`'s read adapters do (#4060), or a field of before may become other fields
+  (#6583: `logging` of `policy/dnsbl` loads as `blockResponse` and `logBlocks`). A `geoip` feed with `state` `hold` loads as `enabled` in the same way (#5907).*
 - **Replay and restarts.** The `requestId` memory is the process's own. After a restart, a repeated
   `InitializeSettings` gets `conflict` (the settings are initialized) instead of the first result, and a repeated
   `SaveSettings` is applied again, over whatever was stored since. A client that does not know whether its save ran reads
@@ -1178,8 +1178,9 @@ the only projection of the IDN mode.
 | `safeSearchDoh` | bool, `false` | SafeSearch `safesearch_doh` is exactly `Enable` |
 | `safeSearchDohList` | list keyed by `host`, `[]`; item without control character, space or comma | SafeSearch `safesearch_doh_list` (CSV, each token trimmed) |
 | `dnsblIpAction` | enum of the IP group actions, `Disabled` | dnsbl `action`, as `pfb_dnsblip_action_value()` |
-| `logging` (derived) | enum `disabled_log` `disabled` `nxdomain_log` `nxdomain` `nodata_log` `nodata`, `disabled_log` (issue #4053 removed `enabled`, the VIP) | the mechanism of `pfb_dnsbl_policy_config()` (dnsbl `global_log_mode`, `global_log`) |
-| `groups` (derived) | list keyed by `name`, `[]`; item `{name, logging: the enum above, primary: bool, top1mFilter: bool}` | the groups `feeds/dnsbl` projects, in its order: the effective logging of the group, whether its stored `order` is `primary`, whether its `filter_top1m` toggle is on |
+| `blockResponse` (derived) | enum of texts `null` `nxdomain` `nodata`, `"null"`: the answer to a blocked name | the answer of `pfb_dnsbl_policy_config()` (dnsbl `block_response`) |
+| `logBlocks` (derived) | bool, `true`: whether a block is logged | the logging of `pfb_dnsbl_policy_config()` (dnsbl `block_log`) |
+| `groups` (derived) | list keyed by `name`, `[]`; item `{name, blockResponse: the enum above, logBlocks: bool, primary: bool, top1mFilter: bool}` | the groups `feeds/dnsbl` projects, in its order: the effective answer and logging of the group, whether its stored `order` is `primary`, whether its `filter_top1m` toggle is on |
 
 - **Lists.** Each entry is listed once (the first). A TLD exclusion entry is what
   `pfb_text_area_decode()` yields (comments cut, lower-cased, a NUL stripped, a CR a line end). An entry Core cannot hold (one with
@@ -1205,15 +1206,28 @@ the only projection of the IDN mode.
   behind its name. `regexCap` of `dns` stays and holds for the patterns of a Custom Source. No Group Policy turns these patterns off. A log row names the group and the source (`DNSBL_User_TLD_Blacklist`, `DNSBL_User_Regex_Blacklist`) where it had `DNSBL_TLD` and `DNSBL_Regex`.*
 - **TOP1M count.** Plain digits whose value is 1 to 1000000 are the count; anything else (`-1`, `abc`, `1e1`, `5abc`, `+5`,
   `1000001`, an array, `0`, empty) is 1000. Today's PHP keeps `-1`, `abc`, `1e1`, `1000001` as typed, and an array.
-- **Derived fields.** `logging` and `groups` are answered by every read and validated for type, and a write
-  ignores them: they follow `global_log`, `global_log_mode`, and each group's `logging`, `order` and `filter_top1m`,
+- **Derived fields.** `blockResponse`, `logBlocks` and `groups` are answered by every read and validated for type, and a write
+  ignores them: they follow `block_response`, `block_log`, `global_log_mode`, and each group's `block_response`, `block_log`, `order` and `filter_top1m`,
   which the Outpost owns. Core reads again after each save. The revision covers them, so it moves
-  when a group's stored logging changes.
+  when a group's stored answer or logging changes.
+- *Amendment 2026-12-31 (issue #6583): `blockResponse` and `logBlocks` replace the one field `logging`, here, in each item of `groups` and in the
+  `content` of a Group Policy. `blockResponse` is a text, also for `"null"`; a JSON `null` gives the default, as for every field. As the settings load, a stored `logging`
+  becomes both fields, and a save that sends `logging` is refused (`unknown_field`):*
+
+  | Stored `logging` | `blockResponse` | `logBlocks` |
+  |---|---|---|
+  | `disabled_log`, and `enabled`, the removed VIP response | `null` | `true` |
+  | `disabled` | `null` | `false` |
+  | `nxdomain_log` | `nxdomain` | `true` |
+  | `nxdomain` | `nxdomain` | `false` |
+  | `nodata_log` | `nodata` | `true` |
+  | `nodata` | `nodata` | `false` |
+
 - **SafeSearch.** The three switches are exactly `Enable` and `YouTube` exactly `Moderate` or `Strict`; today's PHP runs the
   SafeSearch phase for any stored value other than `Disable` (`enable`, an array), and acts only on the exact tokens: Core reads the
   exact ones.
 - **Core refuses what it reads.** A `top1mCount` outside 1 to 1000000, an entry that is empty, repeated or off its pattern, an
-  action or mechanism outside its tokens, a `groups` item with a repeated or non-word name; the adapter's write validation names
+  action or answer outside its tokens, a `groups` item with a repeated or non-word name; the adapter's write validation names
   the same fields (`policy/dnsbl.<field>[<i>].<item field>`).
 - **Write.** Only the keys of the fields whose value differs from what the read gives are written, in the one `write_config()`
   with the other projections; an unchanged write is a no-op.
@@ -1451,7 +1465,7 @@ writable. `go/pfb_core/clientpolicy` holds the rules and works out the policies 
   | `cnameValidation` | a switch |
   | `noAaaa` | enum `fallthrough` (the default) or `off`: `off` turns off No AAAA of the later policies and of Baseline. The names themselves are in the policy's DNSBL groups, in the entries with the action `noaaaa` (issue #6168) |
   | `safeSearch`, `safeSearchYoutube`, `safeSearchDoh`, `safeSearchDohList` | as in `policy/dnsbl`, the first and the third switches; `safeSearchYoutube` can fall through |
-  | `logging` | how the policy's features answer and log, as in `policy/dnsbl`; a group keeps its own |
+  | `blockResponse`, `logBlocks` | how the policy's features answer and whether they log, as in `policy/dnsbl`; a group keeps its own, except for some regular expressions in downloaded feeds, which take the policy's |
   | `ztaMode` | enum `fallthrough`, `off`, `tag`, `monitor`, `enforce`; `fallthrough` (#5744): pfB-ZTA's mode for the client, by the first policy that does not fall through, else `ztaMode` of `pfbdns`. `bypassAll` is `off` at its place in the order. The interfaces are `ztaInterfaces` of `pfbdns` for all |
   | `ztaExempt` | string, `""` (#5744): the alias of destinations that are never denied to the client, beside `ztaExempt` of `pfbdns` and of its other policies. While it does not exist the policy exempts nothing, and applies |
 

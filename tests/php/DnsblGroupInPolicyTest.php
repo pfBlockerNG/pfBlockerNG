@@ -37,7 +37,7 @@ final class DnsblGroupInPolicyTest extends TestCase
 			'tldExclusions' => [], 'tldAllow' => 'fallthrough', 'tldAllowList' => [], 'top1m' => 'fallthrough', 'top1mCount' => 1000, 'top1mInclusions' => [], 'idnMode' => 'fallthrough', 'idnBlockMalicious' => TRUE,
 			'idnEscalateSuspicious' => FALSE, 'cnameValidation' => 'fallthrough', 'noAaaa' => 'fallthrough', 'safeSearch' => 'fallthrough',
 			'safeSearchYoutube' => 'fallthrough',
-			'safeSearchDoh' => 'fallthrough', 'safeSearchDohList' => [], 'logging' => 'disabled_log', 'ztaMode' => 'fallthrough', 'ztaExempt' => ''];
+			'safeSearchDoh' => 'fallthrough', 'safeSearchDohList' => [], 'blockResponse' => 'null', 'logBlocks' => TRUE, 'ztaMode' => 'fallthrough', 'ztaExempt' => ''];
 		$case['config'] = ($case['config'] ?? []) + [self::CLIENTS => base64_encode((string) json_encode(['users' => [], 'userGroups' => [['id' => 'g', 'name' => 'Kids',
 			'description' => '', 'users' => [], 'networks' => [['network' => '192.0.2.0/24']], 'aliases' => []]], 'policies' => [$policy],
 			'policyOnlyGroups' => $groups($only)]))];

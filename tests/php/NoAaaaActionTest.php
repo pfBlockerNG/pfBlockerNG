@@ -162,7 +162,7 @@ final class NoAaaaActionTest extends TestCase
 		$this->assertSame(['fallthrough', 'off'], array_keys($fields['noAaaa'][2]));
 		$this->assertArrayNotHasKey('noAaaaList', $fields);
 		$policy = ['id' => 'p.1', 'name' => 'Kids', 'description' => '', 'enabled' => TRUE, 'bypassAll' => FALSE, 'userGroups' => [], 'schedule' => '', 'scheduleLabel' => '', 'dnsblGroups' => [], 'tldExclusions' => [],
-			'tldAllowList' => [], 'top1mCount' => 1000, 'top1mInclusions' => [], 'idnBlockMalicious' => TRUE, 'idnEscalateSuspicious' => FALSE, 'safeSearchDohList' => [], 'logging' => 'disabled_log', 'ztaExempt' => ''];
+			'tldAllowList' => [], 'top1mCount' => 1000, 'top1mInclusions' => [], 'idnBlockMalicious' => TRUE, 'idnEscalateSuspicious' => FALSE, 'safeSearchDohList' => [], 'blockResponse' => 'null', 'logBlocks' => TRUE, 'ztaExempt' => ''];
 		$policy += array_fill_keys(['tldWildcard', 'tldAllow', 'top1m', 'idnMode', 'cnameValidation', 'safeSearch', 'safeSearchYoutube', 'safeSearchDoh', 'ztaMode'], 'fallthrough');
 		$policy += ['noAaaa' => $stored, 'noAaaaList' => [['domain' => '.example.com']]];
 		$clients = ['users' => [], 'userGroups' => [], 'policies' => [$policy]];

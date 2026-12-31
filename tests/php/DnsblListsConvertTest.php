@@ -112,7 +112,7 @@ final class DnsblListsConvertTest extends TestCase
 		$this->assertSame(self::converted(), self::stored(), 'with its comments, in its order');
 		$this->assertSame(['pfb_dnsbl' => 'on', 'tld_wildcard' => 'on', 'pfb_regex_cap' => 'on'], config_get_path(self::DNSBL));
 		foreach (config_get_path(self::GROUPS) as $group) {
-			$this->assertSame(['unbound', 'default'], [$group['action'], $group['logging']], 'on, with Global Logging/Blocking Mode');
+			$this->assertSame(['unbound', 'default'], [$group['action'], $group['block_response']], 'on, with the global Block Response');
 		}
 		$notice = implode("\n", array_column($GLOBALS['pfb_test_file_notices'], 'notice'));
 		$this->assertStringContainsString(implode(', ', [self::WHITE, self::TLDS, self::REGEX, self::V4]) . '.', $notice, 'the user is told where the lists are');

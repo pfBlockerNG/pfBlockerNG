@@ -64,7 +64,7 @@ func stored(t *testing.T, earlier map[string]map[string]any) map[string]map[stri
 
 const kidsPolicy = `{"id":"p.kids","name":"Kids","enabled":true,"userGroups":[{"group":"g"}],"dnsblGroups":[{"group":"Games"},{"group":"UT1"}],
 	"tldAllow":"on","tldAllowList":[{"tld":"com"}],"tldExclusions":[{"domain":"co.example"}],"top1m":"on","top1mCount":2,"top1mInclusions":[{"tld":"com"}],
-	"safeSearch":"on","logging":"nxdomain_log"}`
+	"safeSearch":"on","blockResponse":"nxdomain","logBlocks":true}`
 
 // publishedFeeds is a set the Update published for the groups of clientSettings.
 func publishedFeeds() dnsbl.Set {
@@ -114,7 +114,7 @@ func TestEachGroupPolicyGetsALayerOfItsOwn(t *testing.T) {
 		got, want any
 	}{
 		{"TOP1M", l.Set.Top1m, []string{"first.com", "second.com"}}, {"TOP1M on", l.Set.Top1mEnabled, true},
-		{"logging", l.Set.BuiltinLogFlag, mechanismFlag("nxdomain_log")}, {"exclusions, as Baseline's", l.Set.TLDExclusions, []string{"base.example"}}, {"Wildcard Blocking, as Baseline's", l.Set.TLDWildcard, true}, {"off", l.Off, decider.Features(0)},
+		{"logging", l.Set.BuiltinLogFlag, "3"}, {"exclusions, as Baseline's", l.Set.TLDExclusions, []string{"base.example"}}, {"Wildcard Blocking, as Baseline's", l.Set.TLDWildcard, true}, {"off", l.Off, decider.Features(0)},
 		{"the PSL", string(l.Set.PSL), testPSL},
 		{"TLD Allow", l.Policy["tldAllow"], true}, {"TLDs", settingItems(l.Policy["tldAllowGtld"], "tld"), []string{"com"}},
 		{"TLD Wildcard", l.DNS["tldWildcard"], true}, {"IDN", l.DNS["idnMode"], "off"}, {"CNAME", l.DNS["cnameValidation"], false},

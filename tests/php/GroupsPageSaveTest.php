@@ -214,12 +214,12 @@ final class GroupsPageSaveTest extends TestCase
 
 	public function testAFieldUpdateIsSavedAndLeavesTheOtherGroupAsItWas(): void
 	{
-		$result = $this->worker('plain', ['post' => ['act' => 'update', 'type' => 'dnsbl', 'rowid' => '1', 'postdata' => 'aliasname-1=Bravo&action-1=Disabled&logging-1=nxdomain']]);
+		$result = $this->worker('plain', ['post' => ['act' => 'update', 'type' => 'dnsbl', 'rowid' => '1', 'postdata' => 'aliasname-1=Bravo&action-1=Disabled&block_response-1=nxdomain&block_log-1=off']]);
 		$this->assertSame('unbound', self::group($result['before'], 'Bravo')['action'], 'before-state: Bravo is enabled');
 
 		$bravo = self::group($result['disk'], 'Bravo');
 		$this->assertSame('Disabled', $bravo['action'], 'the posted action is saved');
-		$this->assertSame('nxdomain', $bravo['logging'], 'so is the posted logging');
+		$this->assertSame(['nxdomain', 'off'], [$bravo['block_response'], $bravo['block_log']], 'so are the posted answer and logging');
 		$this->assertSame(self::group($result['before'], 'Alpha'), self::group($result['disk'], 'Alpha'));
 		$this->assertSame(['pfBlockerNG: Saved page order format/settings for [ DNSBL Groups ]'], $result['writes']);
 		$this->assertSame(['write'], self::eventNames($result));
@@ -376,7 +376,7 @@ final class GroupsPageSaveTest extends TestCase
 	{
 		return [
 			'a field change' => [['postdata' => 'action-1=Disabled']],
-			'a logging change' => [['postdata' => 'logging-1=nxdomain']],
+			'a logging change' => [['postdata' => 'block_response-1=nxdomain&block_log-1=off']],
 			'a reorder' => [['ids' => 'ids[0]=r1&ids[1]=r0']],
 			'a reorder whose postdata names only one row' => [['ids' => 'ids[0]=r1&ids[1]=r0', 'postdata' => 'aliasname-1=Bravo']],
 		];
@@ -499,7 +499,7 @@ final class GroupsPageSaveTest extends TestCase
 	/** The page puts these answers into the document as HTML. */
 	public function testARefusedValueIsEscapedInTheAnswer(): void
 	{
-		foreach (['action', 'logging'] as $field) {
+		foreach (['action', 'block_response', 'block_log'] as $field) {
 			$result = $this->worker('plain', ['post' => ['act' => 'update', 'type' => 'dnsbl', 'rowid' => '1', 'postdata' => "aliasname-1=Bravo&{$field}-1=" . rawurlencode('<b>x</b>')]]);
 			$errors = implode("\n", json_decode($result['output'], TRUE));
 			$this->assertStringContainsString('&lt;b&gt;x&lt;/b&gt;', $errors);

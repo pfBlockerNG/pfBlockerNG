@@ -367,7 +367,7 @@ def _store_policy_of_group(vm: SmokeVM, group: str) -> None:
         f"{h.baseline_without_group_php(group)}\n"
         "$group = array_column(pfb_core_policy_clients_settings()['userGroups'], 'id', 'name')['Kids'] ?? '';\n"
         "$post = ['name' => 'Kids', 'enabled' => 'on', 'userGroups' => [$group], 'top1mCount' => '1000',\n"
-        f"    'logging' => 'disabled_log', 'dnsblGroups' => ['{group}']]\n"
+        f"    'blockResponse' => 'null', 'logBlocks' => 'on', 'dnsblGroups' => ['{group}']]\n"
         "    + array_fill_keys(array_keys(pfb_policy_features()), 'fallthrough');\n"
         "$no = array_merge($no, pfb_policy_save($post));\n"
         "echo $no ? 'REFUSED ' . implode('; ', $no) : 'STORED';",

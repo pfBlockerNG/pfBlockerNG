@@ -75,10 +75,11 @@ final class DnsblFreshPconfigTest extends TestCase
 			// issue #3288: pfb_global() derives these three fields from the
 			// AUTHORITATIVE stored section (never the page's stale $dconfig
 			// mirror) via the same production resolver -- mirror that here so
-			// the extracted $pconfig block's global_log/global_log_mode
+			// the extracted $pconfig block's block_response/block_log/global_log_mode
 			// assignments see what the real page would have populated.
 			$policy = pfb_dnsbl_policy_config($authoritative, []);
-			$GLOBALS['pfb']['dnsbl_global_log']    = $policy['mechanism'];
+			$GLOBALS['pfb']['dnsbl_block_response'] = $policy['response'];
+			$GLOBALS['pfb']['dnsbl_block_log']     = $policy['log'];
 			$GLOBALS['pfb']['dnsbl_global_mode']   = $policy['mode'];
 			$GLOBALS['pfb']['dnsbl_policy_legacy'] = $policy['legacy'];
 			$pconfig = pfb_dnsbl_oracle_fresh_pconfig($dconfig, $default_tlds);

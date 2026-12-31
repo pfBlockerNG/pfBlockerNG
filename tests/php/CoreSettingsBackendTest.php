@@ -178,8 +178,8 @@ final class CoreSettingsBackendTest extends TestCase
 		};
 	}
 
-	/** @return array<string, mixed> every projection the adapter answers ($logging: the derived DNSBL logging, by default what config.xml's DNSBL section gives): $dns, and the feed, schedule, ingest, policy/ip, policy/ip, feeds/geoip, policy/dnsbl, extras, hooks, maintenance, pfbdns, crowdsec, events and spoa projections of a config.xml with no group (issue #3975: nothing stored, nothing of the box listed) */
-	private static function settings(array $dns, ?string $logging = NULL): array
+	/** @return array<string, mixed> every projection the adapter answers (the answer to blocked names and their logging as config.xml's DNSBL section gives them): $dns, and the feed, schedule, ingest, policy/ip, policy/ip, feeds/geoip, policy/dnsbl, extras, hooks, maintenance, pfbdns, crowdsec, events and spoa projections of a config.xml with no group (issue #3975: nothing stored, nothing of the box listed) */
+	private static function settings(array $dns): array
 	{
 		$ingest = json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_ingest_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'];
 		$ingest['requireConverterScripts'] = FALSE;	// issue #5136: absent is off on pfSense, where Core's default is on
@@ -189,7 +189,8 @@ final class CoreSettingsBackendTest extends TestCase
 		$geoip = json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_feeds_geoip_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'];
 		$policyDnsbl = json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_policy_dnsbl_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'];
 		// A DNSBL section that holds a key but no global_log_mode is a box saved before the mode: its logging is the legacy VIP response
-		$policyDnsbl['logging'] = $logging ?? pfb_dnsbl_policy_config(PfbConfig::readSection(PFB_SECTIONS['dnsbl']), [])['mechanism'];
+		$block = pfb_dnsbl_policy_config(PfbConfig::readSection(PFB_SECTIONS['dnsbl']), []);
+		[$policyDnsbl['blockResponse'], $policyDnsbl['logBlocks']] = [$block['response'], $block['log']];
 		return ['dns' => $dns] + self::FEEDS + ['schedule' => self::SCHEDULE, 'ingest' => $ingest, 'policy/ip' => $policyIp, 'feeds/geoip' => $geoip, 'policy/dnsbl' => $policyDnsbl,
 			'extras' => json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_extras_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'], 'hooks' => ['rows' => []], 'maintenance' => $maintenance,
 			'pfbdns' => json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_pfbdns_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'],
@@ -728,7 +729,7 @@ final class CoreSettingsBackendTest extends TestCase
 		$apply = json_decode($run['stdout'], TRUE)['platform']['applySettings'] ?? NULL;
 		$this->assertIsString($apply, $run['stdout']);
 		$this->assertSame(
-			json_encode(['version' => 1, 'revision' => $revision, 'settings' => self::settings($defaults, 'disabled_log'), 'platform' => ['pendingToken' => $token, 'pendingApply' => $token !== NULL, 'applySettings' => $apply]]),
+			json_encode(['version' => 1, 'revision' => $revision, 'settings' => self::settings($defaults), 'platform' => ['pendingToken' => $token, 'pendingApply' => $token !== NULL, 'applySettings' => $apply]]),
 			$run['stdout'],
 			'nothing but the reply on stdout: ' . $run['stderr']
 		);

@@ -599,8 +599,8 @@ test_smoke_matrix.py::test_dnsbl_idn_confusable_block_malicious_off_alerts_only 
 test_smoke_matrix.py::test_dnsbl_idn_confusable_blocks_homoglyph_resolves_legit 4.67
 test_smoke_matrix.py::test_dnsbl_python_exact_null 8.17
 test_smoke_matrix.py::test_dnsbl_resolve_block_unlock_relock_lifecycle 6.16
-test_smoke_matrix.py::test_dnsbl_selected_nodata_soa[nodata] 8.46
-test_smoke_matrix.py::test_dnsbl_selected_nodata_soa[nodata_log] 8.62
+test_smoke_matrix.py::test_dnsbl_selected_nodata_soa[off] 8.46
+test_smoke_matrix.py::test_dnsbl_selected_nodata_soa[on] 8.62
 test_smoke_matrix.py::test_dnsbl_temp_unlock_kept_by_force_update_until_its_expiry 125.31
 test_smoke_matrix.py::test_dnsbl_unbound_config_immutable 19.67
 test_smoke_matrix.py::test_dnsbl_whitelist_passthrough 4.67

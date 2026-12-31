@@ -4,6 +4,7 @@
 package settings
 
 import (
+	"encoding/json"
 	"net/netip"
 	"regexp"
 	"slices"
@@ -50,6 +51,8 @@ type Field struct {
 	Was string `json:"-"`
 	// Retired names fields the items of a list had: a load drops them, as Projection.Retired.
 	Retired []string `json:"-"`
+	// Upgrade replaces fields that the items of a list had, as Projection.Upgrade.
+	Upgrade func(item, stored map[string]json.RawMessage) `json:"-"`
 	// Sanitize is what a load makes of a stored string before it validates it (stripWord: as the PHP update pass stripped an
 	// alias name in config.xml); the load writes a value it changed back.
 	Sanitize func(string) string `json:"-"`
@@ -70,6 +73,9 @@ type Projection struct {
 	Fields   []Field `json:"fields"`
 	// Retired names fields the schema dropped: a store written before drops them on load instead of refusing to load.
 	Retired []string `json:"-"`
+	// Upgrade has a load make the fields of today from those of an earlier version, in place, where stored, the values in force, holds the
+	// same ones: the next save stores the result, and the API refuses the former fields. It leaves a value that no version wrote, which the load then refuses.
+	Upgrade func(values, stored map[string]json.RawMessage) `json:"-"`
 	// Check (not published) refuses fields that are valid each on its own and do not hold together.
 	Check func(values map[string]any) []FieldError `json:"-"`
 }

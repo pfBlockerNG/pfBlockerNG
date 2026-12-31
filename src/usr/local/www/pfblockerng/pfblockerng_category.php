@@ -209,19 +209,8 @@ if (!empty($action) && isset($gtype) && isset($rowid)) {
 				// issue #3945: every posted row names its group; the rowids are indexes into $rowdata as this request read it
 				$input_errors = pfb_category_update_identity_errors($post_data ?? array(), $post_ids ?? array(), $rowdata);
 
-				$aliaslog_values = array('enabled',
-							'disabled',
-							'disabled_log',
-							'nxdomain_log',	// issue #31: NXDOMAIN logging
-							'nxdomain',	// issue #31: NXDOMAIN no logging
-							'nodata_log',	// issue #3243: NODATA logging
-							'nodata'	// issue #3243: NODATA no logging
-							);
-
-				// issue #3288: the DNSBL-only 'logging' field additionally accepts the
-				// live-inheritance 'default' token; 'aliaslog' (ipv4/ipv6) does not.
-				$logging_values = array_merge($aliaslog_values, array('default'));
-
+				$aliaslog_values = array('enabled', 'disabled');
+				$block_choices = pfb_dnsbl_group_block_choices();
 
 				// Parse POST and save new values
 				if (!empty($post_data) && is_array($post_data)) {
@@ -234,7 +223,7 @@ if (!empty($action) && isset($gtype) && isset($rowid)) {
 							}
 
 							// Validate Variable names
-							$valid_vars = ($gtype === 'dnsbl') ? array('action', 'logging') : array('action', 'aliaslog');
+							$valid_vars = ($gtype === 'dnsbl') ? array('action', 'block_response', 'block_log') : array('action', 'aliaslog');
 							$valid_vars[] = 'aliasname';	// issue #3945: names the group shown at the row; judged by pfb_category_update_identity_errors()
 							if (in_array($k_field[0], $valid_vars)) {
 								$variable = $k_field[0];
@@ -283,9 +272,10 @@ if (!empty($action) && isset($gtype) && isset($rowid)) {
 										$input_errors[] = pfb_text_html('groups.error.aliaslog', array('value' => $value));
 									}
 									break;
-								case 'logging':
-									if ($gtype !== 'dnsbl' || !in_array($value, $logging_values)) {
-										$input_errors[] = pfb_text_html('groups.error.logging', array('value' => $value));
+								case 'block_response':
+								case 'block_log':
+									if (!isset($block_choices[$variable][$value])) {
+										$input_errors[] = $variable === 'block_log' ? pfb_text_html('groups.error.block_log', array('value' => $value)) : pfb_text_html('groups.error.block_response', array('value' => $value));
 									}
 									break;
 								case 'aliasname':
@@ -401,8 +391,17 @@ pfb_print_pending_changes_box();
 if (isset($savemsg)) {
 	print_info_box($savemsg, $savemsg_class ?? 'success');
 }
+if ($gtype === 'dnsbl' && ($notice = pfb_dnsbl_override_notice()) !== '') {
+	print_callout("<p>{$notice}</p>", 'info', '');
+}
 
 ?>
+<style>
+/* On a phone, the choices of a row stand closer together, so that Log blocks shows at the edge of the table. */
+@media (max-width: 767px) {
+	#pfb_table td > [class*="col-sm-"] { padding: 0; }
+}
+</style>
 <form action="pfblockerng_category.php" method="post" name="iform" id="iform">
 <div id="savemsg_json" class="alert" role="alert"></div>
 <input id="type" name="type" type="hidden" value="<?=$gtype?>"/>
@@ -444,10 +443,11 @@ if (isset($savemsg)) {
 			<thead>
 				<tr id="pfb_header">
 					<th><?=pfb_text_html('groups.name.label')?></th>
-					<th><?=pfb_text_html('groups.description.label')?></th>
+					<th<?=$gtype === 'dnsbl' ? ' class="hidden-xs"' : ''?>><?=pfb_text_html('groups.description.label')?></th>
 					<th><?=pfb_text_html('group.action.label')?></th>
 					<?php if ($gtype == 'dnsbl'): ?>
-						<th><?=pfb_text_html('dnsbl.logging.label')?></th>
+						<th><?=pfb_text_html('dnsbl.block_response.label')?></th>
+						<th><?=pfb_text_html('dnsbl.block_log.label')?></th>
 					<?php else: ?>
 						<th><?=pfb_text_html('groups.logging.label')?></th>
 					<?php endif; ?>
@@ -464,6 +464,7 @@ if (isset($savemsg)) {
 				// below provably assign it (foreach over a proven non-empty $rowdata,
 				// or the else's explicit -1); this default changes nothing at runtime.
 				$r_id = -1;
+				$block_choices = $gtype === 'dnsbl' ? pfb_dnsbl_group_block_choices() : [];
 				$unused_groups = $gtype === 'dnsbl' ? pfb_policy_unused_dnsbl_groups() : [];
 				if (!empty($rowdata) && !empty($rowdata[0])):
 					foreach ($rowdata as $r_id => $row): ?>
@@ -482,7 +483,7 @@ if (isset($savemsg)) {
 					<input type="hidden" name="aliasname-<?=$r_id?>" value="<?=htmlspecialchars($aliasname_raw, ENT_QUOTES)?>"/>
 					</td>
 
-					<td>
+					<td<?=$gtype === 'dnsbl' ? ' class="hidden-xs"' : ''?>>
 					<?php
 						$description_raw = $row['description'] ?? '';
 						$row['description'] = htmlspecialchars($description_raw);
@@ -524,48 +525,26 @@ if (isset($savemsg)) {
 					?>
 					</td>
 
-					<td>
 					<?php
-						if ($gtype == 'ipv4' || $gtype == 'ipv6' || $gtype == 'geoip') {
-							$field = 'aliaslog-' . $r_id;
-							$logtype = $rowdata[$r_id]['aliaslog'] ?? 'enabled';
-						} else {
-							$field = 'logging-' . $r_id;
-							// issue #3288: ALWAYS the row's own normalized choice -- never
-							// substituted with the active global mechanism, or an unchanged
-							// bulk Save would silently erase every group's saved choice.
-							$logtype = pfb_dnsbl_group_logging($rowdata[$r_id]['logging'] ?? NULL, $pfb['dnsbl_policy_legacy']);
-						}
-
-						$log_error = '';
 						if ($gtype == 'dnsbl') {
-							$log_options = ['default' => pfb_text('common.default_choice')] + pfb_dnsbl_mechanism_labels();
-
-							// issue #3288: annotate the EFFECTIVE mechanism's label only --
-							// the SELECTED (and therefore submitted) $logtype above is never
-							// touched, so an unchanged bulk Save can never erase a saved choice.
-							if ($pfb['dnsbl_global_mode'] === PfbDnsblGlobalMode::Override) {
-								$active_mechanism = $pfb['dnsbl_global_log'];
-								$log_options[$active_mechanism] = pfb_text('groups.logging.override', ['mode' => $log_options[$active_mechanism]]);
-							} else {
-								$log_options['default'] = pfb_text('groups.logging.default', ['mode' => $log_options[$pfb['dnsbl_global_log']]]);
-							}
-						}
-						else {
-							$log_options = [ 'enabled' => pfb_text('common.enabled'), 'disabled' => pfb_text('common.disabled') ];
+							// issue #3288: ALWAYS the row's own choices -- never substituted with the global ones that count now, or an unchanged
+							// bulk Save would silently erase every group's saved choices. Only the labels name the global ones.
+							[$block_response, $block_log] = pfb_dnsbl_block_cells($rowdata[$r_id], 'logging', $pfb['dnsbl_policy_legacy']);
+							$log_fields = [
+								'block_response' => [pfb_text('dnsbl.block_response.label'), $block_response, $block_choices['block_response']],
+								'block_log' => [pfb_text('dnsbl.block_log.label'), $block_log, $block_choices['block_log']],
+							];
+						} else {
+							$log_fields = ['aliaslog' => [pfb_text('groups.logging.label'), $rowdata[$r_id]['aliaslog'] ?? 'enabled',
+								['enabled' => pfb_text('common.enabled'), 'disabled' => pfb_text('common.disabled')]]];
 						}
 
-						$selectadd = new Form_Select(
-								$field,
-								pfb_text('dnsbl.logging.label'),
-								$logtype,
-								$log_options
-						);
-						$selectadd->setWidth(8)->setAttribute('style', 'width: auto')
-							  ->setHelp($log_error);
-						print ($selectadd);
+						foreach ($log_fields as $field => [$log_label, $log_value, $log_options]) {
+							$selectadd = new Form_Select("{$field}-{$r_id}", $log_label, $log_value, $log_options);
+							$selectadd->setWidth(8)->setAttribute('style', 'width: auto')->setAttribute('aria-label', "{$log_label}: {$aliasname_raw}");
+							print ("<td>{$selectadd}</td>");
+						}
 					?>
-					</td>
 
 					<td>
 					<?php if ($gtype != 'geoip'): ?>

@@ -50,9 +50,19 @@ def _assert_nodata_soa(client_vm: SmokeVM, vm: SmokeVM, domain: str, *, context:
 
 # --------------------------------------------------------------------------- #
 # Raw multi-group injection — 'default' group logging and dnsbl/global_log_mode
-# are not yet in helpers.DnsblMode/inject_dnsbl_lists' vocabulary (issue #3288
-# is the feature that adds them); write the future schema directly.
+# are not in helpers.DnsblMode/inject_dnsbl_lists' vocabulary; write them directly. The
+# groups are written as an earlier version stored them, and the package converts them.
 # --------------------------------------------------------------------------- #
+
+
+def block_cells(block: tuple[str, str]) -> dict[str, str]:
+    """The stored cells of a **Block Response** and a **Log blocks** choice (issue #6583)."""
+    return {"block_response": block[0], "block_log": block[1]}
+
+
+def _group_blocks(vm: SmokeVM, at: int) -> tuple[str, str]:
+    path = f"{h.CFG_DNSBL_GROUPS}/{at}"
+    return h.config_get(vm, f"{path}/block_response"), h.config_get(vm, f"{path}/block_log")
 
 
 def _group_php(*, aliasname: str, header: str, url: str, logging: str) -> str:
@@ -69,7 +79,7 @@ def _write_policy_config(
     default_group: tuple[str, str, str],
     vip_group: tuple[str, str, str, str],
     global_log_mode: str,
-    global_log: str,
+    block: tuple[str, str],
     timeout: float = 90.0,
 ) -> None:
     """One-shot write: TWO DNSBL groups (one ``logging='default'``, one an
@@ -88,7 +98,7 @@ def _write_policy_config(
             _group_php(aliasname=vip_alias, header=vip_hdr, url=vip_url, logging=vip_logging),
         ]
     )
-    settings = {"global_log_mode": global_log_mode, "global_log": global_log, "pfb_dnsbl": "on"}
+    settings = {"global_log_mode": global_log_mode, "pfb_dnsbl": "on", **block_cells(block)}
     snippet = (
         f"$g = config_get_path({h._php_str(h.CFG_GLOBAL)}, array());\n"
         "$g['enable_cb'] = 'on';\n"
@@ -103,14 +113,14 @@ def _write_policy_config(
         raise RuntimeError(f"_write_policy_config failed: rc={result.returncode} {result.stderr!r} {result.stdout!r}")
 
 
-def _set_global_policy(vm: SmokeVM, *, mode: str, mechanism: str, timeout: float = 60.0) -> None:
-    """Flip ONLY the shared policy fields (mode + mechanism); the two DNSBL
+def _set_global_policy(vm: SmokeVM, *, mode: str, block: tuple[str, str], timeout: float = 60.0) -> None:
+    """Flip ONLY the shared policy fields (mode, answer and logging); the two DNSBL
     groups written by :func:`_write_policy_config` are left untouched — this is
     itself part of the proof (a merge, never a groups-root replace)."""
     snippet = (
         f"$s = config_get_path({h._php_str(h.CFG_DNSBL_SETTINGS)}, array());\n"
         f"$s['global_log_mode'] = {h._php_str(mode)};\n"
-        f"$s['global_log'] = {h._php_str(mechanism)};\n"
+        f"$s = array_merge($s, {h._php_kv_array(block_cells(block))});\n"
         f"config_set_path({h._php_str(h.CFG_DNSBL_SETTINGS)}, $s);\n"
         "write_config('pfBlockerNG smoke: issue-3288 global policy transition');\n"
         "echo 'OK';"
@@ -131,9 +141,9 @@ def test_dnsbl_policy_default_and_override_lifecycle(deployed_vm: SmokeVM, clien
     """Issue #3288 end-to-end: a ``'default'``-logging group and an explicit
     VIP group, driven through all four required transitions.
 
-    Phase 1 (Default, shared=disabled_log/NULL): the default-logging group
+    Phase 1 (Default, shared=null, logged): the default-logging group
       inherits NULL; the explicit VIP group is untouched (still VIP).
-    Phase 2 (Default, shared changed to nodata_log): ONLY the default-logging
+    Phase 2 (Default, shared changed to nodata): ONLY the default-logging
       group's answer changes (to NODATA/SOA); the explicit VIP group is
       unaffected by the shared-mechanism change.
     Phase 3 changes only the policy to Override: both groups answer NODATA.
@@ -147,13 +157,13 @@ def test_dnsbl_policy_default_and_override_lifecycle(deployed_vm: SmokeVM, clien
     vip_feed = h.write_local_feed(deployed_vm, "smoke_policy_vip.txt", f"{vip_domain}\n")
 
     try:
-        # ---- Phase 1: Default policy, shared mechanism = disabled_log (logged NULL) ----
+        # ---- Phase 1: Default policy, shared answer = null, logged ----
         _write_policy_config(
             deployed_vm,
             default_group=(default_alias, default_alias, default_feed),
             vip_group=(vip_alias, vip_alias, vip_feed, "enabled"),
             global_log_mode="default",
-            global_log="disabled_log",
+            block=("null", "on"),
         )
         # Lock in the group-index assumption every later raw config_get below relies on.
         stored_default_alias = h.config_get(deployed_vm, f"{h.CFG_DNSBL_GROUPS}/0/aliasname")
@@ -165,21 +175,21 @@ def test_dnsbl_policy_default_and_override_lifecycle(deployed_vm: SmokeVM, clien
             f"group-index assumption broke: index 1 is {stored_vip_alias0!r}, not {vip_alias!r}"
         )
         # The conversion of the groups gives the retired VIP choice its successor (issue #4053).
-        vip_choice = h.config_get(deployed_vm, f"{h.CFG_DNSBL_GROUPS}/1/logging")
-        assert vip_choice == "disabled_log", f"the VIP group's converted choice: {vip_choice!r}"
+        vip_choice = _group_blocks(deployed_vm, 1)
+        assert vip_choice == ("null", "on"), f"the VIP group's converted choice: {vip_choice!r}"
         h.reload(deployed_vm, "updatednsbl")
         with _hermetic_probe():
             a1 = h.dns_probe_client(client_vm, default_domain, "A")
-            assert h.is_null_ip(a1), f"phase1: 'default' group should inherit NULL (disabled_log), got {a1}"
+            assert h.is_null_ip(a1), f"phase1: 'default' group should inherit NULL, got {a1}"
             a1_aaaa = h.dns_probe_client(client_vm, default_domain, "AAAA")
             assert h.is_null_ip(a1_aaaa, null_ip="::0"), (
-                f"phase1: 'default' group AAAA should inherit NULL (disabled_log), got {a1_aaaa}"
+                f"phase1: 'default' group AAAA should inherit NULL, got {a1_aaaa}"
             )
             v1 = h.dns_probe_client(client_vm, vip_domain, "A")
             assert h.is_null_ip(v1), f"phase1: explicit VIP group must resolve VIP regardless of shared NULL, got {v1}"
 
         # ---- Phase 2: shared mechanism -> logged NODATA; ONLY the 'default' group tracks it ----
-        _set_global_policy(deployed_vm, mode="default", mechanism="nodata_log")
+        _set_global_policy(deployed_vm, mode="default", block=("nodata", "on"))
         h.reload(deployed_vm, "updatednsbl")
         with _hermetic_probe():
             _assert_nodata_soa(client_vm, deployed_vm, default_domain, context="phase2 (default group)")
@@ -187,23 +197,23 @@ def test_dnsbl_policy_default_and_override_lifecycle(deployed_vm: SmokeVM, clien
             assert h.is_null_ip(v2), f"phase2: a shared-mechanism change must NOT alter the explicit group, got {v2}"
 
         # Keep the mechanism fixed: this transition must react to the mode alone.
-        _set_global_policy(deployed_vm, mode="override", mechanism="nodata_log")
+        _set_global_policy(deployed_vm, mode="override", block=("nodata", "on"))
         h.reload(deployed_vm, "updatednsbl")
         # Raw storage proof: override must resolve, never REWRITE, the VIP group's saved choice.
-        stored_vip_logging = h.config_get(deployed_vm, f"{h.CFG_DNSBL_GROUPS}/1/logging")
-        assert stored_vip_logging == vip_choice, (
-            f"phase3: override must not rewrite the VIP group's stored choice, got {stored_vip_logging!r}"
+        stored_vip_choice = _group_blocks(deployed_vm, 1)
+        assert stored_vip_choice == vip_choice, (
+            f"phase3: override must not rewrite the VIP group's stored choice, got {stored_vip_choice!r}"
         )
         with _hermetic_probe():
             _assert_nodata_soa(client_vm, deployed_vm, default_domain, context="phase3 (default group)")
             _assert_nodata_soa(client_vm, deployed_vm, vip_domain, context="phase3 (overridden VIP group)")
 
-        _set_global_policy(deployed_vm, mode="default", mechanism="nodata_log")
+        _set_global_policy(deployed_vm, mode="default", block=("nodata", "on"))
         h.reload(deployed_vm, "updatednsbl")
-        stored_default_logging = h.config_get(deployed_vm, f"{h.CFG_DNSBL_GROUPS}/0/logging")
-        assert stored_default_logging == "default", (
+        stored_default = _group_blocks(deployed_vm, 0)
+        assert stored_default == ("default", "default"), (
             f"phase4: the default-logging group's raw stored token must stay 'default' through every "
-            f"transition (reload never persists a resolved value back), got {stored_default_logging!r}"
+            f"transition (reload never persists a resolved value back), got {stored_default!r}"
         )
         with _hermetic_probe():
             _assert_nodata_soa(client_vm, deployed_vm, default_domain, context="phase4 (default group)")
@@ -234,7 +244,7 @@ def _seed_pre_migration_config(
         )
         settings_php = (
             f"$s = config_get_path({h._php_str(h.CFG_DNSBL_SETTINGS)}, array());\n"
-            "unset($s['global_log_mode']);\n"
+            "unset($s['global_log_mode'], $s['block_response'], $s['block_log']);\n"
             "$s['pfb_dnsbl'] = '';\n"
             f"{global_php}\n"
             f"config_set_path({h._php_str(h.CFG_DNSBL_SETTINGS)}, $s);\n"
@@ -257,7 +267,7 @@ def _cleanup_policy_migration_config(vm: SmokeVM) -> None:
         f"config_del_path({h._php_str(h.CFG_DNSBL_GROUPS)});\n"
         f"config_del_path({h._php_str(h.CFG_DNSBL_FEEDS)});\n"
         f"$s = config_get_path({h._php_str(h.CFG_DNSBL_SETTINGS)}, array());\n"
-        "unset($s['global_log'], $s['global_log_mode']);\n"
+        "unset($s['global_log'], $s['global_log_mode'], $s['block_response'], $s['block_log']);\n"
         f"config_set_path({h._php_str(h.CFG_DNSBL_SETTINGS)}, $s);\n"
         "write_config('pfBlockerNG issue-3288 smoke: cleanup migration config');\n"
         "echo 'OK';"
@@ -274,10 +284,10 @@ def _cleanup_policy_migration_config(vm: SmokeVM) -> None:
 @pytest.mark.parametrize(
     "global_log,group_logging,missing_settings,expected_mode,expected_group",
     [
-        ("enabled", "disabled", False, "override", "disabled"),
-        ("", "enabled", False, "default", "default"),
-        (None, "enabled", False, "default", "default"),
-        (None, "enabled", True, "default", "default"),
+        ("enabled", "disabled", False, "override", ("null", "off")),
+        ("", "enabled", False, "default", ("default", "default")),
+        (None, "enabled", False, "default", ("default", "default")),
+        (None, "enabled", True, "default", ("default", "default")),
     ],
     ids=["active-override", "no-override-empty", "no-override-absent", "groups-without-settings"],
 )
@@ -287,7 +297,7 @@ def test_dnsbl_policy_install_preserves_legacy_mechanisms(
     group_logging: str,
     missing_settings: bool,
     expected_mode: str,
-    expected_group: str,
+    expected_group: tuple[str, str],
 ) -> None:
     """The installer keeps the override mode and the groups' choices; the retired VIP moves to Null (#4053)."""
     pkg = os.environ.get("SMOKE_PKG")
@@ -308,14 +318,15 @@ def test_dnsbl_policy_install_preserves_legacy_mechanisms(
 
         actual = (
             h.config_get(smoke_vm, f"{h.CFG_DNSBL_SETTINGS}/global_log_mode"),
-            h.config_get(smoke_vm, f"{h.CFG_DNSBL_SETTINGS}/global_log"),
-            h.config_get(smoke_vm, f"{h.CFG_DNSBL_GROUPS}/0/logging"),
+            h.config_get(smoke_vm, f"{h.CFG_DNSBL_SETTINGS}/block_response"),
+            h.config_get(smoke_vm, f"{h.CFG_DNSBL_SETTINGS}/block_log"),
+            _group_blocks(smoke_vm, 0),
         )
-        # Issue #4053: the retired VIP mechanism ('enabled') lands on Null address (logging).
-        assert actual == (expected_mode, "disabled_log", expected_group), (
-            f"installer lost the legacy mechanism: expected {(expected_mode, 'disabled_log', expected_group)!r}, "
-            f"got {actual!r}"
-        )
+        # Issue #4053: the retired VIP mechanism ('enabled') lands on the null address, logged; #6583 stores both apart.
+        expected = (expected_mode, "null", "on", expected_group)
+        assert actual == expected, f"installer lost the legacy mechanism: expected {expected!r}, got {actual!r}"
+        assert h.config_get_state(smoke_vm, f"{h.CFG_DNSBL_SETTINGS}/global_log") == (False, "")
+        assert h.config_get_state(smoke_vm, f"{h.CFG_DNSBL_GROUPS}/0/logging") == (False, "")
     finally:
         pkg_delete(smoke_vm)
         _cleanup_policy_migration_config(smoke_vm)

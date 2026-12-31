@@ -1,28 +1,8 @@
-"""issue #3288: the DNSBL Category SUMMARY list page (pfblockerng_category.php)
-must render each group's Logging/Blocking Mode select at its OWN true stored
-value -- never overwritten to the active global mechanism -- so that an
-otherwise-UNCHANGED bulk Save (the rowhelper ``act=update``/``postdata`` AJAX)
-never erases a group's saved choice.
+"""The DNSBL groups page shows each group's own **Block Response** and **Log blocks** (issues #3288, #6583).
 
-Before #3288, ``pfblockerng_category.php``:532-536 unconditionally replaced a
-DNSBL row's rendered/selected value with the global override whenever
-``dnsbl_global_log`` was non-empty:
-
-    if (!empty($pfb['dnsbl_global_log'])) {
-        $logtype                = $pfb['dnsbl_global_log'];
-        $log_options[$logtype]  = "{$log_options[$logtype]} (Global)";
-    }
-
-Because ``$logtype`` feeds straight into the row's ``Form_Select`` as BOTH the
-selected AND (via a real browser round-trip) the eventually re-POSTed value,
-clicking Save on the list page with no edits at all would silently rewrite
-every DNSBL group's stored ``logging`` to the global mechanism. #3288 makes
-this strictly worse if naively ported forward -- ``dnsbl_global_log`` is now
-ALWAYS non-empty (Default and Override both carry a concrete mechanism), so
-the old unconditional ``!empty()`` gate would fire for EVERY installation,
-not just ones with an active override. The real fix gates on
-``global_log_mode`` and never substitutes into the SELECTED option; these
-tests pin that as the load-bearing regression proof.
+The page is one form for all rows, so what a row shows as selected is what a save of the page stores for its group. With
+Override, or with a ``default`` in the group, the global setting counts, but the row must still show the group's own
+choice: else a save without any change would overwrite the choice of every group.
 """
 
 from __future__ import annotations
@@ -34,7 +14,14 @@ import pytest
 
 from .. import helpers
 from .test_category import DNSBL_GROUPS, _ajax_post, _page_url, _restore_node, _snapshot_node
-from .test_category_edit_new_group_logging_default import _legacy_no_override_system
+from .test_category_edit_new_group_logging_default import (
+    _SETTINGS,
+    GLOBAL_LOG_MODE_CFG,
+    _legacy_no_override_system,
+    block_fields,
+    dnsbl_policy,
+    stored_block,
+)
 from .test_dnsbl_blocking_modes import _option_values, _select_block, _selected_value
 from .webui import looks_like_login_page, row_containing
 
@@ -44,16 +31,33 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.ui_e2e
 
 DNSBL_CATEGORY_PAGE = _page_url("dnsbl")
-GLOBAL_LOG_CFG = "installedpackages/pfblockerngdnsblsettings/config/0/global_log"
-GLOBAL_LOG_MODE_CFG = "installedpackages/pfblockerngdnsblsettings/config/0/global_log_mode"
 
 AJAX_TIMEOUT = 120.0
 
 # Row 0: an EXPLICIT concrete choice. Row 1: the new 'default' (live-inheritance)
 # token. Together these are the two categories acceptance calls out: "retains
 # explicit and inherited group choices".
-_EXPLICIT_ROW_LOGGING = "nxdomain_log"
-_DEFAULT_ROW_LOGGING = "default"
+_EXPLICIT_ROW = ("nxdomain", "on")
+_DEFAULT_ROW = ("default", "default")
+
+
+def _row_block(body: str, at: int) -> tuple[str | None, str | None]:
+    """The answer and the logging that row ``at`` of the page shows as chosen."""
+    row = row_containing(body, f"block_response-{at}")
+    response, log = (_selected_value(_select_block(row, f"{field}-{at}")) for field in ("block_response", "block_log"))
+    return response, log
+
+
+def _save_as_shown(webui: WebUI, names: tuple[str, str], shown: list[tuple[str | None, str | None]]) -> None:
+    """Save the page without a change: both rows in one form, with the values that they show."""
+    posted: dict[str, str] = {}
+    for at, (name, (response, log)) in enumerate(zip(names, shown, strict=True)):
+        posted |= {f"aliasname-{at}": name, f"block_response-{at}": response or "", f"block_log-{at}": log or ""}
+    _ajax_post(
+        webui,
+        {"act": "update", "type": "dnsbl", "rowid": "0", "postdata": urlencode(posted)},
+        page=DNSBL_CATEGORY_PAGE,
+    )
 
 
 def _seed_two_dnsbl_rows(vm: helpers.SmokeVM) -> None:
@@ -62,13 +66,13 @@ def _seed_two_dnsbl_rows(vm: helpers.SmokeVM) -> None:
         {
             "aliasname": "pfb3288explicit",
             "action": "unbound",
-            "logging": _EXPLICIT_ROW_LOGGING,
+            **block_fields(*_EXPLICIT_ROW),
             "description": "pfBlockerNG smoke #3288 explicit choice",
         },
         {
             "aliasname": "pfb3288default",
             "action": "unbound",
-            "logging": _DEFAULT_ROW_LOGGING,
+            **block_fields(*_DEFAULT_ROW),
             "description": "pfBlockerNG smoke #3288 default token",
         },
     ]
@@ -87,13 +91,12 @@ def _seed_two_dnsbl_rows(vm: helpers.SmokeVM) -> None:
 
 _LEGACY_ROW_ALIAS = "pfb3288legacybulk"
 _EXPLICIT_ROW_ALIAS = "pfb3288explicitbulk"
-_EXPLICIT_ROW_UNTOUCHED_LOGGING = "nxdomain_log"
 
 
 def _seed_legacy_and_explicit_dnsbl_rows(vm: helpers.SmokeVM) -> None:
     """Replace the DNSBL groups node with TWO rows: index 0 a raw legacy
     VIP-equivalent (NO 'logging' key -- the absent-key spelling), index 1 an
-    explicit non-VIP concrete choice (must stay untouched by migration)."""
+    explicit choice in the former cell, which the conversion only splits."""
     legacy_row = {
         "aliasname": _LEGACY_ROW_ALIAS,
         "action": "unbound",
@@ -102,7 +105,7 @@ def _seed_legacy_and_explicit_dnsbl_rows(vm: helpers.SmokeVM) -> None:
     explicit_row = {
         "aliasname": _EXPLICIT_ROW_ALIAS,
         "action": "unbound",
-        "logging": _EXPLICIT_ROW_UNTOUCHED_LOGGING,
+        "logging": "nxdomain_log",
         "description": "pfBlockerNG smoke #3288 explicit bulk-save row",
     }
     entries = []
@@ -123,19 +126,9 @@ def _seed_legacy_and_explicit_dnsbl_rows(vm: helpers.SmokeVM) -> None:
 def test_category_list_legacy_bulk_save_migrates_and_preserves_non_vip_choice(
     webui: WebUI, smoke_vm: helpers.SmokeVM
 ) -> None:
-    """Main's "Include category bulk Save too": the Category LIST page's
-    ``act=update``/``postdata`` bulk Save is ALSO a facade call site on a
-    genuinely legacy ("old no-global-override") system -- not just
-    category_edit.php's single-row Save and dnsbl.php's global-settings Save.
+    """A save of the groups page on a box from before #3288 converts the settings and every group.
 
-    1. GET renders row 0 (raw legacy, no 'logging' key) as 'default'
-       (projected) and row 1 (explicit 'nxdomain_log') unaffected.
-    2. An UNCHANGED bulk Save (re-submitting exactly the two rendered/scraped
-       values together, via ONE ``postdata`` payload) runs the facade: the
-       marker + grandfather shared mechanism persist, row 0's own choice
-       lands as the literal 'default' token, and row 1's non-VIP explicit
-       choice is completely untouched (migration only converts VIP-shaped
-       groups; "non-VIP explicit mechanisms remain unchanged").
+    The group without a choice shows ``default`` and keeps it. The other one shows its own choice and keeps that.
     """
     vm = smoke_vm
     dnsbl_snap = _snapshot_node(vm, DNSBL_GROUPS)
@@ -145,144 +138,41 @@ def test_category_list_legacy_bulk_save_migrates_and_preserves_non_vip_choice(
 
             resp = webui.get(DNSBL_CATEGORY_PAGE)
             assert not looks_like_login_page(resp.text), "category GET returned the login form (session lost)"
-            row0 = row_containing(resp.text, "logging-0")
-            row1 = row_containing(resp.text, "logging-1")
-            selected_row0 = _selected_value(_select_block(row0, "logging-0"))
-            selected_row1 = _selected_value(_select_block(row1, "logging-1"))
-            assert selected_row0 == "default", (
-                f"a raw legacy row on a legacy system must render 'default' (projected), got {selected_row0!r}"
-            )
-            assert selected_row1 == _EXPLICIT_ROW_UNTOUCHED_LOGGING, (
-                f"an explicit non-VIP row must render its own choice unaffected, got {selected_row1!r}"
-            )
+            shown = [_row_block(resp.text, 0), _row_block(resp.text, 1)]
+            assert shown == [_DEFAULT_ROW, _EXPLICIT_ROW]
 
-            # An UNCHANGED bulk Save (both rows' rendered values, in ONE postdata payload).
-            postdata = urlencode(
-                {
-                    "aliasname-0": _LEGACY_ROW_ALIAS,
-                    "aliasname-1": _EXPLICIT_ROW_ALIAS,
-                    "logging-0": selected_row0,
-                    "logging-1": selected_row1,
-                }
-            )
-            _ajax_post(
-                webui,
-                {"act": "update", "type": "dnsbl", "rowid": "0", "postdata": postdata},
-                page=DNSBL_CATEGORY_PAGE,
-            )
+            _save_as_shown(webui, (_LEGACY_ROW_ALIAS, _EXPLICIT_ROW_ALIAS), shown)
 
-            assert helpers.config_get(vm, GLOBAL_LOG_MODE_CFG) == "default", (
-                "a valid category.php bulk Save on a legacy no-override system must run the "
-                "upgrade facade -> Default policy"
-            )
-            assert helpers.config_get(vm, GLOBAL_LOG_CFG) == "disabled_log", (
-                "the facade must persist Null address (logging), which replaced the block page mechanism (#4053)"
-            )
-            assert helpers.config_get(vm, f"{DNSBL_GROUPS}/0/logging") == "default", (
-                "the facade-then-write ordering must land the submitted 'default' choice for the legacy row"
-            )
-            assert helpers.config_get(vm, f"{DNSBL_GROUPS}/1/logging") == _EXPLICIT_ROW_UNTOUCHED_LOGGING, (
-                "migration must never touch a non-VIP explicit choice, even during a bulk Save that also migrates"
-            )
+            assert helpers.config_get(vm, GLOBAL_LOG_MODE_CFG) == "default"
+            assert stored_block(vm, _SETTINGS) == ("null", "on"), "the null address replaced the block page (#4053)"
+            assert [stored_block(vm, f"{DNSBL_GROUPS}/{at}") for at in (0, 1)] == [_DEFAULT_ROW, _EXPLICIT_ROW]
+            assert not helpers.config_get_state(vm, f"{DNSBL_GROUPS}/1/logging")[0], "the former cell must go"
         finally:
             _restore_node(vm, DNSBL_GROUPS, dnsbl_snap)
 
 
-def test_category_list_override_bulk_save_preserves_explicit_and_default_group_choices(
-    webui: WebUI, smoke_vm: helpers.SmokeVM
+@pytest.mark.parametrize("mode", ["override", "default"])
+def test_category_list_shows_and_keeps_each_groups_own_choice(
+    webui: WebUI, smoke_vm: helpers.SmokeVM, mode: str
 ) -> None:
-    """An UNCHANGED bulk Save on the DNSBL category list, while
-    global_log_mode=override is active, must not alter EITHER row's own
-    stored 'logging' value."""
+    """In both modes a row shows its group's own choice, and a save without a change keeps it.
+
+    The global setting differs from both rows, so one that leaks into a row is seen.
+    """
     vm = smoke_vm
     dnsbl_snap = _snapshot_node(vm, DNSBL_GROUPS)
-    mode_state = helpers.config_get_state(vm, GLOBAL_LOG_MODE_CFG)
-    mechanism_state = helpers.config_get_state(vm, GLOBAL_LOG_CFG)
     try:
-        _seed_two_dnsbl_rows(vm)
-        helpers.config_set(vm, GLOBAL_LOG_MODE_CFG, "override")
-        # Deliberately different from BOTH rows' own stored value, so a leaked
-        # override write into either row is unambiguous (never coincidentally
-        # matches the row's true value).
-        helpers.config_set(vm, GLOBAL_LOG_CFG, "nodata_log")
+        with dnsbl_policy(vm, mode=mode, block=("nodata", "off")):
+            _seed_two_dnsbl_rows(vm)
+            resp = webui.get(DNSBL_CATEGORY_PAGE)
+            assert not looks_like_login_page(resp.text), "category GET returned the login form (session lost)"
+            shown = [_row_block(resp.text, 0), _row_block(resp.text, 1)]
+            assert shown == [_EXPLICIT_ROW, _DEFAULT_ROW]
+            for field in ("block_response", "block_log"):
+                first, second = (_option_values(_select_block(resp.text, f"{field}-{at}")) for at in (0, 1))
+                assert first == second, f"both rows must offer the same choices of {field}"
 
-        resp = webui.get(DNSBL_CATEGORY_PAGE)
-        assert not looks_like_login_page(resp.text), "category GET returned the login form (session lost)"
-
-        row0 = row_containing(resp.text, "logging-0")
-        row1 = row_containing(resp.text, "logging-1")
-
-        # Each row's OWN select must render its true stored value selected -- the
-        # active Override mechanism must never be substituted in as the SELECTED
-        # (and therefore eventually re-submitted) option.
-        selected_row0 = _selected_value(_select_block(row0, "logging-0"))
-        selected_row1 = _selected_value(_select_block(row1, "logging-1"))
-        assert selected_row0 == _EXPLICIT_ROW_LOGGING, (
-            f"an explicit group choice must render selected, never coerced to the active Override mechanism "
-            f"(got {selected_row0!r})"
-        )
-        assert selected_row1 == _DEFAULT_ROW_LOGGING, (
-            f"a 'default' group token must render selected, never coerced to the active Override mechanism "
-            f"(got {selected_row1!r})"
-        )
-
-        # Simulate an UNCHANGED bulk Save: re-post EXACTLY what the page itself
-        # just rendered as selected (mirrors a real browser's unedited submit --
-        # not an injected "correct" answer, so this reproduces the actual bug).
-        postdata = urlencode(
-            {
-                "aliasname-0": "pfb3288explicit",
-                "aliasname-1": "pfb3288default",
-                "logging-0": selected_row0,
-                "logging-1": selected_row1,
-            }
-        )
-        _ajax_post(
-            webui,
-            {"act": "update", "type": "dnsbl", "rowid": "0", "postdata": postdata},
-            page=DNSBL_CATEGORY_PAGE,
-        )
-
-        assert helpers.config_get(vm, f"{DNSBL_GROUPS}/0/logging") == _EXPLICIT_ROW_LOGGING, (
-            "an UNCHANGED bulk Save under Override must not erase an explicit group choice"
-        )
-        assert helpers.config_get(vm, f"{DNSBL_GROUPS}/1/logging") == _DEFAULT_ROW_LOGGING, (
-            "an UNCHANGED bulk Save under Override must not erase a group's 'default' token"
-        )
+            _save_as_shown(webui, ("pfb3288explicit", "pfb3288default"), shown)
+            assert [stored_block(vm, f"{DNSBL_GROUPS}/{at}") for at in (0, 1)] == [_EXPLICIT_ROW, _DEFAULT_ROW]
     finally:
-        helpers.config_restore_state(vm, GLOBAL_LOG_MODE_CFG, mode_state)
-        helpers.config_restore_state(vm, GLOBAL_LOG_CFG, mechanism_state)
-        _restore_node(vm, DNSBL_GROUPS, dnsbl_snap)
-
-
-def test_category_list_default_policy_renders_each_groups_own_choice(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
-    """Under Default policy (the fresh-install / non-enforced state), each row's
-    select renders ITS OWN stored value selected -- an explicit choice stays
-    explicit, a 'default' token stays 'default' -- never silently promoted to
-    the global mechanism's own key (which would misrepresent the render)."""
-    vm = smoke_vm
-    dnsbl_snap = _snapshot_node(vm, DNSBL_GROUPS)
-    mode_state = helpers.config_get_state(vm, GLOBAL_LOG_MODE_CFG)
-    mechanism_state = helpers.config_get_state(vm, GLOBAL_LOG_CFG)
-    try:
-        _seed_two_dnsbl_rows(vm)
-        helpers.config_set(vm, GLOBAL_LOG_MODE_CFG, "default")
-        helpers.config_set(vm, GLOBAL_LOG_CFG, "nodata_log")
-
-        resp = webui.get(DNSBL_CATEGORY_PAGE)
-        assert not looks_like_login_page(resp.text), "category GET returned the login form (session lost)"
-
-        row0 = row_containing(resp.text, "logging-0")
-        row1 = row_containing(resp.text, "logging-1")
-        assert _selected_value(_select_block(row0, "logging-0")) == _EXPLICIT_ROW_LOGGING, (
-            "under Default policy an explicit group choice must render selected"
-        )
-        assert _selected_value(_select_block(row1, "logging-1")) == _DEFAULT_ROW_LOGGING, (
-            "under Default policy a group's own 'default' token must render selected, not promoted to a concrete value"
-        )
-        # The rendered option vocabulary is unaffected by policy state.
-        assert _option_values(_select_block(row0, "logging-0")) == _option_values(_select_block(row1, "logging-1"))
-    finally:
-        helpers.config_restore_state(vm, GLOBAL_LOG_MODE_CFG, mode_state)
-        helpers.config_restore_state(vm, GLOBAL_LOG_CFG, mechanism_state)
         _restore_node(vm, DNSBL_GROUPS, dnsbl_snap)

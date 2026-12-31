@@ -1329,7 +1329,7 @@ def policy_group_php(name: str, sources: list[tuple[str, list[str]]]) -> str:
         feed = {"id": str(uuid.uuid4()), "name": f"{name}_{at}", "text": _b64_textarea(lines), "state": "Enabled"}
         feeds.append(_php_kv_array(feed))
         items.append(_php_kv_array({"kind": "feed", "state": "Enabled", "feed": feed["id"], "action": action}))
-    group = {"aliasname": name, "action": "unbound", "logging": "disabled_log"}
+    group = {"aliasname": name, "action": "unbound", "block_response": "null", "block_log": "on"}
     feeds_path, groups_path = _php_str(CFG_DNSBL_FEEDS), _php_str(CFG_DNSBL_GROUPS)
     return (
         f"config_set_path({feeds_path}, [...config_get_path({feeds_path}, []), {', '.join(feeds)}]);\n"
@@ -2231,7 +2231,8 @@ def set_whitelist(vm: SmokeVM, lines: list[str], *, timeout: float = 60.0) -> No
     if lines:
         snippet += (
             f"$feeds[] = {_php_kv_array(source)};\n"
-            f"$groups[] = array('aliasname' => {name}, 'action' => 'unbound', 'logging' => 'default', "
+            f"$groups[] = array('aliasname' => {name}, 'action' => 'unbound', "
+            "'block_response' => 'default', 'block_log' => 'default', "
             f"'item' => array({_php_kv_array(entry)}));\n"
         )
     snippet += f"config_set_path({feeds}, $feeds);\nconfig_set_path({groups}, $groups);\n"
@@ -3305,19 +3306,15 @@ def set_aggregate_types(vm: SmokeVM, types: list[str], *, timeout: float = 60.0)
 
 
 def _dnsbl_mode_settings(mode: DnsblMode) -> dict[str, str]:
-    """Drive dnsbl/global_log from the case's mode (#3291/#3332: built-ins inherit
-    the global mechanism)."""
-    global_log = {
-        DnsblMode.NULL_LOG: "disabled_log",
-        DnsblMode.NXDOMAIN: "nxdomain_log",
-        DnsblMode.NULL: "disabled_log",
-    }[mode]
-    return {"global_log_mode": "default", "global_log": global_log}
+    """Drive dnsbl/block_response from the case's mode (#3291/#3332: built-ins inherit
+    the global answer)."""
+    response = "nxdomain" if mode is DnsblMode.NXDOMAIN else "null"
+    return {"global_log_mode": "default", "block_response": response, "block_log": "on"}
 
 
 def _dnsbl_list_logging(mode: DnsblMode) -> str:
-    """Per-list ``logging`` value driving the block shape: 'disabled' → null
-    0.0.0.0; 'disabled_log' → the same, logged; 'nxdomain_log' → NXDOMAIN rcode (issue #31)."""
+    """Per-list ``logging`` value of an earlier version, which :func:`replace_groups_php` has converted:
+    'disabled' → null 0.0.0.0; 'disabled_log' → the same, logged; 'nxdomain_log' → NXDOMAIN rcode (issue #31)."""
     return {
         DnsblMode.NULL: "disabled",
         DnsblMode.NXDOMAIN: "nxdomain_log",

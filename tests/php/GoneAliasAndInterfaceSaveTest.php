@@ -52,11 +52,11 @@ final class GoneAliasAndInterfaceSaveTest extends TestCase
 	 */
 	private static function save(string $page, array $post, array $options = []): array
 	{
-		$select = pfb_test_page_statement($page, '/\$select_options\s*=\s*array\(\s*\'(action|global_log)\'/');
+		$select = pfb_test_page_statement($page, '/\$select_options\s*=\s*array\(\s*\'(action|block_response)\'/');
 		preg_match_all("/'(\w+)'\s*=>/", $select, $fields);
 		$off = str_ends_with($page, 'geoip_page.inc') ? ['action' => 'Disabled'] : [];	// a continent that is off needs no country
 		$_POST = $post + $off + array_fill_keys($fields[1], 'listed');
-		$vars  = ['pconfig' => ['global_log' => '', 'global_log_mode' => '', 'pfb_dnsbl_parse_mode' => ''], 'pfb_logging_default' => '', 'input_errors' => []];
+		$vars  = ['pconfig' => ['block_response' => '', 'global_log_mode' => '', 'pfb_dnsbl_parse_mode' => ''], 'pfb_logging_default' => '', 'input_errors' => []];
 		foreach ($fields[1] as $field) {
 			$vars["options_{$field}"] = $options[$field] ?? ['listed' => 'listed'];
 		}

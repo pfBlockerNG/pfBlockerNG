@@ -797,7 +797,7 @@ function pfb_user_list_made(string $text, bool $on, string $name, array $feeds, 
 		$id = array_diff(array_column($pairs, 1, 0), array_column($feeds, 'id'))[$free] ?? pfb_feed_id_new();
 		$feeds[] = ['id' => $id, 'name' => $free, 'text' => base64_encode($text)] + array_intersect_key($list, ['content' => TRUE]) + ['state' => 'Enabled', 'cron' => 'Weekly'];
 		$groups[] = ['aliasname' => $free, 'description' => '', 'action' => $dnsbl ? 'unbound' : 'Exempt', 'sort' => $dnsbl ? 'no-sort' : 'sort']
-			+ ($dnsbl ? ['logging' => 'default', 'order' => 'default', 'filter_top1m' => ''] : [])
+			+ ($dnsbl ? ['block_response' => 'default', 'block_log' => 'default', 'order' => 'default', 'filter_top1m' => ''] : [])
 			+ ['item' => [$entry + ['feed' => $id] + ($dnsbl ? ['action' => $list['use']] : [])]];
 	}
 	return ['feeds' => $feeds, 'groups' => $groups, 'name' => $free, 'id' => $id];
@@ -1359,9 +1359,10 @@ function pfb_core_shared_feeds_merge(string $projection, array $wanted, callable
 			'hour' => ['schedule_hour', (string) $feed['hour']], 'minute' => ['schedule_minute', (string) $feed['minute']]]);
 		return $feed['typed'] ? $stored + ['text' => ''] : $stored;	// the cell says that it is typed
 	});
-	$merged_groups = pfb_core_merge_keyed($groups, $now['groups'], $wanted['groups'], 'name', 'aliasname', static function (?int $n, array $group) use ($groups, $now): array {
+	$merged_groups = pfb_core_merge_keyed($groups, $now['groups'], $wanted['groups'], 'name', 'aliasname', static function (?int $n, array $group) use ($groups, $now, $gtype): array {
 		$was = $n === NULL ? ['entries' => []] : $now['groups'][$n];
-		$stored = pfb_shared_cells_patch($n === NULL ? [] : $groups[$n], $was, $group, ['name' => ['aliasname', $group['name']], 'action' => ['action', $group['action']],
+		$blank = $gtype === 'dnsbl' ? ['block_response' => 'default', 'block_log' => 'default'] : [];	// a new group follows the global settings
+		$stored = pfb_shared_cells_patch($n === NULL ? $blank : $groups[$n], $was, $group, ['name' => ['aliasname', $group['name']], 'action' => ['action', $group['action']],
 			'cidrLimit' => ['suppression_cidr', ($group['cidrLimit'] ?? 0) === 0 ? 'Disabled' : (string) $group['cidrLimit']]]);
 		$items = is_array($stored['item'] ?? NULL) ? $stored['item'] : [];
 		$keyed = array_map(static fn(mixed $item): mixed => is_array($item) ? ['ref' => pfb_entry_ref($item)] + $item : $item, $items);
@@ -1477,17 +1478,24 @@ function pfb_feeds_convert_stored(): bool {
 		}
 	}
 	$paths = [...$former, ...array_map($path, [...array_values(PFB_FEEDS_SECTIONS), ...array_values(PFB_GROUPS_SECTIONS)]), 'installedpackages/pfblockerngblacklist', PFB_SECTIONS['dnsbl'], PFB_SECTIONS['ip']];
-	$converted = pfb_feeds_convert(array_filter(array_combine($paths, array_map(static fn(string $p): mixed => config_get_path($p), $paths)), static fn(mixed $v): bool => $v !== NULL),
-		pfb_feed_ids());
+	$stored = array_filter(array_combine($paths, array_map(static fn(string $p): mixed => config_get_path($p), $paths)), static fn(mixed $v): bool => $v !== NULL);
+	$converted = pfb_feeds_convert($stored, pfb_feed_ids());
+	$block = pfb_dnsbl_block_migrate(array_replace($stored, $converted['sections'] ?? []));	// issue #6583
 	$scope = PFB_SECTIONS['sync'] . '/syncscope';
 	$former = config_get_path($scope) === 'policy';
-	if ($converted === NULL && !$former) {
+	if ($converted === NULL && $block === NULL && !$former) {
 		return TRUE;
 	}
+	$converted ??= ['sections' => [], 'ids' => [], 'policies' => [], 'notes' => []];
+	$converted['sections'] = array_replace($converted['sections'], $block ?? []);
+	return pfb_sync_receive_kept(static fn(): bool => pfb_feeds_convert_write($converted, $former));
+}
+
+/** Store what pfb_feeds_convert_stored() converted. @return bool FALSE when config.xml could not be written */
+function pfb_feeds_convert_write(array $converted, bool $former): bool {
 	if ($former) {
 		PfbConfig::writeSystem('sync/syncscope', PFB_SYNC_POLICY);
 	}
-	$converted ??= ['sections' => [], 'ids' => [], 'policies' => [], 'notes' => []];
 	pfb_feed_ids_add($converted['ids']);
 	foreach ($converted['sections'] as $path => $section) {
 		if ($section === NULL) {
@@ -1500,7 +1508,7 @@ function pfb_feeds_convert_stored(): bool {
 	if ($clients !== NULL) {
 		PfbConfig::writeSystem('dnsbl/pfb_client_policies', $clients);
 	}
-	if (pfb_dns_config_write_failed(write_config('pfBlockerNG: converted the groups and lists of an earlier version (issues #6119, #6162)'))) {
+	if (pfb_dns_config_write_failed(write_config('pfBlockerNG: converted the groups, lists and settings of an earlier version (issues #6119, #6162, #6583)'))) {
 		pfb_logger("\nThe stored groups are of an earlier version, and could not be converted: config.xml could not be written\n", 2);
 		return FALSE;
 	}
@@ -1565,7 +1573,7 @@ function pfb_sync_incoming_now(array $incoming, array $current, bool $whole = FA
 		$sections[$path('pfblockerngblacklist')] = $blacklist;
 	}
 	if ($sections === []) {
-		return pfb_sync_incoming_lists($incoming, $current, $whole);
+		return pfb_sync_incoming_block(pfb_sync_incoming_lists($incoming, $current, $whole));
 	}
 	foreach (PFB_FEEDS_SECTIONS as $section) {
 		$sections[$path($section)] = is_array($current[$section]['config'] ?? NULL) ? $current[$section]['config'] : [];
@@ -1590,7 +1598,30 @@ function pfb_sync_incoming_now(array $incoming, array $current, bool $whole = FA
 			$now[$section]['config'] = array_values(array_filter($now[$section]['config'], static fn(array $feed): bool => isset($used[$feed['id']])));
 		}
 	}
-	return pfb_sync_incoming_lists($now, $current, $whole);
+	return pfb_sync_incoming_block(pfb_sync_incoming_lists($now, $current, $whole));
+}
+
+/**
+ * $incoming with the setting for the answer and the logging of blocked names that an earlier version sends as two (issue #6583). Groups
+ * without the DNSBL settings (the scope 'lists') are split alone, as with a mode: 4.0 offered the old value `enabled` for a group, so it is a choice there.
+ * Such a payload does not tell 3.x from 4.0, so a group of 3.x that followed the global setting is taken as that choice too.
+ *
+ * @throws \InvalidArgumentException for an old value that is no text
+ */
+function pfb_sync_incoming_block(array $incoming): array {
+	[$settings, $groups] = [PFB_SECTIONS['dnsbl'], 'installedpackages/' . PFB_GROUPS_SECTIONS['dnsbl'] . '/config'];
+	$sent = ['installedpackages' => $incoming];
+	$sections = array_map(static fn(mixed $cells): array => is_array($cells) ? $cells : [], [$settings => array_get_path($sent, $settings), $groups => array_get_path($sent, $groups)]);
+	foreach ([$sections[$settings]['global_log'] ?? '', ...array_column($sections[$groups], 'logging')] as $old) {
+		if (!is_string($old) && $old !== []) {	// an empty value comes as [] over the wire
+			throw new \InvalidArgumentException('pfb_sync_incoming_block: invalid incoming value for the logging of blocked names');
+		}
+	}
+	$changed = pfb_dnsbl_block_migrate(array_filter($sections) + [$settings => ['global_log_mode' => 'default']]) ?? [];
+	foreach ($changed as $path => $section) {
+		array_set_path($sent, $path, $section);
+	}
+	return $sent['installedpackages'];
 }
 
 /** @return list<array<string, mixed>> the feeds or groups in $section, none when it is not there or is text */

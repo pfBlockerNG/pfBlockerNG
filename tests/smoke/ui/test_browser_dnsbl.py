@@ -59,6 +59,7 @@ import pytest
 # hard-error. Everything below references `expect` from the imported module.
 from .. import helpers
 from .conftest import mask_page_identity, wait_for_document_ready
+from .test_category import DNSBL_GROUPS, _restore_node, _seed_three_rows, _snapshot_node
 
 sync_api = pytest.importorskip("playwright.sync_api", reason="playwright not installed (Tier-B browser dep)")
 expect = sync_api.expect
@@ -1045,3 +1046,84 @@ def test_global_log_mode_selector_visible_usable_with_label(
         _shot(page, screenshot_dir, "dnsbl_global_log_mode_after_save")
     finally:
         helpers.config_restore_state(smoke_vm, _CFG_GLOBAL_LOG_MODE, original_state)
+
+
+_CFG_SETTINGS = "installedpackages/pfblockerngdnsblsettings/config/0"
+_PHONE = {"width": 390, "height": 844}
+
+
+def test_block_response_and_log_blocks_in_a_browser(
+    browser_page: Page,
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+    screenshot_dir: Path,
+) -> None:
+    """The answer to a blocked name and its logging are two controls on every page that has them (issue #6583).
+
+    Given: a box with the null address, logged, and **Default**
+    When:  the user chooses NODATA, clears **Log blocks**, chooses **Override** and saves
+    Then:  all three are stored, and the group editor, the groups page and a Group Policy show the two controls; the
+           editor and the groups page say what counts now
+    """
+    page = browser_page
+    pages = {
+        "dnsbl": DNSBL_PAGE,
+        "group_override": "/pfblockerng/pfblockerng_category_edit.php?type=dnsbl&rowid=3",
+        "groups": "/pfblockerng/pfblockerng_category.php?type=dnsbl",
+        "policy": "/pfblockerng/pfblockerng_group_policies.php?act=policy",
+    }
+    cells = ("block_response", "block_log", "global_log_mode")
+    states = {cell: helpers.config_get_state(smoke_vm, f"{_CFG_SETTINGS}/{cell}") for cell in cells}
+    groups = _snapshot_node(smoke_vm, DNSBL_GROUPS)
+    size = page.viewport_size
+    try:
+        _seed_three_rows(smoke_vm, DNSBL_GROUPS, "dnsbl", ["Ads", "Malware", "Phishing"])
+        for cell, value in (("block_response", "nxdomain"), ("block_log", "default")):
+            helpers.config_set(smoke_vm, f"{DNSBL_GROUPS}/1/{cell}", value)
+        for cell, value in zip(cells, ("null", "on", "default"), strict=True):
+            helpers.config_set(smoke_vm, f"{_CFG_SETTINGS}/{cell}", value)
+        _open(page, webui, DNSBL_PAGE)
+        response, log = page.locator("#block_response"), page.locator("#block_log")
+        expect(response).to_have_value("null", timeout=JS_TIMEOUT_MS)
+        expect(log).to_be_checked()
+        assert [_form_group_label_text(control) for control in (response, log)] == ["Block Response", "Log blocks"]
+        _shot(page, screenshot_dir, "block_settings_dnsbl")
+        _open(page, webui, pages["groups"])
+        expect(page.locator("[name=block_response-1]")).to_have_value("nxdomain")
+        expect(page.locator("[name=block_log-1] option:checked")).to_have_text("Default (On)")
+        expect(page.get_by_text("so for every group")).to_have_count(0)
+        _shot(page, screenshot_dir, "block_settings_groups_default")
+        _open(page, webui, DNSBL_PAGE)
+
+        response.select_option("nodata")
+        log.uncheck()
+        page.locator("#global_log_mode").select_option("override")
+        with page.expect_navigation(wait_until="networkidle", timeout=JS_TIMEOUT_MS * 3):
+            page.locator("#save").click()
+        stored = [helpers.config_get(smoke_vm, f"{_CFG_SETTINGS}/{cell}") for cell in cells]
+        assert stored == ["nodata", "off", "override"]
+
+        _open(page, webui, pages["group_override"])
+        expect(page.locator("#block_response option:checked")).to_have_text("Default")
+        expect(page.locator("#block_response option[value=nodata]")).to_have_text("NODATA (Override)")
+        expect(page.locator("#block_log option[value=off]")).to_have_text("Off (Override)")
+        notice = page.get_by_text("so for every group Block Response is NODATA and Log blocks is Off")
+        expect(notice).to_have_count(1)
+        expect(notice).to_be_visible()
+        _shot(page, screenshot_dir, "block_settings_group_override")
+        for name in ("groups", "policy"):
+            _open(page, webui, pages[name])
+            expect(notice).to_have_count(1 if name == "groups" else 0)
+            if name == "policy":
+                expect(page.locator("#logBlocks")).to_be_checked()
+            _shot(page, screenshot_dir, f"block_settings_{name}")
+        page.set_viewport_size(_PHONE)
+        for name, path in pages.items():
+            _open(page, webui, path)
+            _shot(page, screenshot_dir, f"block_settings_{name}_phone")
+    finally:
+        if size is not None:
+            page.set_viewport_size(size)
+        for cell, state in states.items():
+            helpers.config_restore_state(smoke_vm, f"{_CFG_SETTINGS}/{cell}", state)
+        _restore_node(smoke_vm, DNSBL_GROUPS, groups)

@@ -11,11 +11,10 @@ use PHPUnit\Framework\TestCase;
  * on upgrade and in the resolver, and nothing renders or emits the VIP mechanism any more.
  */
 #[CoversFunction('pfb_dnsbl_vip_mechanism_migrate')]
-#[CoversFunction('pfb_dnsbl_group_logging')]
-#[CoversFunction('pfb_dnsbl_mechanism_normalize')]
+#[CoversFunction('pfb_dnsbl_block_cells')]
 #[CoversFunction('pfb_dnsbl_policy_config')]
-#[CoversFunction('pfb_dnsbl_mechanism_labels')]
-#[CoversFunction('pfb_dnsbl_mechanism_help')]
+#[CoversFunction('pfb_dnsbl_block_response_labels')]
+#[CoversFunction('pfb_dnsbl_block_response_help')]
 #[CoversFunction('pfb_migration_registry')]
 #[CoversFunction('pfb_run_migrations')]
 final class DnsblVipMechanismRemovalTest extends TestCase
@@ -149,8 +148,7 @@ final class DnsblVipMechanismRemovalTest extends TestCase
 		$dnsbl = config_get_path(self::DNSBL);
 		$groups = config_get_path(self::GROUPS);
 		$this->assertSame('disabled_log', $dnsbl['global_log']);
-		$this->assertSame('disabled_log', pfb_dnsbl_effective_logging($groups[0]['logging'] ?? NULL, $dnsbl['global_log'],
-			PfbDnsblGlobalMode::fromStored($dnsbl['global_log_mode']), FALSE));
+		$this->assertSame(['null', TRUE], pfb_dnsbl_effective_block($groups[0], pfb_dnsbl_policy_config($dnsbl, $groups)));
 		$this->assertSame('disabled', $groups[1]['logging']);
 		$this->assertSame('disabled_log', config_get_path(self::BLACKLIST . '/blacklist_logging'));
 	}
@@ -158,20 +156,19 @@ final class DnsblVipMechanismRemovalTest extends TestCase
 	public function testTheResolverNeverAnswersTheVip(): void
 	{
 		foreach ([NULL, '', 'enabled', 'ENABLED'] as $stored) {
-			$this->assertSame('disabled_log', pfb_dnsbl_group_logging($stored, FALSE), var_export($stored, TRUE));
+			$this->assertSame(['null', 'on'], pfb_dnsbl_block_cells(['logging' => $stored], 'logging'), var_export($stored, TRUE));
 		}
-		$this->assertSame('default', pfb_dnsbl_group_logging(NULL, TRUE), 'a legacy absent value still inherits');
-		$this->assertSame('disabled_log', pfb_dnsbl_mechanism_normalize('enabled'));
-		$this->assertNotContains('enabled', PFB_DNSBL_CONCRETE_MECHANISMS);
+		$this->assertSame(['default', 'default'], pfb_dnsbl_block_cells([], 'logging', TRUE), 'a legacy absent value still inherits');
+		$this->assertSame(['null', 'on'], pfb_dnsbl_block_cells(['global_log' => 'enabled'], 'global_log'));
 		$legacy = pfb_dnsbl_policy_config(['pfb_dnsbl' => 'on'], [['name' => 'Ads']]);
-		$this->assertSame('disabled_log', $legacy['mechanism'], 'a legacy config without an override no longer means the VIP');
+		$this->assertSame(['null', TRUE], [$legacy['response'], $legacy['log']], 'a legacy config without an override no longer means the VIP');
 	}
 
 	public function testNoPageOffersTheVip(): void
 	{
-		$this->assertArrayNotHasKey('enabled', pfb_dnsbl_mechanism_labels());
-		$this->assertStringNotContainsStringIgnoringCase('VIP', implode(' ', pfb_dnsbl_mechanism_labels()));
-		$this->assertStringNotContainsStringIgnoringCase('VIP', pfb_dnsbl_mechanism_help());
-		$this->assertStringNotContainsStringIgnoringCase('block page', pfb_dnsbl_mechanism_help());
+		$this->assertArrayNotHasKey('enabled', pfb_dnsbl_block_response_labels());
+		$this->assertStringNotContainsStringIgnoringCase('VIP', implode(' ', pfb_dnsbl_block_response_labels()));
+		$this->assertStringNotContainsStringIgnoringCase('VIP', pfb_dnsbl_block_response_help());
+		$this->assertStringNotContainsStringIgnoringCase('block page', pfb_dnsbl_block_response_help());
 	}
 }

@@ -23,7 +23,7 @@ func policyClientsProjection() Projection {
 			text("id", id), text("name", name), text("description", printable),
 			refs("users", "user"), refs("networks", "network"),
 			{Name: "aliases", Type: TypeList, Default: []any{}, Key: "alias", Items: []Field{text("alias", name), text("label", nameOrNone)}}}},
-		{Name: "policies", Type: TypeList, Default: []any{}, Key: "id", Check: checkPolicyContent, Retired: []string{"permit", "deny", "permitRegex", "denyRegex", "regex", "noAaaaList"}, Items: append([]Field{
+		{Name: "policies", Type: TypeList, Default: []any{}, Key: "id", Check: checkPolicyContent, Upgrade: splitLogging, Retired: []string{"permit", "deny", "permitRegex", "denyRegex", "regex", "noAaaaList"}, Items: append([]Field{
 			text("id", id), text("name", name), text("description", printable),
 			{Name: "enabled", Type: TypeBool, Default: false}, refs("userGroups", "group"),
 			text("schedule", nameOrNone), text("scheduleLabel", nameOrNone),

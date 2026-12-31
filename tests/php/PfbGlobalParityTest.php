@@ -155,23 +155,13 @@ final class PfbGlobalParityTest extends TestCase
 		$this->assertSame(PfbTop1mSource::Tranco, $result, 'top1m_source absent -> PfbTop1mSource::Tranco');
 	}
 
-	/**
-	 * global_log: registered default is now 'disabled_log' (issue #3288's
-	 * Default/Override policy seeds fresh installs with the disabled_log
-	 * mechanism, superseding #3285's revert-to-''). pfb_global() derives
-	 * $pfb['dnsbl_global_log'] via pfb_dnsbl_policy_config(), which for a
-	 * genuinely absent section/groups resolves to this same registered
-	 * default. PARITY: identical.
-	 */
-	public function testParityGlobalLogAbsentYieldsDisabledLog(): void
+	/** The answer to a blocked name and the logging of the block (issue #6583): the null address, logged, which is what pfb_dnsbl_policy_config() gives too. */
+	public function testParityBlockSettingsAbsentYieldTheNullAddressLogged(): void
 	{
-		$this->assertNull(
-			config_get_path('installedpackages/pfblockerngdnsblsettings/config/0/global_log')
-		);
+		$this->assertNull(config_get_path('installedpackages/pfblockerngdnsblsettings/config/0/block_response'));
 
-		$result = PfbConfig::read('dnsbl/global_log');
-
-		$this->assertSame('disabled_log', $result, 'global_log absent -> disabled_log');
+		$this->assertSame(['null', 'on'], [PfbConfig::read('dnsbl/block_response'), PfbConfig::read('dnsbl/block_log')]);
+		$this->assertSame(['null', 'on'], pfb_dnsbl_block_cells([], 'global_log'));
 	}
 
 	/**

@@ -70,7 +70,7 @@ final class CategoryPostdataInvalidPrefixGuardTest extends TestCase
 	public function testInvalidPrefixKeyDoesNotWarnAndRecordsExactlyOneError(): void
 	{
 		$cron_values = array('Never', '01hour', '02hours', '03hours', '04hours', '06hours', '08hours', '12hours', 'EveryDay', 'Weekly');
-		$aliaslog_values = array('enabled', 'disabled', 'disabled_log', 'nxdomain_log', 'nxdomain');
+		$aliaslog_values = array('enabled', 'disabled');
 
 		$input_errors = $this->assertNoPhpWarning(static function () use ($cron_values, $aliaslog_values): array {
 			return pfb_category_postdata_oracle(array('bogus-0' => 'somevalue'), 'ipv4', $cron_values, $aliaslog_values);

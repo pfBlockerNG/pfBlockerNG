@@ -3398,7 +3398,8 @@ function pfb_global() {
 	$pfb_dnsbl_groups = config_get_path('installedpackages/pfblockernggroupsdnsbl/config', []);
 	$pfb_dnsbl_groups = is_array($pfb_dnsbl_groups) ? $pfb_dnsbl_groups : [];
 	$pfb_dnsbl_policy = pfb_dnsbl_policy_config($pfb['dnsblconfig'], $pfb_dnsbl_groups);
-	$pfb['dnsbl_global_log']	= $pfb_dnsbl_policy['mechanism'];	// the concrete mechanism (never '' / 'default')
+	$pfb['dnsbl_block_response']	= $pfb_dnsbl_policy['response'];	// one of PFB_DNSBL_BLOCK_RESPONSES
+	$pfb['dnsbl_block_log']		= $pfb_dnsbl_policy['log'];		// bool
 	$pfb['dnsbl_global_mode']	= $pfb_dnsbl_policy['mode'];		// PfbDnsblGlobalMode: Default (live-inherit) | Override (enforce)
 	$pfb['dnsbl_policy_legacy']	= $pfb_dnsbl_policy['legacy'];		// TRUE while dnsbl/global_log_mode is genuinely absent (not fresh)
 	$pfb['dnsbl_top1m']	= PfbConfig::read('dnsbl/top1m_enable');							// TOP1M whitelist
@@ -3504,10 +3505,15 @@ const PFB_DNSBL_RETIRED_KEYS = array(
 	'pfb_dnsvip', 'pfb_dnsblv6', 'pfb_dnsvip_type', 'pfb_dnsvip_vhid', 'pfb_dnsvip_base', 'pfb_dnsvip_skew', 'pfb_dnsvip_pass',
 );
 
-// Concrete mechanisms; only group choices may use the inheritance token.
-const PFB_DNSBL_CONCRETE_MECHANISMS = array(
-	'disabled_log', 'disabled', 'nxdomain_log', 'nxdomain', 'nodata_log', 'nodata',
-);
+// The answers to a blocked name. `null` is the text for the null address.
+const PFB_DNSBL_BLOCK_RESPONSES = ['null', 'nxdomain', 'nodata'];
+
+// Issue #6583: the answer and the logging that the one setting of an earlier version named.
+const PFB_DNSBL_FORMER_LOGGING = [
+	'disabled_log' => ['null', 'on'], 'disabled' => ['null', 'off'],
+	'nxdomain_log' => ['nxdomain', 'on'], 'nxdomain' => ['nxdomain', 'off'],
+	'nodata_log' => ['nodata', 'on'], 'nodata' => ['nodata', 'off'],
+];
 
 // issue #1898: the compatibility-only stored-key rename this migration still owns -- the
 // dynamic per-feed row key. The scalar-section renames (TOP1M, TLD Allow, TLD Wildcard)
@@ -5124,7 +5130,7 @@ function pfb_core_policy_ip_fields(): array {
 
 /**
  * Core's `policy/dnsbl` fields in the protocol's order (pfb_core_policy_ip_fields() describes the table): the DNSBL settings page, its
- * SafeSearch lists, and the logging policy the Outpost derives from them and from the groups. The TLD Exclusion List is read as
+ * SafeSearch lists, and how blocked names are answered and logged, which the Outpost derives from them and from the groups. The TLD Exclusion List is read as
  * pfb_text_area_decode(TRUE, FALSE, TRUE) gives it.
  *
  * @return array<string, array{0: string, 1: string, 2: mixed}>
@@ -5136,8 +5142,8 @@ function pfb_core_policy_dnsbl_fields(): array {
 	};
 	$word = static fn(string $v): bool => preg_match('/^[A-Za-z0-9_]+$/D', $v) === 1;
 	$tld = static fn(bool $trim): array => ['tld', static fn(string $v): bool => preg_match('/^[^\p{C}\p{Z},]+$/Du', $v) === 1, $trim];
-	$mechanisms = array_fill_keys(PFB_DNSBL_CONCRETE_MECHANISMS, '');
-	$group = ['name' => ['', 'string', $word], 'logging' => ['', 'enum', $mechanisms], 'primary' => ['', 'toggle', NULL], 'top1mFilter' => ['', 'toggle', NULL]];
+	$responses = array_fill_keys(PFB_DNSBL_BLOCK_RESPONSES, '');
+	$group = ['name' => ['', 'string', $word], 'blockResponse' => ['', 'enum', $responses], 'logBlocks' => ['', 'toggle', NULL], 'primary' => ['', 'toggle', NULL], 'top1mFilter' => ['', 'toggle', NULL]];
 	return [
 		'enabled'           => ['dnsbl/pfb_dnsbl', 'toggle', NULL],
 		'top1m'             => ['dnsbl/top1m_enable', 'toggle', NULL],
@@ -5154,15 +5160,16 @@ function pfb_core_policy_dnsbl_fields(): array {
 		'safeSearchDoh'     => ['ss/safesearch_doh', 'enable', NULL],
 		'safeSearchDohList' => ['ss/safesearch_doh_list', 'list', ['host', $tld(FALSE)[1], TRUE]],
 		'dnsblIpAction'     => ['dnsbl/action', 'enum', pfb_core_geoip_fields()['action'][2]],
-		'logging'           => ['', 'derived', ['enum', $mechanisms, static fn(callable $interfaces): string => pfb_core_dnsbl_policy()[0]['mechanism']]],
+		'blockResponse'     => ['', 'derived', ['enum', $responses, static fn(callable $interfaces): string => pfb_core_dnsbl_policy()[0]['response']]],
+		'logBlocks'         => ['', 'derived', ['toggle', NULL, static fn(callable $interfaces): bool => pfb_core_dnsbl_policy()[0]['log']]],
 		'groups'            => ['', 'derived', ['objects', ['name', $group], 'pfb_core_dnsbl_groups']],
 	];
 }
 
 /**
- * The DNSBL logging policy and the stored DNSBL groups, as pfb_global() reads them (pfb_dnsbl_policy_config()).
+ * The global answer and logging of blocked names and the stored DNSBL groups, as pfb_global() reads them (pfb_dnsbl_policy_config()).
  *
- * @return array{0: array{mode: PfbDnsblGlobalMode, mechanism: string, legacy: bool}, 1: array<mixed>}
+ * @return array{0: array{mode: PfbDnsblGlobalMode, response: string, log: bool, legacy: bool}, 1: array<mixed>}
  */
 function pfb_core_dnsbl_policy(): array {
 	$groups = pfb_shared_feeds_stored('feeds/dnsbl', 1);
@@ -5170,11 +5177,11 @@ function pfb_core_dnsbl_policy(): array {
 }
 
 /**
- * The groups `feeds/dnsbl` projects, in its order, each with what the apply pass makes of its stored logging, order and TOP1M filter:
- * the mechanism it logs with, whether it goes first (stored order primary) and whether it filters TOP1M.
+ * The groups `feeds/dnsbl` projects, in its order, each with what counts for its blocks: the answer, whether they are logged, whether it
+ * goes first (stored order primary) and whether it filters TOP1M.
  *
  * @param callable(): array<string, array{string, string}> $interfaces
- * @return list<array{name: string, logging: string, primary: bool, top1mFilter: bool}>
+ * @return list<array{name: string, blockResponse: string, logBlocks: bool, primary: bool, top1mFilter: bool}>
  */
 function pfb_core_dnsbl_groups(callable $interfaces): array {
 	[$policy, $stored] = pfb_core_dnsbl_policy();
@@ -5183,11 +5190,13 @@ function pfb_core_dnsbl_groups(callable $interfaces): array {
 		if (!pfb_core_feed_name_valid($group['name'], 'dnsbl')) {
 			continue;	// a stored name Core has not written back clean yet (issue #3977)
 		}
+		[$response, $log] = pfb_dnsbl_effective_block((array) ($stored[$n] ?? []), $policy);
 		$groups[] = [
-			'name'        => $group['name'],
-			'logging'     => pfb_dnsbl_effective_logging($stored[$n]['logging'] ?? NULL, $policy['mechanism'], $policy['mode'], $policy['legacy']),
-			'primary'     => ($stored[$n]['order'] ?? NULL) === 'primary',
-			'top1mFilter' => pfb_cfg_toggle_read($stored[$n]['filter_top1m'] ?? NULL) === PfbToggle::On,
+			'name'          => $group['name'],
+			'blockResponse' => $response,
+			'logBlocks'     => $log,
+			'primary'       => ($stored[$n]['order'] ?? NULL) === 'primary',
+			'top1mFilter'   => pfb_cfg_toggle_read($stored[$n]['filter_top1m'] ?? NULL) === PfbToggle::On,
 		];
 	}
 	return $groups;
@@ -6341,7 +6350,8 @@ function pfb_core_policy_content_fields(): array {
 		'safeSearchYoutube'     => $enum('fallthrough', 'Disable', 'Moderate', 'Strict'),
 		'safeSearchDoh'         => $feature,
 		'safeSearchDohList'     => $list('host', $listed),
-		'logging'               => $enum(...PFB_DNSBL_CONCRETE_MECHANISMS),
+		'blockResponse'         => $enum(...PFB_DNSBL_BLOCK_RESPONSES),
+		'logBlocks'             => $toggle,
 		'ztaMode'               => $enum('fallthrough', ...array_keys(pfb_zta_modes())),
 		'ztaExempt'             => ['', 'string', static fn(string $v): bool => preg_match('/^[^\p{C}<>"]{0,128}$/Du', $v) === 1],
 	];
@@ -6359,9 +6369,22 @@ function pfb_core_policy_clients_settings(?string $stored = NULL): array {
 	$stored ??= pfb_core_table_text('dnsbl/pfb_client_policies');
 	if ($stored !== '') {
 		$value = json_decode((string) base64_decode($stored, TRUE), TRUE);
-		if (is_array($value['policies'] ?? NULL)) {	// a policy stored before it had Zero Trust (issue #5744), or while it had typed rules (issue #6162) or a list for No AAAA (issue #6168)
-			$typed = array_flip(['permit', 'deny', 'permitRegex', 'denyRegex', 'regex', 'noAaaaList']);
-			$value['policies'] = array_map(static fn(mixed $p): mixed => is_array($p) ? (($p['noAaaa'] ?? '') === 'on' ? ['noAaaa' => 'fallthrough'] : []) + array_diff_key($p, $typed) + ['ztaMode' => 'fallthrough', 'ztaExempt' => ''] : $p, $value['policies']);
+		if (is_array($value['policies'] ?? NULL)) {	// a policy stored before it had Zero Trust (issue #5744), or while it had typed rules (issue #6162), a list for No AAAA (issue #6168) or one field for the answer and the logging (issue #6583)
+			$typed = array_flip(['permit', 'deny', 'permitRegex', 'denyRegex', 'regex', 'noAaaaList', 'logging']);
+			foreach ($value['policies'] as &$p) {
+				if (!is_array($p)) {
+					continue;
+				}
+				if (($p['noAaaa'] ?? '') === 'on') {
+					$p['noAaaa'] = 'fallthrough';
+				}
+				if (array_key_exists('logging', $p)) {
+					[$response, $log] = pfb_dnsbl_block_cells(['global_log' => $p['logging']], 'global_log');
+					$p += ['blockResponse' => $response, 'logBlocks' => $log === 'on'];
+				}
+				$p = array_diff_key($p, $typed) + ['ztaMode' => 'fallthrough', 'ztaExempt' => ''];
+			}
+			unset($p);
 		}
 		if (pfb_core_table_faults($value, $fields, 'policy/clients') === []) {
 			return pfb_core_table_ordered($value, $fields);
@@ -16409,63 +16432,77 @@ function pfb_control_legacy_seed($dconfig) {
 	return $dconfig;
 }
 
-/** Normalize a concrete mechanism without admitting recursive inheritance; issue #3539: junk fails safe to a null address, never VIP. */
-function pfb_dnsbl_mechanism_normalize(mixed $stored): string {
-	return (is_string($stored) && in_array($stored, PFB_DNSBL_CONCRETE_MECHANISMS, TRUE)) ? $stored : 'disabled_log';
+/** A stored logging of an earlier version that meant the removed VIP response: absent, '' or `enabled` in any case (issue #4053). */
+function pfb_dnsbl_vip_marker(mixed $stored): bool {
+	return $stored === NULL || $stored === '' || (is_string($stored) && strcasecmp($stored, 'enabled') === 0);
 }
 
-/** Project legacy VIP markers (absent, '', 'enabled' in any case) without touching explicit choices; issue #4053: the VIP response is gone, so a marker answers Null address (logging), as junk does. */
-function pfb_dnsbl_group_logging(mixed $stored, bool $legacy = FALSE): string {
-
-	if ($stored === 'default') {
-		return 'default';
-	}
-
-	$is_vip_marker = ($stored === NULL) || ($stored === '')
-		|| (is_string($stored) && strcasecmp($stored, 'enabled') === 0);
-	if ($is_vip_marker) {
-		return $legacy ? 'default' : 'disabled_log';
-	}
-
-	if (is_string($stored) && in_array($stored, PFB_DNSBL_CONCRETE_MECHANISMS, TRUE)) {
-		return $stored;
-	}
-
-	return 'disabled_log';
+/**
+ * Issue #6583: how a blocked name is answered and whether the block is logged, from the stored DNSBL settings or a stored group, $cells. Each new
+ * cell that is there wins; a missing or unknown one is split from $former, the one setting of an earlier version, else it is the default. A group with one new cell takes the global setting for the other.
+ *
+ * @param string $former `global_log` of the settings, `logging` of a group
+ * @param bool $legacy whether the configuration is of before #3288, where a group without a choice of its own took the global one
+ * @return array{0: string, 1: string} one of PFB_DNSBL_BLOCK_RESPONSES, and `on` or `off`; `default` in a group takes the global one
+ */
+function pfb_dnsbl_block_cells(array $cells, string $former, bool $legacy = FALSE): array {
+	$old = $cells[$former] ?? NULL;
+	$own = $former === 'logging' ? ['default'] : [];
+	$converted = $old === NULL && (isset($cells['block_response']) || isset($cells['block_log']));
+	$inherits = $own !== [] && ($old === 'default' || $converted || ($legacy && pfb_dnsbl_vip_marker($old)));
+	[$response, $log] = $inherits ? ['default', 'default'] : PFB_DNSBL_FORMER_LOGGING[is_string($old) ? $old : ''] ?? ['null', 'on'];
+	$cell = static fn(string $key, array $words, string $else): string => in_array($cells[$key] ?? NULL, $words, TRUE) ? $cells[$key] : $else;
+	return [$cell('block_response', [...$own, ...PFB_DNSBL_BLOCK_RESPONSES], $response), $cell('block_log', [...$own, 'on', 'off'], $log)];
 }
 
-/** Resolve once per group/feed, before emitting Python's existing logging flags. */
-function pfb_dnsbl_effective_logging(mixed $group_logging, string $global_logging, PfbDnsblGlobalMode $mode, bool $legacy = FALSE): string {
-	if ($mode === PfbDnsblGlobalMode::Override) {
-		return $global_logging;
-	}
-	$normalized = pfb_dnsbl_group_logging($group_logging, $legacy);
-	return $normalized === 'default' ? $global_logging : $normalized;
+/**
+ * What counts for the stored group $group under pfb_dnsbl_policy_config()'s $policy: each setting is the global one with Override or with the
+ * group's `default`.
+ *
+ * @return array{0: string, 1: bool} the answer, and whether the block is logged
+ */
+function pfb_dnsbl_effective_block(array $group, array $policy): array {
+	[$response, $log] = $policy['mode'] === PfbDnsblGlobalMode::Override ? ['default', 'default'] : pfb_dnsbl_block_cells($group, 'logging', $policy['legacy']);
+	return [$response === 'default' ? $policy['response'] : $response, $log === 'default' ? $policy['log'] : $log === 'on'];
 }
 
-/** issue #3539: the one mechanism label map every page renders, in PFB_DNSBL_CONCRETE_MECHANISMS order. */
-function pfb_dnsbl_mechanism_labels(): array {
-	return array(
-		'disabled_log'	=> pfb_text('dnsbl.mechanism.disabled_log'),
-		'disabled'	=> pfb_text('dnsbl.mechanism.disabled'),
-		'nxdomain_log'	=> pfb_text('dnsbl.mechanism.nxdomain_log'),
-		'nxdomain'	=> pfb_text('dnsbl.mechanism.nxdomain'),
-		'nodata_log'	=> pfb_text('dnsbl.mechanism.nodata_log'),
-		'nodata'	=> pfb_text('dnsbl.mechanism.nodata'),
-	);
+/** The answers to a blocked name as every page names them. @return array<string, string> */
+function pfb_dnsbl_block_response_labels(): array {
+	return ['null' => pfb_text('dnsbl.block_response.null'), 'nxdomain' => pfb_text('dnsbl.block_response.nxdomain'), 'nodata' => pfb_text('dnsbl.block_response.nodata')];
 }
 
-/** issue #3539: the one mechanism help, one list item per mechanism label, shared by the DNSBL tab, the group editor and the DNSBL Category page. */
-function pfb_dnsbl_mechanism_help(): string {
-	$labels = pfb_dnsbl_mechanism_labels();
+/** What each answer is, for the DNSBL tab, the group editor and a Group Policy. */
+function pfb_dnsbl_block_response_help(): string {
+	$labels = pfb_dnsbl_block_response_labels();
 	return '<ul><li>' . implode('</li><li>', [
-		pfb_text_html('dnsbl.mechanism.disabled_log.help', ['label' => $labels['disabled_log']]),
-		pfb_text_html('dnsbl.mechanism.disabled.help', ['label' => $labels['disabled']]),
-		pfb_text_html('dnsbl.mechanism.nxdomain_log.help', ['label' => $labels['nxdomain_log']]),
-		pfb_text_html('dnsbl.mechanism.nxdomain.help', ['label' => $labels['nxdomain']]),
-		pfb_text_html('dnsbl.mechanism.nodata_log.help', ['label' => $labels['nodata_log']]),
-		pfb_text_html('dnsbl.mechanism.nodata.help', ['label' => $labels['nodata']]),
+		pfb_text_html('dnsbl.block_response.help.null', ['label' => $labels['null']]),
+		pfb_text_html('dnsbl.block_response.help.nxdomain', ['label' => $labels['nxdomain']]),
+		pfb_text_html('dnsbl.block_response.help.nodata', ['label' => $labels['nodata']]),
 	]) . '</li></ul>';
+}
+
+/** The choices of a DNSBL group: the global one first, named with what it is now, or with Override the choice that counts for every group marked. @return array{block_response: array<string, string>, block_log: array<string, string>} */
+function pfb_dnsbl_group_block_choices(): array {
+	global $pfb;
+	$responses = pfb_dnsbl_block_response_labels();
+	$logs = ['on' => pfb_text('common.on'), 'off' => pfb_text('common.off')];
+	$override = ($pfb['dnsbl_global_mode'] ?? NULL) === PfbDnsblGlobalMode::Override;
+	$choices = static fn(array $labels, string $now): array => $override
+		? ['default' => pfb_text('common.default_choice')] + array_replace($labels, [$now => pfb_text('groups.logging.override', ['mode' => $labels[$now]])])
+		: ['default' => pfb_text('groups.logging.default', ['mode' => $labels[$now]])] + $labels;
+	return ['block_response' => $choices($responses, $pfb['dnsbl_block_response'] ?? 'null'), 'block_log' => $choices($logs, $pfb['dnsbl_block_log'] ?? TRUE ? 'on' : 'off')];
+}
+
+/** With Override, the note for the pages of the DNSBL groups that names the settings that count for every group; else ''. */
+function pfb_dnsbl_override_notice(): string {
+	global $pfb;
+	if (($pfb['dnsbl_global_mode'] ?? NULL) !== PfbDnsblGlobalMode::Override) {
+		return '';
+	}
+	return pfb_text_html('dnsbl.override.notice', [
+		'response' => pfb_dnsbl_block_response_labels()[$pfb['dnsbl_block_response']],
+		'log' => $pfb['dnsbl_block_log'] ? pfb_text('common.on') : pfb_text('common.off'),
+	], ['dnsbl' => '<a href="/pfblockerng/pfblockerng_dnsbl.php">' . pfb_text_html('tab.dnsbl') . '</a>']);
 }
 
 /** Existing groups count as domain configuration even without a settings section. */
@@ -16473,31 +16510,18 @@ function pfb_dnsbl_policy_is_fresh_install(array $dconfig, array $groups): bool 
 	return empty(pfb_gconfig_operator_view($dconfig)) && empty($groups);
 }
 
-/** @return array{mode: PfbDnsblGlobalMode, mechanism: string, legacy: bool} */
+/** The DNSBL settings $dconfig as they count for a blocked name. @return array{mode: PfbDnsblGlobalMode, response: string, log: bool, legacy: bool} */
 function pfb_dnsbl_policy_config(array $dconfig, array $groups): array {
-	$default_mechanism = pfb_cfg_registry()['dnsbl/global_log']['default'];
+	[$response, $log] = pfb_dnsbl_block_cells($dconfig, 'global_log');
+	$block = array('response' => $response, 'log' => $log === 'on');
 
-	if (pfb_dnsbl_policy_is_fresh_install($dconfig, $groups)) {
-		return array('mode' => PfbDnsblGlobalMode::Default, 'mechanism' => $default_mechanism, 'legacy' => FALSE);
-	}
-
-	if (array_key_exists('global_log_mode', $dconfig)) {
-		$raw_mechanism = $dconfig['global_log'] ?? $default_mechanism;
-		return array(
-			'mode'      => PfbDnsblGlobalMode::fromStored($dconfig['global_log_mode']),
-			'mechanism' => pfb_dnsbl_mechanism_normalize($raw_mechanism),
-			'legacy'    => FALSE,
-		);
+	if (array_key_exists('global_log_mode', $dconfig) || pfb_dnsbl_policy_is_fresh_install($dconfig, $groups)) {
+		return array('mode' => PfbDnsblGlobalMode::fromStored($dconfig['global_log_mode'] ?? 'default'), 'legacy' => FALSE) + $block;
 	}
 
 	// Preserve the released single-field policy's falsy/no-override behavior.
-	$raw_mechanism   = $dconfig['global_log'] ?? NULL;
-	$override_active = is_string($raw_mechanism) && !empty($raw_mechanism);
-	return array(
-		'mode'      => $override_active ? PfbDnsblGlobalMode::Override : PfbDnsblGlobalMode::Default,
-		'mechanism' => $override_active ? pfb_dnsbl_mechanism_normalize($raw_mechanism) : 'disabled_log',
-		'legacy'    => TRUE,
-	);
+	$former = $dconfig['global_log'] ?? NULL;
+	return array('mode' => is_string($former) && !empty($former) ? PfbDnsblGlobalMode::Override : PfbDnsblGlobalMode::Default, 'legacy' => TRUE) + $block;
 }
 
 /** The one Blacklist-category logging projection: absent joins the Default/Override policy, '' stays the legacy VIP marker; issue #3539. */
@@ -16528,7 +16552,7 @@ function pfb_dnsbl_tld_allow_shown(array $stored, array $options, array $default
 
 /**
  * issue #3539: the DNSBL policy fields of a settings POST in their STORED form -- the one mapping the save
- * persists with and its VIP-demand check judges. global_log/global_log_mode are already select-validated.
+ * persists with. block_response/global_log_mode are already select-validated.
  * No selection in any of the four TLD lists stores $default_tlds (issue #6463); otherwise the gTLD selection follows ARPA and the local TLD.
  * ARPA counts as a selection: a choice of ARPA alone adds no public suffix.
  */
@@ -16538,7 +16562,8 @@ function pfb_dnsbl_policy_from_post(array $post, string $local_tld, array $defau
 	$gtld   = (array) ($post['tld_allow_gtld'] ?? array());
 	$chosen = implode('', array(...$gtld, ...array_map($csv, array('tld_allow_cctld', 'tld_allow_itld', 'tld_allow_bgtld')))) !== '';
 	return array(
-		'global_log'		=> $post['global_log'] ?? '',
+		'block_response'	=> $post['block_response'] ?? '',
+		'block_log'		=> $on_off('block_log') ?: 'off',
 		'global_log_mode'	=> $post['global_log_mode'] ?? '',
 		'pfb_idn'		=> pfb_cfg_idn_mode_write(pfb_filter($post['pfb_idn'] ?? '', PFB_FILTER_WORD, 'dnsbl')),
 		'tld_allow'		=> $on_off('tld_allow'),
@@ -16571,7 +16596,8 @@ function pfb_dnsbl_policy_migrate(array $sections): ?array {
 
 	$policy = pfb_dnsbl_policy_config($dconfig, $groups);
 	$dconfig['global_log_mode'] = $policy['mode']->toStored();
-	$dconfig['global_log']      = $policy['mechanism'];
+	$former = $dconfig['global_log'] ?? NULL;
+	$dconfig['global_log'] = is_string($former) && isset(PFB_DNSBL_FORMER_LOGGING[$former]) ? $former : 'disabled_log';
 
 	$result = array($dnsbl_path => $dconfig);
 	foreach ($raw_groups as $path => $list) {
@@ -16580,7 +16606,7 @@ function pfb_dnsbl_policy_migrate(array $sections): ?array {
 				continue;
 			}
 			$logging = $group['logging'] ?? NULL;
-			if ($logging !== 'default' && pfb_dnsbl_group_logging($logging, TRUE) === 'default') {
+			if (pfb_dnsbl_vip_marker($logging)) {
 				$list[$index]['logging'] = 'default';
 				$result[$path] = $list;
 			}
@@ -16600,7 +16626,6 @@ function pfb_dnsbl_vip_mechanism_migrate(array $sections): ?array {
 	$dnsbl_path  = PFB_SECTIONS['dnsbl'];
 	$groups_path = 'installedpackages/pfblockerngdnsbl/config';
 	$bl_path     = 'installedpackages/pfblockerngblacklist';
-	$is_vip      = static fn(mixed $v): bool => $v === NULL || $v === '' || (is_string($v) && strcasecmp($v, 'enabled') === 0);
 	$result      = array();
 
 	$dconfig = is_array($sections[$dnsbl_path] ?? NULL) ? $sections[$dnsbl_path] : array();
@@ -16613,7 +16638,7 @@ function pfb_dnsbl_vip_mechanism_migrate(array $sections): ?array {
 	if (is_array($groups)) {
 		$changed = FALSE;
 		foreach ($groups as $index => $group) {
-			if (is_array($group) && $is_vip($group['logging'] ?? NULL)) {
+			if (is_array($group) && pfb_dnsbl_vip_marker($group['logging'] ?? NULL)) {
 				$groups[$index]['logging'] = 'disabled_log';
 				$changed = TRUE;
 			}
@@ -16624,13 +16649,42 @@ function pfb_dnsbl_vip_mechanism_migrate(array $sections): ?array {
 	}
 
 	$blconfig = is_array($sections[$bl_path] ?? NULL) ? $sections[$bl_path] : array();
-	if (array_key_exists('blacklist_logging', $blconfig) && $is_vip($blconfig['blacklist_logging'])) {
+	if (array_key_exists('blacklist_logging', $blconfig) && pfb_dnsbl_vip_marker($blconfig['blacklist_logging'])) {
 		$blconfig['blacklist_logging'] = 'disabled_log';
 		$result[$bl_path] = $blconfig;
 	}
 
 	// The unchanged sections ride along, as #3288's migration returns them; an absent one stays absent.
 	return $result === array() ? NULL : $result + array_filter($sections, static fn(mixed $s): bool => $s !== array() && $s !== NULL);
+}
+
+/**
+ * Issue #6583: the one setting for the answer and the logging of blocked names as two, in the DNSBL settings and the DNSBL groups. The rules of
+ * before #3288 come first: there, a group without a choice of its own took the global one.
+ *
+ * @param array<string, mixed> $sections the DNSBL settings and lists of DNSBL groups; those of a former section are not split
+ * @return ?array<string, mixed> the sections that change, NULL when none has the setting of an earlier version
+ */
+function pfb_dnsbl_block_migrate(array $sections): ?array {
+	[$settings, $groups] = [PFB_SECTIONS['dnsbl'], 'installedpackages/' . PFB_GROUPS_SECTIONS['dnsbl'] . '/config'];
+	$sections = array_intersect_key($sections, [$settings => 0, $groups => 0]);
+	$has = static fn(mixed $cells, string $former): bool => is_array($cells) && array_key_exists($former, $cells);
+	$list = static fn(array $in): array => is_array($in[$groups] ?? NULL) ? $in[$groups] : [];
+	if (!$has($sections[$settings] ?? NULL, 'global_log') && array_filter($list($sections), static fn(mixed $g): bool => $has($g, 'logging')) === []) {
+		return NULL;
+	}
+	$changed = pfb_dnsbl_policy_migrate($sections) ?? [];
+	$split = static function (array $cells, string $former): array {
+		[$cells['block_response'], $cells['block_log']] = pfb_dnsbl_block_cells($cells, $former);
+		unset($cells[$former]);
+		return $cells;
+	};
+	$now = $changed + $sections;
+	if ($has($now[$settings] ?? NULL, 'global_log')) {
+		$changed[$settings] = $split($now[$settings], 'global_log');
+	}
+	$new = array_map(static fn(mixed $g): mixed => $has($g, 'logging') ? $split($g, 'logging') : $g, $list($now));
+	return ($new === $list($now) ? [] : [$groups => $new]) + $changed;
 }
 
 /**
@@ -20030,7 +20084,8 @@ function pfb_sync_policy_projection(array $sections): array {
 			continue;
 		}
 		foreach ($node as $key => $value) {
-			if (($registry["{$alias}/{$key}"]['sync'] ?? NULL) === 'policy') {
+			// issue #6583: the setting of an earlier version counts until it is converted, as it did when the last policy was accepted
+			if (($registry["{$alias}/{$key}"]['sync'] ?? NULL) === 'policy' || "{$alias}/{$key}" === 'dnsbl/global_log') {
 				$leaves('installedpackages/' . $section . '/' . implode('/', $prefix) . '/' . $key, $value);
 			}
 		}
@@ -21387,6 +21442,29 @@ function pfb_sync_receive_suppressed(): bool {
 		return ($state['legacy_digests'][$scope] ?? NULL) === pfb_sync_legacy_digests(array($scope))[$scope];
 	}
 	return $state['accepted_digest'] === pfb_sync_policy_current_digest();
+}
+
+/**
+ * $convert, which writes the stored settings in the form of this version, without making them a change of this node: a digest of the last
+ * accepted policy that matched before it is taken again after it.
+ */
+function pfb_sync_receive_kept(callable $convert): bool {
+	global $pfb;
+
+	$state = pfb_sync_receive_state_read($pfb['outpostdir']);
+	$policy = $state['accepted_digest'] !== NULL && $state['accepted_digest'] === pfb_sync_policy_current_digest();
+	$scopes = array_keys(array_filter(pfb_sync_legacy_digests(['all', 'lists']), static fn(string $digest, string $scope): bool => ($state['legacy_digests'][$scope] ?? NULL) === $digest, ARRAY_FILTER_USE_BOTH));
+	if (!$convert()) {
+		return FALSE;
+	}
+	if ($policy || $scopes !== []) {
+		pfb_sync_receive_state_update($pfb['outpostdir'], static function (array $state) use ($policy, $scopes): array {
+			$state['accepted_digest'] = $policy ? pfb_sync_policy_current_digest() : $state['accepted_digest'];
+			$state['legacy_digests'] = pfb_sync_legacy_digests($scopes) + ($state['legacy_digests'] ?? []);
+			return $state;
+		});
+	}
+	return TRUE;
 }
 
 // NULL without an accepted digest, else whether this node's policy has moved off it.

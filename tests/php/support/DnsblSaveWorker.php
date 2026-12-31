@@ -147,7 +147,7 @@ foreach (array_unique($posted[1]) as $key) {
 }
 $_POST['pfb_dnsbl'] = 'on';
 // The DNSBL policy fields, each different from the seeded section so a save that drops one shows on disk.
-$_POST['global_log'] = 'nxdomain';
+$_POST['block_response'] = 'nxdomain';
 $_POST['global_log_mode'] = 'override';
 $_POST['pfb_idn'] = 'confusable';
 $_POST['tld_allow'] = 'on';

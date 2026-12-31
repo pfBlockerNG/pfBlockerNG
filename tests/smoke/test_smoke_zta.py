@@ -118,7 +118,8 @@ if (!function_exists('isAllowedPage')) { function isAllowedPage($page) { return 
 $of = fn(string $kind): string => pfb_core_policy_clients_settings()[$kind][0]['id'] ?? '';
 $no = $of('userGroups') === '' ? pfb_policy_user_group_save(['name' => 'Second', 'networks' => '%(second)s']) : [];
 $post = ['ztaMode' => '%(mode)s', 'ztaExempt' => '%(exempt)s', 'loaded' => $of('policies'), 'name' => 'Second',
-    'enabled' => 'on', 'userGroups' => [$of('userGroups')], 'top1mCount' => '1000', 'logging' => 'disabled_log'];
+    'enabled' => 'on', 'userGroups' => [$of('userGroups')], 'top1mCount' => '1000',
+    'blockResponse' => 'null', 'logBlocks' => 'on'];
 $no = array_merge($no, pfb_policy_save($post + array_fill_keys(array_keys(pfb_policy_features()), 'fallthrough')));
 echo $no ? implode('; ', $no) : 'OK';
 """

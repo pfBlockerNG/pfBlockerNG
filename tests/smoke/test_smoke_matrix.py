@@ -30,7 +30,8 @@ against source, not guessed):
 
   A matched subdomain is NOT in ``dataDB`` and is NOT blocked (exact match only).
   Before issue #31 NXDOMAIN was reachable only via SafeSearch; it is now also a
-  user-selectable DNSBL block response (the ``nxdomain``/``nxdomain_log`` modes).
+  user-selectable DNSBL block response (**Block Response**). The ``logging`` values here are
+  those of a list of an earlier version, which the package converts.
 
   Probed ON-BOX (``drill @127.0.0.1`` over SSH): verified on a live box that
   python-mode DNSBL has NO localhost exemption — a blocked name returns its block
@@ -453,25 +454,26 @@ def test_dnsbl_exact_nxdomain(deployed_vm: SmokeVM, client_vm: SmokeVM, mock_fee
         assert h.is_nxdomain(aaaa), f"{domain} AAAA expected NXDOMAIN (no records), got {aaaa}"
 
 
-@pytest.mark.parametrize("mode", ["nodata_log", "nodata"])
-def test_dnsbl_selected_nodata_soa(deployed_vm: SmokeVM, client_vm: SmokeVM, mode: str) -> None:
+@pytest.mark.parametrize("log", ["on", "off"])
+def test_dnsbl_selected_nodata_soa(deployed_vm: SmokeVM, client_vm: SmokeVM, log: str) -> None:
     """Selecting NODATA replaces address replies with NOERROR and an authority SOA."""
     domain = h.unique_domain("nodata3243")
-    header = "smoke" + mode.replace("_", "") + "3243"
+    header = f"smokenodata{log}3243"
     feed_url = h.write_local_feed(deployed_vm, f"{header}.txt", f"{domain}\n")
     spec = h.DnsblCase(aliasname=header, feed_url=feed_url, header=header, mode=h.DnsblMode.NULL)
     with h.CaseContext(deployed_vm, spec):
         before = h.dns_probe_client(client_vm, domain, "A")
         assert h.is_null_ip(before), f"{domain} expected initial null block, got {before}"
         h.config_set(deployed_vm, f"{h.CFG_DNSBL_SETTINGS}/global_log_mode", "override")
-        h.config_set(deployed_vm, f"{h.CFG_DNSBL_SETTINGS}/global_log", mode)
+        h.config_set(deployed_vm, f"{h.CFG_DNSBL_SETTINGS}/block_response", "nodata")
+        h.config_set(deployed_vm, f"{h.CFG_DNSBL_SETTINGS}/block_log", log)
         h.reload(deployed_vm, "updatednsbl")
         for rtype in ("A", "AAAA", "ANY", "HTTPS", "TYPE64", "MX"):
             for raw in (_raw_dig(client_vm, domain, rtype), _raw_drill(deployed_vm, domain, rtype)):
-                assert "rcode: NOERROR" in raw or "status: NOERROR" in raw, f"{mode} {rtype}:\n{raw}"
+                assert "rcode: NOERROR" in raw or "status: NOERROR" in raw, f"log {log} {rtype}:\n{raw}"
                 answers, authority, _ = _header_counts(raw)
-                assert (answers, authority) == (0, 1), f"{mode} {rtype} expected ANSWER=0 AUTHORITY=1:\n{raw}"
-                assert rr_has_type(raw, "SOA"), f"{mode} {rtype} expected an authority SOA:\n{raw}"
+                assert (answers, authority) == (0, 1), f"log {log} {rtype} expected ANSWER=0 AUTHORITY=1:\n{raw}"
+                assert rr_has_type(raw, "SOA"), f"log {log} {rtype} expected an authority SOA:\n{raw}"
 
 
 # IDN homoglyph protection — Confusable mode (ADR-08). The block comes from the

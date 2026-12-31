@@ -1,50 +1,15 @@
-"""New DNSBL groups store the 'default' token (issue #3288: live inheritance of
-the Global Logging/Blocking Mode -- superseding issue #3285's 'disabled_log'
-copy-in-at-creation default). Exercise manual/catalog creation, and prove
-existing groups' own choices -- both a concrete explicit mechanism AND an
-already-'default' choice -- survive the new-group-default gate untouched.
+"""A new DNSBL group takes the global answer and logging, and a group keeps its own choices (issues #3288, #6583).
 
-Legacy-spelling fallback (absent/''/'Enabled', the retired VIP marker) is a two-parameter read
-projection, not a single unconditional rule: core ``pfb_dnsbl_group_logging
-(mixed $stored, bool $legacy = FALSE)`` maps a legacy marker to literal
-'default' ONLY when the caller passes ``$legacy = $pfb['dnsbl_policy_legacy']``.
-That cache field is NOT bare ``dnsbl/global_log_mode`` absence (a genuinely
-fresh, never-configured install also has the key absent but is not
-"legacy") -- it is populated in ``pfb_global()`` from
-``pfb_dnsbl_policy_legacy(array $dconfig, array $groups): bool``, which
-additionally inspects whether the install has real pre-existing settings/
-groups to distinguish "old release, never touched the override" from
-"brand new, nothing configured yet". This test file never asserts that
-internal computation directly -- only the OBSERVABLE contract (GET
-projection, Save persistence) it produces on an install that is, in every
-test below, unambiguously established (a normally-provisioned smoke VM with
-real settings, plus seeded groups). Two distinct scenarios follow:
+**Block Response** and **Log blocks** of a new group are ``default``: the global setting counts for as long as the group
+has no choice of its own. Manual and catalog creation are both exercised.
 
-* Marker PRESENT (an ordinary, already-migrated system) with a raw legacy
-  byte drifting back into ONE group (a foreign write, not a real migration
-  gap): ``$legacy`` is FALSE for that read, so the byte normalises to
-  'disabled_log' (issue #4053: the VIP response is removed), never 'default'. Covered by
-  ``test_existing_dnsbl_alias_legacy_spelling_renders_and_resaves_as_null_logging``.
-* Marker ABSENT (a genuinely un-migrated / restored-without-reinstall
-  system): ``$legacy`` is TRUE, so a raw legacy group PROJECTS as 'default'
-  on GET (read-only -- it does not write). A VALID category_edit.php Save
-  (per Main's integration ruling: the shared upgrade facade owns
-  cross-section writes, and category_edit.php IS a call site -- Core's
-  earlier "per-row Save can't touch global_log_mode so it can't run the
-  facade" argument was a page-ownership objection, not a structural one, and
-  does not hold: WITHOUT this, a group whose owner explicitly selects a mechanism
-  while still legacy stays projected back to 'default' on the next GET
-  (legacy flag never flipped) and a later real migration would silently
-  RECONVERT that already-explicit choice, violating the "explicit choice
-  is never reconverted" idempotency guarantee) runs the facade FIRST
-  (persisting the marker + the old no-override grandfather values) and THEN
-  writes the submitted current-schema choice -- ordering that holds whether
-  the submitted choice is the rendered 'default' or an explicit concrete
-  mechanism. Covered by
-  ``test_legacy_group_unchanged_save_migrates_marker_and_persists_default_token``
-  and, for the specific counterexample (an explicit choice as the FIRST
-  save while still legacy, then re-verified on a fresh GET),
-  ``test_legacy_group_explicit_save_migrates_marker_and_survives_next_get``.
+A group that an earlier version stored has one cell, ``logging``. How a missing or empty one counts depends on whether
+the DNSBL settings have ``global_log_mode``:
+
+* With it, the group had the removed block page (#4053), which is now the null address, logged. A page save stores that.
+* Without it, the box is from before #3288 and the group took the global setting, so the page shows ``default``. A GET
+  stores nothing. The first save of any DNSBL page converts the settings and every group, and stores the choice that was
+  posted after that. Without the conversion, the next GET would show an explicit choice as ``default`` again.
 """
 
 from __future__ import annotations
@@ -77,8 +42,10 @@ if TYPE_CHECKING:
     from .webui import WebUI
 
 CATEGORY_PAGE = "/pfblockerng/pfblockerng_category_edit.php"
-GLOBAL_LOG_CFG = "installedpackages/pfblockerngdnsblsettings/config/0/global_log"
-GLOBAL_LOG_MODE_CFG = "installedpackages/pfblockerngdnsblsettings/config/0/global_log_mode"
+_SETTINGS = "installedpackages/pfblockerngdnsblsettings/config/0"
+FORMER_GLOBAL_CFG = f"{_SETTINGS}/global_log"
+GLOBAL_BLOCK_CFG = (f"{_SETTINGS}/block_response", f"{_SETTINGS}/block_log")
+GLOBAL_LOG_MODE_CFG = f"{_SETTINGS}/global_log_mode"
 POST_TIMEOUT = 120.0
 
 # Real, current, shipped catalog entries (core/share/feeds.bundle). A new group for them is named
@@ -88,23 +55,34 @@ _ADD_DNSBL_PAGE = f"{CATEGORY_PAGE}?type=dnsbl&act=add&atype={_STEVENBLACK}"
 _EASYLIST = catalog_feed("dnsbl", "easylist")["id"]
 _ADD_IPV4_PAGE = f"{CATEGORY_PAGE}?type=ipv4&act=add&atype={catalog_feed('ipv4', 'cins_army')['id']}"
 
-# The seven valid, non-inherited-by-migration explicit choices a group's OWN
-# 'logging' select can carry: the six concrete mechanisms PLUS 'default'
-# itself (a group can explicitly (re-)select Default; that choice round-trips
-# exactly like any other -- it must never be coerced away on an unrelated resave).
+# What a group can choose: each answer with and without logging, the global setting for both, and for one of them alone.
 _EXPLICIT_CHOICES = (
-    "default",
-    "disabled_log",
-    "disabled",
-    "nxdomain_log",
-    "nxdomain",
-    "nodata_log",
-    "nodata",
+    ("default", "default"),
+    ("null", "on"),
+    ("null", "off"),
+    ("nxdomain", "on"),
+    ("nxdomain", "off"),
+    ("nodata", "on"),
+    ("nodata", "off"),
+    ("default", "off"),
+    ("nodata", "default"),
 )
 
 
-def _logging_selected(body: str, value: str) -> bool:
-    return scrape_form_fields(body).get("logging") == value
+def block_fields(response: str, log: str) -> dict[str, str]:
+    """The two settings of a DNSBL group, as its form posts them and the group stores them."""
+    return {"block_response": response, "block_log": log}
+
+
+def selected_block(body: str) -> tuple[str | list[str] | None, str | list[str] | None]:
+    """The answer and the logging that the group editor shows as chosen."""
+    fields = scrape_form_fields(body)
+    return fields.get("block_response"), fields.get("block_log")
+
+
+def stored_block(vm: helpers.SmokeVM, base: str) -> tuple[str, str]:
+    """The answer and the logging stored in the group or the settings at ``base``."""
+    return helpers.config_get(vm, f"{base}/block_response"), helpers.config_get(vm, f"{base}/block_log")
 
 
 def _alias_suffix_for(spelling: str) -> str:
@@ -113,57 +91,38 @@ def _alias_suffix_for(spelling: str) -> str:
 
 
 @contextlib.contextmanager
-def _dnsbl_policy(vm: helpers.SmokeVM, *, mode: str, mechanism: str) -> Iterator[None]:
-    """Pin dnsbl/global_log_mode + dnsbl/global_log for the block; restore both after.
-
-    Rendering reads global policy state only through the derived
-    $pfb['dnsbl_policy_legacy'] boolean (which pfb_dnsbl_group_logging()
-    consumes for its legacy-projection dimension). Pinning global_log_mode to
-    a PRESENT value here keeps dnsbl_policy_legacy FALSE, exercising the
-    'already migrated' branch these tests target -- distinct from the
-    marker-ABSENT scenarios _legacy_no_override_system pins below, where a
-    VALID Save on THIS page also runs the upgrade facade and mutates both
-    these keys (see test_legacy_group_*).
-    """
-    mode_state = helpers.config_get_state(vm, GLOBAL_LOG_MODE_CFG)
-    mechanism_state = helpers.config_get_state(vm, GLOBAL_LOG_CFG)
+def dnsbl_policy(vm: helpers.SmokeVM, *, mode: str, block: tuple[str, str]) -> Iterator[None]:
+    """Pin the global mode, answer and logging, as a box of today stores them; restore them after."""
+    paths = (GLOBAL_LOG_MODE_CFG, *GLOBAL_BLOCK_CFG)
+    states = [helpers.config_get_state(vm, path) for path in paths]
     try:
-        helpers.config_set(vm, GLOBAL_LOG_MODE_CFG, mode)
-        helpers.config_set(vm, GLOBAL_LOG_CFG, mechanism)
+        for path, value in zip(paths, (mode, *block), strict=True):
+            helpers.config_set(vm, path, value)
         yield
     finally:
-        helpers.config_restore_state(vm, GLOBAL_LOG_MODE_CFG, mode_state)
-        helpers.config_restore_state(vm, GLOBAL_LOG_CFG, mechanism_state)
+        for path, state in zip(paths, states, strict=True):
+            helpers.config_restore_state(vm, path, state)
 
 
 @contextlib.contextmanager
 def _legacy_no_override_system(vm: helpers.SmokeVM) -> Iterator[None]:
-    """Force the whole system into the genuinely un-migrated 'old no-global-
-    override' state (Main's lifecycle contract): dnsbl/global_log_mode
-    ABSENT and dnsbl/global_log at the pre-#3288 empty 'no override' byte.
-    Deleting only the marker (not the surrounding real dnsbl settings/
-    groups this VM already has from normal provisioning, nor the groups this
-    module's own tests seed) is what makes
-    ``pfb_dnsbl_policy_legacy($dconfig, $groups)`` read this as genuinely
-    "legacy" rather than "freshly installed" -- both look identical at the
-    bare marker-absence level, but only an established install with real
-    settings/groups is legacy. Restores both keys exactly after, regardless
-    of what the block's own Save calls migrate them to.
-    """
-    mode_state = helpers.config_get_state(vm, GLOBAL_LOG_MODE_CFG)
-    mechanism_state = helpers.config_get_state(vm, GLOBAL_LOG_CFG)
+    """Store the global settings as a release before #3288 did without a global mode: ``global_log`` empty, and
+    neither the mode nor the settings of today; restore them after."""
+    paths = (FORMER_GLOBAL_CFG, GLOBAL_LOG_MODE_CFG, *GLOBAL_BLOCK_CFG)
+    states = [helpers.config_get_state(vm, path) for path in paths]
     try:
-        helpers.config_restore_state(vm, GLOBAL_LOG_MODE_CFG, (False, ""))
-        helpers.config_set(vm, GLOBAL_LOG_CFG, "")
+        for path in paths[1:]:
+            helpers.config_restore_state(vm, path, (False, ""))
+        helpers.config_set(vm, FORMER_GLOBAL_CFG, "")
         yield
     finally:
-        helpers.config_restore_state(vm, GLOBAL_LOG_MODE_CFG, mode_state)
-        helpers.config_restore_state(vm, GLOBAL_LOG_CFG, mechanism_state)
+        for path, state in zip(paths, states, strict=True):
+            helpers.config_restore_state(vm, path, state)
 
 
 def _seed_raw_legacy_dnsbl_group(vm: helpers.SmokeVM, rowid: int, aliasname: str) -> None:
-    """Directly write ONE DNSBL group config node with NO 'logging' key at all
-    (the absent-key legacy spelling) -- bypasses the app entirely so seeding
+    """Directly write ONE DNSBL group config node without any
+    cell for the answer and the logging -- bypasses the app entirely so seeding
     itself can never trigger the upgrade facade (a real Save would)."""
     row = {
         "aliasname": aliasname,
@@ -217,11 +176,7 @@ def test_add_new_dnsbl_alias_renders_default_selected(webui: WebUI, smoke_vm: he
             _ADD_DNSBL_PAGE, resp.status_code, resp.text, (f"feed|{_STEVENBLACK}", "A new group: Ads")
         )
         assert result.ok, f"Tier-A render oracle failed for act=add: {result.detail}"
-        assert _logging_selected(resp.text, "default"), (
-            "a brand-new DNSBL alias must render Logging/Blocking Mode = 'default' selected (issue #3288)"
-        )
-        assert not _logging_selected(resp.text, "disabled_log")
-        assert not _logging_selected(resp.text, "disabled_log"), "must not linger on issue #3285's superseded default"
+        assert selected_block(resp.text) == ("default", "default")
 
 
 @pytest.mark.ui_render
@@ -234,21 +189,17 @@ def test_manual_new_dnsbl_group_renders_default_selected(webui: WebUI, smoke_vm:
     resp = webui.get(CATEGORY_PAGE, params={"type": "dnsbl", "rowid": str(rowid)})
     result = evaluate_render(CATEGORY_PAGE, resp.status_code, resp.text, ("Entries",))
     assert result.ok, f"Tier-A render oracle failed for the manual new-group route: {result.detail}"
-    assert _logging_selected(resp.text, "default"), (
-        "a manually-created (no act=add) brand-new DNSBL group must default to 'default' too"
-    )
-    assert not _logging_selected(resp.text, "disabled_log")
-    assert not _logging_selected(resp.text, "disabled_log")
+    assert selected_block(resp.text) == ("default", "default")
 
 
 @pytest.mark.ui_render
 def test_add_ipv4_renders_no_logging_select(webui: WebUI) -> None:
     """The 'default' new-group default is confined to DNSBL: an IPv4 add page (same mechanism, different type) must
-    render NO logging select at all. It offers a new group for the feed's category (issue #6106)."""
+    render neither select. It offers a new group for the feed's category (issue #6106)."""
     resp = webui.get(_ADD_IPV4_PAGE)
     result = evaluate_render(_ADD_IPV4_PAGE, resp.status_code, resp.text, ("Entries", "A new group: Attackers"))
     assert result.ok, f"Tier-A render oracle failed for the IPv4 add page: {result.detail}"
-    assert 'name="logging"' not in resp.text, "an IPv4 group must never render the DNSBL-only logging select"
+    assert selected_block(resp.text) == (None, None), "an IPv4 group must never render the DNSBL-only selects"
 
 
 # --------------------------------------------------------------------------- #
@@ -263,15 +214,14 @@ def test_add_new_dnsbl_alias_full_save_persists_default(webui: WebUI, smoke_vm: 
     rowid = _free_rowid(vm, CFG_DNSBL)
     base = f"{CFG_DNSBL}/{rowid}"
     try:
-        with _dnsbl_policy(vm, mode="default", mechanism="disabled_log"):
+        with dnsbl_policy(vm, mode="default", block=("null", "on")):
             response = webui.get(CATEGORY_PAGE, params={"type": "dnsbl", "rowid": str(rowid)})
             assert response.ok and not looks_like_login_page(response.text), "new-group GET failed"
-            selected = scrape_form_fields(response.text)["logging"]
-            assert isinstance(selected, str), f"the logging select renders one value, got {selected!r}"
-            _post_form(webui, _dnsbl_payload(rowid, "smoke3288add", logging=selected))
-            assert helpers.config_get(vm, f"{base}/logging") == "default", (
-                "a brand-new DNSBL alias's 'default' default must be accepted and persisted verbatim"
-            )
+            response_choice, log_choice = selected_block(response.text)
+            assert isinstance(response_choice, str) and isinstance(log_choice, str)
+            _post_form(webui, _dnsbl_payload(rowid, "smoke3288add", **block_fields(response_choice, log_choice)))
+            assert stored_block(vm, base) == ("default", "default")
+            assert not helpers.config_get_state(vm, f"{base}/logging")[0], "the cell of an earlier version came back"
     finally:
         _del_rowid(vm, CFG_DNSBL, rowid)
 
@@ -279,8 +229,8 @@ def test_add_new_dnsbl_alias_full_save_persists_default(webui: WebUI, smoke_vm: 
 @pytest.mark.ui_e2e
 def test_new_ipv4_group_save_never_writes_a_logging_key(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
     """The gtype gate must hold at the config-storage level, not merely in the
-    rendered form: a real IPv4 alias must persist with NO 'logging' key at
-    all -- a rendered-select check alone cannot see a stray write the IPv4
+    rendered form: a real IPv4 alias must persist with none of the
+    keys -- a check of the rendered page alone cannot see a stray write the IPv4
     page never displays back."""
     vm = smoke_vm
     rowid = _free_rowid(vm, CFG_IPV4)
@@ -288,18 +238,18 @@ def test_new_ipv4_group_save_never_writes_a_logging_key(webui: WebUI, smoke_vm: 
     try:
         _post_form(webui, _ipv4_payload(rowid, "smoke3288ipv4"))
         assert helpers.config_get(vm, f"{base}/aliasname") == "smoke3288ipv4", "the new IPv4 alias did not persist"
-        present, _ = helpers.config_get_state(vm, f"{base}/logging")
-        assert not present, "an IPv4 group must never gain a logging key, even at the config-storage level"
+        for key in ("logging", "block_response", "block_log"):
+            assert not helpers.config_get_state(vm, f"{base}/{key}")[0], f"an IPv4 group must never gain {key}"
     finally:
         _del_rowid(vm, CFG_IPV4, rowid)
 
 
 @pytest.mark.ui_e2e
-@pytest.mark.parametrize("choice", _EXPLICIT_CHOICES)
+@pytest.mark.parametrize("choice", _EXPLICIT_CHOICES, ids="-".join)
 def test_existing_dnsbl_alias_preserves_explicit_choice_on_get_and_resave(
-    webui: WebUI, smoke_vm: helpers.SmokeVM, choice: str
+    webui: WebUI, smoke_vm: helpers.SmokeVM, choice: tuple[str, str]
 ) -> None:
-    """An EXISTING alias's own explicit Logging/Blocking choice -- including an
+    """An EXISTING alias's own explicit choices -- including an
     explicit re-selection of 'default' itself -- is untouched by the
     new-group default: create it with `choice`, GET renders it selected, and
     re-saving unchanged still persists exactly `choice`."""
@@ -307,16 +257,17 @@ def test_existing_dnsbl_alias_preserves_explicit_choice_on_get_and_resave(
     rowid = _free_rowid(vm, CFG_DNSBL)
     base = f"{CFG_DNSBL}/{rowid}"
     try:
-        with _dnsbl_policy(vm, mode="default", mechanism="disabled_log"):
-            _post_form(webui, _dnsbl_payload(rowid, f"smoke3288{choice}", logging=choice))
-            assert helpers.config_get(vm, f"{base}/logging") == choice
+        with dnsbl_policy(vm, mode="default", block=("null", "on")):
+            name = f"smoke3288{''.join(choice)}"
+            _post_form(webui, _dnsbl_payload(rowid, name, **block_fields(*choice)))
+            assert stored_block(vm, base) == choice
 
             reload = webui.get(CATEGORY_PAGE, params={"type": "dnsbl", "rowid": str(rowid)})
             assert not looks_like_login_page(reload.text), "reload GET returned the login form"
-            assert _logging_selected(reload.text, choice), f"explicit choice {choice!r} must render selected on reload"
+            assert selected_block(reload.text) == choice, f"explicit choice {choice!r} must render selected on reload"
 
-            _post_form(webui, _dnsbl_payload(rowid, f"smoke3288{choice}", logging=choice))
-            assert helpers.config_get(vm, f"{base}/logging") == choice, (
+            _post_form(webui, _dnsbl_payload(rowid, name, **block_fields(*choice)))
+            assert stored_block(vm, base) == choice, (
                 f"re-saving an existing alias unchanged must preserve its explicit {choice!r} choice"
             )
     finally:
@@ -328,51 +279,28 @@ def test_existing_dnsbl_alias_preserves_explicit_choice_on_get_and_resave(
 def test_existing_dnsbl_alias_legacy_spelling_renders_and_resaves_as_null_logging(
     webui: WebUI, smoke_vm: helpers.SmokeVM, spelling: str
 ) -> None:
-    """Every legacy "no real choice recorded" spelling (a genuinely absent
-    key, a stored empty string, or the pre-existing capitalised 'Enabled'
-    literal the save fallback itself can write) must resolve to Null Blocking
-    (logging) on GET (issue #4053), and re-saving unchanged must persist the
-    canonical 'disabled_log' -- never silently pick up the new-group 'default'
-    token meant only for brand-new aliases. This runs under
-    ``_dnsbl_policy``'s marker-PRESENT (already-migrated) system state --
-    ``$pfb['dnsbl_policy_legacy']`` is FALSE here, so
-    ``pfb_dnsbl_group_logging()`` never applies the legacy-projection
-    dimension: a drifted raw byte on an already-migrated system is NOT the
-    same thing as a genuinely-legacy system's group (see
-    ``test_legacy_group_unchanged_save_migrates_marker_and_persists_default_token``
-    for that marker-ABSENT scenario)."""
+    """A group whose former ``logging`` is absent, empty or 'Enabled' had the removed block page (#4053).
+
+    The settings have a global mode, so the page shows the null address, logged, and not the ``default`` of a new
+    group. An unchanged save stores that in the two cells of today and drops the former one.
+    """
     vm = smoke_vm
     rowid = _free_rowid(vm, CFG_DNSBL)
     base = f"{CFG_DNSBL}/{rowid}"
+    name = f"smoke3288legacy{_alias_suffix_for(spelling)}"
     try:
-        with _dnsbl_policy(vm, mode="default", mechanism="disabled_log"):
-            _post_form(
-                webui, _dnsbl_payload(rowid, f"smoke3288legacy{_alias_suffix_for(spelling)}", logging="disabled_log")
-            )
-            if spelling == "absent":
-                result = helpers.php_eval(
-                    vm,
-                    f"config_del_path({helpers._php_str(f'{base}/logging')}); "
-                    "write_config('pfBlockerNG smoke: strip legacy logging key'); echo 'OK';",
-                    timeout=POST_TIMEOUT,
-                )
-                if result.returncode != 0 or "OK" not in result.stdout:
-                    raise RuntimeError(f"legacy-key strip failed: rc={result.returncode} {result.stdout!r}")
-            else:
+        with dnsbl_policy(vm, mode="default", block=("nodata", "off")):
+            _seed_raw_legacy_dnsbl_group(vm, rowid, name)
+            if spelling != "absent":
                 helpers.config_set(vm, f"{base}/logging", spelling)
 
             reload = webui.get(CATEGORY_PAGE, params={"type": "dnsbl", "rowid": str(rowid)})
             assert not looks_like_login_page(reload.text), "reload GET returned the login form"
-            # This reads ONE field's effective value; it is never used to build a POST.
-            effective = scrape_form_fields(reload.text).get("logging")
-            assert effective == "disabled_log", (
-                f"legacy spelling {spelling!r} must resolve to Null address (logging), got {effective!r}"
-            )
+            assert selected_block(reload.text) == ("null", "on"), f"legacy spelling {spelling!r}"
 
-            _post_form(webui, _dnsbl_payload(rowid, f"smoke3288legacy{_alias_suffix_for(spelling)}", logging=effective))
-            assert helpers.config_get(vm, f"{base}/logging") == "disabled_log", (
-                "re-saving a legacy-spelling alias unchanged must persist 'disabled_log', never 'default'"
-            )
+            _post_form(webui, _dnsbl_payload(rowid, name, **block_fields("null", "on")))
+            assert stored_block(vm, base) == ("null", "on")
+            assert not helpers.config_get_state(vm, f"{base}/logging")[0], "the save must drop the former cell"
     finally:
         _del_rowid(vm, CFG_DNSBL, rowid)
 
@@ -381,27 +309,12 @@ def test_existing_dnsbl_alias_legacy_spelling_renders_and_resaves_as_null_loggin
 def test_legacy_group_unchanged_save_migrates_marker_and_persists_default_token(
     webui: WebUI, smoke_vm: helpers.SmokeVM
 ) -> None:
-    """Main's lifecycle contract for a genuinely un-migrated ("old no-global-
-    override") system -- dnsbl/global_log_mode ABSENT so
-    $pfb['dnsbl_policy_legacy'] === TRUE. A VALID category_edit.php Save runs
-    the upgrade facade FIRST (persisting the marker + the old no-override
-    grandfather values), THEN writes the submitted current-schema choice --
-    category_edit.php IS a facade call site (Main's integration ruling), not
-    just dnsbl.php's global-settings page.
+    """A group of a box from before #3288 shows ``default``, and an unchanged save converts the settings and the group.
 
-    1. A raw legacy group (no 'logging' key at all) is seeded WITHOUT going
-       through the app.
-    2. GET is READ-ONLY (config byte-identical before/after, including the
-       system-wide marker) and PROJECTS 'default' selected --
-       pfb_dnsbl_group_logging($stored, legacy: TRUE) maps the legacy marker
-       to 'default' for render only.
-    3. An UNCHANGED Save (re-submitting exactly what rendered) runs the
-       facade: dnsbl/global_log_mode becomes 'default' and dnsbl/global_log
-       becomes 'disabled_log' (the no-override grandfather rule since issue #4053) BEFORE the
-       submitted current-schema choice ('default') is written for THIS group.
-    4. A LATER explicit re-selection persists literally 'nxdomain' -- POST
-       validation never applies the legacy flag, so a deliberate choice is
-       never silently coerced back to 'default'.
+    1. A group without any choice is stored without going through the pages.
+    2. A GET shows ``default`` for both settings and stores nothing.
+    3. An unchanged save stores the global mode, answer and logging, and ``default`` for this group.
+    4. A later choice is stored as it is.
     """
     vm = smoke_vm
     rowid = _free_rowid(vm, CFG_DNSBL)
@@ -412,38 +325,30 @@ def test_legacy_group_unchanged_save_migrates_marker_and_persists_default_token(
             _seed_raw_legacy_dnsbl_group(vm, rowid, aliasname)
 
             # (2) GET is read-only and PROJECTS 'default'.
-            logging_before = helpers.config_get_state(vm, f"{base}/logging")
+            group_before = _stored(vm, base)
             mode_before = helpers.config_get_state(vm, GLOBAL_LOG_MODE_CFG)
             reload = webui.get(CATEGORY_PAGE, params={"type": "dnsbl", "rowid": str(rowid)})
             assert not looks_like_login_page(reload.text), "reload GET returned the login form"
-            assert _logging_selected(reload.text, "default"), (
-                "a genuinely legacy (marker-absent) group must render 'default' selected"
-            )
-            assert not _logging_selected(reload.text, "disabled_log"), (
-                "a legacy system must PROJECT 'default', never still show the raw normalization"
-            )
-            assert helpers.config_get_state(vm, f"{base}/logging") == logging_before, "a GET must never mutate config"
+            assert selected_block(reload.text) == ("default", "default")
+            assert _stored(vm, base) == group_before, "a GET must never mutate config"
             assert helpers.config_get_state(vm, GLOBAL_LOG_MODE_CFG) == mode_before, "a GET must never migrate"
 
             # (3) An UNCHANGED Save runs the facade: marker + grandfather values persist,
             # THEN the submitted 'default' choice lands for THIS group.
-            selected = scrape_form_fields(reload.text)["logging"]
-            assert isinstance(selected, str), f"the logging select renders one value, got {selected!r}"
-            _post_form(webui, _dnsbl_payload(rowid, aliasname, logging=selected))
+            _post_form(webui, _dnsbl_payload(rowid, aliasname, **block_fields("default", "default")))
             assert helpers.config_get(vm, GLOBAL_LOG_MODE_CFG) == "default", (
                 "a valid category_edit.php Save on a legacy no-override system must run the "
                 "upgrade facade -> Default policy"
             )
-            assert helpers.config_get(vm, GLOBAL_LOG_CFG) == "disabled_log", (
-                "a valid Save on a legacy no-override system must migrate the shared mechanism to 'disabled_log'"
-            )
-            assert helpers.config_get(vm, f"{base}/logging") == "default", (
+            assert stored_block(vm, _SETTINGS) == ("null", "on"), "the save must convert the global setting too"
+            assert not helpers.config_get_state(vm, FORMER_GLOBAL_CFG)[0], "the former global cell must go"
+            assert stored_block(vm, base) == ("default", "default"), (
                 "the facade-then-write ordering must land the submitted 'default' choice for this group"
             )
 
             # (4) A LATER explicit re-selection stays explicit -- no re-projection on POST.
-            _post_form(webui, _dnsbl_payload(rowid, aliasname, logging="nxdomain"))
-            assert helpers.config_get(vm, f"{base}/logging") == "nxdomain", (
+            _post_form(webui, _dnsbl_payload(rowid, aliasname, **block_fields("nxdomain", "off")))
+            assert stored_block(vm, base) == ("nxdomain", "off"), (
                 "an explicit re-selection through the current-schema form must persist literally, "
                 "never silently coerced back to 'default' by the (by-now-irrelevant) legacy projection"
             )
@@ -455,27 +360,11 @@ def test_legacy_group_unchanged_save_migrates_marker_and_persists_default_token(
 def test_legacy_group_explicit_save_migrates_marker_and_survives_next_get(
     webui: WebUI, smoke_vm: helpers.SmokeVM
 ) -> None:
-    """Main's counterexample, proven directly: WITHOUT the facade running on
-    the group's own explicit-choice Save, the legacy flag would stay TRUE
-    after the user picks a mechanism, so the NEXT GET would project that fresh
-    explicit choice back to 'default' (as if it had never been made) and a
-    later real migration would silently RECONVERT it -- violating "an
-    explicit choice is never reconverted". The discriminating case is the
-    FIRST save on a still-legacy group being the EXPLICIT choice itself
-    (not preceded by an 'unchanged/default' save, unlike the sibling test).
+    """The first save of a group on a box from before #3288 can be an explicit choice, and it stays one.
 
-    1. A raw legacy group is seeded WITHOUT going through the app; system
-       stays legacy (marker absent) through the seed.
-    2. The group's FIRST-EVER Save is an EXPLICIT 'nxdomain' choice --
-       skipping any 'default' round-trip entirely.
-    3. Assert immediately: the facade ran (marker now 'default', shared
-       mechanism now 'disabled_log' -- the grandfather values) AND the group's own
-       'logging' is the just-submitted 'nxdomain', not overwritten by the
-       facade's "convert legacy groups to default" migration rule (the
-       submitted current-schema choice is written AFTER the facade run).
-    4. A FRESH, SEPARATE GET of the same group must STILL render 'nxdomain'
-       selected -- proving the marker flip actually took effect (no residual
-       legacy projection re-masking the user's explicit choice as 'Default').
+    The save converts the settings and every group first and stores the posted choice after that, so the conversion does
+    not overwrite it, and a fresh GET still shows it: without the conversion the box would stay one from before #3288,
+    where the choice reads as ``default``.
     """
     vm = smoke_vm
     rowid = _free_rowid(vm, CFG_DNSBL)
@@ -486,18 +375,16 @@ def test_legacy_group_explicit_save_migrates_marker_and_survives_next_get(
             _seed_raw_legacy_dnsbl_group(vm, rowid, aliasname)
 
             # (2) The FIRST save on this still-legacy group is the explicit choice.
-            _post_form(webui, _dnsbl_payload(rowid, aliasname, logging="nxdomain"))
+            _post_form(webui, _dnsbl_payload(rowid, aliasname, **block_fields("nxdomain", "off")))
 
             # (3) The facade ran, and the explicit choice was preserved (written AFTER it).
             assert helpers.config_get(vm, GLOBAL_LOG_MODE_CFG) == "default", (
                 "an explicit Save on a still-legacy group must ALSO run the upgrade facade -> Default policy "
                 "(otherwise the legacy flag never flips and the next GET mis-projects this exact choice)"
             )
-            assert helpers.config_get(vm, GLOBAL_LOG_CFG) == "disabled_log", (
-                "the facade must persist the no-override grandfather shared mechanism ('disabled_log')"
-            )
-            assert helpers.config_get(vm, f"{base}/logging") == "nxdomain", (
-                "the group's own explicit 'nxdomain' choice must survive the facade run -- the facade's "
+            assert stored_block(vm, _SETTINGS) == ("null", "on"), "the save must convert the global setting too"
+            assert stored_block(vm, base) == ("nxdomain", "off"), (
+                "the group's own explicit choice must survive the facade run -- the facade's "
                 "'convert legacy groups to default' rule must not clobber the choice being submitted "
                 "in this very request"
             )
@@ -505,13 +392,7 @@ def test_legacy_group_explicit_save_migrates_marker_and_survives_next_get(
             # (4) A FRESH GET still renders the explicit choice -- the marker flip stuck.
             reload = webui.get(CATEGORY_PAGE, params={"type": "dnsbl", "rowid": str(rowid)})
             assert not looks_like_login_page(reload.text), "reload GET returned the login form"
-            assert _logging_selected(reload.text, "nxdomain"), (
-                "a fresh GET after the explicit save must still render 'nxdomain' selected -- if the marker "
-                "never flipped, the (by-now-stale) legacy projection would wrongly re-render this as 'default'"
-            )
-            assert not _logging_selected(reload.text, "default"), (
-                "the explicit choice must not be visually reverted to 'default' on the next GET"
-            )
+            assert selected_block(reload.text) == ("nxdomain", "off"), "the explicit choice must not read as 'default'"
         finally:
             _del_rowid(vm, CFG_DNSBL, rowid)
 
@@ -520,15 +401,15 @@ def test_legacy_group_explicit_save_migrates_marker_and_survives_next_get(
 def test_catalog_feed_append_preserves_existing_group_mode(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
     """Adding a feed to an existing group must not apply the new-group default."""
     vm = smoke_vm
-    with _alias_name_parked(vm, CFG_DNSBL, "Ads"), _dnsbl_policy(vm, mode="default", mechanism="disabled_log"):
+    with _alias_name_parked(vm, CFG_DNSBL, "Ads"), dnsbl_policy(vm, mode="default", block=("null", "on")):
         rowid = _free_rowid(vm, CFG_DNSBL)
         try:
-            _post_form(webui, _dnsbl_payload(rowid, "Ads", logging="nxdomain_log"))
+            _post_form(webui, _dnsbl_payload(rowid, "Ads", **block_fields("nxdomain", "on")))
             response = webui.get(_ADD_DNSBL_PAGE)
             assert response.ok and not looks_like_login_page(response.text), "catalog append GET failed"
             fields = scrape_form_fields(response.text)
             assert fields["rowid"] == str(rowid), "catalog add must reuse the existing group"
-            assert fields["logging"] == "nxdomain_log", "catalog add must preserve the existing group's mode"
+            assert selected_block(response.text) == ("nxdomain", "on"), "catalog add must keep the group's own choices"
         finally:
             _del_rowid(vm, CFG_DNSBL, rowid)
 
@@ -550,7 +431,7 @@ def test_a_catalog_feed_goes_to_the_group_of_its_category_or_to_a_new_one(
         found = {"type": "dnsbl", "act": "add", "atype": feed, "category": "cat.dnsbl.ads"}
         return _form(webui, CATEGORY_PAGE, found | into)
 
-    with _alias_name_parked(vm, CFG_DNSBL, "Ads"), _dnsbl_policy(vm, mode="default", mechanism="disabled_log"):
+    with _alias_name_parked(vm, CFG_DNSBL, "Ads"), dnsbl_policy(vm, mode="default", block=("null", "on")):
         free = _free_rowid(vm, CFG_DNSBL)
         try:
             form = add(_STEVENBLACK)
@@ -585,10 +466,10 @@ def test_catalog_feed_add_form_carries_the_existing_groups_name_and_its_save_is_
     Then:  the form edits that group's row and carries its stored name, and the save is accepted
     """
     vm = smoke_vm
-    with _alias_name_parked(vm, CFG_DNSBL, "Ads"), _dnsbl_policy(vm, mode="default", mechanism="disabled_log"):
+    with _alias_name_parked(vm, CFG_DNSBL, "Ads"), dnsbl_policy(vm, mode="default", block=("null", "on")):
         rowid = _free_rowid(vm, CFG_DNSBL)
         try:
-            _post_form(webui, _dnsbl_payload(rowid, "Ads", logging="nxdomain_log"))
+            _post_form(webui, _dnsbl_payload(rowid, "Ads", **block_fields("nxdomain", "on")))
             form = _form(webui, CATEGORY_PAGE, {"type": "dnsbl", "act": "add", "atype": _STEVENBLACK})
             assert form["rowid"] == str(rowid), "before-state: the add form edits the stored group"
             loaded = form["aliasname_loaded"]

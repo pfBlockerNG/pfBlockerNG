@@ -94,9 +94,9 @@ func TestASharedDNSBLFeedIsInEachOfItsGroups(t *testing.T) {
 		uses("UT1", "unbound", "", entryOf("category", "ut1/mixed-adult", "deny")),
 		uses("Off", "Disabled", "", entryOf("feed", "id-a", "deny")),
 	}, map[string]any{"groups": []any{
-		map[string]any{"name": "Block", "logging": "nxdomain", "primary": false, "top1mFilter": true},
-		map[string]any{"name": "Allow", "logging": "disabled_log", "primary": false, "top1mFilter": false},
-		map[string]any{"name": "UT1", "logging": "nodata", "primary": true, "top1mFilter": false}}})
+		map[string]any{"name": "Block", "blockResponse": "nxdomain", "logBlocks": false, "primary": false, "top1mFilter": true},
+		map[string]any{"name": "Allow", "blockResponse": "null", "logBlocks": true, "primary": false, "top1mFilter": false},
+		map[string]any{"name": "UT1", "blockResponse": "nodata", "logBlocks": false, "primary": true, "top1mFilter": false}}})
 	out := buildDNSBL(t, s, DNSBLInput{Settings: settings, Changed: map[string]bool{"id-a": true}})
 	want := []manifestFeed{
 		{"UT1_mixed_adult", "DNSBL_UT1", "6", "feed", "deny", false},

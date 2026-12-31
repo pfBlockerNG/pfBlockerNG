@@ -1376,19 +1376,26 @@ function pfb_cfg_registry(): array
 			'no_grandfather' => 'ADR-59 Cloudflare Radar credential; new 4.0 field, \'\' = none',
 		],
 
-		// issue #3288: the selected CONCRETE mechanism -- one of the six tokens;
-		// never '' or 'default' (that's dnsbl/global_log_mode below). Default
-		// 'disabled_log', for fresh and existing installs alike.
-		'dnsbl/global_log' => [
-			'default'       => 'disabled_log',
+		// issue #6583: how a blocked name is answered, one of PFB_DNSBL_BLOCK_RESPONSES, and whether the block is logged, `on` or `off`
+		// (never ''). pfb_dnsbl_block_migrate() splits the one setting `global_log` of an earlier version before this pass seeds them.
+		'dnsbl/block_response' => [
+			'default'       => 'null',
 			'read_adapter'  => NULL,
 			'write_adapter' => NULL,
 			'sync'          => 'policy',
-			'grandfather'   => [PFB_GF_ABSENT => 'disabled_log', '' => 'disabled_log'],
+			'grandfather'   => [PFB_GF_ABSENT => 'null', '' => 'null'],
 		],
 
-		// issue #3288: Default (groups may inherit the mechanism above) or
-		// Override (every group is forced onto it). Existing installs' mode is
+		'dnsbl/block_log' => [
+			'default'       => 'on',
+			'read_adapter'  => NULL,
+			'write_adapter' => NULL,
+			'sync'          => 'policy',
+			'grandfather'   => [PFB_GF_ABSENT => 'on', '' => 'on'],
+		],
+
+		// issue #3288: Default (groups may inherit the two above) or
+		// Override (every group is forced onto them). Existing installs' mode is
 		// derived by pfb_dnsbl_policy_migrate() -- a cross-key seed, see EXCEPTIONS.
 		'dnsbl/global_log_mode' => [
 			'default'       => 'default',
@@ -3753,7 +3760,7 @@ function pfb_category_ids_row(mixed $token): ?int {
  * index now ('aliasname' as stored: a GeoIP row is its continent), refuses the whole update. Rows the request does not mention are
  * not judged.
  *
- * @param array<mixed> $post_data parsed `postdata`: 'action-N', 'cron-N', 'logging-N' / 'aliaslog-N' fields, 'aliasname-N' names
+ * @param array<mixed> $post_data parsed `postdata`: 'action-N', 'cron-N', 'block_response-N' and 'block_log-N' / 'aliaslog-N' fields, 'aliasname-N' names
  * @param array<mixed> $post_ids  parsed `ids`: ['ids' => [position => 'rN']]; an entry that is not `rN` is not a row here: the reorder refuses it
  * @param array<mixed> $rowdata   the groups as stored now, by row index
  * @return list<string> one error per such row, in row order
@@ -3762,7 +3769,7 @@ function pfb_category_update_identity_errors(array $post_data, array $post_ids, 
 	$rows = array();
 	foreach (array_keys($post_data) as $key) {
 		$field = explode('-', (string) $key);
-		if (count($field) === 2 && in_array($field[0], array('action', 'cron', 'logging', 'aliaslog'), TRUE) && ctype_digit($field[1])) {
+		if (count($field) === 2 && in_array($field[0], array('action', 'cron', 'block_response', 'block_log', 'aliaslog'), TRUE) && ctype_digit($field[1])) {
 			$rows[(int) $field[1]] = TRUE;
 		}
 	}

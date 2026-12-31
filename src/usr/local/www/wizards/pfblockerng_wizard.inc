@@ -225,7 +225,8 @@ function step2_submitphpaction() {
 function pfb_wizard_dnsbl_section(): array {
 	$registry = pfb_cfg_registry();
 	return array('pfb_dnsbl' => 'on',
-		'global_log_mode' => $registry['dnsbl/global_log_mode']['default'], 'global_log' => $registry['dnsbl/global_log']['default']);
+		'global_log_mode' => $registry['dnsbl/global_log_mode']['default'], 'block_response' => $registry['dnsbl/block_response']['default'],
+		'block_log' => $registry['dnsbl/block_log']['default']);
 }
 
 /**
@@ -243,7 +244,7 @@ function pfb_wizard_group(string $gtype, string $name, array $info): array {
 		$items[] = array('kind' => 'feed', 'state' => 'Enabled', 'feed' => $feed['id']) + ($gtype === 'dnsbl' ? array('action' => 'Deny') : array());
 	}
 	return array($feeds, array('aliasname' => $name, 'description' => $info['description'] ?? '')
-		+ ($gtype === 'dnsbl' ? array('action' => 'unbound', 'logging' => 'default', 'order' => 'default') : array('action' => 'Deny_Outbound', 'aliaslog' => 'enabled'))
+		+ ($gtype === 'dnsbl' ? array('action' => 'unbound', 'block_response' => 'default', 'block_log' => 'default', 'order' => 'default') : array('action' => 'Deny_Outbound', 'aliaslog' => 'enabled'))
 		+ array('item' => $items));
 }
 

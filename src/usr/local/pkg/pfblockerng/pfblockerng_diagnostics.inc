@@ -44,7 +44,7 @@ final class PfbDiagExport
 			pfb_require_converter_scripts pfb_metrics_export pfb_metrics_client_ip pfb_alias_delta_mode pfb_alias_delta_batch pfb_quiet_hours
 			pfb_syntax_highlight log_syslog pfb_wizard_skip pfb_dns_listen_vip pfb_dns_listen_vip_only pfb_dns_listen_vip4 pfb_dns_listen_vip6
 			pfb_dns_listen_interface
-			pfb_dnsbl top1m_enable top1m_source top1m_count top1m_inclusion global_log global_log_mode pfb_dnsbl_parse_mode pfb_py_reply pfb_idn
+			pfb_dnsbl top1m_enable top1m_source top1m_count top1m_inclusion block_response block_log global_log_mode pfb_dnsbl_parse_mode pfb_py_reply pfb_idn
 			pfb_idn_block_malicious pfb_idn_escalate_suspicious pfb_regex_cap pfb_cname tld_allow pfb_psl_include_private
 			pfb_psl_allow_private pfb_psl_feed_private_policy pfb_psl_feed_icann_policy tld_allow_sort tld_allow_gtld tld_allow_cctld tld_allow_itld
 			tld_allow_bgtld pfb_gp action pfb_control pfb_control_legacy pfb_py_cache_max tld_wildcard aliaslog dnsbl_redir dnsbl_redir_int
@@ -70,7 +70,7 @@ final class PfbDiagExport
 			schedule_override schedule_weekday schedule_hour schedule_minute config.id config.name item.name kind code asn provider category
 			blacklist_enable blacklist_lang blacklist_freq blacklist_logging blacklist_selected title xml size selected
 			sets.id values.name headers.name credentialSets.id rows.id groups.name feeds.id feeds.name entries.ref entries.name categoryProviders.id appsecFailureAction appsecTimeout
-			captchaProvider logLevel idnMode pslFeedIcannPolicy pslFeedPrivatePolicy etHeader countryProvider asnProvider maxmindLocale top1mProvider postScript
+			captchaProvider logLevel blockResponse idnMode pslFeedIcannPolicy pslFeedPrivatePolicy etHeader countryProvider asnProvider maxmindLocale top1mProvider postScript
 			preScript catalogFeed content updateFrequency feedCatalogUpdates countriesV4.code countriesV6.code listClass script when applyWindow dnsblParseMode clearDnsblCounters clearIpCounters
 			ddrDoH443Interfaces dohInterfaces dohPort dohPort6 doqInterfaces doqPort doqPort6 dotInterfaces dotPort dotPort6 interfaces mode servers
 			transport ztaExempt ztaInterfaces ztaMode cnameValidation
