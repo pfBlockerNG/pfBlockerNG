@@ -1092,6 +1092,21 @@ def test_general_page_omits_retired_keep_upgrade_toggle(webui: WebUI, php_error_
     assert 'name="pfb_keep_on_upgrade"' not in body, "the removed pfb_keep_on_upgrade toggle still renders (#697)"
 
 
+def test_general_page_lists_the_steps_that_download_all_feeds_again(webui: WebUI) -> None:
+    """The help of Keep Settings gives the steps as a numbered list, with the names of the Update page (#6749)."""
+    resp = webui.get(_GENERAL_PAGE)
+    result = evaluate_render(_GENERAL_PAGE, resp.status_code, resp.text, ("General Settings",))
+    assert result.ok, f"General page render oracle failed: {result.detail}"
+    steps = (
+        "<ol><li>Open <strong>Update</strong>.</li>"
+        "<li>Set <strong>Run Scope</strong> to <strong>Both</strong>.</li>"
+        "<li>Turn on <strong>Process Again</strong>.</li>"
+        "<li>Set <strong>Force download</strong> to <strong>All feeds</strong>.</li>"
+        "<li>Click <strong>Run Now</strong>.</li></ol>"
+    )
+    assert steps in resp.text, f"General page: expected the help to hold {steps!r}, actual: it does not"
+
+
 def test_general_page_renders_ip_parse_error_log_row(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:  # noqa: ARG001
     """issue #1004 Step 1: the General page's Log Settings 'IP' group gains a 'Parse
     Error' row (``log_max_ip_parse_err`` / ``log_max_days_ip_parse_err``), the plumbing
