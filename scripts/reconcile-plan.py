@@ -7,7 +7,7 @@ go in; a list of actions comes out. The workflow executes them:
   republish       — switch (optionally) + pfSense-upgrade + republish the family
                     tag (image-refresh.yml direct leg, from == family; a unified
                     pfSense image is rebuilt from the CE image named in "from",
-                    and only when a newer build is offered; also its first publish)
+                    and published only when its build is newer; also its first publish)
   publish_new     — first publish of a merged-but-unbuilt matrix entry (direct
                     leg, from = newest published stable family, to = family)
   matrix_pr_add   — propose a matrix entry for a repo branch whose family the
@@ -213,7 +213,7 @@ def plan(
             add({"type": "matrix_pr_ga_flip", "family": family})
 
     # Rule: the branch list names no build, so a prerelease that moved on looks the same. Offer every
-    # unified image for a rebuild each day; image-upgrade.sh --if-newer compares the builds.
+    # unified image for a rebuild each day; image-upgrade.sh --if-newer upgrades and compares the builds.
     if channel == "pfSense":
         for fam in sorted(matrix_families, key=version_key):
             offered = [b for b in all_branches if b["family"] == fam]

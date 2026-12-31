@@ -1,68 +1,117 @@
 #shellcheck shell=sh
 # image_upgrade_if_newer_spec.sh -- the tracker rebuilds the unified pfSense image from the CE image
-# every day with --if-newer (issue #4491). A rebuild must stop when the tag already holds the offered
-# build, and must never report success when the box says that it is current on a branch of a newer version.
+# every day with --if-newer (issue #4491). The image must record the build that is installed on it: the
+# update check runs with the old version's tool and can name an older build. On 2026-12-22 it offered
+# 26.10.b.20261214.2139 and the finished image held 26.10.r.20261218.1846. A rebuild must publish only a
+# newer build, and must never report success when the box denies the upgrade that was planned.
 #
-# Hermetic: runs the shipped block with a stub oras; no VM.
+# Hermetic: runs the shipped blocks and the shipped push call with stubs; no VM.
 
 Describe 'image-upgrade.sh --if-newer'
   SCRIPT="${PFB_ROOT}/scripts/image-upgrade.sh"
-  AVAILABLE='>>> Updating repositories metadata...done.
-26.10.r.20261229.1131 version of pfSense is available'
+  OLD=26.10.b.20261214.2139 INSTALLED=26.10.r.20261218.1846 NEW=26.10.r.20261229.1131
+  CURRENT='Your system is up to date'
 
-  # run_check IF_NEWER PUBLISHED_BUILD CHECK_OUTPUT DECISION [TO]
-  run_check() {
-    PFB_PUBLISHED="$2" sh -c '
+  # refresh IF_NEWER MANIFEST OFFERED|CURRENT INSTALLED DECISION [TO]
+  refresh() {
+    PFB_MANIFEST="$2" PFB_INSTALLED="$4" sh -c '
       set -e
       log() { printf "==> %s\n" "$*"; }
+      warn() { printf "WARNING: %s\n" "$*" >&2; }
       die() { printf "ERROR: %s\n" "$*" >&2; exit 1; }
       oras() {
         [ "$*" = "manifest fetch ghcr.io/example/pfsense-ce:26.10" ] || exit 9
-        [ -n "$PFB_PUBLISHED" ] || return 1
-        printf "%s\n" "$PFB_PUBLISHED"
+        [ -n "$PFB_MANIFEST" ] || return 1
+        printf "%s\n" "$PFB_MANIFEST"
+      }
+      ssh_guest() {
+        eval "set -- $*"
+        case "$1 $2 $3" in
+          "pkg query %v") [ "$4" = pfSense ] && [ -n "$PFB_INSTALLED" ] && printf "%s\r\n" "$PFB_INSTALLED" ;;
+          "pkg version -t")
+            # b < r and dates sort as text, which is enough for the builds used here
+            if [ "$4" = "$5" ]; then echo "="
+            elif [ "$(printf "%s\n" "$4" "$5" | LC_ALL=C sort | head -1)" = "$4" ]; then echo "<"
+            else echo ">"; fi ;;
+          *) exit 9 ;;
+        esac
       }
       . "$(dirname "$1")/image-lib.sh"
+      image_oci_push() { printf "PUBLISHES build=%s\n" "$8"; }
+      block() { eval "$(sed -n "/^# $2 BEGIN/,/^# $2 END/p" "$1")"; }
       IMAGE=ghcr.io/example/pfsense-ce OLD_VER=2.9.2-RELEASE BRANCH=26.10
-      IF_NEWER=$2 UPGRADE_CHECK=$3 _decision=$4 TO=$5
-      eval "$(sed -n "/^# pfb_nothing_new BEGIN/,/^# pfb_nothing_new END/p" "$1")"
-      printf "CONTINUES offered=%s\n" "$OFFERED_BUILD"
-    ' _ "$SCRIPT" "$1" "$3" "$4" "${5:-26.10}"
+      IF_NEWER=$2 _decision=$4 TO=$5 TAG=$5 SKIP_OS_UPGRADE=0
+      [ "$_decision" != skip-os ] || SKIP_OS_UPGRADE=1
+      UPGRADE_CHECK=$3
+      case "$3" in 2*) UPGRADE_CHECK="$3 version of pfSense is available" ;; esac
+      OUT= ARTIFACT_TYPE= DESCRIPTION= QCOW_NAME= NEW_VER=26.10-RC
+      block "$1" pfb_nothing_new
+      block "$1" pfb_installed_build
+      eval "$(grep "^image_oci_push " "$1")"
+    ' _ "$SCRIPT" "$1" "$3" "$5" "${6:-26.10}"
   }
   manifest() { printf '{"annotations":{"io.github.pfblockerng.pfsense-build":"%s"}}' "$1"; }
 
-  It 'stops when the tag already holds the offered build'
-    When call run_check 1 "$(manifest 26.10.r.20261229.1131)" "$AVAILABLE" run-os
+  It 'records the installed build, not the offered one'
+    When call refresh 1 '{"annotations":{}}' "$OLD" "$INSTALLED" run-os
     The status should be success
-    The output should include 'nothing to publish'
-    The output should not include 'CONTINUES'
+    The output should equal "PUBLISHES build=$INSTALLED"
   End
 
-  It 'continues when the tag holds another build'
-    When call run_check 1 "$(manifest 26.10.r.20261218.1846)" "$AVAILABLE" run-os
+  It 'publishes a newer build although the offer names the recorded one'
+    When call refresh 1 "$(manifest "$OLD")" "$OLD" "$NEW" run-os
     The status should be success
-    The output should equal 'CONTINUES offered=26.10.r.20261229.1131'
+    The output should equal "PUBLISHES build=$NEW"
   End
 
-  It 'continues when the tag does not say which build it holds'
-    When call run_check 1 '{"annotations":{}}' "$AVAILABLE" run-os
+  It 'publishes nothing when the tag already holds the installed build, whatever the offer names'
+    When call refresh 1 "$(manifest "$INSTALLED")" "$OLD" "$INSTALLED" run-os
     The status should be success
-    The output should equal 'CONTINUES offered=26.10.r.20261229.1131'
+    The output should include "already holds build $INSTALLED"
+    The output should not include 'PUBLISHES'
   End
 
-  It 'continues when the tag cannot be read'
-    When call run_check 1 '' "$AVAILABLE" run-os
+  It 'never replaces a newer build with an older one'
+    When call refresh 1 "$(manifest "$INSTALLED")" "$OLD" "$OLD" run-os
     The status should be success
-    The output should equal 'CONTINUES offered=26.10.r.20261229.1131'
+    The output should include "already holds build $INSTALLED"
+    The output should not include 'PUBLISHES'
   End
 
-  It 'rebuilds the same build without --if-newer'
-    When call run_check 0 "$(manifest 26.10.r.20261229.1131)" "$AVAILABLE" run-os
+  It 'publishes when the tag cannot be read'
+    When call refresh 1 '' "$OLD" "$INSTALLED" run-os
     The status should be success
-    The output should equal 'CONTINUES offered=26.10.r.20261229.1131'
+    The output should equal "PUBLISHES build=$INSTALLED"
+  End
+
+  It 'publishes the same build again without --if-newer'
+    When call refresh 0 "$(manifest "$INSTALLED")" "$OLD" "$INSTALLED" run-os
+    The status should be success
+    The output should equal "PUBLISHES build=$INSTALLED"
+  End
+
+  It 'publishes updated packages of the same build'
+    When call refresh 1 "$(manifest "$INSTALLED")" "$CURRENT" "$INSTALLED" skip-os
+    The status should be success
+    The output should equal "PUBLISHES build=$INSTALLED"
+  End
+
+  It 'records nothing when the installed build cannot be read'
+    When call refresh 0 '' "$OLD" '' run-os
+    The status should be success
+    The output should equal 'PUBLISHES build='
+    The stderr should include 'could not read'
+  End
+
+  It 'fails with --if-newer when the installed build cannot be read'
+    When call refresh 1 "$(manifest "$OLD")" "$OLD" '' run-os
+    The status should be failure
+    The stderr should include 'could not read'
+    The output should equal ''
   End
 
   It 'fails when the box is current although the target is another version'
-    When call run_check 1 '' 'Your system is up to date' nothing-to-publish
+    When call refresh 0 '' "$CURRENT" "$INSTALLED" nothing-to-publish
     The status should be failure
     The stderr should include '26.10'
     The output should equal ''
@@ -70,24 +119,21 @@ Describe 'image-upgrade.sh --if-newer'
 
   # The tracker saw a newer build and the box denies it: Plus 26.07 stayed behind for two weeks this way
   It 'fails when a planned refresh of the same version finds nothing'
-    When call run_check 1 '' 'Your system is up to date' nothing-to-publish 2.9
+    When call refresh 1 '' "$CURRENT" "$INSTALLED" nothing-to-publish 2.9
     The status should be failure
     The stderr should include '2.9'
     The output should equal ''
   End
 
-  # Without the record, --if-newer would rebuild and publish the same build every day
-  It 'takes the option and records the offered build on the published image'
-    option() { grep -c '^        --if-newer)  *FORCE=1; IF_NEWER=1; shift ;;$' "$SCRIPT"; }
-    pushed() { grep -c '^image_oci_push .* "\$NEW_VER" "\$OFFERED_BUILD"$' "$SCRIPT"; }
-    When call sh -c "echo $(option) $(pushed)"
-    The output should equal '1 1'
-  End
-
   It 'still reports nothing to publish for an operator refresh of the same version'
-    When call run_check 0 '' 'Your system is up to date' nothing-to-publish 2.9
+    When call refresh 0 '' "$CURRENT" "$INSTALLED" nothing-to-publish 2.9
     The status should be success
     The output should include 'nothing to publish'
-    The output should not include 'CONTINUES'
+    The output should not include 'PUBLISHES'
+  End
+
+  It 'takes the option'
+    When call grep -c '^        --if-newer)  *FORCE=1; IF_NEWER=1; shift ;;$' "$SCRIPT"
+    The output should equal 1
   End
 End

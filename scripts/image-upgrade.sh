@@ -149,9 +149,9 @@
 #                    only the ABI-vs-kernel self-consistency check applies.
 #   --keep           keep the work dirs (image copies, console log) afterwards
 #   --force          overwrite the target tag if it already exists
-#   --if-newer       like --force, but exit 0 without publishing when the target tag
-#                    already records the pfSense build that is on offer, and fail
-#                    when the box finds neither an upgrade nor a package update
+#   --if-newer       like --force, but exit 0 without publishing when the upgrade gave no
+#                    newer pfSense build than the target tag records, and fail when the
+#                    box finds neither an upgrade nor a package update
 #
 # Auth: as in image-publish.sh (local oras login, or SMOKE_GHCR_USER/SMOKE_GHCR_TOKEN).
 
@@ -1163,7 +1163,6 @@ fi
 # or /etc/version already moved by pkg (BETA->RC), -> publish without
 # pfSense-upgrade or the version-change poll.
 _post_pkg_ver=""
-UPGRADE_CHECK=""
 if [ "$PKG_WAS_UPGRADED" -eq 1 ]; then
     _post_pkg_ver=$(ssh_guest 'cat /etc/version' 2>/dev/null | tr -d '\r' || true)
 fi
@@ -1183,12 +1182,6 @@ if [ "$_decision" = fail-closed ]; then
     die "post-apply version probe empty; not publishing a guess at '${OLD_VER}'"
 fi
 # pfb_nothing_new BEGIN
-# The offered build is the only name of a prerelease build: /etc/version stays the same (issue #4491).
-OFFERED_BUILD=$(printf '%s\n' "$UPGRADE_CHECK" | tr -d '\r' | sed -n 's/^\([0-9A-Za-z._-]*\) version of pfSense is available.*/\1/p' | tail -1)
-if [ "$IF_NEWER" -eq 1 ] && [ -n "$OFFERED_BUILD" ] && [ "$OFFERED_BUILD" = "$(image_published_build "${IMAGE}:${TO}")" ]; then
-    log "${IMAGE}:${TO} already holds build ${OFFERED_BUILD}; nothing to publish."
-    exit 0
-fi
 if [ "$_decision" = nothing-to-publish ]; then
     # The tracker saw a newer build, or the target is another version: "up to date" contradicts both,
     # and success here would leave the old image in place.
@@ -1279,6 +1272,32 @@ done
 # --- wait until the upgrade is permanent on disk (issue #1858) -------------
 pfb_promote_be
 
+# pfb_installed_build BEGIN
+# --- read the installed build; stop when it is not newer (issue #4491) ------
+# /etc/version says 26.10-RC for every release candidate; the version of the pfSense package names the build.
+# The build that the update check offered is no substitute: that check runs with the old version's tool. On
+# 2026-12-22 it offered 26.10.b.20261214.2139, and the upgrade installed 26.10.r.20261218.1846.
+BUILD=$(ssh_guest "pkg query '%v' pfSense" 2>/dev/null | tr -d '\r')
+case "$BUILD" in
+    '' | *[!0-9A-Za-z._,-]*)
+        [ "$IF_NEWER" -eq 0 ] || die "could not read the installed pfSense build, so it cannot be compared"
+        warn "could not read the installed pfSense build; publishing without a record of it"
+        BUILD="" ;;
+esac
+if [ "$IF_NEWER" -eq 1 ] && [ "$SKIP_OS_UPGRADE" -eq 0 ]; then
+    PUBLISHED_BUILD=$(image_published_build "${IMAGE}:${TAG}")
+    if [ -n "$PUBLISHED_BUILD" ]; then
+        case "$(ssh_guest "pkg version -t '$BUILD' '$PUBLISHED_BUILD'" 2>/dev/null | tr -d '\r')" in
+            '>') ;;
+            '=' | '<')
+                log "${IMAGE}:${TAG} already holds build ${PUBLISHED_BUILD}, and the upgrade gave ${BUILD}; nothing to publish."
+                exit 0 ;;
+            *) die "could not compare build ${BUILD} with the published ${PUBLISHED_BUILD}" ;;
+        esac
+    fi
+fi
+# pfb_installed_build END
+
 # --- optional: gather box facts for the activation PR (issue #1837) --------
 # Best-effort: the publish must not depend on it.
 if [ -n "$FACTS_OUT" ]; then
@@ -1334,7 +1353,7 @@ log "pushing ${IMAGE}:${TAG} (local oras)"
 # Shared push — identical to image-publish.sh --type ${TYPE} ${TAG} (same image
 # ref, qcow2 title, description and artifact-type). NEW_VER stamps the full
 # pfSense version annotation the tracker's patch/GA detection compares against;
-# OFFERED_BUILD the exact build, empty for a refresh of packages only.
-image_oci_push "$OUT" "$IMAGE" "$TAG" "$ARTIFACT_TYPE" "$DESCRIPTION" "$QCOW_NAME" "$NEW_VER" "$OFFERED_BUILD"
+# BUILD the exact build, which --if-newer compares.
+image_oci_push "$OUT" "$IMAGE" "$TAG" "$ARTIFACT_TYPE" "$DESCRIPTION" "$QCOW_NAME" "$NEW_VER" "$BUILD"
 
 log "done. ${IMAGE}:${TAG} published; ${IMAGE}:${FROM} kept."
