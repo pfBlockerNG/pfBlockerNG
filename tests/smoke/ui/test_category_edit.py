@@ -235,12 +235,15 @@ def test_a_group_keeps_all_that_is_set_on_its_form(webui: WebUI, smoke_vm: helpe
     entries = {
         **new_source("192.0.2.1\n198.51.100.0/24 # a network", "smkadv_typed"),
         **{"entry-1": "country|NL", "name-1": "smk_NL", "state-1": "Disabled"},
-        **{"entry-2": "asn|AS64500", "name-2": "smk_AS64500", "state-2": "Disabled"},
+        **{"entry-2": "asn|AS3320", "name-2": "smk_AS3320", "state-2": "Disabled"},
     }
     try:
         _mk_alias(vm, "smkadvport", "port", "8080")
         _mk_alias(vm, "smkadvnet", "network", "192.0.2.0/24")
-        _post_form(webui, _ipv4_payload(rowid, "smkadv", sort="no-sort", **rules, **entries))
+        payload = _ipv4_payload(rowid, "smkadv", sort="no-sort", **rules, **entries)
+        # Issue #6638: AS64500 is for documentation, so no ASN data has it.
+        _post_form(webui, payload | {"entry-2": "asn|AS64500"}, expect_rejection="AS64500 is not in the ASN data")
+        _post_form(webui, payload)
 
         group = _stored(vm, f"{CFG_IPV4}/{rowid}")
         assert {key: group.get(key) for key in rules} == rules
@@ -249,7 +252,7 @@ def test_a_group_keeps_all_that_is_set_on_its_form(webui: WebUI, smoke_vm: helpe
         assert [(e["kind"], e["state"], e.get("feed", e.get("code", e.get("asn")))) for e in group["item"]] == [
             ("feed", "Enabled", source["id"]),
             ("country", "Disabled", "NL"),
-            ("asn", "Disabled", "AS64500"),
+            ("asn", "Disabled", "AS3320"),
         ]
 
         _post_form(webui, {"type": "ipv4", "rowid": str(rowid)})

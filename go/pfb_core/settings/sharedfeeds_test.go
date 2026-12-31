@@ -33,9 +33,24 @@ func sharedStore(t *testing.T) *Store {
 func saveShared(t *testing.T, st *Store, id, value string) []string {
 	t.Helper()
 	_, err := st.Save(t.Context(), changes(t, fmt.Sprintf(`{%q: %s}`, id, value)))
+	return refusals(t, "Save", id, err)
+}
+
+// dryRunShared is saveShared without the write.
+func dryRunShared(t *testing.T, st *Store, id, value string) []string {
+	t.Helper()
+	return refusals(t, "Validate", id, st.Validate(changes(t, fmt.Sprintf(`{%q: %s}`, id, value))))
+}
+
+func refusals(t *testing.T, call, id string, err error) []string {
+	t.Helper()
 	var got []string
-	for _, f := range validationErr(t, "Save", err) {
-		got = append(got, strings.TrimPrefix(f.Field, id+".")+" "+f.Code)
+	for _, f := range validationErr(t, call, err) {
+		field, within := strings.CutPrefix(f.Field, id+".")
+		if !within {
+			t.Errorf("%s names the field %q, want one of %s", call, f.Field, id)
+		}
+		got = append(got, field+" "+f.Code)
 	}
 	return got
 }
@@ -246,9 +261,24 @@ func TestANewEntryIsOneThatTheDataHas(t *testing.T) {
 		{"feeds/ipv4", groups(entry("country", "NL"), entry("asn", "AS13")), true, nil},
 	} {
 		loaded = c.loaded
+		if got := dryRunShared(t, st, c.projection, c.value); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("dry run of %s with data %t = %q, want %q (issue #6638)", c.value, c.loaded, got, c.want)
+		}
 		if got := saveShared(t, st, c.projection, c.value); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s with data %t = %q, want %q", c.value, c.loaded, got, c.want)
 		}
+	}
+}
+
+// GIVEN a store that has not read the settings of the platform yet THEN its dry run cannot tell which entry is new, and refuses none (issue #6638).
+func TestADryRunBeforeTheFirstReadTakesEveryEntry(t *testing.T) {
+	st, err := Open(t.TempDir(), Production())
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.UseData(func(_, _ string) (bool, bool) { return false, true })
+	if got := dryRunShared(t, st, "feeds/ipv4", `{"groups": [{"name": "One", "action": "Deny_Both", "entries": [{"kind": "country", "ref": "SU", "name": "nSU"}]}]}`); got != nil {
+		t.Errorf("dry run = %q, want no refusal", got)
 	}
 }
 

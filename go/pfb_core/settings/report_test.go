@@ -40,13 +40,15 @@ func TestReportedFaultsJoinTheLoadsFaults(t *testing.T) {
 }
 
 // Scenario (#1621): what the host refuses is refused at a save and at a dry run, for the projections a change names only, and
-// nothing is stored.
+// nothing is stored. At a dry run the host gets the new values as the ones before too: Core may not have read what the platform holds.
 func TestTheHostRefusesValuesThePlatformCannotHold(t *testing.T) {
 	st, err := Load(newRefreshBackend(1, map[string]map[string]any{}), Production())
 	if err != nil {
 		t.Fatal(err)
 	}
-	st.Refuse(func(id string, _, values map[string]any) []FieldError {
+	var same bool
+	st.Refuse(func(id string, before, values map[string]any) []FieldError {
+		same = reflect.DeepEqual(before, values)
 		if id == "policy/clients" && len(values["users"].([]any)) > 0 {
 			return []FieldError{{Field: "users[0].name", Message: "not here"}}
 		}
@@ -54,7 +56,14 @@ func TestTheHostRefusesValuesThePlatformCannotHold(t *testing.T) {
 	})
 	change := changes(t, `{"policy/clients":{"users":[{"name":"Ann","identifiers":[{"identifier":"192.0.2.7"}]}]}}`)
 	_, saved := st.Save(t.Context(), change)
-	for why, err := range map[string]error{"a save": saved, "a dry run": st.Validate(change)} {
+	if same {
+		t.Error("a save gave the host the new values as the ones before")
+	}
+	dry := st.Validate(change)
+	if !same {
+		t.Error("a dry run gave the host other values before than the new ones")
+	}
+	for why, err := range map[string]error{"a save": saved, "a dry run": dry} {
 		var v *ValidationError
 		if !errors.As(err, &v) || !reflect.DeepEqual(v.Fields, []FieldError{{Field: "policy/clients.users[0].name", Message: "not here"}}) {
 			t.Errorf("%s = %v, want the host's refusal", why, err)
