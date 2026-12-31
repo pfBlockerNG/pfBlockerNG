@@ -1290,6 +1290,32 @@ function pfb_core_shared_feeds_faults(mixed $value, string $projection, callable
 	return $faults;
 }
 
+/**
+ * Issue #6548: a fault for each IP group whose action $wanted changes to one that the summary refuses for its stored settings
+ * (pfb_group_action_errors()). The stored group of each is the one that the merge gives it (pfb_core_merge_keyed()); a stored action stays.
+ *
+ * @param array{feeds: list<array<string, mixed>>, groups: list<array<string, mixed>>} $wanted a value pfb_core_shared_feeds_faults() accepts
+ * @param callable(): array<string, array{string, string}> $interfaces
+ * @param array<string, string> $renamed as pfb_core_shared_feeds_merge() takes it
+ * @return list<array{field: string, message: string}>
+ */
+function pfb_core_shared_feeds_permit_faults(string $projection, array $wanted, callable $interfaces, array $renamed = []): array {
+	$groups = pfb_shared_feeds_stored($projection, 1);
+	$now = pfb_core_shared_feeds($projection, $interfaces)['groups'];
+	$faults = [];
+	$i = 0;
+	pfb_core_merge_keyed($groups, $now, $wanted['groups'], 'name', 'aliasname', static function (?int $n, array $group) use ($groups, $now, $projection, &$faults, &$i): array {
+		if ($group['action'] !== ($n === NULL ? NULL : $now[$n]['action'])) {
+			foreach (pfb_group_action_errors(substr($projection, 6), $group['action'], $n === NULL ? [] : $groups[$n]) as $open) {
+				$faults[] = ['field' => "{$projection}.groups[{$i}].action", 'message' => $open];
+			}
+		}
+		$i++;
+		return [];
+	}, $renamed);
+	return $faults;
+}
+
 /** $stored with the cells of the fields of $wanted that differ from $was, each `field => [cell, value]` of $cells; a value '' or [] is no cell. */
 function pfb_shared_cells_patch(array $stored, array $was, array $wanted, array $cells): array {
 	foreach ($cells as $field => [$cell, $value]) {

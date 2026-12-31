@@ -3676,7 +3676,7 @@ function pfb_group_action_valid(mixed $action, string $gtype): bool {
 
 /**
  * Issue #6448: why Permit Inbound or Permit Both is refused for an IP group or a continent with these stored settings, or [] when it is not.
- * Such a rule on WAN without a protocol, or with neither a port nor a destination, would let the listed addresses reach everything.
+ * Such a rule on WAN without a protocol, or with neither a port nor a destination (an inverted destination does not count), would let the listed addresses reach everything.
  *
  * @param array<string, mixed> $group
  * @return list<string>
@@ -3685,16 +3685,53 @@ function pfb_permit_inbound_errors(string $action, array $group): array {
 	if (!in_array($action, ['Permit_Inbound', 'Permit_Both'], TRUE)) {
 		return [];
 	}
-	$open = [];
-	if (in_array($group['autoproto_in'] ?? '', ['', 'any'], TRUE)) {
-		$open[] = pfb_text('group.error.permit_protocol');
-	}
+	$any = in_array($group['autoproto_in'] ?? '', ['', 'any'], TRUE);
+	$open = $any ? [pfb_text('group.error.permit_protocol')] : [];
 	// The rule takes an alias only while its box is on
 	$used = static fn(string $kind): bool => pfb_dnsbl_toggle_enabled($group["auto{$kind}_in"] ?? '') && ($group["alias{$kind}_in"] ?? '') !== '';
-	if (!$used('ports') && !$used('addr')) {
+	// Issue #6547: pfSense writes a port only for the protocols that are keys of this list. A missing protocol has its own text above.
+	$ported = $any || array_key_exists($group['autoproto_in'], get_ipprotocols('portsonly'));
+	// Issue #6588: an inverted destination is every address of a family the alias has no entry of, so it is no destination here
+	$destination = $used('addr') && !pfb_dnsbl_toggle_enabled($group['autonot_in'] ?? '');
+	if (!($used('ports') && $ported) && !$destination) {
 		$open[] = pfb_text('group.error.permit_target');
 	}
 	return $open === [] ? [] : [...$open, pfb_text('rules.permit_wan.error.impact')];
+}
+
+/**
+ * What is wrong with the firewall rules that a continent's settings $new ask for: the posted editor, or the stored settings with another action.
+ *
+ * @param array<string, mixed> $new
+ * @return list<string> plain texts
+ */
+function pfb_geoip_rule_errors(array $new): array {
+	$errors = pfb_adv_alias_field_errors($new);
+	foreach (['in' => pfb_text('rules.advanced.in.error.protocol'), 'out' => pfb_text('rules.advanced.out.error.protocol')] as $dir => $protocol) {
+		$custom = pfb_dnsbl_toggle_enabled($new["autoports_{$dir}"] ?? '') || pfb_dnsbl_toggle_enabled($new["autoaddr_{$dir}"] ?? '');
+		if ($custom && in_array($new["autoproto_{$dir}"] ?? '', ['', 'any'], TRUE)) {
+			$errors[] = $protocol;
+		}
+	}
+	$action = $new['action'] ?? '';
+	if ($action !== 'Disabled' && in_array($new['countries4'] ?? '', ['', []], TRUE) && in_array($new['countries6'] ?? '', ['', []], TRUE)) {
+		$errors[] = pfb_text('geoip.error.no_countries');
+	}
+	return [...$errors, ...pfb_permit_inbound_errors($action, $new)];
+}
+
+/**
+ * Issue #6549: why the stored IP group or continent $stored cannot change to $action: the checks of its editor.
+ * Disabled is always taken, as turning a row off must not be refused.
+ *
+ * @param array<string, mixed> $stored
+ * @return list<string> plain texts
+ */
+function pfb_group_action_errors(string $gtype, string $action, array $stored): array {
+	if ($action === 'Disabled') {
+		return [];
+	}
+	return $gtype === 'geoip' ? pfb_geoip_rule_errors(['action' => $action] + $stored) : pfb_group_rule_errors(['action' => $action] + $stored);
 }
 
 /**

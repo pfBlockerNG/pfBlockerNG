@@ -13,6 +13,7 @@ use PHPUnit\Framework\TestCase;
  */
 #[CoversFunction('pfb_core_shared_feeds')]
 #[CoversFunction('pfb_core_shared_feeds_faults')]
+#[CoversFunction('pfb_core_shared_feeds_permit_faults')]
 #[CoversFunction('pfb_core_shared_feeds_merge')]
 #[CoversFunction('pfb_ip_alias_groups')]
 final class SharedFeedsAdapterTest extends TestCase
@@ -413,6 +414,71 @@ final class SharedFeedsAdapterTest extends TestCase
 		$wanted['groups'][0]['cidrLimit'] = 24;
 		$this->save('ipv4', $wanted);
 		$this->assertSame($second, array_intersect_key(config_get_path('installedpackages/pfblockerngfeedsv4/config/1'), $second), 'the second one stays');
+	}
+
+	/** Issue #6548: a write that changes a group's action to an inbound permit gets the check of the pages, on the stored advanced settings. */
+	public function testAChangeToAnInboundPermitThatThePagesRefuseIsAFaultOfTheAction(): void
+	{
+		$GLOBALS['config']['aliases']['alias'] = [['name' => 'Ports', 'type' => 'port']];
+		$closed = ['autoproto_in' => 'tcp', 'autoports_in' => 'on', 'aliasports_in' => 'Ports'];
+		self::store('ipv4', [self::feed(self::A, 'A')], [self::group('Open', [self::ref(self::A)]), self::group('Closed', [self::ref(self::A)], $closed),
+			self::group('Stored', [self::ref(self::A)], ['action' => 'Permit_Both'])]);
+		$wanted = self::wire(self::read('ipv4'));
+		$with = static fn(int $at, array $change): array => ['groups' => array_replace($wanted['groups'], [$at => $change + $wanted['groups'][$at]])] + $wanted;
+		$faults = static fn(array $w, array $renamed = []): array => pfb_core_shared_feeds_permit_faults('feeds/ipv4', $w, self::interfaces(), $renamed);
+		$fields = static fn(array $w): array => array_values(array_unique(array_column($faults($w), 'field')));
+
+		$this->assertSame([], $fields($with(2, ['cidrLimit' => 24])), 'a stored permit that is not changed stays, also when the write changes another field');
+		foreach (['Permit_Inbound', 'Permit_Both'] as $action) {
+			$this->assertSame(['feeds/ipv4.groups[0].action'], $fields($with(0, ['action' => $action])), $action);
+		}
+		$this->assertContains(['field' => 'feeds/ipv4.groups[0].action', 'message' => pfb_text('group.error.permit_protocol')], $faults($with(0, ['action' => 'Permit_Inbound'])));
+		$this->assertSame([], $fields($with(1, ['action' => 'Permit_Inbound'])), 'a protocol and a port in use');
+		$this->assertSame([], $fields($with(0, ['action' => 'Permit_Outbound'])), 'no inbound rule');
+		$this->assertSame(['feeds/ipv4.groups[3].action'], $fields(['groups' => [...$wanted['groups'], ['name' => 'New', 'action' => 'Permit_Inbound'] + $wanted['groups'][0]]] + $wanted), 'a new group has no advanced settings');
+	}
+
+	/** The stored group of a write is the one that the merge gives it: the first of two with one name, and the one that Core cleaned the name of. */
+	public function testThePermitCheckReadsTheStoredGroupThatTheMergeChanges(): void
+	{
+		$closed = ['autoproto_in' => 'tcp', 'autoports_in' => 'on', 'aliasports_in' => 'Ports'];
+		self::store('ipv4', [self::feed(self::A, 'A')], [self::group('AB', [self::ref(self::A)]), self::group('AB', [self::ref(self::A)], $closed),
+			self::group('C D', [self::ref(self::A)], ['action' => 'Permit_Both'])]);
+		$wanted = self::wire(self::read('ipv4'));
+		$this->assertSame(['AB', 'C D'], array_column($wanted['groups'], 'name'), 'before-state: Core reads the first of the two');
+		$renamed = ['C D' => 'CD'];
+		$cleaned = ['groups' => [$wanted['groups'][0], ['name' => 'CD', 'cidrLimit' => 24] + $wanted['groups'][1]]] + $wanted;
+
+		$this->assertSame([], pfb_core_shared_feeds_permit_faults('feeds/ipv4', $cleaned, self::interfaces(), $renamed), 'the stored permit of a group that Core cleaned the name of stays');
+		$open = ['groups' => [['action' => 'Permit_Both'] + $wanted['groups'][0], $wanted['groups'][1]]] + $wanted;
+		$this->assertSame(['feeds/ipv4.groups[0].action'], array_values(array_unique(array_column(pfb_core_shared_feeds_permit_faults('feeds/ipv4', $open, self::interfaces()), 'field'))),
+			'the first group has no advanced settings');
+	}
+
+	/** The write gets every check that the summary makes of a change of action (issue #6549): Invert Source, and an alias that pfSense no longer has. */
+	public function testAChangeOfActionThatTheEditorOfTheGroupRefusesIsAFault(): void
+	{
+		$GLOBALS['config']['aliases']['alias'] = [['name' => 'Ports', 'type' => 'port']];
+		$closed = ['action' => 'Alias_Native', 'autoproto_in' => 'tcp', 'autoports_in' => 'on', 'aliasports_in' => 'Ports'];
+		self::store('ipv4', [self::feed(self::A, 'A')], [self::group('Invert', [self::ref(self::A)], ['autoaddrnot_in' => 'on'] + $closed),
+			self::group('Gone', [self::ref(self::A)], ['aliasports_in' => 'Missing'] + $closed), self::group('Fine', [self::ref(self::A)], $closed)]);
+		$wanted = self::wire(self::read('ipv4'));
+		$messages = static fn(int $at, string $action): array => array_column(pfb_core_shared_feeds_permit_faults('feeds/ipv4',
+			['groups' => array_replace($wanted['groups'], [$at => ['action' => $action] + $wanted['groups'][$at]])] + $wanted, self::interfaces()), 'message');
+
+		$this->assertSame([pfb_text('group.error.invert.in')], $messages(0, 'Permit_Inbound'));
+		$this->assertSame([pfb_text('rules.alias.error.missing', ['field' => pfb_text('rules.alias.port_in')])], $messages(1, 'Deny_Both'));
+		$this->assertSame([], $messages(2, 'Permit_Inbound'));
+		$this->assertSame([], $messages(0, 'Disabled'), 'a group can always be turned off');
+	}
+
+	public function testADnsblGroupGetsNoPermitCheck(): void
+	{
+		self::store('dnsbl', [self::feed(self::A, 'A')], [self::group('G', [self::ref(self::A)], ['action' => 'Disabled'])]);
+		$wanted = self::wire(self::read('dnsbl'));
+		$wanted['groups'][0]['action'] = 'unbound';
+
+		$this->assertSame([], pfb_core_shared_feeds_permit_faults('feeds/dnsbl', $wanted, self::interfaces()), 'a changed action');
 	}
 
 	/** Core names each group whose name it cleaned, with '' for one it left out: that one stays as it is, and so do its cells. */

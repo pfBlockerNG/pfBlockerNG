@@ -2489,6 +2489,6 @@ if (!function_exists('get_ipprotocols')) {
 	/** The protocols of pfSense's firewall rules, by the value that a rule stores. */
 	function get_ipprotocols($type = ''): array
 	{
-		return ['any' => 'Any', 'tcp' => 'TCP', 'udp' => 'UDP', 'tcp/udp' => 'TCP/UDP', 'icmp' => 'ICMP'];
+		return $type === 'portsonly' ? ['tcp' => 'TCP', 'udp' => 'UDP', 'tcp/udp' => 'TCP/UDP', 'sctp' => 'SCTP'] : ['any' => 'Any', 'tcp' => 'TCP', 'udp' => 'UDP', 'tcp/udp' => 'TCP/UDP', 'icmp' => 'ICMP'];
 	}
 }

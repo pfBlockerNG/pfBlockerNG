@@ -57,13 +57,13 @@ final class IpSettingsAdvAliasValidationTest extends TestCase
 		// validation — the full save-time processing of the four alias fields.
 		$ok = preg_match(
 			'/(\$select_options\s*=\s*array\(\s*\x27action\x27\s*=>\s*\x27Disabled\x27'
-			. '.*?foreach \(pfb_adv_alias_field_errors\(\$_POST\) as \$pfb_alias_error\) \{.*?\})'
-			. '.*?(?=if \(!empty\(\$_POST\[\x27autoports_in\x27\]\))/s',
+			. '.*?foreach \(pfb_geoip_rule_errors\(\$_POST\) as \$pfb_rule_error\) \{.*?\})'
+			. '.*?(?=if \(!\$input_errors\))/s',
 			$src,
 			$m
 		);
 		self::assertSame(1, $ok, 'could not locate the alias normalization/validation block in pfblockerng_geoip_page.inc');
-		self::assertStringContainsString('pfb_adv_alias_field_errors', $m[1]);
+		self::assertStringContainsString('pfb_geoip_rule_errors', $m[1]);
 		self::$processBlock = $m[1];
 	}
 
@@ -109,7 +109,7 @@ final class IpSettingsAdvAliasValidationTest extends TestCase
 	 */
 	private function runSavePath(array $post): array
 	{
-		$_POST = $post;
+		$_POST = $post + ['action' => 'Disabled'];	// a continent that is off needs no country
 		eval(self::$optionsBlock);
 		unset($input_errors);
 		eval(self::$processBlock);

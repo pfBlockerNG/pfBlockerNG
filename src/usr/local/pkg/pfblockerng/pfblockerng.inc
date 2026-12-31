@@ -5455,6 +5455,7 @@ function pfb_core_geoip_faults(mixed $value): array {
 		return $faults;
 	}
 	$fields = pfb_core_geoip_fields();
+	$sections = pfb_core_geoip_sections();
 	$seen = [];
 	foreach ($value['groups'] as $i => $group) {
 		$faults = array_merge($faults, pfb_core_table_faults($group, $fields, "feeds/geoip.groups[{$i}]"));
@@ -5463,6 +5464,15 @@ function pfb_core_geoip_faults(mixed $value): array {
 			$faults[] = ['field' => "feeds/geoip.groups[{$i}].name", 'message' => 'not unique'];
 		}
 		$seen[$name] = TRUE;
+		$stored = config_get_path('installedpackages/' . ($sections[$name] ?? '') . '/config/0', []);
+		$stored = is_array($stored) ? $stored : [];
+		$action = is_array($group) && is_string($group['action'] ?? NULL) ? $group['action'] : '';
+		if ($action !== ($stored['action'] ?? 'Disabled')) {	// issue #6548: the summary's check of a change of action, with the countries of this write
+			$codes = static fn(string $field): string => is_array($group[$field] ?? NULL) ? implode(',', array_filter(array_column($group[$field], 'code'), 'is_string')) : '';
+			foreach (pfb_group_action_errors('geoip', $action, ['countries4' => $codes('countriesV4'), 'countries6' => $codes('countriesV6')] + $stored) as $open) {
+				$faults[] = ['field' => "feeds/geoip.groups[{$i}].action", 'message' => $open];
+			}
+		}
 	}
 	if (array_diff(array_keys($fields['name'][2]), array_keys($seen)) !== []) {
 		$faults[] = ['field' => 'feeds/geoip.groups', 'message' => 'must hold each of the ' . count($fields['name'][2]) . ' continents'];
@@ -7127,6 +7137,13 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 		return pfb_core_settings_refusal('invalid_argument', "a Blacklist provider's title and feed are the package's", $fixed);
 	}
 	$current = pfb_core_dns_settings();
+	$open = [];
+	foreach (PFB_CORE_FEED_PROJECTIONS as $projection) {
+		$open = [...$open, ...pfb_core_shared_feeds_permit_faults($projection, $request['settings'][$projection], $interfaces, $request['renamed'][$projection]['name'] ?? [])];
+	}
+	if ($open !== []) {
+		return pfb_core_settings_refusal('invalid_argument', 'a change of action the pages would refuse', $open);
+	}
 	$changed = array_keys(array_filter(array_intersect_key($wanted, $fields), static fn(mixed $value, string $field): bool => $value !== $current[$field], ARRAY_FILTER_USE_BOTH));
 	$sections = [];
 	foreach (PFB_CORE_FEED_PROJECTIONS as $projection) {
@@ -8973,6 +8990,7 @@ if (isset($argv[1])) {
 			require_once __DIR__ . '/pfblockerng_policies.inc';	// the aliases of the dns op (issue #1621)
 			require_once __DIR__ . '/pfblockerng_credentials.inc';
 			require_once __DIR__ . '/pfblockerng_feeds.inc';
+			require_once __DIR__ . '/pfblockerng_feed_pages.inc';	// the group editor's check of a change of action (issue #6549)
 			fwrite(STDOUT, pfb_core_settings_serve((string) stream_get_contents(STDIN, PFB_CORE_SETTINGS_MAX_REQUEST + 1)));
 			exit(0);
 	}
