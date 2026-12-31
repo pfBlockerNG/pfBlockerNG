@@ -122,12 +122,12 @@ func Compile(c Config, p Platform, loc *time.Location) (*Generation, []Problem) 
 func (g *Generation) NeedsMAC() bool { return len(g.macs) > 0 }
 
 func (g *Generation) hold(p netip.Prefix, change func(*held)) {
-	g.nets.Modify(p, func(h held, found bool) (held, bool) {
+	g.nets.Modify(p, func(h held, found bool) (held, bart.Op) {
 		if !found {
 			h.user = -1
 		}
 		change(&h)
-		return h, false
+		return h, bart.OpStore
 	})
 }
 
