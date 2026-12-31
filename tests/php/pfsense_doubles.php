@@ -2361,7 +2361,7 @@ if (!class_exists('Form_Input', FALSE)) {
 		{
 			$html = '';
 			foreach ($this->attributes as $key => $value) {
-				$html .= str_starts_with($key, 'data-') && $value !== NULL ? " {$key}=\"" . htmlspecialchars((string) $value) . '"' : '';
+				$html .= preg_match('/^(data|aria)-/', $key) === 1 && $value !== NULL ? " {$key}=\"" . htmlspecialchars((string) $value) . '"' : '';
 			}
 			return $html;
 		}

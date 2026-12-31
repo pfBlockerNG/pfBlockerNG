@@ -1452,7 +1452,7 @@
 	"feeds.catalog.updates.help.auto": "**Automático**: usa o novo catálogo assim que ele é baixado e verificado.",
 	"feeds.catalog.updates.help.groups": "Um novo catálogo nunca adiciona feeds aos seus grupos nem os remove. Os feeds predefinidos que você usa seguem o novo catálogo. A verificação não envia o ID deste firewall.",
 	"feeds.catalog.updates.help.notify": "**Notificar**: baixa o novo catálogo e o usa depois que você o aceitar aqui.",
-	"feeds.catalog.updates.help.off": "**Desativado**: nunca verifica e usa o catálogo que veio com o pacote. Um feed que precisa de um script mais recente mantém o último download.",
+	"feeds.catalog.updates.help.off": "**Desativado**: nunca verifica e usa o catálogo que veio com o pacote. Um feed que precisa de um script ausente neste catálogo mantém o último download.",
 	"feeds.catalog.updates.label": "Atualizações do catálogo",
 	"feeds.catalog.updates.notify": "Notificar",
 	"feeds.catalog.updates.save": "Salvar atualizações do catálogo",

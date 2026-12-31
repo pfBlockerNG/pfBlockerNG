@@ -951,17 +951,17 @@ function pfb_feeds_finder_html(): string {
 	$any = ['' => pfb_text('feeds.filter.any')];
 	$unknown = ['unknown' => pfb_text('feeds.unknown')];
 	$section = new Form_Section(pfb_text('feeds.section.search'));
-	$section->addInput(new Form_Input('pfb_find', pfb_text('feed.name.label'), 'search', NULL, ['data-find' => '']))->setWidth(5);
+	$add = static fn(Form_Input $field, string $label, string $data, string $value): Form_Input => $section->addInput($field)->setAttribute('aria-label', $label)->setAttribute($data, $value)->setWidth(5);
+	$add(new Form_Input('pfb_find', pfb_text('feed.name.label'), 'search'), pfb_text('feed.name.label'), 'data-find', '');
 	foreach ([
 		['languages', pfb_text('feeds.filter.language'), $any],
 		['license', pfb_text('feeds.license.label'), $any + ['custom' => pfb_text('feeds.license.custom')] + $unknown],
 		['commercial', pfb_text('feeds.filter.commercial'), $any + ['yes' => pfb_text('feeds.filter.commercial.yes'), 'no' => pfb_text('feeds.filter.commercial.no')] + $unknown],
 		['account', pfb_text('feeds.filter.account'), $any + ['no' => pfb_text('feeds.filter.account.no'), 'yes' => pfb_text('feeds.filter.account.yes')]],
 	] as [$fact, $label, $choices]) {
-		$section->addInput(new Form_Select("pfb_find_{$fact}", $label, '', $choices))->setAttribute('data-filter', $fact)->setWidth(5);
+		$add(new Form_Select("pfb_find_{$fact}", $label, '', $choices), $label, 'data-filter', $fact);
 	}
-	$section->addInput(new Form_Select('pfb_find_sort', pfb_text('feeds.sort.label'), 'name', ['name' => pfb_text('feeds.sort.name'), 'first' => pfb_text('feeds.sort.first')]))
-		->setAttribute('data-sort', '')->setWidth(5);
+	$add(new Form_Select('pfb_find_sort', pfb_text('feeds.sort.label'), 'name', ['name' => pfb_text('feeds.sort.name'), 'first' => pfb_text('feeds.sort.first')]), pfb_text('feeds.sort.label'), 'data-sort', '');
 	return "<div class=\"form-horizontal pfb-finder\" hidden>{$section}</div>";
 }
 

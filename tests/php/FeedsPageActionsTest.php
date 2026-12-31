@@ -8,6 +8,7 @@ use PHPUnit\Framework\TestCase;
 /** Issue #6676 -- the actions of a row of the Feeds page are plain icons, with their words for a mouse and for a screen reader. */
 #[CoversFunction('pfb_feeds_rows_html')]
 #[CoversFunction('pfb_feeds_add_html')]
+#[CoversFunction('pfb_feeds_finder_html')]
 final class FeedsPageActionsTest extends TestCase
 {
 	private array $prior;
@@ -40,5 +41,14 @@ final class FeedsPageActionsTest extends TestCase
 	{
 		$link = Dom\HTMLDocument::createFromString('<!DOCTYPE html>' . pfb_feeds_add_html('ipv4', 'id', 'cat', 'Add X to a group'), LIBXML_NOERROR)->querySelector('a');
 		$this->assertSame(['pfb-action fa-solid fa-plus', 'Add X to a group', 'Add X to a group'], [$link->className, $link->getAttribute('title'), $link->getAttribute('aria-label')]);
+	}
+
+	/** pfSense's form rows have a <label> without `for`, which names nothing for a screen reader. */
+	public function testTheSearchFieldsHaveTheNameOfTheirLabel(): void
+	{
+		$finder = Dom\HTMLDocument::createFromString('<!DOCTYPE html>' . pfb_feeds_finder_html(), LIBXML_NOERROR);
+		$text = static fn(string $selector, callable $of): array => array_map($of, iterator_to_array($finder->querySelectorAll($selector)));
+		$this->assertCount(6, $finder->querySelectorAll('label'));
+		$this->assertSame($text('label', static fn($l): string => $l->textContent), $text('input, select', static fn($f): ?string => $f->getAttribute('aria-label')));
 	}
 }

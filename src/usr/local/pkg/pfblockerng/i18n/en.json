@@ -1452,7 +1452,7 @@
 	"feeds.catalog.updates.help.auto": "**Automatic**: Use the new catalog as soon as it is downloaded and verified.",
 	"feeds.catalog.updates.help.groups": "A new catalog never adds feeds to your groups or removes them. The predefined feeds that you use follow the new catalog. The check does not send the ID of this firewall.",
 	"feeds.catalog.updates.help.notify": "**Notify**: Download the new catalog and use it after you accept it here.",
-	"feeds.catalog.updates.help.off": "**Off**: Never check, and use the catalog that came with the package. A feed that needs a newer script keeps its last download.",
+	"feeds.catalog.updates.help.off": "**Off**: Never check, and use the catalog that came with the package. A feed that needs a script this catalog does not have keeps its last download.",
 	"feeds.catalog.updates.label": "Catalog Updates",
 	"feeds.catalog.updates.notify": "Notify",
 	"feeds.catalog.updates.save": "Save Catalog Updates",
