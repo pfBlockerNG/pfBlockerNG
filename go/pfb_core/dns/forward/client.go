@@ -260,11 +260,12 @@ func (c *streamClient) dial(ctx context.Context) (net.Conn, error) {
 }
 
 func (c *streamClient) exchange(ctx context.Context, wire []byte) ([]byte, error) {
-	for range 2 { // a kept connection the server closed meanwhile is dialled again once
+	idle := c.idle
+	for {
 		var conn net.Conn
 		reused := false
 		select {
-		case conn = <-c.idle:
+		case conn = <-idle:
 			reused = true
 		default:
 			var err error
@@ -285,8 +286,9 @@ func (c *streamClient) exchange(ctx context.Context, wire []byte) ([]byte, error
 		if !reused || ctx.Err() != nil {
 			return nil, err
 		}
+		c.close() // most likely the server closed it, and the other kept ones too: dial
+		idle = nil
 	}
-	return nil, errors.New("the connection closed")
 }
 
 func (c *streamClient) try(ctx context.Context, conn net.Conn, wire []byte) ([]byte, error) {
