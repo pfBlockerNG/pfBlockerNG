@@ -954,7 +954,6 @@ func (m *pfbUnbound) operate(id int, event int, qstate *moduleQstate, qdata any)
 		} else {
 			m.getDetailsReply("reply", nil, qstate, nil, nil)
 		}
-		qstate.logged = true
 		qstate.extState[id] = MODULE_FINISHED
 	default:
 		logErr("[pfBlockerNG]: BAD event")

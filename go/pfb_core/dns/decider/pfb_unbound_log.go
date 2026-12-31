@@ -397,7 +397,7 @@ func withPolicy(row []string, policyID string, more ...string) []string {
 
 // getDetailsReply logs the reply the client is about to get as a dns_reply.log row. mType is reply (the module's own
 // MODDONE), or the callback that fired: reply-x (only python_control names, noAAAA AAAA queries and what a layer answered
-// itself pass), cache, local, servfail. The row of a query of the firewall itself says resolver instead.
+// itself pass), cache, local, servfail. A query of the firewall itself has one row, which says resolver instead.
 func (m *pfbUnbound) getDetailsReply(mType string, qinfo *queryInfo, qstate *moduleQstate, rep *replyInfo, kwargs *logKwargs) {
 	if m.trace != nil { // nothing to log or count, nor an error in what the row would say
 		return
@@ -433,7 +433,7 @@ func (m *pfbUnbound) getDetailsReply(mType string, qinfo *queryInfo, qstate *mod
 	} else {
 		noAAAA = oType == "AAAA" && evaluateNoaaaa(qName, snap.noAAAADB)
 	}
-	// Collect 'python_control' and 'noAAAA' events from inplace_cb_reply.
+	// Collect 'python_control' and 'noAAAA' events, and what a layer answered itself, from inplace_cb_reply.
 	if mType == "reply-x" {
 		isReply := strings.HasPrefix(qName, "python_control.") || noAAAA || by.action != "" && !qstate.logged
 		if !isReply {
@@ -441,13 +441,18 @@ func (m *pfbUnbound) getDetailsReply(mType string, qinfo *queryInfo, qstate *mod
 		}
 		mType = "reply"
 	}
-	own := slices.Contains(loopback, qIP)
-	if own {
+	if slices.Contains(loopback, qIP) {
+		if qstate != nil && qstate.logged { // reply_servfail follows the reply, and reply-x takes a python_control name again
+			return
+		}
 		mType = "resolver"
+	}
+	if qstate != nil {
+		qstate.logged = true
 	}
 
 	// Increment the totalqueries counter (the Resolver's own DNS requests are not included).
-	if m.sqlite3ResolverCon.Load() && !own {
+	if m.sqlite3ResolverCon.Load() && mType != "resolver" {
 		client, clientEpoch := m.metricClient(dbResolver, qIP)
 		m.dbEnqueue(dbEvent{
 			qtype: metricQtype(qstate, qinfo, oType), transport: metricTransport(transport), listenerIP: listenerIP, listenerInterface: listenerInterface,

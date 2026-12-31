@@ -100,7 +100,7 @@ final class AlertsAllowedReplyTest extends TestCase
 	/** Issue #6608: Unified marks a query of the firewall itself by the type that Core logs, whichever loopback address asked. */
 	public function testUnifiedMarksTheRowsOfTheFirewallItself(): void
 	{
-		foreach ([['resolver', '127.0.0.1', TRUE], ['resolver', '::1', TRUE], ['reply', '10.0.0.9', FALSE]] as [$type, $client, $marked]) {
+		foreach ([['resolver', '127.0.0.1', TRUE], ['resolver', '::1', TRUE], ['reply', '10.0.0.9', FALSE], ['reply', '127.0.0.1', FALSE]] as [$type, $client, $marked]) {
 			$fields = ['DNS-reply', '2026-01-01 00:00:00', $type, 'A', 'A', '300', 'www.example.test', $client, '198.51.100.9', 'US',
 				'UDP', '192.0.2.53', 'LAN'];
 			$GLOBALS['pfb']['unireply'] = $GLOBALS['pfb']['unireply2'] = '#123456';

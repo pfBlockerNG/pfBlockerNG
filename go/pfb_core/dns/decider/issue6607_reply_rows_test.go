@@ -80,3 +80,39 @@ func TestEveryReplyHasOneRow(t *testing.T) {
 		}
 	}
 }
+
+// Scenario (#6608): events that follow the reply add no row to a query of the firewall itself
+// GIVEN DNS Reply Logging, with DNSBL on and with DNSBL off
+// WHEN the firewall asks for a name that Unbound answers with SERVFAIL, readable or not, and for one that begins as a control command does
+// THEN each has one row, and a client's SERVFAIL keeps its two: the reply and the failure.
+func TestTheFirewallsQueryHasOneRowWhateverFollowsTheReply(t *testing.T) {
+	b := baseline()
+	on := b.open(t)
+	off, offRows := replyLogRows(t, "")
+	for mode, f := range map[string]*Frontend{"DNSBL on": on, "DNSBL off": off} {
+		for _, c := range []struct {
+			name, answer string
+			reply        func([]byte) []byte
+			client       int // the rows of a client, 0 where they are not asked for
+		}{
+			{"broken.example", "ServFail", func(wire []byte) []byte { return replyTo(t, wire, RCODE_SERVFAIL) }, 2},
+			{"cut.example", "ServFail", func(wire []byte) []byte { return replyTo(t, wire, RCODE_SERVFAIL)[:14] }, 0},
+			{"python_control.example.net", real, upstream(t), 0},
+		} {
+			for client, want := range map[string]int{"127.0.0.1": 1, "::1": 1, other: c.client} {
+				if want == 0 {
+					continue
+				}
+				b.rows, *offRows = nil, nil
+				f.Resolve(qtypeWire(t, c.name+".", RR_TYPE_A), client, c.reply, "UDP", "192.0.2.1", "em0")
+				rows := append(b.rows, *offRows...)
+				if len(rows) != want || !strings.Contains(rows[0], ","+c.name+","+client+","+c.answer+",") {
+					t.Errorf("%s, %s asks %s: %q, want %d with %s", mode, client, c.name, rows, want, c.answer)
+				}
+				if client != other && !strings.Contains(strings.Join(rows, ""), ",resolver,") {
+					t.Errorf("%s, %s asks %s: %q, want the type resolver", mode, client, c.name, rows)
+				}
+			}
+		}
+	}
+}

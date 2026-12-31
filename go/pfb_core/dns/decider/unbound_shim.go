@@ -309,7 +309,7 @@ type moduleQstate struct {
 	// later event reuses it, so a swap between two events never tears one query across two generations.
 	snap *snapshot
 	// layers are the client's DNS Policy Layers in snap, taken with it: the query keeps them when a Schedule or an Update changes
-	// which apply. by is what decided, its action "" while nothing did.
+	// which apply. by is what decided, its action "" while nothing did, and for a block, which has its own log.
 	layers []queryLayer
 	by     decidedBy
 	over   *outranked // nil where the reply is not that of an allowed name which DNSBL would block
