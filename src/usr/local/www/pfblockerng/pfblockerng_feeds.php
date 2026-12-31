@@ -166,6 +166,7 @@ print ($section);
 .pfb-own-actions .action-buttons { margin: 0 0 10px; }
 .pfb-own-actions > [id^="showinfo"] { margin-top: 5px; }
 .pfb-own-actions > [class^="infoblock"] { clear: both; }
+#pfb_catalog { margin-bottom: 20px; }
 #pfb_catalog [hidden] { display: none; }
 #pfb_catalog .pfb-catalog-note { margin: 0; padding: 10px 15px; }
 #pfb_catalog .pfb-status { margin: 0 15px 10px; }
