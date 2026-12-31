@@ -9,7 +9,14 @@ from typing import TYPE_CHECKING
 import pytest
 
 from .. import helpers
-from .test_alerts_render_verify import DNS_REPLY_LOG, DNSBL_LOG, _append, _backup_seeded_files, _restore_seeded_files
+from .test_alerts_render_verify import (
+    DNS_REPLY_LOG,
+    DNSBL_LOG,
+    UNIFIED_LOG,
+    _append,
+    _backup_seeded_files,
+    _restore_seeded_files,
+)
 from .webui import row_containing
 
 if TYPE_CHECKING:
@@ -67,6 +74,43 @@ def test_a_row_names_the_policy_that_decided_it(smoke_vm: helpers.SmokeVM, webui
         row = row_containing(replies.text, rescued)
         said = f"Permitted by .{rescued}. Otherwise blocked by Feed&lt;1&gt;"
         assert f'<small title="Group: {rescued}">{said}</small>' in row, row
+    finally:
+        try:
+            for path, state in original.items():
+                helpers.config_restore_state(vm, path, state)
+        finally:
+            errors = _restore_seeded_files(vm, backups)
+            assert not errors, errors
+
+
+def test_unified_marks_the_replies_to_the_firewall_itself(smoke_vm: helpers.SmokeVM, webui: WebUI) -> None:
+    """Unified marks a reply to either loopback address as the firewall's own, and no client's (#6608)."""
+    vm = smoke_vm
+    switches = ["installedpackages/pfblockerngdnsblsettings/config/0/pfb_dnsbl", helpers.dns_config_path("pfb_dns")]
+    original = {path: helpers.config_get_state(vm, path) for path in switches}
+    backups = _backup_seeded_files(vm, (UNIFIED_LOG,))
+    try:
+        helpers.set_dnsbl_enabled(vm, True)
+        asked = [
+            (helpers.unique_domain(), client, kind, title)
+            for client, kind, title in (
+                ("127.0.0.1", "resolver", "DNS Reply (Resolver) Event"),
+                ("::1", "resolver", "DNS Reply (Resolver) Event"),
+                ("10.0.0.5", "reply", "DNS Reply Event"),
+            )
+        ]
+        listener = ["UDP", "192.0.2.53", "LAN"]
+        rows = [
+            ["DNS-reply", "Jan 01 00:00:00", kind, "A", "A", "123", name, client, "1.2.3.4", "US", *listener]
+            for name, client, kind, _ in asked
+        ]
+        _append(vm, UNIFIED_LOG, "".join(_line(row) for row in rows))
+
+        unified = webui.get(f"{PAGE}?view=unified")
+        assert unified.status_code == 200
+        for name, client, _, title in asked:
+            row = row_containing(unified.text, name)
+            assert f'<tr title="{title}"' in row, (client, row)
     finally:
         try:
             for path, state in original.items():

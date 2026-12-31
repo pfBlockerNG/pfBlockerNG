@@ -2701,7 +2701,7 @@ function convert_dns_reply_log($mode, $fields) {
 	else {
 		$style_bg = '';
 		$title = pfb_text_html('reports.event.dns_reply');
-		if ($fields[7] == '127.0.0.1') {
+		if ($fields[2] == 'resolver') {
 			// foreign key: system/webgui/webguicss is a pfSense core key, not in registry
 			$bg = $pfb_webgui_dark ? $pfb['unireply2'] : $pfb['unireply'];
 			if ($bg != 'none') {

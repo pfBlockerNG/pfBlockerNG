@@ -999,12 +999,9 @@ func noData(msg *DNSMessage, name string) *DNSMessage {
 	return msg
 }
 
-// decided records what l decided, for the reply's log row, which names no policy where it was Baseline.
+// decided records what l decided, for the reply's log row.
 func (q *layerQuery) decided(l *queryLayer, action, rule string) {
-	q.qstate.by = decidedBy{} // a policy that permitted an alias
-	if l.snap.policyID != "" {
-		q.qstate.by = decidedBy{l.snap.policyID, action, rule}
-	}
+	q.qstate.by = decidedBy{l.snap.policyID, action, rule}
 }
 
 // verdict is what the layers decide of a query: evaluate works it out and act does it.
@@ -1281,7 +1278,6 @@ func (m *pfbUnbound) act(q *layerQuery, v verdict) (answered bool) {
 	q.decided(&qstate.layers[v.layer], v.action, v.rule)
 	switch {
 	case v.action == "noaaaa":
-		qstate.noAAAA = true
 		q.answer(noData(newDNSMessage(qstate.qinfo.qnameStr, RR_TYPE_A, RR_CLASS_IN, PKT_QR|PKT_RA), q.name))
 	case v.safe.a == "nxdomain":
 		q.refuse()
@@ -1320,6 +1316,9 @@ func (m *pfbUnbound) config(l *queryLayer) evaluateConfig {
 	return cfg
 }
 
+// loopback are the addresses that the firewall's own queries come from.
+var loopback = []string{"127.0.0.1", "::1", "::ffff:127.0.0.1"}
+
 // legacyControl is Python_control: TXT commands from pfSense's local IP; whether it answered the query.
 // PFBL-03: DEPRECATED legacy DNS-TXT control transport. Inert unless the operator explicitly opts back in via
 // python_control_legacy; DNSBL control is CLI-driven over the local privileged command file. This whole branch is
@@ -1328,7 +1327,7 @@ func (m *pfbUnbound) legacyControl(q *layerQuery) bool {
 	settings := q.qstate.snap.settings
 	// PFBL-03: accept the loopback address over either family (the old check was IPv4-only).
 	if !settings.pythonControlLegacy || !settings.pythonControl || q.qType != RR_TYPE_TXT || !strings.HasPrefix(q.name, "python_control.") ||
-		!slices.Contains([]string{"127.0.0.1", "::1", "::ffff:127.0.0.1"}, q.client) {
+		!slices.Contains(loopback, q.client) {
 		return false
 	}
 	// PFBL-03: route to the SINGLE shared handler (also used by the local privileged command channel) -- one

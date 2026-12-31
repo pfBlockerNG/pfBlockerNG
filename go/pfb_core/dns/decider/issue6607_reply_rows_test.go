@@ -1,0 +1,82 @@
+package decider
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
+)
+
+// Scenario (#6607, #6608): one DNS Reply row for one query
+// GIVEN a Baseline with a block, a Permit, No AAAA and SafeSearch, a policy with SafeSearch, DNS Reply Logging and the resolver's counter on
+// WHEN a client of Baseline, one of the policy and the firewall itself, over IPv4 and IPv6, ask for names twice
+// THEN each reply that is not a block's has one row and a block's has its DNSBL row alone, the firewall's own have the type
+// resolver, and every query is counted once, but for the firewall's own that no block answers.
+func TestEveryReplyHasOneRow(t *testing.T) {
+	safeSearch := []dnsbl.SafeSearch{
+		{Host: "own.example", A: "192.0.2.90", List: "safesearch"},
+		{Host: "both.example", A: "192.0.2.91", AAAA: "2001:db8::91", List: "safesearch"},
+		{Host: "doh.example", A: "nxdomain", List: "doh"},
+		{Host: "cname.example", A: "cname", AAAA: "safe.example", List: "safesearch"},
+	}
+	b := baseline("ads.example")
+	b.noAAAA("v4.example")
+	b.permits("good.example")
+	b.set.SafeSearch = safeSearch
+	b.with(kid, layer("p.kid", nil, func(l *Layer) {
+		l.Set.SafeSearch = safeSearch
+		l.DNS["safeSearch"] = true
+	}))
+	f := b.open(t)
+	queue := make(chan dbTask, 8)
+	worker := f.module.dbWorker.Swap(newDbWorker(f.module, queue))
+	t.Cleanup(func() { f.module.dbWorker.Store(worker) }) // which Close stops
+	f.module.sqlite3ResolverCon.Store(true)
+	for _, c := range []struct {
+		client, kind string
+		counted      int
+		policy       string
+	}{
+		{other, "reply", 1, ""},
+		{kid, "reply", 1, ",p.kid,safesearch,"},
+		{"127.0.0.1", "resolver", 0, ""},
+		{"::1", "resolver", 0, ""},
+	} {
+		for _, q := range []struct {
+			name, answer string
+			qtype        uint16
+			safeSearch   bool
+		}{
+			{"own.example", "192.0.2.90", RR_TYPE_A, true},
+			{"Own.Example", "192.0.2.90", RR_TYPE_A, true},
+			{"own.example", "SOA", RR_TYPE_AAAA, true},
+			{"both.example", "2001:db8::91", RR_TYPE_AAAA, true},
+			{"doh.example", "NXDOMAIN", RR_TYPE_A, true},
+			{"cname.example", real, RR_TYPE_A, true},
+			{"free.example", real, RR_TYPE_A, false},
+			{"good.example", real, RR_TYPE_A, false},
+			{"v4.example", "noAAAA", RR_TYPE_AAAA, false},
+			{"ads.example", "", RR_TYPE_A, false},
+		} {
+			for _, round := range []string{"first", "again"} {
+				start, answer, end, counted := "DNS-reply,"+c.kind+",", ","+q.name+","+c.client+","+q.answer+",", ",em0", c.counted
+				if q.safeSearch && c.policy != "" {
+					end += c.policy + strings.ToLower(q.name)
+				}
+				if q.answer == "" { // blocked
+					start, answer, end, counted = "DNSBL-python,", q.name+","+c.client+",", "", 1
+				}
+				rows := rowsOf(t, b, f, c.client, q.name, q.qtype)
+				if len(rows) != 1 || !strings.HasPrefix(rows[0], start) || !strings.Contains(rows[0], answer) || !strings.HasSuffix(rows[0], end) {
+					t.Errorf("%s asks %s (type %d), %s: %q, want one row %s...%s...%s", c.client, q.name, q.qtype, round, rows, start, answer, end)
+				}
+				if len(queue) != counted {
+					t.Errorf("%s asks %s (type %d), %s: counted %d times, want %d", c.client, q.name, q.qtype, round, len(queue), counted)
+				}
+				for len(queue) > 0 {
+					<-queue
+				}
+			}
+		}
+	}
+}
