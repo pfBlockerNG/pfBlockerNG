@@ -251,6 +251,7 @@ function pfb_core_reason_text(array $fault): string {
 		'name_taken'             => pfb_text('core.reason.name_taken'),
 		'no_aaaa_source'         => pfb_text('group.error.no_aaaa_source'),
 		'no_country_data'        => pfb_text('group.error.no_country_data', ['country' => $param('country')]),
+		'not_with_a_credential_set' => pfb_text('feed.tls.credential_set'),
 		'pattern_mismatch'       => pfb_text('core.reason.pattern_mismatch'),
 		'policy_decides_nothing' => pfb_text('core.reason.policy_decides_nothing'),
 		'tld_allow_tld_required' => pfb_text('core.reason.tld_allow_tld_required'),
