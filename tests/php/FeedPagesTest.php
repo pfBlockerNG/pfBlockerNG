@@ -677,12 +677,13 @@ final class FeedPagesTest extends TestCase
 		$this->assertSame(['AS number', ''], $cells('asn|AS64500', 'AS64500', []));
 	}
 
-	/** The save refuses `Réseaux`, so the help does not call every letter right. */
-	public function testTheHelpOfTheNameSaysWhichLetters(): void
+	public function testTheHelpAndTheErrorOfTheNameSayWhichLetters(): void
 	{
+		$this->assertSame([pfb_text('group.error.name')], pfb_group_save(self::form('ipv4', 0, ['aliasname' => 'Réseaux']), 'ipv4', 0)['errors']);
 		foreach (['en' => 'Letters without accents,', 'fr' => 'lettres sans accent,', 'pt_BR' => 'letras sem acento,'] as $language => $words) {
 			$texts = json_decode((string) file_get_contents(__DIR__ . "/../../src/usr/local/pkg/pfblockerng/i18n/{$language}.json"), TRUE);
 			$this->assertStringContainsStringIgnoringCase($words, $texts['group.name.help']);
+			$this->assertStringContainsString(lcfirst($words), $texts['group.error.name']);
 		}
 	}
 
@@ -767,7 +768,7 @@ final class FeedPagesTest extends TestCase
 	#[TestWith([['aliasname_loaded' => 'Other'], 'changed by another save'])]
 	#[TestWith([['aliasname_loaded' => ['A']], 'changed by another save'])]
 	#[TestWith([['aliasname' => ''], 'needs a name'])]
-	#[TestWith([['aliasname' => 'a b'], 'letters, digits'])]
+	#[TestWith([['aliasname' => 'a b'], 'letters without accents, digits'])]
 	#[TestWith([['aliasname' => 'abcdefghijklmnopqrstuvwxy'], '24 characters'])]
 	#[TestWith([['aliasname' => ''], 'needs a name'])]
 	#[TestWith([['aliasname' => '0'], 'needs a name'])]	// a sync refuses it, with all that it sends

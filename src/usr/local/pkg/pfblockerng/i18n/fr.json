@@ -1703,7 +1703,7 @@
 	"group.error.in_policy": "Impossible de supprimer ou de désactiver le groupe DNSBL « {group} » tant que ces politiques de groupe l'utilisent : « {policies} ».",
 	"group.error.invert.in": "L'option Inverser la source des paramètres avancés des règles de pare-feu entrantes nécessite l'action Alias natif.",
 	"group.error.invert.out": "L'option Inverser la destination des paramètres avancés des règles de pare-feu sortantes nécessite l'action Alias natif.",
-	"group.error.name": "Le nom du groupe ne peut contenir que des lettres, des chiffres et des traits de soulignement.",
+	"group.error.name": "Le nom du groupe ne peut contenir que des lettres sans accent, des chiffres et des traits de soulignement.",
 	"group.error.name_empty": "Le groupe doit avoir un nom différent de 0.",
 	"group.error.name_long": "Le nom de ce groupe ne peut pas dépasser {count} caractères.",
 	"group.error.name_provider": "Le nom {name} est réservé aux catégories de ce fournisseur. Choisissez-en un autre.",

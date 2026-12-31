@@ -1703,7 +1703,7 @@
 	"group.error.in_policy": "O grupo DNSBL \"{group}\" não pode ser excluído nem desabilitado enquanto estas políticas de grupo o usam: \"{policies}\".",
 	"group.error.invert.in": "Inverter origem, nas Configurações avançadas das regras de firewall de entrada, precisa da ação Alias nativo.",
 	"group.error.invert.out": "Inverter destino, nas Configurações avançadas das regras de firewall de saída, precisa da ação Alias nativo.",
-	"group.error.name": "O nome de um grupo só pode ter letras, dígitos e sublinhados.",
+	"group.error.name": "O nome de um grupo só pode ter letras sem acento, dígitos e sublinhados.",
 	"group.error.name_empty": "O grupo precisa de um nome, que não pode ser 0.",
 	"group.error.name_long": "O nome deste grupo pode ter no máximo {count} caracteres.",
 	"group.error.name_provider": "O nome {name} é reservado para as categorias desse provedor. Escolha outro.",
