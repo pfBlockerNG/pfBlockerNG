@@ -180,7 +180,7 @@ final class AlertsActionIconOperandsTest extends TestCase
 		$GLOBALS['dnsbl_unlock'] = [$asked => ['type' => $mode, 'expires' => time() + 600]];
 		$html = self::render($row);
 		$this->assertSame([[$asked, $mode]], self::iconOperands($html, 'DNSBL_LCK'), $html);
-		$this->assertStringContainsString("title=\"Re-Lock Domain: [ {$asked} ]", $html);
+		$this->assertStringContainsString("title=\"Block Again: Domain [ {$asked} ]", $html);
 		$this->assertSame([], self::iconOperands($html, 'DNSBL_ULCK'), $html);
 
 		$GLOBALS['clists']['dnsblwhitelist']['data'] = [$asked => "{$asked}\r\n"];

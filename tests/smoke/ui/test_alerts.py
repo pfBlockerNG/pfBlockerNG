@@ -1281,7 +1281,7 @@ def test_permit_add_and_delete_store_the_change_for_the_next_update_and_change_n
 
 # --------------------------------------------------------------------------- #
 # ip_remove (alerts.php:1490 -- ADR-53 parity, issue #1412): the temporary IP
-# Unlock/Re-Lock action. The retired handler deleted/added a SINGLE token
+# Unlock/Block Again action. The retired handler deleted/added a SINGLE token
 # directly via pfctl -- for a bare-host table entry that matched (the ONE
 # shape it fully supported), but a containing entry BROADER than the token
 # posted (e.g. a manual-mask /16, or -- the ONLY shape its split-capture regex
@@ -3006,14 +3006,16 @@ def test_unlocked_panel_renders_whitelist_plus_next_to_relock(
         assert not looks_like_login_page(resp.text), "alerts GET returned login form after seeding (session lost)"
         panel = _unlocked_panel_html(resp.text)
 
-        assert f"IPLCK|{host}|{table}" in panel, f"Unlocked panel missing Re-Lock for {host}: {panel!r}"
+        assert f"IPLCK|{host}|{table}" in panel, f"Unlocked panel missing Block Again for {host}: {panel!r}"
         assert f"PFBIPSUP|add|{host}|{table}" in panel, (
             f"issue #1526: Unlocked panel missing Exempt plus for {host}: {panel!r}"
         )
         assert "The next Update takes the IP out of the block lists." in panel, (
             "the panel does not say what Exempt does"
         )
-        assert f"DNSBL_LCK|{domain}|{dnsbl_type}" in panel, f"Unlocked panel missing Re-Lock for {domain}: {panel!r}"
+        assert f"DNSBL_LCK|{domain}|{dnsbl_type}" in panel, (
+            f"Unlocked panel missing Block Again for {domain}: {panel!r}"
+        )
         assert f"DNSBLWT|add|{domain}|{dnsbl_type}" in panel, (
             f"issue #1526: Unlocked panel missing whitelist plus for {domain}: {panel!r}"
         )
@@ -3035,7 +3037,7 @@ def test_unlocked_panel_shows_a_temporary_lock_with_its_end_and_an_end_lock_icon
     Given: Core holds no entry for a unique domain.
     When: Core holds a temporary lock of it and Alerts is GET-ted.
     Then: its panel row says when the lock ends, offers to end it (DNSBL_REULCK), and offers
-        neither Re-Lock nor the whitelist plus: the domain is whitelisted already.
+        neither Block Again nor the whitelist plus: the domain is whitelisted already.
     """
     vm = smoke_vm
     domain = helpers.unique_domain("ui1508lock")
@@ -3060,7 +3062,9 @@ def test_unlocked_panel_shows_a_temporary_lock_with_its_end_and_an_end_lock_icon
         assert f"{domain}</td><td>DNSBL (locked until " in panel, (
             f"Unlocked panel does not say when the lock of {domain} ends: {panel!r}"
         )
-        assert f"DNSBL_LCK|{domain}|" not in panel, f"Unlocked panel offers Re-Lock for the locked {domain}: {panel!r}"
+        assert f"DNSBL_LCK|{domain}|" not in panel, (
+            f"Unlocked panel offers Block Again for the locked {domain}: {panel!r}"
+        )
         assert f"DNSBLWT|add|{domain}|" not in panel, (
             f"Unlocked panel offers the whitelist plus for {domain}: {panel!r}"
         )

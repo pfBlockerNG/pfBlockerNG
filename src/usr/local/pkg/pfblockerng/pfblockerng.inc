@@ -15497,7 +15497,7 @@ function pfb_dnsbl_accounting_failure(?bool $retry_recorded = NULL): void {
 	$retry = pfb_dnsbl_retry_file();
 	$retry_recorded ??= (@file_get_contents($retry) === 'accounting' || pfb_unbound_py_atomic_write($retry, 'accounting'));
 	if (!$retry_recorded) {
-		$notice = "DNSBL accounting retry could not be recorded [ {$retry} ]. Repair the marker or storage, then use 'Run Now' on 'Update' with 'Force parse' enabled.";
+		$notice = "DNSBL accounting retry could not be recorded [ {$retry} ]. Repair the marker or storage, then use 'Run Now' on 'Update' with 'Process Again' enabled.";
 		pfb_logger("\n{$notice}", 2);
 		file_notice('pfBlockerNG DNSBL', $notice, 'pfBlockerNG', '/pfblockerng/pfblockerng_dnsbl.php', 2);
 	}

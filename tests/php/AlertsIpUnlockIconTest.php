@@ -10,7 +10,7 @@ require_once __DIR__ . '/support/CheckListedStandIn.php';
 
 /**
  * Pin convert_ip_log()'s Unlock/Lock icon render-eligibility gate (issue
- * #1412 -- ADR-53 parity for the Alerts page's temporary IP Unlock/Re-Lock
+ * #1412 -- ADR-53 parity for the Alerts page's temporary IP Unlock/Block Again
  * action).
  *
  * BEHAVIOUR CHANGE (#1412): before this change the gate was
@@ -396,7 +396,7 @@ final class AlertsIpUnlockIconTest extends TestCase
 		$this->assertStringContainsString(
 			'IPLCK|192.0.2.11|pfB_Exact_v4',
 			$html,
-			"expected the Re-Lock icon for a host present in \$ip_unlock (keyed by the exact "
+			"expected the Block Again icon for a host present in \$ip_unlock (keyed by the exact "
 				. "host), got:\n{$html}"
 		);
 		$this->assertStringNotContainsString('IPULCK|192.0.2.11|', $html);

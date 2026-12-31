@@ -1384,7 +1384,7 @@ def test_update_revamp_controls_render(webui: WebUI, php_error_log_guard: PhpErr
     """Update page revamp: new scope + force controls present; old opaque ones gone.
 
     The opaque Force/Update/Cron/Reload radio trio was replaced with an explicit Run
-    Scope radio (ip / dnsbl / both), a Force parse checkbox and a Force download radio
+    Scope radio (ip / dnsbl / both), a Process Again checkbox and a Force download radio
     group (issue #5906).  A read-only Schedule section shows last-run and next-due per ledger job.
 
     Scenario: Update page revamp controls render after Phase 6 + the force controls.
@@ -1397,9 +1397,9 @@ def test_update_revamp_controls_render(webui: WebUI, php_error_log_guard: PhpErr
 
     Then the new scope radio IDs are PRESENT (``pfb_scope_both``, ``pfb_scope_ip``,
       ``pfb_scope_dnsbl``) — proving the scope selector rendered;
-    And the Force parse checkbox and each Force download radio are PRESENT, and the
+    And the Process Again checkbox and each Force download radio are PRESENT, and the
       ``pfb_force_mode`` group they replace is ABSENT (issue #5906);
-    And ``Run Scope``, ``Force parse`` and ``Force download`` group labels are PRESENT — proving the new form
+    And ``Run Scope``, ``Process Again`` and ``Force download`` group labels are PRESENT — proving the new form
       groups rendered;
     And ``Schedule`` section text is PRESENT — proving the new section rendered;
     And the old opaque radio IDs are ABSENT (``pfb_force_update``, ``pfb_force_cron``,
@@ -1418,7 +1418,8 @@ def test_update_revamp_controls_render(webui: WebUI, php_error_log_guard: PhpErr
     for needle in ('id="pfb_scope_both"', 'id="pfb_scope_ip"', 'id="pfb_scope_dnsbl"'):
         assert needle in body, f"Update page missing new scope radio {needle!r}"
 
-    # PRESENT: the Force parse checkbox and the Force download radios; ABSENT: the one group they replace (issue #5906)
+    # PRESENT: the Process Again checkbox and the Force download radios;
+    # ABSENT: the one group they replace (issue #5906)
     for needle in (
         'name="pfb_force_parse"',
         'id="pfb_force_download_none"',
@@ -1430,7 +1431,7 @@ def test_update_revamp_controls_render(webui: WebUI, php_error_log_guard: PhpErr
     assert 'name="pfb_force_mode"' not in body, "Update page still has the one Force group"
 
     # PRESENT: section / group labels confirming the new design
-    for needle in ("Run Scope", "Force parse", "Force download", "Schedule"):
+    for needle in ("Run Scope", "Process Again", "Force download", "Schedule"):
         assert needle in body, f"Update page missing new label {needle!r}"
 
     # ABSENT: old opaque force/reload radio IDs (PRESENT in old code → fail before Phase 6)
@@ -2161,12 +2162,11 @@ def test_alerts_unified_log_colour_fields_render(
 
 
 def test_general_private_address_label_renders(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:
-    """The General reorg renamed the pfb_feed_internal_allowlist textarea label from
-    "Internal Feed Host Exemptions" to "Block Private-Address Exceptions".
+    """The settings of feed downloads have the names that issue #6717 gave them.
 
     A dedicated assertion rather than a PAGE_TABLE marker because the render oracle matches
     markers with ``any()``: a fifth marker beside four that already render would pass whether
-    or not the label survives (coverage theater). Asserting the new string present AND the old
+    or not the label survives (coverage theater). Asserting the new strings present AND the old
     absent gives an unambiguous fail-before / pass-after for the rename.
     """
     path = "/pfblockerng/pfblockerng_general.php"
@@ -2174,12 +2174,10 @@ def test_general_private_address_label_renders(webui: WebUI, php_error_log_guard
     result = evaluate_render(path, resp.status_code, resp.text, ("General Settings",))
     assert result.ok, f"General render oracle failed: {result.detail}"
     body = resp.text
-    assert "Block Private-Address Exceptions" in body, (
-        "General page is missing the 'Block Private-Address Exceptions' textarea label"
-    )
-    assert "Internal Feed Host Exemptions" not in body, (
-        "General page still renders the pre-reorg 'Internal Feed Host Exemptions' label"
-    )
+    for label in ("Block Downloads from Private Addresses", "Allowed Private Hosts", "Failed Downloads per Day"):
+        assert label in body, f"General page is missing the label {label!r}"
+    for label in ("Block Private-Address", "Download Failure Threshold", "Internal Feed Host Exemptions"):
+        assert label not in body, f"General page still has the retired label {label!r}"
 
 
 def _require_node_exporter_absent(smoke_vm: SmokeVM) -> None:

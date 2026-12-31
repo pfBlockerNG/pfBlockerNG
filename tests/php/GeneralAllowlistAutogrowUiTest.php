@@ -5,7 +5,7 @@ declare(strict_types=1);
 use PHPUnit\Framework\TestCase;
 
 /**
- * Block Private-Address Exceptions starts at one row and grows to five.
+ * Allowed Private Hosts starts at one row and grows to five.
  * Editor-off uses the textarea helper; editor-on uses data-pfb-autogrow-max
  * which the CodeMirror shell already reads for height.
  */

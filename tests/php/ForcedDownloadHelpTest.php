@@ -24,7 +24,7 @@ final class ForcedDownloadHelpTest extends TestCase
 
 	public function testTheForceDownloadHelpSaysWhenAnUnchangedFeedIsProcessedAgain(): void
 	{
-		$this->assertStringContainsString('Without <strong>Force parse</strong>, a feed that turns out unchanged is processed again only if it has a <strong>Pre-process Script</strong>'
+		$this->assertStringContainsString('Without <strong>Process Again</strong>, a feed that turns out unchanged is processed again only if it has a <strong>Pre-process Script</strong>'
 			. ' or a <strong>Post-process Script</strong>, or if a setting for its processing changed.', pfb_text_html('update.download.help.fails'));
 		$this->assertStringContainsString("'</dl><p>' . pfb_text_html('update.download.help.fails')", self::page('pfblockerng_update.php'));
 	}

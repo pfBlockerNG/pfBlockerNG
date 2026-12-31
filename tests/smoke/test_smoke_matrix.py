@@ -669,7 +669,7 @@ def test_dnsbl_resolve_block_unlock_relock_lifecycle(
         unlocked = h.dns_probe_client(client_vm, domain, "A")
         assert not h.is_null_ip(unlocked), f"unlocked {domain} still null-blocked (the #51 no-op): {unlocked}"
 
-        # (d) Re-Lock -> the temporary allow is removed: blocked again (null).
+        # (d) Block Again -> the temporary allow is removed: blocked again (null).
         h.dnsbl_alert_lock_toggle(deployed_vm, domain, "lock")
         relocked = h.dns_probe_client(client_vm, domain, "A")
         assert h.is_null_ip(relocked), f"re-locked {domain} still resolving: {relocked}"

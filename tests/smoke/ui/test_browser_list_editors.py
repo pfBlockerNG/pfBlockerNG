@@ -225,7 +225,7 @@ def test_allowlist_grows_to_five_rows_then_scrolls(
     webui: WebUI,
     screenshot_dir: Path,
 ) -> None:
-    """Block Private-Address Exceptions starts at one row, grows while typing,
+    """Allowed Private Hosts starts at one row, grows while typing,
     and caps at five with a scrollbar instead of growing further.
 
     PHPUnit only pins the ``rows=1`` / ``data-pfb-autogrow-max=5`` attributes and

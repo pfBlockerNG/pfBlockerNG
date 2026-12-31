@@ -13,7 +13,7 @@ handler is taken from the pages' own inline ``events.push`` scripts:
 * Update page (``pfblockerng_update.php``, ADR-43 revamp): two ``displayAsRadio``
   groups -- ``Run Scope`` (``#pfb_scope_both``/``#pfb_scope_ip``/``#pfb_scope_dnsbl``,
   php:286-308) and ``Force download`` (``#pfb_force_download_none``/``_scheduled``/
-  ``_feeds``/``_all``), next to the ``Force parse`` checkbox (``#pfb_force_parse``). Each group is a native
+  ``_feeds``/``_all``), next to the ``Process Again`` checkbox (``#pfb_force_parse``). Each group is a native
   radio set (shared ``name``), so selecting one unchecks its siblings -- there is no
   custom show/hide JS in this revamp (the page's other scripts are layout/scroll and
   the live-log poller, covered below).
@@ -119,9 +119,9 @@ def test_force_download_radios_exclude_each_other_and_leave_force_parse(
     webui: WebUI,
     screenshot_dir: Path,
 ) -> None:
-    """The `Force download` radios uncheck each other, and none of them touches `Force parse` (issue #5906).
+    """The `Force download` radios uncheck each other, and none of them touches `Process Again` (issue #5906).
 
-    The page opens with None chosen and `Force parse` unchecked.
+    The page opens with None chosen and `Process Again` unchecked.
     """
     page = browser_page
     _open(page, webui, UPDATE_PAGE)
