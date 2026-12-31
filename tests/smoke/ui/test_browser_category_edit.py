@@ -275,7 +275,7 @@ def test_the_entries_of_a_group_fit_a_phone(
 def test_the_label_of_a_feed_with_a_long_name_stays_in_its_column(
     browser_page: Page, webui: WebUI, screenshot_dir: Path, width: int
 ) -> None:
-    """Issue #6700: the label "Add <feed> to" names the feed, and a feed's name has no space to break at."""
+    """Issue #6700: the label "Add <feed> To" names the feed, and a feed's name has no space to break at."""
     page = browser_page
     feed = catalog_feed("dnsbl", "7a8286d7-6f61-4950-8e63-f0e1856d7624")
     page.set_viewport_size({"width": width, "height": 900})

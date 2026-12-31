@@ -1078,7 +1078,7 @@ final class PfbSimulatorTest extends TestCase
 			[['layer' => 'dns', 'code' => 'blocked', 'params' => ['policy' => '', 'rule' => 'ads.example']]]), [self::firewall(3)]);
 		$at = date('Y-m-d H:i T', 1797595200);
 		$report = <<<REPORT
-			pfBlockerNG traffic simulation
+			pfBlockerNG Traffic Simulation
 			Target: ads.example
 			Client: 192.0.2.8
 			Time (Group Policy Schedules): {$at}

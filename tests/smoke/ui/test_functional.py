@@ -1481,7 +1481,7 @@ def test_safesearch_doh_list_multiselect_valid_stores_and_bogus_is_refused(
     ("field", "label", "before", "unknown"),
     [
         ("top1m_inclusion", "TLD Inclusion", "ae", "nope"),
-        ("tld_allow_cctld", "List of Country code Top-Level-Domains (ccTLD)", "uk", "not-a-tld"),
+        ("tld_allow_cctld", "List of Country Code Top-Level-Domains (ccTLD)", "uk", "not-a-tld"),
     ],
 )
 def test_dnsbl_multiselect_unknown_entry_is_refused_and_stored_value_kept(

@@ -215,7 +215,7 @@ final class InterfaceTextsTest extends TestCase
 	/** Issue #6719: labels, headings and columns are in title case, as far as their keys say what they are. */
 	public function testAnEnglishLabelIsInTitleCase(): void
 	{
-		$names = 'ccblack|ccwhite|dMax|pMax|pfB|pfBlockerNG|px';
+		$names = 'ccblack|ccwhite|dMax|pMax|pfB|px';
 		$small = 'a|an|and|as|at|by|for|from|in|of|on|or|over|per|the|to|via|with';
 		$labels = array_filter(
 			self::english(),
@@ -226,6 +226,7 @@ final class InterfaceTextsTest extends TestCase
 		// a remark in brackets, such as (optional), is no part of the title
 		$words = preg_replace('/\{\w+\}|\([^)]*\)/', '', $labels);
 		$this->assertSame([], preg_grep("/(?<![\\w'])(?!(?:{$names}|{$small})\\b)[a-z]|^(?:{$small})\\b|\\b(?:{$small}):?\\s*$/", $words));
+		$this->assertSame([], preg_grep('/\s(?:' . ucwords($small, '|') . ')\s+\S/', $words), 'a small word inside a label is small');
 	}
 
 	public function testEveryLanguageFileFitsTheEnglishAndThePages(): void

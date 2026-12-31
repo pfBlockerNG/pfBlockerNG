@@ -76,7 +76,7 @@ English text is shown itself, which the tests do not let happen.
 
 `tests/php/InterfaceTextsTest.php` refuses a key without an English text, a key that no code uses, a call without a value its text takes,
 an unsorted `en.json`, a label, section heading or column that is not in title case (only where the key ends in `.label` or `.section`, or
-names a section or column before its last part), and in any language file a key that stands twice, the usual HTML tags and entities, and markup that does not end.
+in `.section.`, `.column.` or `.col.` and one more part, and has no `.help.`), and in any language file a key that stands twice, the usual HTML tags and entities, and markup that does not end.
 `tests/php/InterfaceLiteralsTest.php` refuses a text that is written in the code.
 
 ## What the check for texts in the code sees

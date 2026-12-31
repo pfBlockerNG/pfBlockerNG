@@ -27,7 +27,7 @@ def _tab_options(webui: WebUI) -> set[str]:
     assert response.status_code == 200, f"Log page answered HTTP {response.status_code}"
     assert not looks_like_login_page(response.text), "Log page returned the login form"
     select = re.search(r'<select[^>]*name="logFile".*?</select>', response.text, re.S)
-    assert select, "the Log/File selection is missing from the Original DNSBL Files tab"
+    assert select, "the Log/File Selection is missing from the Original DNSBL Files tab"
     return set(re.findall(r'<option[^>]*value="([^"]*)"', select.group(0)))
 
 
