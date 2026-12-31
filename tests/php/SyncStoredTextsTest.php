@@ -118,11 +118,15 @@ final class SyncStoredTextsTest extends TestCase
 		$sender = pfb_sync_sender_panel(['time' => 1, 'attempts' => [['target' => 'pfSense HA sync', 'time' => 1, 'outcome' => 'failed', 'error' => 'TLS error']]]);
 		foreach ([...self::findings(), 'syncscope is not policy', $reload] as $sentence) {
 			$this->assertStringContainsString($shown($sentence), $receiver);
-			$this->assertStringNotContainsString(htmlspecialchars($sentence, ENT_QUOTES), $receiver);
+			if ($shown($sentence) !== htmlspecialchars($sentence, ENT_QUOTES)) {	// else not translated yet, and the English is the stored sentence
+				$this->assertStringNotContainsString(htmlspecialchars($sentence, ENT_QUOTES), $receiver);
+			}
 		}
 		foreach (['pfSense HA sync', 'TLS error'] as $sentence) {
 			$this->assertStringContainsString($shown($sentence), $sender);
-			$this->assertStringNotContainsString($sentence, $sender);
+			if ($shown($sentence) !== $sentence) {
+				$this->assertStringNotContainsString($sentence, $sender);
+			}
 		}
 	}
 }
