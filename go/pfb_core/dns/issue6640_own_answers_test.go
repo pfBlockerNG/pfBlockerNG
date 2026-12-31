@@ -15,19 +15,21 @@ import (
 // Scenario (#6640): what pfB-DNS answers itself is in the DNS Reply log
 // GIVEN a server with DNSBL, DNS Reply Logging, a local record, a DNS name and DDR on
 // WHEN a client and the firewall itself ask for those over UDP and TCP, and for a name that Unbound answers
-// THEN each reply has one row with the columns of any other reply.
+// THEN each reply has one row with the columns of any other reply and the type local, or resolver for the firewall's own, and what the
+// ACL refuses has none.
 func TestWhatPfBDNSAnswersItselfHasADNSReplyRow(t *testing.T) {
 	rows := make(chan []string, 64)
 	r := newTraceRig(t, func(r *traceRig) {
 		r.rows = func(_ string, columns []string) { rows <- columns }
 	})
-	r.g.SetACL(aclRows(t, "access-control: 127.0.0.0/8 allow"))
+	r.g.SetACL(aclRows(t, "access-control: 127.0.0.0/8 allow\naccess-control: 127.0.0.3/32 refuse"))
 	var addr netip.AddrPort
 	for key := range r.g.srv.view.listeners.served {
 		addr = netip.MustParseAddrPort(strings.TrimPrefix(key, "udp+tcp "))
 	}
 	for _, network := range []string{"udp", "tcp"} {
-		for client, kind := range map[string]string{"127.0.0.2": "reply", "127.0.0.1": "resolver"} {
+		askFrom(t, network, "127.0.0.3", addr, "nas.example", dnsmessage.TypeA) // a row of it would be the next one read below
+		for client, kind := range map[string]string{"127.0.0.2": "local", "127.0.0.1": "resolver"} {
 			for _, q := range []struct {
 				name        string
 				qtype       dnsmessage.Type
@@ -39,6 +41,10 @@ func TestWhatPfBDNSAnswersItselfHasADNSReplyRow(t *testing.T) {
 				{"_dns.resolver.arpa", dnsmessage.Type(64), "SVCB", ""},
 				{"other.example", dnsmessage.TypeA, "A", "203.0.113.9"},
 			} {
+				kind := kind
+				if q.name == "other.example" && kind == "local" {
+					kind = "reply"
+				}
 				askFrom(t, network, client, addr, q.name, q.qtype)
 				select {
 				case row := <-rows:
@@ -89,10 +95,18 @@ func askFrom(t *testing.T, network, client string, addr netip.AddrPort, name str
 
 // Scenario (#6640): an answer of pfB-DNS's own is logged under the transport and the listener it came by
 // GIVEN a gateway with a local record and named interfaces, a decider that fails on the first answer it is told of
-// WHEN a client asks for the record over DoT, DoH and DoQ
+// WHEN a client asks for the record over UDP, on a socket for all addresses, DoT, DoH and DoQ
 // THEN the decider is told of each answer once, and a failure of it costs no client its reply.
 func TestAnOwnAnswerIsLoggedUnderItsTransport(t *testing.T) {
 	for want, ask := range map[string]func(*testing.T, *rig, tlsMaterial){
+		"UDP": func(t *testing.T, r *rig, _ tlsMaterial) {
+			l, err := bindPlain("0.0.0.0", 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.g.serve(l)
+			askFrom(t, "udp", clientAllowed, netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), l.addr().Port()), "nas.example", dnsmessage.TypeA)
+		},
 		"DoT": func(t *testing.T, r *rig, m tlsMaterial) {
 			c := dialDoT(t, r.serveDoT(m), m, clientAllowed)
 			tcpSend(t, c, buildQuery(t, 7, "nas.example.", true))
@@ -121,8 +135,13 @@ func TestAnOwnAnswerIsLoggedUnderItsTransport(t *testing.T) {
 				}
 			}})
 			ask(t, r, newTLSMaterial(t))
-			if got := <-told; !slices.Equal(got, []string{clientAllowed, want, "127.0.0.1", "LAN"}) || len(told) != 0 {
-				t.Errorf("the decider was told %q and %d more, want %s, %s, 127.0.0.1 and LAN once", got, len(told), clientAllowed, want)
+			select {
+			case got := <-told:
+				if !slices.Equal(got, []string{clientAllowed, want, "127.0.0.1", "LAN"}) || len(told) != 0 {
+					t.Errorf("the decider was told %q and %d more, want %s, %s, 127.0.0.1 and LAN once", got, len(told), clientAllowed, want)
+				}
+			case <-time.After(watchdog):
+				t.Error("the decider was not told")
 			}
 		})
 	}

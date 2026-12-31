@@ -291,14 +291,14 @@ const (
 // screen applies what never needs the decider: the Resolver ACL's deny first, whatever the packet is, so that a denied
 // client is hung up on by any frame it sends; then no header or a response (never answered, so no reflection loops); then
 // the ACL's refuse; then DDR when it is on (issue #3583), then the DNS name's A and AAAA (issue #3694). local is the address
-// the query reached on any transport; plain says it came over plain DNS, the only transport DDR designates on (it is handed
-// no address on the others), and udp says it came as a datagram. The reply is ready to send.
+// the query reached on any transport, which DDR is handed for plain DNS alone, the only transport it designates on; listener is as
+// resolve has it, for the log. The reply is ready to send.
 func (g *gateway) screen(client, local, listener netip.Addr, transport clientTransport, wire []byte) (disposition, []byte) {
 	disp, reply := g.screened(client, local, listener, transport, wire)
 	return disp, g.ready(client, transport == clientUDP, wire, reply)
 }
 
-// screened is screen before its reply is made ready, with what pfB-DNS answered itself logged. listener is as resolve has it.
+// screened is screen before its reply is made ready, with what pfB-DNS answered itself logged.
 func (g *gateway) screened(client, local, listener netip.Addr, transport clientTransport, wire []byte) (disposition, []byte) {
 	disp, reply, by := g.judge(client, local, transport == clientUDP || transport == clientTCP, transport == clientUDP, wire)
 	if by != "" && g.answered != nil {

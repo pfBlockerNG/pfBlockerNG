@@ -8,7 +8,7 @@ import (
 // Scenario (#6640): a reply that pfB-DNS gave without the decider is logged and counted as any other
 // GIVEN DNS Reply Logging and the resolver's counter on, with DNSBL on and with DNSBL off, and a name on No AAAA
 // WHEN pfB-DNS answered a client and the firewall itself from its local records
-// THEN each reply has one row that names no policy, and is counted once unless the firewall asked.
+// THEN each reply has one row of the type local that names no policy, and is counted once with DNSBL on, unless the firewall asked.
 func TestAnAnswerThatTheDeciderWasNotAskedForIsLoggedAndCounted(t *testing.T) {
 	b := baseline("nas.example")
 	b.noAAAA("nas.example")
@@ -28,9 +28,9 @@ func TestAnAnswerThatTheDeciderWasNotAskedForIsLoggedAndCounted(t *testing.T) {
 		wire, reply []byte
 		row         string // after the type, up to the interface
 	}{
-		{kid, a, replyTo(t, a, RCODE_NOERROR, opRR(t, "nas.example. 300 IN A 192.0.2.77")), "reply,A,A,300,nas.example," + kid + ",192.0.2.77,unk,DoT,192.0.2.1,em0"},
-		{other, aaaa, replyTo(t, aaaa, RCODE_NOERROR), "reply,AAAA,AAAA,0,nas.example," + other + ",NXDOMAIN,unk,DoT,192.0.2.1,em0"},
-		{"127.0.0.1", a, replyTo(t, a, RCODE_NOERROR, opRR(t, "nas.example. 300 IN A 192.0.2.77")), "reply,A,A,300,nas.example,127.0.0.1,192.0.2.77,unk,DoT,192.0.2.1,em0"},
+		{kid, a, replyTo(t, a, RCODE_NOERROR, opRR(t, "nas.example. 300 IN A 192.0.2.77")), "local,A,A,300,nas.example," + kid + ",192.0.2.77,unk,DoT,192.0.2.1,em0"},
+		{other, aaaa, replyTo(t, aaaa, RCODE_NOERROR), "local,AAAA,AAAA,0,nas.example," + other + ",NXDOMAIN,unk,DoT,192.0.2.1,em0"},
+		{"127.0.0.1", a, replyTo(t, a, RCODE_NOERROR, opRR(t, "nas.example. 300 IN A 192.0.2.77")), "local,A,A,300,nas.example,127.0.0.1,192.0.2.77,unk,DoT,192.0.2.1,em0"},
 	} {
 		b.rows, *offRows = nil, nil
 		for _, f := range []*Frontend{on, off, neither} {
