@@ -209,15 +209,21 @@ if [ -z "${PFB_SOURCED:-}" ] || [ "${0##*/}" = pfblockerng.sh ]; then
 	ip_placeholder3="$(echo "${ip_placeholder}" | cut -d '.' -f 1-3)"
 
 
-	if [ ! -d "${pfbdb}" ]; then mkdir "${pfbdb}"; fi
-	if [ ! -d "${pfsensealias}" ]; then mkdir "${pfsensealias}"; fi
-	if [ ! -d "${pfbmatch}" ]; then mkdir "${pfbmatch}"; fi
-	if [ ! -d "${pfbmatchgen}" ]; then mkdir "${pfbmatchgen}"; fi
-	if [ ! -d "${pfbsnap}" ]; then mkdir "${pfbsnap}"; fi
-	if [ ! -d "${etdir}" ]; then mkdir "${etdir}"; fi
+	# The two commands a removal runs create nothing: a second pass would bring back what the first removed (issue #6778)
+	case "${1:-} ${2:-}" in
+		'dnsbl_cache teardown'|'dnsbl_cache remove') ;;
+		*)
+			if [ ! -d "${pfbdb}" ]; then mkdir "${pfbdb}"; fi
+			if [ ! -d "${pfsensealias}" ]; then mkdir "${pfsensealias}"; fi
+			if [ ! -d "${pfbmatch}" ]; then mkdir "${pfbmatch}"; fi
+			if [ ! -d "${pfbmatchgen}" ]; then mkdir "${pfbmatchgen}"; fi
+			if [ ! -d "${pfbsnap}" ]; then mkdir "${pfbsnap}"; fi
+			if [ ! -d "${etdir}" ]; then mkdir "${etdir}"; fi
 
-	if [ ! -f "${masterfile}" ]; then touch "${masterfile}"; fi
-	if [ ! -f "${mastercat}" ]; then touch "${mastercat}"; fi
+			if [ ! -f "${masterfile}" ]; then touch "${masterfile}"; fi
+			if [ ! -f "${mastercat}" ]; then touch "${mastercat}"; fi
+			;;
+	esac
 fi
 
 

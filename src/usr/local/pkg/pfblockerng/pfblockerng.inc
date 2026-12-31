@@ -5372,9 +5372,11 @@ function pfb_external_dns(): string {
 function pfb_global() {
 	global $g, $pfb;
 
-	// Create folders if not exist.
-	foreach ($pfb['folder_array'] as $folder) {
-		safe_mkdir("{$folder}", 0755);
+	// Create folders if not exist. A removal creates nothing: pfSense 26.10 runs it twice in one `pkg delete` (issue #6778)
+	if (($pfb['hook_lifecycle'] ?? '') !== 'uninstall') {
+		foreach ($pfb['folder_array'] as $folder) {
+			safe_mkdir("{$folder}", 0755);
+		}
 	}
 
 	// Reload config.xml to get any recent changes
@@ -25250,6 +25252,10 @@ function pfb_dnsbl_policy_upgrade(): bool {
 	$groups      = PfbConfig::readSection($groups_path);
 
 	if (pfb_dnsbl_policy_is_fresh_install($dconfig, $groups)) {
+		// A removal finds no settings when an earlier pass removed them: it must not write new ones (issue #6778)
+		if (($GLOBALS['pfb']['hook_lifecycle'] ?? '') === 'uninstall') {
+			return FALSE;
+		}
 		$modes = pfb_registry_section_modes([]);
 		$changes = pfb_registry_pass([$dnsbl_path => $dconfig], NULL, $modes);
 		PfbConfig::writeSectionSystem($dnsbl_path, $changes[$dnsbl_path]);
@@ -33487,7 +33493,8 @@ function pfblockerng_php_pre_deinstall_command(): bool {
 	// hooks fired so external consumers reconfigure to the off state), a no-op if already off.
 	$pfb['save'] = $pfb['install'] = TRUE;
 	// #684: publish the pkg transition to the hooks fired by the disable pass below (they get
-	// PFB_PRE_UNINSTALL=1). pfb_global() keeps pfBlockerNG off while it is set (issue #4093).
+	// PFB_PRE_UNINSTALL=1). While it is set, pfb_global() keeps pfBlockerNG off (issue #4093) and makes no folder, and no new
+	// DNSBL settings are written (issue #6778).
 	$pfb['hook_lifecycle'] = 'uninstall';
 
 	update_status("Removing pfBlockerNG...");
