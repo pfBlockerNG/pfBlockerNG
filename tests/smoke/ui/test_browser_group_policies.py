@@ -153,6 +153,15 @@ def test_a_setting_is_there_only_while_its_feature_uses_it(
         expect(row(name)).to_be_visible()
         expect(page.locator(f"#{name}")).to_have_value(text)
 
+    # Bypass All hides the features, except where a refused save names one of their settings
+    page.locator("#top1mCount").fill("0")
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.locator("#bypassAll").check()
+    expect(page.locator("#top1m")).to_be_hidden()
+    page.locator("#save").click()
+    expect(page.locator(".input-errors")).to_contain_text("TOP1M Domain Count")
+    expect(page.locator("#top1mCount")).to_be_visible()
+
 
 def test_the_actions_of_the_rows_line_up(
     browser_page: Page, webui: WebUI, policies_vm: helpers.SmokeVM, screenshot_dir: Path

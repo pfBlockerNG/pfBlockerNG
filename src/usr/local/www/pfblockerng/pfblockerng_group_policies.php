@@ -367,7 +367,8 @@ events.push(function() {
 		}
 		decides.toggle(!bypass.is(':checked'));
 	});
-	decides.toggle(!bypass.is(':checked') || filled());
+	const refused = <?=json_encode((bool) $input_errors)?>; // an error may name any setting, so all are there
+	decides.toggle(!bypass.is(':checked') || filled() || refused);
 
 	// issue #6703: a setting is there only while its feature uses it; a hidden one keeps its value
 	const uses = {
@@ -385,7 +386,7 @@ events.push(function() {
 		}
 	};
 	features.on('change', showUsed);
-	if (!<?=json_encode((bool) $input_errors)?>) { // an error may name any of them
+	if (!refused) {
 		showUsed();
 	}
 });
