@@ -720,4 +720,31 @@ final class SyncPolicyTransportTest extends TestCase
 		$this->assertTrue(pfblockerng_do_xmlrpc_sync(self::targets()[0]['varsyncipaddress'], $port, '', 'admin', 'secret', '150'));
 		$this->assertSame($scheme, $GLOBALS['pfb_test_xmlrpc_connection']['protocol']);
 	}
+
+	/**
+	 * Issue #6661: a wrong password is not tried again. Three more attempts made the peer's sshguard block the sender, and the time-out
+	 * of the last one was then the recorded error. Any other fault of the peer is still tried four times.
+	 */
+	#[TestWith(['Exception calling XMLRPC method restore_config_section #-1 : Authentication failed: Invalid username or password', 1, 'authentication failed'])]
+	#[TestWith(['Exception calling XMLRPC method restore_config_section #-2 : Authentication failed: not enough privileges', 1, 'authentication failed'])]
+	#[TestWith(['An authentication failure occurred while trying to access https://h:443/xmlrpc.php (restore_config_section).', 1, 'authentication failed'])]
+	#[TestWith(['Exception calling XMLRPC method restore_config_section #-1 : Unable to merge: Authentication failed is not it', 4, 'authentication failed'])]
+	#[TestWith(['Exception calling XMLRPC method restore_config_section #-1 : boom', 4, 'the peer returned an XMLRPC fault'])]
+	public function testAnAuthenticationFailureIsNotTriedAgain(string $text, int $attempts, string $class): void
+	{
+		$this->seed(self::node()['sections'], PFB_SYNC_POLICY, 'manual');
+		$peer = self::targets()[0]['varsyncipaddress'];
+		$GLOBALS['pfb_test_xmlrpc_fail'][$peer] = $text;
+		$GLOBALS['pfb_test_xmlrpc_attempts'] = 0;
+		$GLOBALS['pfb_test_sleeps'] = [];
+		$GLOBALS['pfb_test_logger_calls'] = [];
+
+		$this->assertFalse(pfblockerng_do_xmlrpc_sync($peer, '443', 'https', 'admin', 'secret', '150', $error));
+		$this->assertSame($class, $error);
+		$this->assertSame([...array_fill(0, $attempts - 1, LOG_NOTICE), LOG_ERR], array_column($GLOBALS['pfb_test_logger_calls'], 'priority'),
+			'the system log has a line for each further attempt and one for the error');
+		$this->assertSame($attempts, $GLOBALS['pfb_test_xmlrpc_attempts']);
+		$this->assertCount($attempts - 1, $GLOBALS['pfb_test_sleeps']);
+		$this->assertCount(1, $GLOBALS['pfb_test_file_notices'], 'the notice is filed all the same');
+	}
 }
