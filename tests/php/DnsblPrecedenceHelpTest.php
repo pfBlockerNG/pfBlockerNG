@@ -101,8 +101,8 @@ final class DnsblPrecedenceHelpTest extends TestCase
 
 	public function testTOP1MOfAPolicySaysItsSettingsStillBlock(): void
 	{
-		$this->assertStringContainsString("pfb_text_html('policy.top1m.help', ['tld_allow' => \$label('tldAllow'), 'idn_mode' => \$label('idnMode')])", self::page('pfblockerng_group_policies.php'));
+		$this->assertStringContainsString("pfb_text_html('policy.top1m.help.detail', ['tld_allow' => \$label('tldAllow'), 'idn_mode' => \$label('idnMode')])", self::page('pfblockerng_group_policies.php'));
 		$this->assertStringContainsString('What you block yourself, and what <strong>TLD Allow</strong> or <strong>IDN Blocking</strong> blocks, stays blocked in every policy.',
-			pfb_text_html('policy.top1m.help', ['tld_allow' => pfb_policy_labels()['tldAllow'], 'idn_mode' => pfb_policy_labels()['idnMode']]));
+			pfb_text_html('policy.top1m.help.detail', ['tld_allow' => pfb_policy_labels()['tldAllow'], 'idn_mode' => pfb_policy_labels()['idnMode']]));
 	}
 }
