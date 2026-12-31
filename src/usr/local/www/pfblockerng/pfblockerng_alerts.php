@@ -2603,12 +2603,6 @@ function convert_dns_reply_log($mode, $fields) {
 		$hostname	= pfb_hsc($hostname);
 	}
 
-	// Determine if Domain is a TLD Exclusion
-	$isExclusion = FALSE;
-	if (isset($clists['tld_wildcard_exclusion']['data'][$fields[7]])) {
-		$isExclusion = TRUE;
-	}
-
 	// Python_control command
 	if (strpos($fields[6], 'python_control') !== FALSE) {
 		$cc_color = 'blue';
@@ -2625,7 +2619,7 @@ function convert_dns_reply_log($mode, $fields) {
 		// is gone or has Bypass All, so that the row keeps Baseline's trash
 		$policy = $fields[13] ?? '';
 		$dns_fields = array ('2' => $fields[6], '5' => '', '6' => 'Unknown', '7' => '', '8' => '', '14' => isset(pfb_policy_group_takers()[$policy]) ? $policy : '');
-		list($supp_dom, $ex_dom, $isWhitelist_found) = dnsbl_whitelist_type($dns_fields, $clists, $isExclusion, FALSE);
+		list($supp_dom) = dnsbl_whitelist_type($dns_fields, $clists, FALSE, FALSE);	// no TLD Exclusion: only Wildcard Blocking reads that list (issue #6619)
 
 		// Threat Lookup Icon
 		$icons = '<a class="fa-solid fa-info icon-pointer" title="' . pfb_text_html('reports.icon.lookup') . '" target="_blank" rel="noopener noreferrer" ' .
@@ -2643,9 +2637,6 @@ function convert_dns_reply_log($mode, $fields) {
 				. pfb_text_html('reports.icon.dnsbl_add', [], ['domain' => $h_f6]) . '"></i>';
 		}
 
-		if (!empty($ex_dom)) {
-			$icons .= "&nbsp;{$ex_dom}";
-		}
 		$icons .= '&nbsp;' . pfb_simulator_link($fields[6], $fields[7], array('time' => $fields[1], 'qtype' => $fields[3]));
 	}
 
