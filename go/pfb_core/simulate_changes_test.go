@@ -6,6 +6,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/clientpolicy"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 )
 
@@ -64,6 +68,22 @@ func changeSettings() map[string]map[string]any {
 	v["policy/clients"] = map[string]any{"userGroups": []any{map[string]any{"id": "g.kids", "name": "Kids", "networks": []any{map[string]any{"network": "192.0.2.0/24"}}}}, "policyOnlyGroups": []any{map[string]any{"group": "Kids"}},
 		"policies": []any{map[string]any{"id": "p.kids", "name": "Kids", "enabled": true, "userGroups": []any{map[string]any{"group": "g.kids"}}, "dnsblGroups": []any{map[string]any{"group": "Kids"}}}}}
 	return v
+}
+
+// changerOf reads the settings as Core does, defaults included.
+func changerOf(t *testing.T, values map[string]map[string]any) changer {
+	t.Helper()
+	st, err := settings.Load(&csBackend{values: values}, settings.Production())
+	if err != nil {
+		t.Fatal(err)
+	}
+	conf := map[string]map[string]any{}
+	for _, id := range []string{"feeds/ipv4", "feeds/ipv6", "feeds/dnsbl", "policy/clients", "schedule"} {
+		if conf[id], err = st.GetClear(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return newChanger(conf)
 }
 
 func (r *listedRig) configure(values map[string]map[string]any) {
@@ -131,5 +151,181 @@ func TestSimulateTrafficNamesWhatTurnsADomainAround(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Scenario (#6739): a name that SafeSearch or the DoH setting hides has the feature to turn off, where that shows the name.
+func TestSimulateTrafficNamesTheFeatureThatHidesAName(t *testing.T) {
+	r := newSimulatorRig(t)
+	r.lists.configure(changeSettings())
+	doh := dnsbl.SafeSearch{Host: "doh.example", A: "nxdomain", AAAA: "nxdomain", List: "doh"}
+	kids := doh
+	kids.Host = "kids.example"
+	for _, c := range []struct {
+		name, params, want string
+		alter              func()
+	}{
+		{"for a client without a policy", `{"target": "doh.example"}`, "dns turn_off safeSearchDoh for=", func() {}},
+		{"for a client with one", kidAsks("doh.example"), "dns turn_off safeSearchDoh policy=p.kids for=p.kids; dns turn_off safeSearchDoh for=", func() {}},
+		{"by the policy", kidAsks("doh.example"), "dns turn_off safeSearchDoh policy=p.kids for=p.kids", func() { r.layers[0].Set.SafeSearch = []dnsbl.SafeSearch{doh} }},
+		{"a feed blocks it as well", `{"target": "kids.example"}`, "", func() { r.set.SafeSearch = append(r.set.SafeSearch, kids) }},
+		{"what the policy permits is no more hidden by Baseline", kidAsks("kids.example"), "dns add_entry permit kids.example list=KidsYes group=Kids for=p.kids", func() { r.set.SafeSearch = append(r.set.SafeSearch, kids) }},
+		{"both in the policy", kidAsks("kids.example"), "", func() { r.layers[0].Set.SafeSearch = []dnsbl.SafeSearch{kids} }},
+	} {
+		r.build(nil, nil)
+		c.alter()
+		r.publish()
+		if got := r.simulate(c.params); got.says() != c.want {
+			t.Errorf("%s: %s\n got %s\nwant %s", c.name, got.short(), got.says(), c.want)
+		}
+	}
+	r.build(nil, []string{"kids.example"})
+	r.set.SafeSearch = append(r.set.SafeSearch, kids)
+	r.publish()
+	if got := r.simulate(kidAsks("kids.example")).short(); got != "none" {
+		t.Errorf("permitted by the policy, hidden by Baseline: %s, want none", got)
+	}
+}
+
+// Scenario (#6739): what ends by itself, and what no list decides, has no change.
+func TestNoChangeForWhatIsTemporaryOrOff(t *testing.T) {
+	c := changerOf(t, changeSettings())
+	layer := func(n decider.NameTrace) []decider.LayerTrace {
+		return []decider.LayerTrace{{Policy: clientpolicy.Baseline, NameTrace: n}}
+	}
+	for name, segments := range map[string][]dns.Segment{
+		"a temporary unlock": {{ID: "layers", Details: layer(decider.NameTrace{Temporary: "unlock"})}},
+		"a temporary lock":   {{ID: "layers", Details: layer(decider.NameTrace{Blocked: true, Lock: "blocked.example"})}},
+		"a lock of an alias": {{ID: "layers", Details: layer(decider.NameTrace{})}, {ID: "cname", Details: []decider.AliasTrace{{NameTrace: decider.NameTrace{Blocked: true, Lock: "x.example"}}}}},
+		"filtering is off":   {{ID: "clients", Details: dns.TracedClient{BlockingOff: true}}, {ID: "layers", Details: layer(decider.NameTrace{})}},
+		"bypass":             {{ID: "layers", Details: layer(decider.NameTrace{})}, {ID: dns.SegmentAnswer, Details: dns.Answer{Action: "bypass"}}},
+	} {
+		if got := c.names(dns.Trace{Segments: segments}, "blocked.example", "permit"); len(got) > 0 {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+	if got := c.names(dns.Trace{Segments: []dns.Segment{{ID: "layers", Details: layer(decider.NameTrace{Blocked: true})}}}, "blocked.example", "permit"); len(got) != 1 {
+		t.Errorf("a list blocks it: %+v, want one change", got)
+	}
+}
+
+// Scenario (#6739): of the Custom Lists that a policy uses, the change takes the one that the fewest others use, and it names all whom it affects.
+func TestAChangeNamesEveryoneItAffects(t *testing.T) {
+	policy := func(id string, groups ...string) map[string]any {
+		var of []any
+		for _, g := range groups {
+			of = append(of, map[string]any{"group": g})
+		}
+		return map[string]any{"id": id, "name": id, "enabled": true, "userGroups": []any{map[string]any{"group": "g.kids"}}, "dnsblGroups": of}
+	}
+	for _, c := range []struct {
+		name     string
+		only     []string // the groups that Baseline leaves out
+		groups   []any
+		policies []any
+		want     string
+	}{
+		{"no Custom List", []string{"Kids"}, []any{dnsblGroup("Kids")}, []any{policy("p.kids", "Kids")}, "dns add_entry permit group=Kids for=p.kids"},
+		{"one that denies is none to permit with", []string{"Kids"}, []any{dnsblGroup("Kids", "KidsNo deny")}, []any{policy("p.kids", "Kids")}, "dns add_entry permit group=Kids for=p.kids"},
+		{"another content", []string{"Kids"}, []any{dnsblGroup("Kids", "Tlds permit")}, []any{policy("p.kids", "Kids")}, "dns add_entry permit group=Kids for=p.kids"},
+		{"with a script", []string{"Kids"}, []any{dnsblGroup("Kids", "Scripted permit")}, []any{policy("p.kids", "Kids")}, "dns add_entry permit group=Kids for=p.kids"},
+		{"two policies", []string{"Kids"}, []any{dnsblGroup("Kids", "KidsYes permit")}, []any{policy("p.kids", "Kids"), policy("p.tv", "Kids")}, "dns add_entry permit list=KidsYes group=Kids for=p.kids,p.tv"},
+		{"the list of two groups", []string{"Kids", "Tv"}, []any{dnsblGroup("Kids", "KidsYes permit"), dnsblGroup("Tv", "KidsYes permit")}, []any{policy("p.kids", "Kids"), policy("p.tv", "Tv")}, "dns add_entry permit list=KidsYes group=Kids for=p.kids,p.tv"},
+		{"the other group denies with it", []string{"Kids", "Tv"}, []any{dnsblGroup("Kids", "KidsYes permit"), dnsblGroup("Tv", "KidsYes deny")}, []any{policy("p.kids", "Kids"), policy("p.tv", "Tv")}, "dns add_entry permit list=KidsYes group=Kids for=p.kids"},
+		{"the narrower of two", []string{"Both", "Kids"}, []any{dnsblGroup("Both", "AllYes permit"), dnsblGroup("Kids", "KidsYes permit")}, []any{policy("p.kids", "Both", "Kids"), policy("p.tv", "Both")}, "dns add_entry permit list=KidsYes group=Kids for=p.kids"},
+		{"a list before a narrower group", []string{"Both", "Kids"}, []any{dnsblGroup("Both", "AllYes permit"), dnsblGroup("Kids")}, []any{policy("p.kids", "Both", "Kids"), policy("p.tv", "Both")}, "dns add_entry permit list=AllYes group=Both for=p.kids,p.tv"},
+		{"Baseline's own group", nil, []any{dnsblGroup("Kids", "KidsYes permit")}, []any{policy("p.kids", "Kids")}, "dns add_entry permit list=KidsYes group=Kids for="},
+		{"a policy without a group", nil, []any{dnsblGroup("All", "AllYes permit")}, []any{policy("p.kids")}, "dns add_entry permit list=AllYes group=All for="},
+		{"no group at all", nil, nil, []any{policy("p.kids")}, ""},
+	} {
+		conf := changeSettings()
+		feeds := conf["feeds/dnsbl"]
+		feeds["feeds"] = append(feeds["feeds"].([]any), customList("Scripted", "", "preScript", "x.sh"))
+		feeds["groups"] = c.groups
+		var only []any
+		for _, g := range c.only {
+			only = append(only, map[string]any{"group": g})
+		}
+		conf["policy/clients"]["policyOnlyGroups"], conf["policy/clients"]["policies"] = only, c.policies
+		trace := dns.Trace{Segments: []dns.Segment{{ID: "layers", Details: []decider.LayerTrace{{Policy: "p.kids"}, {Policy: clientpolicy.Baseline, NameTrace: decider.NameTrace{Blocked: true}}}}}}
+		got := simulatedReply{Changes: changerOf(t, conf).names(trace, "a.example", "permit")}.says()
+		if c.name == "no Custom List" && strings.Contains(got, ";") {
+			t.Errorf("%s: a group that only the policy uses is no change for all: %s", c.name, got)
+		}
+		if want := strings.Replace(c.want, "permit", "permit a.example", 1); got != want {
+			t.Errorf("%s:\n got %s\nwant %s", c.name, got, want)
+		}
+	}
+}
+
+// Scenario (#6739): an address that feeds list goes into an Exempt group, one that the user typed comes out of the list, and one that nothing
+// blocks goes into a group that denies what goes out. Where another entry would still block it, there is no change.
+func TestSimulateTrafficNamesWhatTurnsAnAddressAround(t *testing.T) {
+	r := newListedRig(t)
+	conf := listedSettings()
+	mine := customList("Mine", "203.0.113.64/28 # the shop\n203.0.113.96-203.0.113.99\n203.0.113.98\n203.0.113.120")
+	resolved := customList("Named", "203.0.113.130\nshop.example", "updateFrequency", "01hour")
+	four := conf["feeds/ipv4"]
+	four["feeds"] = append(four["feeds"].([]any), mine, resolved)
+	four["groups"] = append(four["groups"].([]any), map[string]any{"name": "Mine", "action": "Deny_Outbound", "listClass": "deny",
+		"entries": []any{map[string]any{"ref": feedID("Mine")}, map[string]any{"ref": feedID("Named")}}})
+	r.configure(conf)
+	out := map[string]any{"action": "deny", "listClass": "deny", "direction": []string{"egress"}}
+	r.set("ip-set/Mine/ipv4", out, "203.0.113.64/28", "203.0.113.96/30", "203.0.113.120", "203.0.113.130")
+	r.lists(map[string]string{"deny/Mine.Mine_v4": "203.0.113.64/28 203.0.113.96/30 203.0.113.120", "deny/Mine.Named_v4": "203.0.113.130", "deny/Abuse.A1_v4": "192.0.2.0/25 198.51.100.7 203.0.113.120"},
+		`{"pfB_Abuse_v4":["deny/Abuse.A1_v4","deny/Abuse.Land_v4"],"pfB_Mine_v4":["deny/Mine.Mine_v4 typed","deny/Mine.Named_v4 typed"],"pfB_Europe_v4":["deny/pfB_Europe_v4"],"pfB_Abuse_v6":["deny/Abuse.A1_v6"]}`)
+	r.set("ip-set/Abuse/ipv4", out, "192.0.2.0/25", "198.51.100.0/24", "203.0.113.120")
+	said := func(params string) string { return simulate(r.lister, t, params).says() }
+	at := func(addr string) string { return said(fmt.Sprintf(`{"target": %q}`, addr)) }
+	for _, c := range []struct{ name, addr, want string }{
+		{"a feed", "192.0.2.9", "ip add_entry exempt 192.0.2.9 list=Free group=Free for="},
+		{"a country of a group", "198.51.100.9", "ip add_entry exempt 198.51.100.9 list=Free group=Free for="},
+		{"the Exempt group has no Custom List", "2001:db8::9", "ip add_entry exempt 2001:db8::9 group=Free for="},
+		{"a network that the user typed", "203.0.113.70", "ip remove_entry 203.0.113.64/28 list=Mine group=Mine for="},
+		{"a range that the user typed", "203.0.113.97", "ip remove_entry 203.0.113.96-203.0.113.99 list=Mine group=Mine for="},
+		{"two lines of the user", "203.0.113.98", ""},
+		{"the user and a feed", "203.0.113.120", ""},
+		{"a list that looks names up", "203.0.113.130", ""},
+		{"a page of GeoIP", "2.125.160.9", ""},
+		{"a Permit and a Deny", "192.0.2.5", ""},
+		{"nothing", "203.0.113.200", "ip add_entry deny 203.0.113.200 list=Abuse_custom group=Abuse for="},
+		{"nothing, IPv6", "2001:db9::1", "ip add_entry deny 2001:db9::1 group=Abuse for="},
+	} {
+		if got := at(c.addr); got != c.want {
+			t.Errorf("%s:\n got %s\nwant %s", c.name, got, c.want)
+		}
+	}
+	if got := said(`{"target": "192.0.2.9", "client": "203.0.113.200", "direction": "ingress"}`); got != "" {
+		t.Errorf("a connection that comes in: %s", got)
+	}
+	r.crowdSec.answers = &fakeBouncer{}
+	if got := at("198.51.100.9"); got != "" {
+		t.Errorf("banned by CrowdSec too: %s", got)
+	}
+	r.crowdSec.answers = nil
+	four["groups"] = []any{four["groups"].([]any)[1]} // Permit alone
+	conf["feeds/ipv4"] = four
+	r.configure(conf)
+	if got := at("203.0.113.200"); got != "" {
+		t.Errorf("no group denies: %s", got)
+	}
+}
+
+// Scenario (#6739): the addresses of a name have one change only where one entry covers them, and a block by DNS and one by an IP list have one each.
+func TestSimulateTrafficNamesTheChangesOfBothLayers(t *testing.T) {
+	r := newSimulatorRig(t)
+	r.lists.configure(changeSettings())
+	simulatedHosts["pair.example"] = "192.0.2.9 192.0.2.10"
+	t.Cleanup(func() { delete(simulatedHosts, "pair.example") })
+	for target, want := range map[string]string{
+		"both.example":   "dns add_entry permit both.example list=AllYes group=All for=; ip add_entry exempt 192.0.2.9 list=Free group=Free for=",
+		"listed.example": "ip add_entry exempt 192.0.2.9 list=Free group=Free for=",
+		"pair.example":   "",
+		"partly.example": "",
+		"broken.example": "",
+	} {
+		if got := r.simulate(fmt.Sprintf(`{"target": %q}`, target)); got.says() != want {
+			t.Errorf("%s: %s\n got %s\nwant %s", target, got.short(), got.says(), want)
+		}
 	}
 }

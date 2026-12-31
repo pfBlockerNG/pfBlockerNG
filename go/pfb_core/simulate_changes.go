@@ -121,7 +121,8 @@ func (c changer) names(trace dns.Trace, name, action string) (out []change) {
 		return nil
 	}
 	first := layers[0].Policy
-	stands := func(policy string, t decider.NameTrace) bool { // against the new entry in Baseline, or in the first policy
+	hides := func(l decider.LayerTrace) bool { return action == "permit" && l.Hides } // SafeSearch does, and no Permit lifts that
+	stands := func(policy string, t decider.NameTrace) bool {                         // against the new entry in Baseline, or in the first policy
 		if t.Strength != decider.StrengthUser {
 			return false
 		}
@@ -130,7 +131,7 @@ func (c changer) names(trace dns.Trace, name, action string) (out []change) {
 		}
 		return !t.Blocked && t.Permit != ""
 	}
-	if first != clientpolicy.Baseline && (action == "permit" || !stands(first, layers[0].NameTrace)) {
+	if first != clientpolicy.Baseline && !hides(layers[0]) && (action == "permit" || !stands(first, layers[0].NameTrace)) {
 		if ch, ok := c.list(first, action); ok {
 			ch.Entry = name
 			out = append(out, ch)
@@ -139,7 +140,7 @@ func (c changer) names(trace dns.Trace, name, action string) (out []change) {
 			}
 		}
 	}
-	if slices.ContainsFunc(layers, func(l decider.LayerTrace) bool { return stands(l.Policy, l.NameTrace) }) ||
+	if slices.ContainsFunc(layers, func(l decider.LayerTrace) bool { return hides(l) || stands(l.Policy, l.NameTrace) }) ||
 		action == "permit" && slices.ContainsFunc(aliases, func(a decider.AliasTrace) bool { return stands(a.Policy, a.NameTrace) }) {
 		return out
 	}
