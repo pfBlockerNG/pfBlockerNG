@@ -1720,6 +1720,17 @@ function pfb_dnsblip_action_value(mixed $action): string {
 	return pfb_group_action_valid($action, 'geoip') ? (string) $action : 'Disabled';
 }
 
+/**
+ * Issue #6566: the DNSBL IP actions that a write takes: those of the DNSBL page, and the stored one. A Permit or a Match there comes from
+ * a restore, a Sync from an older node or a hand edit; it is read as it is and never rewritten, and no write stores a new one.
+ *
+ * @return array<string, string> the action by itself
+ */
+function pfb_dnsblip_write_actions(mixed $stored): array {
+	$actions = ['Disabled', 'Deny_Inbound', 'Deny_Outbound', 'Deny_Both', 'Alias_Deny', 'Alias_Native', pfb_dnsblip_action_value($stored)];
+	return array_combine($actions, $actions);
+}
+
 // Reformat a stored timestamp string to ISO 8601 'YYYY-MM-DD HH:MM:SS' for display.
 // Accepts any date string parseable by strtotime() (e.g. the DNSBL SQLite timestamp
 // written as 'M j H:i:s' — 'Nov 31 14:30:45'). An already-ISO value round-trips
@@ -5251,7 +5262,7 @@ function pfb_core_policy_dnsbl_fields(): array {
 		'safeSearchYoutube' => ['ss/safesearch_youtube', 'enum', ['Disable' => 'Disable', 'Moderate' => 'Moderate', 'Strict' => 'Strict']],
 		'safeSearchDoh'     => ['ss/safesearch_doh', 'enable', NULL],
 		'safeSearchDohList' => ['ss/safesearch_doh_list', 'list', ['host', $tld(FALSE)[1], TRUE]],
-		'dnsblIpAction'     => ['dnsbl/action', 'enum', pfb_core_geoip_fields()['action'][2]],
+		'dnsblIpAction'     => ['dnsbl/action', 'enum', pfb_dnsblip_write_actions(pfb_core_table_text('dnsbl/action'))],
 		'blockResponse'     => ['', 'derived', ['enum', $responses, static fn(callable $interfaces): string => pfb_core_dnsbl_policy()[0]['response']]],
 		'logBlocks'         => ['', 'derived', ['toggle', NULL, static fn(callable $interfaces): bool => pfb_core_dnsbl_policy()[0]['log']]],
 		'groups'            => ['', 'derived', ['objects', ['name', $group], 'pfb_core_dnsbl_groups']],

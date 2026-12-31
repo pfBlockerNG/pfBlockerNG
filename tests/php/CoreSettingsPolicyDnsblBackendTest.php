@@ -216,6 +216,65 @@ final class CoreSettingsPolicyDnsblBackendTest extends TestCase
 		$this->assertNothingWritten($before, 'values read as their defaults and written back as they were read');
 	}
 
+	/** @return array<string, array{0: string}> the rule actions of an IP group that the DNSBL page does not offer for the DNSBL IP addresses */
+	public static function actionsThePageDoesNotOffer(): array
+	{
+		return array_map(static fn(string $action): array => [$action],
+			array_combine($actions = ['Permit_Inbound', 'Permit_Outbound', 'Permit_Both', 'Match_Inbound', 'Match_Outbound', 'Match_Both'], $actions));
+	}
+
+	/**
+	 * Issue #6566: Core has no field for the protocol, port and destination of the DNSBL IP rule, so a Permit Inbound it stores is open.
+	 * Core's write takes the actions that the DNSBL page offers, and no other.
+	 */
+	#[DataProvider('actionsThePageDoesNotOffer')]
+	public function testAnActionThePageDoesNotOfferIsRefusedForTheDnsblIpAddresses(string $action): void
+	{
+		$before = $GLOBALS['config'];
+
+		$reply = $this->writePolicy(static fn(array $policy): array => ['dnsblIpAction' => $action] + $policy);
+
+		$this->assertSame('invalid_argument', $reply['error']['code'] ?? NULL, json_encode($reply));
+		$this->assertContains(['field' => 'policy/dnsbl.dnsblIpAction', 'message' => 'not a valid value'], $reply['error']['fieldErrors'] ?? [], json_encode($reply));
+		$this->assertNothingWritten($before, "the action {$action}");
+	}
+
+	/** Issue #6566: each action of the DNSBL page is taken. */
+	public function testEachActionOfThePageIsTakenForTheDnsblIpAddresses(): void
+	{
+		foreach (['Disabled', 'Deny_Inbound', 'Deny_Outbound', 'Alias_Deny', 'Alias_Native', 'Deny_Both'] as $action) {
+			$reply = $this->writePolicy(static fn(array $policy): array => ['dnsblIpAction' => $action] + $policy);
+			$this->assertArrayNotHasKey('error', $reply, $action . ': ' . json_encode($reply));
+			$this->assertSame($action, config_get_path(self::DNSBL . '/action'), $action);
+		}
+	}
+
+	/**
+	 * Issue #6566: a configuration that already holds such an action (a restore, a Sync from an older node, a hand edit) is read as it is
+	 * and is not rewritten: a write that leaves it is taken, and a write to another action no page offers is refused.
+	 */
+	public function testAStoredActionThePageDoesNotOfferStaysUntilCoreChangesItToOneOfThePage(): void
+	{
+		$this->arrange([self::DNSBL => ['pfb_dnsbl' => 'on', 'action' => 'Permit_Both', 'top1m_count' => '500', 'global_log_mode' => 'default', 'block_response' => 'null', 'block_log' => 'on']]);
+		$this->assertSame('Permit_Both', $this->read()['settings']['policy/dnsbl']['dnsblIpAction'], 'the read gives the stored action');
+
+		$before = $GLOBALS['config'];
+		$reply = $this->writePolicy(static fn(array $policy): array => ['dnsblIpAction' => 'Match_Both'] + $policy);
+		$this->assertContains(['field' => 'policy/dnsbl.dnsblIpAction', 'message' => 'not a valid value'], $reply['error']['fieldErrors'] ?? [], json_encode($reply));
+		$this->assertNothingWritten($before, 'a change to another action that no page offers');
+
+		$reply = $this->writePolicy(static fn(array $policy): array => ['top1mCount' => 600] + $policy);
+		$this->assertArrayNotHasKey('error', $reply, json_encode($reply));
+		$this->assertSame(['Permit_Both', '600'], [config_get_path(self::DNSBL . '/action'), (string) config_get_path(self::DNSBL . '/top1m_count')], 'another field changes, the stored action stays');
+
+		$reply = $this->writePolicy(static fn(array $policy): array => ['dnsblIpAction' => 'Deny_Both'] + $policy);
+		$this->assertArrayNotHasKey('error', $reply, json_encode($reply));
+		$this->assertSame('Deny_Both', config_get_path(self::DNSBL . '/action'));
+
+		$reply = $this->writePolicy(static fn(array $policy): array => ['dnsblIpAction' => 'Permit_Both'] + $policy);
+		$this->assertContains(['field' => 'policy/dnsbl.dnsblIpAction', 'message' => 'not a valid value'], $reply['error']['fieldErrors'] ?? [], 'once it is gone it does not come back: ' . json_encode($reply));
+	}
+
 	public function testTheDerivedFieldsAreAcceptedAndNeverStored(): void
 	{
 		$before = $GLOBALS['config'];
