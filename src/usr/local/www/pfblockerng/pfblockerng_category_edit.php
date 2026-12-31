@@ -100,17 +100,30 @@ foreach (pfb_custom_alias_boxes($pfb_alias_warnings) as $pfb_box_class => $pfb_b
 	print_info_box($pfb_box_html, $pfb_box_class);
 }
 
-if (($prefill ?? NULL) !== NULL && $text('act') === 'add') {
-	echo pfb_group_add_to_html($gtype, $text('atype'), $text('category'), $groups, $rowid);
-}
-
 $form = new Form(pfb_text('group.save', array('type' => pfb_list_type_name($gtype))));
 foreach (array('type' => $gtype, 'rowid' => (string) $rowid, 'aliasname_loaded' => $pconfig['aliasname_loaded']) as $key => $value) {
 	$form->addGlobal(new Form_Input($key, $key, 'hidden', $value));
 }
 
-// Build 'Shortcut Links' section
 $section = new Form_Section(pfb_text('group.section.info'));
+if (($prefill ?? NULL) !== NULL && $text('act') === 'add') {
+	$section->addInput(pfb_group_add_to($gtype, $text('atype'), $text('category'), $groups, $rowid));
+}
+$section->addInput(new Form_Input(
+	'aliasname',
+	'*' . pfb_text('feed.name.label'),
+	'text',
+	$pconfig['aliasname']
+))->setHelp(pfb_text_html('group.name.help', array('count' => $gtype === 'dnsbl' ? 128 : 24))
+	. ($gtype === 'dnsbl' ? '' : '<div class="infoblock">' . pfb_text_html('group.name.help.prefix') . '<br />' . pfb_text_html('group.name.help.suffix') . '</div>'));
+
+$section->addInput(new Form_Input(
+	'description',
+	pfb_text('group.description.label'),
+	'text',
+	$pconfig['description']
+));
+
 $section->addInput(new Form_StaticText(
 	pfb_text('common.links'),
 	'<small>'
@@ -118,33 +131,6 @@ $section->addInput(new Form_StaticText(
 	. '<a href="/firewall_rules.php" target="_blank" rel="noopener noreferrer">' . pfb_text_html('common.links.rules') . '</a>&emsp;'
 	. '<a href="/status_logs_filter.php" target="_blank" rel="noopener noreferrer">' . pfb_text_html('common.links.logs') . '</a></small>'
 ));
-
-$group = new Form_Group(pfb_text('group.name.group'));
-$group->add(new Form_Input(
-	'aliasname',
-	pfb_text('group.name.label'),
-	'text',
-	$pconfig['aliasname']
-))->setWidth(3);
-
-$group->add(new Form_Input(
-	'description',
-	pfb_text('group.description.label'),
-	'text',
-	$pconfig['description']
-))->setWidth(6);
-$section->add($group);
-
-$section->addInput(new Form_StaticText(
-	NULL,
-	($gtype === 'dnsbl' ? pfb_text_html('group.name.help') : pfb_text_html('group.name.help.length', array('count' => 24)))
-	. '<div class="infoblock alert-info clearfix">'
-	. pfb_text_html('group.name.help.prefix') . '<br />'
-	. pfb_text_html('group.name.help.suffix') . '<br />'
-	. pfb_text_html('group.name.help.unique') . '<br />'
-	. pfb_text_html('group.name.help.characters')
-	. '</div>'));
-
 $form->add($section);
 
 // The entries of the group
@@ -155,7 +141,7 @@ $scripts_shown = $with['scripts'] !== array('pre' => array(), 'post' => array())
 
 $table = '<table class="table table-striped table-condensed" id="pfb_entries"><thead><tr><th>' . pfb_text_html('feed.name.label') . '</th><th>' . pfb_text_html('feeds.kind.label') . '</th><th>'
 	. pfb_text_html('group.state.label') . '</th>' . ($gtype === 'dnsbl' ? '<th>' . pfb_text_html('group.action.label') . '</th>' : '')
-	. ($scripts_shown ? '<th>' . pfb_text_html('feed.script.pre') . '</th><th>' . pfb_text_html('feed.script.post') . '</th>' : '') . '<th></th></tr></thead><tbody>';
+	. ($scripts_shown ? '<th class="pfb-entry-script">' . pfb_text_html('feed.script.pre') . '</th><th class="pfb-entry-script">' . pfb_text_html('feed.script.post') . '</th>' : '') . '<th></th></tr></thead><tbody>';
 foreach (array_values($rows) as $n => $row) {
 	$table .= pfb_group_row_html($gtype, (string) $n, $row, $with);
 }
@@ -165,16 +151,18 @@ foreach (array('pfb_entry_plain' => FALSE, 'pfb_entry_named' => TRUE) as $id => 
 }
 
 $section = new Form_Section(pfb_text('group.section.entries'), 'groupentries');
-$section->addInput(new Form_StaticText(NULL, '<div class="table-responsive">' . $table . '</div>'));
-$buttons = '<button type="button" class="btn btn-xs btn-primary" id="enableall"><i class="fa-solid fa-toggle-on icon-embed-btn" aria-hidden="true"></i>' . pfb_text_html('group.enable_all') . '</button> '
-	. '<a class="btn btn-xs btn-success" id="addsource" target="_blank" rel="noopener noreferrer" href="' . htmlspecialchars(pfb_feed_url($gtype, '', PFB_FEED_TYPED)) . '"><i class="fa-solid fa-plus icon-embed-btn" aria-hidden="true"></i>'
-	. pfb_text_html('feeds.add_source') . '</a>';
-$section->addInput(new Form_Input('addentry', pfb_text('group.add.label'), 'search', '', array('autocomplete' => 'off', 'placeholder' => pfb_text('group.add.placeholder'))))
-	->setHelp(($gtype === 'dnsbl' ? pfb_text_html('group.add.help.dnsbl') : pfb_text_html('group.add.help.ip')) . '<br />' . $buttons);
 $help = $gtype === 'dnsbl' ? '<p>' . pfb_text_html('group.help.permit') . '</p><p>' . pfb_text_html('group.help.no_aaaa') . '</p>'
 	: '<p>' . pfb_text_html('group.help.alias') . '</p><ul><li>' . pfb_text_html('group.help.alias.inbound') . '</li><li>' . pfb_text_html('group.help.alias.outbound') . '</li><li>'
 		. pfb_text_html('group.help.alias.both') . '</li></ul>' . ($scripts_shown ? '<dl class="dl-horizontal">' . pfb_category_script_help('ip')['guide'] . '</dl>' : '');
-$section->addInput(new Form_StaticText(NULL, '<div class="infoblock"><p>' . pfb_text_html('group.help.entries') . '</p>' . $help . '</div>'));
+$group = new Form_Group(NULL);
+$group->addClass('pfb-entries-group');
+$group->add(new Form_StaticText(NULL, '<div class="table-responsive">' . $table . '</div><div class="pfb-entries-actions clearfix"><div class="pull-right">'
+	. '<button type="button" class="btn btn-sm btn-primary" id="enableall"><i class="fa-solid fa-toggle-on icon-embed-btn" aria-hidden="true"></i>' . pfb_text_html('group.enable_all') . '</button> '
+	. '<a class="btn btn-sm btn-success" id="addsource" target="_blank" rel="noopener noreferrer" href="' . htmlspecialchars(pfb_feed_url($gtype, '', PFB_FEED_TYPED)) . '"><i class="fa-solid fa-plus icon-embed-btn" aria-hidden="true"></i>'
+	. pfb_text_html('feeds.add_source') . '</a></div><div class="infoblock"><p>' . pfb_text_html('group.help.entries') . '</p>' . $help . '</div></div>'));
+$section->add($group);
+$section->addInput(new Form_Input('addentry', pfb_text('group.add.label'), 'search', '', array('autocomplete' => 'off', 'placeholder' => pfb_text('group.add.placeholder'))))
+	->setHelp($gtype === 'dnsbl' ? pfb_text_html('group.add.help.dnsbl') : pfb_text_html('group.add.help.ip'));
 $form->add($section);
 
 // Print Customization section
@@ -224,7 +212,7 @@ if ($gtype !== 'dnsbl') {
 		pfb_text('rules.logging.label'),
 		$pconfig['aliaslog'],
 		$choices['aliaslog']
-	))->setHelp(pfb_text_html('common.default', array('value' => pfb_text('common.enabled'))) . '<br />' . pfb_text_html('group.logging.help') . '<br />'
+	))->setHelp(pfb_text_html('common.default', array('value' => pfb_text('common.enabled'))) . '<br />' . pfb_text_html('rules.logging.help') . '<br />'
 		. pfb_text_html('rules.logging.help.global'))
 	  ->setAttribute('style', 'width: auto');
 
@@ -354,8 +342,7 @@ if ($gtype === 'dnsbl') {
 		pfb_text('group.order.label'),
 		$pconfig['order'],
 		$choices['order']
-	))->setHelp(pfb_text_html('common.default', array('value' => pfb_text('common.default_choice'))) . '<br />'
-			. pfb_text_html('group.order.help'))
+	))->setHelp(pfb_text_html('group.order.help') . '<div class="infoblock">' . pfb_text_html('group.order.help.detail') . '</div>')
 	  ->setAttribute('style', 'width: auto');
 
 	if (($notice = pfb_dnsbl_override_notice()) !== '') {
@@ -383,7 +370,7 @@ if ($gtype === 'dnsbl') {
 		pfb_text('common.enable'),
 		$pconfig['filter_top1m'] === 'on',
 		'on'
-	))->setHelp(pfb_text_html('group.top1m.help'));
+	))->setHelp(pfb_text_html('group.top1m.help') . '<div class="infoblock">' . pfb_text_html('group.top1m.help.detail') . '</div>');
 
 	$form->add($section);
 }
@@ -405,15 +392,6 @@ if ($gtype === 'ipv4') {
 	$form->add($section);
 }
 print($form);
-
-$update = '<a href="/pfblockerng/pfblockerng_update.php">' . pfb_text_html('tab.update') . '</a>';
-if ($gtype === 'dnsbl') {
-	print_callout('<p>' . pfb_text_html('pending.applied') . ' ' . pfb_text_html('group.apply.dnsbl', array(), array('link' => $update)) . '</p>
-			<p>' . pfb_text_html('group.order.help.list') . '</p>');
-}
-else {
-	print_callout('<p>' . pfb_text_html('pending.applied') . ' ' . pfb_text_html('group.apply.ip', array(), array('link' => $update)) . '</p>');
-}
 
 $aliases = $gtype === 'dnsbl' ? array('ports' => array(), 'networks' => array()) : pfb_alias_autocomplete_lists(config_get_path('aliases/alias', []));	// a pfSense core section
 $json = static fn(mixed $value): string => json_encode($value, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
@@ -459,8 +437,12 @@ events.push(function() {
 //]]>
 </script>
 <style>
-#pfb_add_to { margin-bottom: 1em; }
 #pfb_add_to .dropdown-menu { max-height: 60vh; overflow-y: auto; }
+#pfb_entries:not(:has(select[name^=script_])) .pfb-entry-script { display: none; }	/* only a country or an AS number has scripts here */
+.pfb-entries-group > label { display: none; }
+.pfb-entries-group > div { width: 100%; }
+.pfb-entries-actions { margin: 10px 0; }
+.pfb-entries-actions > [class^="infoblock"] { clear: both; }
 #pfb_entries .form-control { min-width: 8em; }	/* or a full table squeezes them until their text is gone */
 </style>
 <?=pfb_category_edit_js_asset_render()?>
