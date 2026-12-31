@@ -52,7 +52,7 @@ Logs stay in English. When a log line or a notice shares a text with a page, wra
 that `$say` reads is then the English one.
 
 A script of the page gets its texts with `<?=json_encode(pfb_text('key'), JSON_HEX_TAG | JSON_HEX_AMP)?>`. A script in its own `.js` file reads
-them from an attribute or a variable that the page writes.
+them from an argument or a JSON block that the page writes.
 
 A text is looked up in the language of the pfSense interface (`pt_BR`), then in its base language (`pt`), then in English. A key without an
 English text is shown itself, which the tests do not let happen.
