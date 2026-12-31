@@ -141,11 +141,16 @@ function pfb_policy_clients_check(array $now, array $wanted, string $coreDir): a
 	if ($status !== 1 || !is_array($refused) || $refused === []) {
 		return [pfb_text('policy.check.error.status', ['status' => $status])];
 	}
-	return array_map(static fn(array $f): string => pfb_policy_error_text($f['field'], $f['message'], $wanted), $refused);
+	return array_map(static fn(array $f): string => pfb_policy_error_text($f, $wanted), $refused);
 }
 
-/** A refusal of Core with the page's names for the entry and the field of $clients it is about, and the value there. */
-function pfb_policy_error_text(string $field, string $message, array $clients): string {
+/**
+ * The field error $fault of Core with the page's names for the entry and the field of $clients it is about, and the value there.
+ *
+ * @param array{field: string, message: string, code?: string, params?: array<string, mixed>} $fault
+ */
+function pfb_policy_error_text(array $fault, array $clients): string {
+	[$field, $message] = [$fault['field'], pfb_core_reason_text($fault)];
 	$labels = pfb_policy_labels();
 	if (str_starts_with($field, 'policy/clients.policyOnlyGroups[')) {
 		return pfb_text('policy.refused.baseline', ['field' => $labels['dnsblGroups'], 'reason' => $message]);

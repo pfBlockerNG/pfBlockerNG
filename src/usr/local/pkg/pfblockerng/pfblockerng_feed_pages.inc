@@ -277,11 +277,8 @@ function pfb_feeds_faults(string $gtype, array $feeds, array $groups, array $mor
 			'typed_other_family' => pfb_text('feed.error.line_family', ['line' => $param('line'), 'value' => $param('value')]),
 			'typed_exempt_size'  => pfb_text('feed.error.line_exempt_size', ['line' => $param('line'), 'value' => $param('value'), 'min' => $param('min'), 'max' => $param('max')]),
 			'typed_as_number'    => pfb_text('feed.error.line_asn', ['line' => $param('line'), 'value' => $param('value')]),
-			'no_aaaa_source'     => pfb_text('group.error.no_aaaa_source'),
 			'no_aaaa_line'       => pfb_text('feed.error.line_no_aaaa', ['line' => $param('line'), 'value' => $param('value')]),
-			'no_country_data'    => pfb_text('group.error.no_country_data', ['country' => $param('country')]),
-			'unknown_country'    => pfb_text('group.error.country', ['country' => $param('country')]),
-			default              => (string) ($fault['message'] ?? ''),
+			default              => pfb_core_reason_text($fault),
 		};
 	}
 	return $texts ?: [(string) ($error['message'] ?? '')];
