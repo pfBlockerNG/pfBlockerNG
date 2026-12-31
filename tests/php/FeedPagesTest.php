@@ -550,6 +550,9 @@ final class FeedPagesTest extends TestCase
 		$german = $values('germ');
 		$this->assertSame(['country|DE' => 'Country: Germany (DE)', 'country|DE_rep' => 'Country: Germany (DE_rep)'], array_slice($german, 0, 2));
 		$this->assertStringContainsString('AS64500 Example Net', $values('example net')['asn|AS64500']);
+		$shown = static fn(string $term): array => array_intersect_key(pfb_group_entry_search('ipv4', $term)[0], ['kind' => 0, 'ref' => 0]);
+		$this->assertSame([['kind' => 'Country', 'ref' => 'Germany (DE)'], ['kind' => 'AS number', 'ref' => 'AS64500 Example Net']], [$shown('germ'), $shown('example net')],
+			'what the new row shows as its kind, and what as its own');
 		$this->calls = [];
 		$this->assertCount(5, $values(''), 'feeds only, without a term');
 		$this->assertSame([], $this->calls);
@@ -649,6 +652,21 @@ final class FeedPagesTest extends TestCase
 		$this->assertSame('<b>', $dom->querySelector('.pfb-entry-name a')->textContent);
 		$remove = $dom->querySelector('.pfb-entry-remove');
 		$this->assertSame(['', 'Remove from this group', 'Remove from this group', 'button'], [trim($remove->textContent), $remove->getAttribute('title'), $remove->getAttribute('aria-label'), $remove->getAttribute('type')]);
+	}
+
+	/** Issue #6700: the kind of an entry is Country or AS number, and which one it is stands with its name. */
+	public function testACountryAndAnAsNumberShowWhichOneTheyAre(): void
+	{
+		$cells = static function (string $value, string $name, array $countries): array {
+			$html = pfb_group_row_html('ipv4', '0', ['value' => $value, 'name' => $name] + PFB_ENTRY_ROW, ['feeds' => [], 'catalog' => [], 'providers' => [], 'scripts' => ['pre' => [], 'post' => []], 'countries' => $countries]);
+			$dom = Dom\HTMLDocument::createFromString("<!DOCTYPE html><table>{$html}</table>", LIBXML_NOERROR);
+			return [$dom->querySelector('.pfb-entry-kind')->textContent, $dom->querySelector('td:first-child .pfb-entry-ref')->textContent];
+		};
+		$this->assertSame(['Country', 'Netherlands (NL)'], $cells('country|NL', 'NL', ['NL' => 'Netherlands']));
+		$this->assertSame(['Country', 'NL'], $cells('country|NL', 'Dutch', []), 'without the country database, its code');
+		$this->assertSame(['Country', ''], $cells('country|NL', 'NL', []), 'and nothing twice');
+		$this->assertSame(['AS number', 'AS64500'], $cells('asn|AS64500', 'Net', []));
+		$this->assertSame(['AS number', ''], $cells('asn|AS64500', 'AS64500', []));
 	}
 
 	public function testTheRowsOfADnsblGroup(): void
