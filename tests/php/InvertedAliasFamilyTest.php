@@ -240,8 +240,14 @@ final class InvertedAliasFamilyTest extends TestCase
 		$this->assertSame(['warning', 'info'], array_column(pfb_custom_alias_warnings('Deny_Both', $group, ['_v4', '_v6']), 'level'), 'a Deny blocks more, it opens nothing; a rule without effect is a note');
 		$this->assertSame(['warning', 'info'], array_values(array_unique(array_column(pfb_custom_alias_warnings('Match_Both', $group, ['_v4', '_v6']), 'level'))), 'a Match passes nothing');
 
+		$plain = ['autoaddr_out' => 'on', 'autonot_out' => ''];
+		$level = static fn(string $alias, array $families): array => array_column(pfb_custom_alias_warnings('Deny_Outbound', ['aliasaddr_out' => $alias] + $plain, $families), 'level');
+		$this->assertSame(['info'], $level('V4', ['_v4', '_v6']), 'the entry still has its IPv4 rule: a note');
+		$this->assertSame(['warning'], $level('V4', ['_v6']), 'the only rule of the entry has no effect: a warning');
+		$this->assertSame(['warning', 'warning'], $level('None', ['_v4', '_v6']), 'no rule of the entry has an effect: a warning');
+
 		$boxes = pfb_custom_alias_boxes(pfb_custom_alias_warnings('Permit_Both', ['aliasaddr_in' => '<b>V4'] + $group, ['_v6']));
-		$this->assertSame(['warning', 'info'], array_keys($boxes), 'an alias that is not known is no finding; the plain Custom Source is a note');
+		$this->assertSame(['warning'], array_keys($boxes), 'an alias that is not known is no finding');
 		$this->assertStringContainsString('&lt;b&gt;V4', $boxes['warning']);
 		$this->assertStringNotContainsString('<b>V4', $boxes['warning']);
 

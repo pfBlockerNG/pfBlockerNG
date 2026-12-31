@@ -3753,8 +3753,10 @@ function pfb_custom_alias_warnings(string $action, array $group, array $families
 		foreach ($inverted && $kind !== 'Deny' ? $families : [] as $family) {
 			$texts[] = ['level' => 'warning', 'dir' => $dir, 'text' => pfb_text('rules.custom_alias.warning.standing', ['alias' => $alias, 'field' => $field, 'family' => $ip($family)])];
 		}
-		foreach (array_diff($families, pfb_alias_families($alias) ?? $families) as $family) {
-			$texts[] = ['level' => !$inverted ? 'info' : ($kind === 'Permit' ? 'danger' : 'warning'), 'dir' => $dir, 'text' => match (TRUE) {
+		$missing = array_diff($families, pfb_alias_families($alias) ?? $families);
+		$quiet = !$inverted && count($missing) < count($families);	// a plain alias of one family on an entry of both: its other rule still works
+		foreach ($missing as $family) {
+			$texts[] = ['level' => $quiet ? 'info' : ($inverted && $kind === 'Permit' ? 'danger' : 'warning'), 'dir' => $dir, 'text' => match (TRUE) {
 				!$inverted => pfb_text('rules.custom_alias.warning.never_matches', ['alias' => $alias, 'field' => $field, 'family' => $ip($family)]),
 				$kind === 'Deny' => pfb_text('rules.custom_alias.warning.inverted_deny', ['alias' => $alias, 'field' => $field, 'family' => $ip($family)]),
 				$kind === 'Match' => pfb_text('rules.custom_alias.warning.inverted_match', ['alias' => $alias, 'field' => $field, 'family' => $ip($family)]),
