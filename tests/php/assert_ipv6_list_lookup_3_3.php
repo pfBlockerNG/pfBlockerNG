@@ -19,19 +19,10 @@ foreach (['pfb_parse_query', 'find_reported_header'] as $name) {
 	eval($match[0]);
 }
 
-/** pfSense 26.10's contract: the start address of the network, '' for an invalid address or length. */
+/** Only the code before the fix calls this. It lets a run on that code get as far as the missing class. */
 function gen_subnetv6($ipaddr, $bits)
 {
-	$address = filter_var($ipaddr, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) === false ? false : inet_pton($ipaddr);
-	if ($address === false || !ctype_digit((string) $bits) || $bits > 128) {
-		return '';
-	}
-	$start = '';
-	foreach (str_split($address) as $i => $byte) {
-		$keep = max(0, min(8, (int) $bits - 8 * $i));
-		$start .= chr(ord($byte) & (0xff00 >> $keep) & 0xff);
-	}
-	return (string) inet_ntop($start);
+	return $ipaddr;
 }
 
 $failures = 0;
@@ -101,9 +92,12 @@ lookup(
 // Prefix lengths: off a byte boundary, and both ends.
 found('the last address of a /33 is inside', '2001:db8:7fff:ffff:ffff:ffff:ffff:ffff', '2001:db8::/33');
 not_found('the first address after a /33 is outside', '2001:db8:8000::', '2001:db8::/33');
+found('an address in the last /32 of a /29 is inside', '2001:dbf::1', '2001:db8::/29');
+not_found('the first address after a /29 is outside', '2001:dc0::', '2001:db8::/29');
 found('a /0 holds every address', '2001:db8::1', '2001:ffff::/0');
 found('a /128 holds its own address', '2001:db8::1', '2001:db8:0::1/128');
 not_found('a /128 holds no other address', '2001:db8::2', '2001:db8:0::1/128');
+not_found('a /129 is not read as a /128', '2001:db8::9', '2001:db8:0::9/129');
 
 // Spelling of the row and of the address.
 found('a network with host bits set holds its addresses', '2001:db8::1', '2001:db8::5/64');

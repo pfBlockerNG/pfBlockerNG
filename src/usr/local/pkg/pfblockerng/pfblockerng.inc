@@ -4209,7 +4209,7 @@ function find_reported_header($ip, $pfbfolder, $geoip=FALSE) {
 				}
 				else {
 					/* Issue #6741: pfSense 26.10 has no PEAR IPv6 class, and ip_in_subnet() of older versions
-					 * misreads a dotted IPv4 tail and ends in an error on a row with too many groups.
+					 * misreads a dotted IPv4 tail.
 					 */
 					list($prefix, $length) = explode('/', $line[1], 2);
 					$ip_bin		= @inet_pton(strstr("{$ip}%", '%', TRUE));	// Without a zone suffix
