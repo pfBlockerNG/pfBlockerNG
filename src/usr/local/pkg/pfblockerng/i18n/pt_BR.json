@@ -1434,6 +1434,8 @@
 	"feeds.account": "Requer conta",
 	"feeds.add": "Adicionar feed",
 	"feeds.add_source": "Adicionar fonte personalizada",
+	"feeds.address.account": "Requer conta: {address}",
+	"feeds.address.open": "Abrir {address}",
 	"feeds.alternative": "Alternativa",
 	"feeds.catalog.add": "Adicionar {name} a um grupo",
 	"feeds.catalog.donate": "Doar",

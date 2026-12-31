@@ -1434,6 +1434,8 @@
 	"feeds.account": "Account needed",
 	"feeds.add": "Add Feed",
 	"feeds.add_source": "Add Custom Source",
+	"feeds.address.account": "Account needed: {address}",
+	"feeds.address.open": "Open {address}",
 	"feeds.alternative": "Alternative",
 	"feeds.catalog.add": "Add {name} to a group",
 	"feeds.catalog.donate": "Donate",

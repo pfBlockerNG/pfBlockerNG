@@ -1434,6 +1434,8 @@
 	"feeds.account": "Compte requis",
 	"feeds.add": "Ajouter une liste",
 	"feeds.add_source": "Ajouter une source personnalisée",
+	"feeds.address.account": "Compte requis : {address}",
+	"feeds.address.open": "Ouvrir {address}",
 	"feeds.alternative": "Autre possibilité",
 	"feeds.catalog.add": "Ajouter {name} à un groupe",
 	"feeds.catalog.donate": "Faire un don",

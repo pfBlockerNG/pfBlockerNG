@@ -87,7 +87,7 @@ if ($over_http) {
 				<tr>
 					<th><?=pfb_text_html('feed.name.label')?></th>
 					<th><?=pfb_text_html('feeds.kind.label')?></th>
-					<th><?=pfb_text_html('feed.address.label')?></th>
+					<th class="pfb-address"><?=pfb_text_html('feed.address.label')?></th>
 					<th><?=pfb_text_html('feed.frequency.label')?></th>
 					<th><?=pfb_text_html('feed.groups.label')?></th>
 					<th><?=pfb_text_html('common.actions')?></th>
@@ -126,7 +126,7 @@ if ($over_http) {
 	</div>
 </div>
 <style>
-#pfb_feeds td.pfb-address { min-width: 16em; overflow-wrap: anywhere; }
+#pfb_feeds .pfb-address { padding-left: 10px; padding-right: 10px; text-align: center; white-space: nowrap; }
 .pfb-own-actions { margin: 10px 0 15px; }
 .pfb-own-actions .action-buttons { margin: 0 0 10px; }
 .pfb-own-actions > [id^="showinfo"] { margin-top: 5px; }
@@ -157,6 +157,7 @@ if ($over_http) {
 .pfb-action { align-items: center; background: none; border: 0; display: inline-flex; font-size: 15px !important; height: 28px; justify-content: center; margin: -4px 0; padding: 0; position: relative; vertical-align: middle; width: 28px; }
 .pfb-action:hover { text-decoration: none; }
 button.pfb-action { color: #d9534f; }
+i.pfb-action { opacity: .67; }
 @media (max-width: 767px), (pointer: coarse) { .pfb-action { height: 40px; width: 40px; } }
 #pfb_catalog .fa-question { opacity: .67; }
 #pfb_catalog .pfb-notes { opacity: .78; white-space: pre-line; }
