@@ -12,7 +12,7 @@ import (
 // Scenario (#6667, RFC 7766 6.2.3): a server closes connections that nothing uses.
 //
 // Given a client that keeps some connections to a server, when the server closes them all, then the next query is answered, over one new
-// connection; and when the server closes that one too, the query fails without another.
+// connection after one kept one; and when the server closes that one too, the query fails without another.
 func TestAQueryAfterTheServerClosedTheKeptConnectionsOpensOneNew(t *testing.T) {
 	for _, answers := range []bool{true, false} {
 		for _, kept := range []int{0, 1, 2, 4} {
@@ -46,8 +46,12 @@ func TestAQueryAfterTheServerClosedTheKeptConnectionsOpensOneNew(t *testing.T) {
 				c.idle <- ours
 			}
 			_, err = c.exchange(t.Context(), query(t, "www.example.", dnsmessage.TypeA, false, false))
-			if (err == nil) != answers || opened.Load() != 1 {
-				t.Errorf("%d kept connections, all closed, and a server that answers %t: %v after %d new connections, want one", kept, answers, err, opened.Load())
+			left := max(kept-1, 0)
+			if answers {
+				left++ // the new one
+			}
+			if (err == nil) != answers || opened.Load() != 1 || len(c.idle) != left {
+				t.Errorf("%d kept connections, all closed, and a server that answers %t: %v after %d new connections with %d kept now, want one and %d", kept, answers, err, opened.Load(), len(c.idle), left)
 			}
 		}
 	}

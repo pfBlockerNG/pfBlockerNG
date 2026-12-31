@@ -286,7 +286,7 @@ func (c *streamClient) exchange(ctx context.Context, wire []byte) ([]byte, error
 		if !reused || ctx.Err() != nil {
 			return nil, err
 		}
-		idle = nil // the server closed it meanwhile, and the other kept ones most likely too: dial
+		idle = nil // most likely the server closed it, and the other kept ones too: dial
 	}
 }
 
