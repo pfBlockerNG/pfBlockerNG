@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 from typing import TYPE_CHECKING
 
 import pytest
@@ -65,6 +66,8 @@ def test_a_row_names_the_policy_that_decided_it(smoke_vm: helpers.SmokeVM, webui
         row = row_containing(alerts.text, blocked)
         assert "Policy: p.ui-&lt;policy&gt;</small>" in row, row
         assert "Policy:" not in row_containing(alerts.text, baseline)
+        # the color of the light theme and that of the dark one have the same help (#6639)
+        assert alerts.text.count("DNS Reply Event color (Resolver only)") == 2
 
         replies = webui.get(f"{PAGE}?view=reply")
         assert replies.status_code == 200
@@ -108,6 +111,12 @@ def test_unified_marks_the_replies_to_the_firewall_itself(smoke_vm: helpers.Smok
         for name, client, _, title in asked:
             row = row_containing(unified.text, name)
             assert f'<tr title="{title}"' in row, (client, row)
+        # both loopback addresses have the firewall's name (#6639)
+        names = [
+            re.search(rf"<td[^>]*>{re.escape(client)}<br /><small>(.+?)</small>", row_containing(unified.text, name))
+            for name, client, _, _ in asked[:2]
+        ]
+        assert names[0] and names[1] and names[0][1] == names[1][1], names
     finally:
         errors = _restore_seeded_files(vm, backups)
         assert not errors, errors
