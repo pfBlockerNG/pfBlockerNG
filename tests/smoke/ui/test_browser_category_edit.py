@@ -400,9 +400,9 @@ def test_enter_never_adds_an_entry_of_an_older_search(browser_page: Page, webui:
     field.press("Enter")
     expect(page.locator("#pfb_entries tr.pfb-entry")).to_have_count(0)
     page.wait_for_timeout(500)  # longer than the menu waits before it asks the server
-    page.unroute(re.compile(r"[?&]term="))
     for route in held:
         route.continue_()
+    page.unroute(re.compile(r"[?&]term="))
     expect(found.first).to_be_visible(timeout=JS_TIMEOUT_MS)
     assert all(short in text for text in found.all_inner_texts()), found.all_inner_texts()
 
