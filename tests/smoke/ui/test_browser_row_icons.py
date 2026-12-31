@@ -27,7 +27,7 @@ from .test_category_edit import (
 )
 from .test_credentials import PAGE as CREDENTIALS_PAGE
 
-pytest.importorskip("playwright.sync_api", reason="playwright not installed (Tier-B browser dep)")
+sync_api = pytest.importorskip("playwright.sync_api", reason="playwright not installed (Tier-B browser dep)")
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -36,6 +36,7 @@ if TYPE_CHECKING:
 
     from .webui import WebUI
 
+expect = sync_api.expect
 pytestmark = pytest.mark.ui_browser
 
 SCREENS: dict[str, ViewportSize] = {"desktop": {"width": 1280, "height": 900}, "phone": {"width": 390, "height": 844}}
@@ -124,10 +125,11 @@ def test_the_rows_of_a_form(browser_page: Page, webui: WebUI, screenshot_dir: Pa
     page.on("dialog", dismiss)
     page.locator("#deleterow0").click()
     assert (rows.count(), asked) == (before + 1, [])
-    if name in ("credential_fields", "dns_servers"):  # the names follow the number of the row
-        titles = page.locator("[id^=deleterow]").evaluate_all("all => all.map(e => [e.title, e.ariaLabel])")
+    if name in ("credential_fields", "dns_servers"):  # the names follow the number of the row, just after the Delete
         noun = "field" if name == "credential_fields" else "server"
-        assert titles == [[f"Delete {noun} {n}"] * 2 for n in range(1, before + 2)]
+        for n in range(before + 1):
+            for attribute in ("title", "aria-label"):
+                expect(page.locator(f"#deleterow{n}")).to_have_attribute(attribute, f"Delete {noun} {n + 1}")
 
 
 def test_the_list_of_credentials(
