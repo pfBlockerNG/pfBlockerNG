@@ -210,7 +210,7 @@ final class SyncPolicyStatusPanelTest extends TestCase
 		$permit = pfb_sync_effective_findings(['open_permits' => ['IPv4 group <G>']])[0];
 		$cell   = $this->cell($this->receiverPanel(self::accepting(), NULL, self::findings($permit, 'MaxMind: license key missing')), 'findings');
 		$mark   = '<span class="text-danger">' . pfb_text_html('common.warning') . '</span> ';
-		$this->assertStringContainsString("<li>{$mark}" . htmlspecialchars(pfb_sync_stored_text($permit), ENT_QUOTES) . '</li>', $cell);
+		$this->assertStringContainsString("<li>{$mark}The IPv4 group &lt;G&gt; has an inbound permit without a protocol, ", $cell);
 		$this->assertStringContainsString('<li>' . pfb_sync_stored_text('MaxMind: license key missing') . '</li>', $cell);
 		$this->assertSame(1, substr_count($cell, 'text-danger'));
 	}
