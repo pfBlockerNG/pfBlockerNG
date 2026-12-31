@@ -20889,7 +20889,7 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 	}
 
 	// issue #6657: the interfaces of the auto rules are this node's own. With a rule for a side and no interface selected for it, the Update
-	// writes no rule at all (pfblockerng_apply.inc, "Assign Rules") and still ends as applied, so none of the rules above is in effect.
+	// writes no rule at all (pfblockerng_apply.inc, "Assign Rules") and still ends as applied. The lines above stay: a rule that an earlier Update wrote stays in the configuration.
 	$unwritten = array_values(array_filter(array('inbound', 'outbound'),
 		static fn(string $side): bool => isset($sides[$side]) && (string) PfbConfig::read("ip/{$side}_interface") === ''));
 	return array(
@@ -20901,8 +20901,8 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 					&& (string) PfbConfig::read('dnsbl/top1m_token') === '',
 		'reserved_headers'    => $reserved,
 		'blacklist_missing'   => $blacklist_missing,
-		'open_permits'        => $unwritten === array() ? $open : array(),
-		'inverted_lists'      => $unwritten === array() ? $inverted : array(),
+		'open_permits'        => $open,
+		'inverted_lists'      => $inverted,
 		'rules_unwritten'     => $unwritten,
 		'drift'               => pfb_sync_receive_drift($pfb['outpostdir']) === TRUE,
 	);

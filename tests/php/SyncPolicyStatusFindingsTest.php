@@ -143,8 +143,9 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 				'Inbound permit is open and in effect (no protocol, or no port and no destination; fix it on the sender): IPv4 group G',
 				'Inverted list is in effect (Invert Source is on: the inbound Match rule matches every address not in the group; fix it on the sender): IPv4 group G',
 				'ASN: IPinfo token missing']],
-			'no interface'   => [['rules_unwritten' => ['outbound'], 'asn_token_missing' => 'IPinfo'], [
-				'Firewall rules were not updated, inbound or outbound (no interface is selected under Outbound Firewall Rules; fix it on the IP tab of this node)',
+			'no interface'   => [['rules_unwritten' => ['outbound'], 'asn_token_missing' => 'IPinfo', 'open_permits' => ['IPv4 group G']], [
+				'Firewall rules were not updated, inbound or outbound (no interface is selected under Outbound Firewall Rules; fix it on the IP tab of this node)',	// first of all
+				'Inbound permit is open and in effect (no protocol, or no port and no destination; fix it on the sender): IPv4 group G',
 				'ASN: IPinfo token missing']],
 			'no interfaces'  => [['rules_unwritten' => ['inbound', 'outbound']], [
 				'Firewall rules were not updated, inbound or outbound (no interface is selected under Inbound and Outbound Firewall Rules; fix it on the IP tab of this node)']],
@@ -340,7 +341,7 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 
 	/**
 	 * Issue #6657: the interfaces of the auto rules belong to each node. When the stored policy has a rule for a side and no interface is
-	 * selected for it, the Update writes no rule at all and still ends as applied. The receiver says that, and says of no rule that it is in effect.
+	 * selected for it, the Update writes no rule at all and still ends as applied. The receiver says that first. The lines about an open permit and an inverted list stay, as a rule that an earlier Update wrote stays too.
 	 */
 	public function testAPolicyWhoseRulesTheUpdateDoesNotWriteIsAFact(): void
 	{
@@ -359,7 +360,8 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 		$this->interfaces('', 'lan');
 		$facts = $this->gather();
 		$this->assertSame(['inbound'], $facts['rules_unwritten']);
-		$this->assertSame([[], []], [$facts['open_permits'], $facts['inverted_lists']], 'no rule was written, so none is in effect');
+		$this->assertSame(['IPv4 group A'], $facts['open_permits'], 'the lines depend on the settings alone: a rule of an earlier Update stays in the configuration');
+		$this->assertCount(1, $facts['inverted_lists']);
 
 		$this->interfaces('wan', '');
 		$this->assertSame([], $this->gather()['rules_unwritten'], 'no entry that is on has an outbound rule');
@@ -367,7 +369,7 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 		config_set_path('installedpackages/pfblockerngeurope/config/0', ['action' => 'Deny_Both', 'countries4' => 'DE']);
 		$facts = $this->gather();
 		$this->assertSame(['outbound'], $facts['rules_unwritten'], 'a continent with a country has a rule on both sides');
-		$this->assertSame([[], []], [$facts['open_permits'], $facts['inverted_lists']], 'the Update writes no rule at all, the inbound ones included');
+		$this->assertSame([1, 1], [count($facts['open_permits']), count($facts['inverted_lists'])], 'also when the missing interface is of the other side');
 
 		$this->interfaces('', '');
 		$this->assertSame(['inbound', 'outbound'], $this->gather()['rules_unwritten']);
