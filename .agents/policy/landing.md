@@ -197,6 +197,8 @@ Poll until every **required** check complete, excluding only the advisory contex
   before the PR lands. With a check still running or a review thread still open it reports success too, but
   the PR only waits: it enters the queue by itself once that is done, so look at `isInMergeQueue`.
   `gh` needs the repository setting "Allow auto-merge" for this (cli/cli#13398).
+  Never run `gh pr merge` right after a push: wait until the new commit's CI run shows on the PR, because until
+  then GitHub may judge it by the commit before.
 - **Wait for the state `MERGED`** as for any PR event ([`waits.md`](waits.md)). A PR that was
   queued, is no longer, and is still `OPEN` was removed: a check failed or timed out on the merged result,
   or it conflicts. Read the `merge_group` run or rebase, fix, and queue it again. Take a PR out before you push to it.
