@@ -53,7 +53,7 @@ func TestWhatPfBDNSAnswersItselfHasADNSReplyRow(t *testing.T) {
 					if !slices.Equal(got, want) || q.addr != "" && row[8] != q.addr {
 						t.Errorf("%s from %s for %s %s: row %q, want %q and the address %q", network, client, q.name, q.asked, row, want, q.addr)
 					}
-				case <-time.After(time.Second):
+				case <-time.After(watchdog):
 					t.Errorf("%s from %s for %s %s: no row", network, client, q.name, q.asked)
 				}
 				if len(rows) != 0 {

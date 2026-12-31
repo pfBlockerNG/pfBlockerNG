@@ -36,8 +36,8 @@ func TestAnAnswerThatTheDeciderWasNotAskedForIsLoggedAndCounted(t *testing.T) {
 		for _, f := range []*Frontend{on, off, neither} {
 			f.Answered(c.wire, c.client, c.reply, "DoT", "192.0.2.1", "em0")
 		}
-		if want := []string{"DNS-reply," + c.row}; !slices.Equal(b.rows, want) || len(*offRows) != 1 {
-			t.Errorf("%s: rows %q with DNSBL on and %q with DNSBL off, want %q and one", c.client, b.rows, *offRows, want)
+		if !slices.Equal(b.rows, []string{"DNS-reply," + c.row}) || !slices.Equal(*offRows, []string{"DNS-reply,2026-10-18 12:00:00," + c.row}) {
+			t.Errorf("%s: rows %q with DNSBL on and %q with DNSBL off, want one of %q each", c.client, b.rows, *offRows, c.row)
 		}
 		if len(queue) != 1 {
 			t.Errorf("%s: counted %d times, want 1", c.client, len(queue))

@@ -891,7 +891,8 @@ table, the GeoIP reader when the database is installed, the log pipeline) and lo
 row writer, the same call sequence as the module mode (the MODDONE row, and the servfail callback for a SERVFAIL, which makes
 a SERVFAIL Unbound sent a client two rows in both modes; a query of the firewall itself gets one). What the gateway answers without the
 decider (local records, the DNS name, DDR) it hands to the same row writer (`Frontend.Answered`, issue #6640), so these replies are logged in
-both modes, with the type `local`, and counted with DNSBL on; what the ACL refuses is not. For UDP the read loop does this itself, which costs it some 10 to 40 microseconds for each such answer. The log file, columns, escaping, retention and the Reports/Stats readers are
+both modes, with the type `local`, and counted with DNSBL on; what the ACL refuses is not. For UDP the read loop does this itself, which costs it tens of
+microseconds for each such answer. The log file, columns, escaping, retention and the Reports/Stats readers are
 the module mode's. Nothing of DNSBL runs: no feed is read, no query decided, no watcher or database started. Logging cannot
 change an answer: a log directory that cannot be written costs one "Failed to write" line and the gateway keeps forwarding.
 The rows are pinned against `tests/fixtures/dns_reply_standalone_rows.json` by `pfb_dns_proxy_replylog_test.go` (which also
