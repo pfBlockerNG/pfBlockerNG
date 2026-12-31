@@ -222,7 +222,7 @@ final class SyncPolicyStatusPanelTest extends TestCase
 
 		$unwritten = pfb_sync_effective_findings(['rules_unwritten' => ['inbound']])[0];	// issue #6657: a Deny that was not written leaves traffic open
 		$cell      = $this->cell($this->receiverPanel(self::accepting(), NULL, self::findings($unwritten, 'MaxMind: license key missing')), 'findings');
-		$this->assertStringContainsString("<li>{$mark}" . htmlspecialchars($unwritten, ENT_QUOTES) . '</li>', $cell);
+		$this->assertStringContainsString("<li>{$mark}The last update wrote no firewall rules, neither inbound nor outbound, because no interface is selected under Inbound Firewall Rules. ", $cell);
 		$this->assertSame(1, substr_count($cell, 'text-danger'));
 	}
 

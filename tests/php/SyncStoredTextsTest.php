@@ -45,14 +45,14 @@ final class SyncStoredTextsTest extends TestCase
 		return pfb_sync_effective_findings(['maxmind_missing' => ['license key', 'account ID'], 'geoip_token_missing' => 'IPinfo', 'asn_token_missing' => 'IPinfo',
 			'top1m_token_missing' => TRUE, 'reserved_headers' => ['Mine (pfblockernglistsv4)'], 'blacklist_missing' => ['regprov'],
 			'open_permits' => ['IPv6 group Mine', 'GeoIP North America'],
-			'inverted_lists' => [['Invert Source', 'inbound Permit', 'IPv4 group Mine'], ['Invert Destination', 'outbound Deny', 'IPv6 group Mine']], 'drift' => TRUE]);
+			'inverted_lists' => [['Invert Source', 'inbound Permit', 'IPv4 group Mine'], ['Invert Destination', 'outbound Deny', 'IPv6 group Mine']], 'rules_unwritten' => ['outbound'], 'drift' => TRUE]);
 	}
 
 	/** Each sentence has a text of its own in each language, with its value in it; what stores it still says it so. */
 	public function testEachStoredSentenceHasATextInEachLanguage(): void
 	{
 		$stored = [...self::findings(), 'pfb_sync_policy_merge: invalid incoming value at pfblockerngblacklist/item/0', 'pfb_sync_policy_merge: invalid current value at pfblockerngblacklist/item/0'];
-		$this->assertCount(14, $stored);
+		$this->assertCount(15, $stored);
 		foreach (self::STORED as $file => $sentences) {
 			$source = (string) file_get_contents(dirname(__DIR__, 2) . "/src/usr/local/pkg/pfblockerng/{$file}");
 			$source = (string) preg_replace('/^function pfb_sync_stored_text\(.*?^}/ms', '', $source);	// it has each sentence itself
@@ -112,6 +112,29 @@ final class SyncStoredTextsTest extends TestCase
 		$this->assertSame($stored = PFB_SYNC_INVERTED_LIST . 'of a newer version', pfb_sync_stored_text($stored));
 		foreach (['fr', 'pt_BR'] as $language) {	// a key that a language lacks is shown in English, so it has to be there
 			$this->assertArrayHasKey('sync.finding.inverted_list', json_decode((string) file_get_contents(dirname(__DIR__, 2) . "/src/usr/local/pkg/pfblockerng/i18n/{$language}.json"), TRUE), $language);
+		}
+	}
+
+	/** Issue #6657: the line about rules that were not written names the section of the IP tab as that tab does, in the language. */
+	public function testRulesThatWereNotWrittenNameTheSectionInTheLanguage(): void
+	{
+		$french = json_decode((string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/i18n/fr.json'), TRUE);
+		config_set_path('system/language', 'fr');
+		$line = static fn(string ...$sides): string => pfb_sync_stored_text(pfb_sync_effective_findings(['rules_unwritten' => $sides])[0]);
+		[$in, $out] = [$french['ip.inbound_rules.label'], $french['ip.outbound_rules.label']];
+		$this->assertStringContainsString($in, $line('inbound'));
+		$this->assertStringNotContainsString($out, $line('inbound'));
+		$this->assertStringContainsString($out, $line('outbound'));
+		$this->assertStringNotContainsString($in, $line('outbound'));
+		$both = $line('inbound', 'outbound');
+		$this->assertStringContainsString($in, $both);
+		$this->assertStringContainsString($out, $both);
+		$this->assertNotSame($stored = PFB_SYNC_RULES_UNWRITTEN . 'no interface is selected under Inbound Firewall Rules; fix it on the IP tab of this node)', $line('inbound'));
+		$this->assertSame($stored = PFB_SYNC_RULES_UNWRITTEN . 'of a newer version', pfb_sync_stored_text($stored));
+		foreach (['fr', 'pt_BR'] as $language) {	// a key that a language lacks is shown in English, so it has to be there
+			$texts = json_decode((string) file_get_contents(dirname(__DIR__, 2) . "/src/usr/local/pkg/pfblockerng/i18n/{$language}.json"), TRUE);
+			$this->assertArrayHasKey('sync.finding.rules_unwritten', $texts, $language);
+			$this->assertArrayHasKey('sync.finding.rules_unwritten.both', $texts, $language);
 		}
 	}
 

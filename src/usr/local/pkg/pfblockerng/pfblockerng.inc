@@ -21094,6 +21094,16 @@ function pfb_sync_stored_text(string $stored): string {
 			'box' => $m[1] === 'Invert Source' ? pfb_text('rules.advanced.in.invert.label') : pfb_text('rules.advanced.out.invert.label'),
 			'action' => pfb_rule_action_choices()["{$m[3]}_" . ucfirst($m[2]) . 'bound']]);
 	}
+	if (str_starts_with($stored, PFB_SYNC_RULES_UNWRITTEN)) {	// issue #6657
+		[$inbound, $outbound] = [pfb_text('ip.inbound_rules.label'), pfb_text('ip.outbound_rules.label')];
+		return match (substr($stored, strlen(PFB_SYNC_RULES_UNWRITTEN))) {
+			'no interface is selected under Inbound Firewall Rules; fix it on the IP tab of this node)'  => pfb_text('sync.finding.rules_unwritten', ['section' => $inbound]),
+			'no interface is selected under Outbound Firewall Rules; fix it on the IP tab of this node)' => pfb_text('sync.finding.rules_unwritten', ['section' => $outbound]),
+			'no interface is selected under Inbound and Outbound Firewall Rules; fix it on the IP tab of this node)'
+				=> pfb_text('sync.finding.rules_unwritten.both', ['inbound' => $inbound, 'outbound' => $outbound]),
+			default => $stored,
+		};
+	}
 	$value = '';
 	if (preg_match('/^(GeoIP: |ASN: |Header skipped as reserved: |Blacklist |pfb_sync_\w+: invalid (?:incoming|current) value (?:at|in) )(.+?)( token missing|: username or password missing|)$/D', $stored, $m) === 1) {
 		$value = $m[2];
