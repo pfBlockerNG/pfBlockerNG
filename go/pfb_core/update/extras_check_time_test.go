@@ -45,10 +45,8 @@ func TestTheCountryCheckIsMaxMindsOwn(t *testing.T) {
 			fx := newLoopFixture(t)
 			fx.settings["extras"] = map[string]any{"maxmindAccount": "1", "maxmindKey": "k"} // its data is missing
 			fx.reply(t)
-			prev := extrasRun
-			t.Cleanup(func() { extrasRun = prev })
 			ran := 0
-			extrasRun = func(_ *feedfetch.Fetcher, ctx context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
+			fx.extrasRun = func(_ *feedfetch.Fetcher, ctx context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
 				ran++
 				if tc.converts && v.Convert(ctx) { // there is no file to convert
 					t.Error("the conversion succeeded, want it to fail")

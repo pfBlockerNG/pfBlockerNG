@@ -28,7 +28,7 @@ func TestAnotherUpdatePaysTheOwedApply(t *testing.T) {
 			must(t, fx, manual(), 500, false)
 			groupOf(fx, "feeds/ipv4")["cidrLimit"], groupOf(fx, "feeds/ipv4")["updateFrequency"] = 24, tc.frequency
 			fx.reply(t)
-			stopBefore(t, tc.stop, func() { _ = timedRun(t, fx, Request{Trigger: "apply"}, 1000, 1010) })
+			fx.stopBefore(t, tc.stop, func() { _ = timedRun(t, fx, Request{Trigger: "apply"}, 1000, 1010) })
 			check := func(when, set string, debt bool) {
 				t.Helper()
 				if got := strings.Join(e2eSets(t, fx.storeOf())["pfB_Abuse_v4"], " "); got != set || owed(t, fx) != debt {
@@ -92,16 +92,15 @@ func TestAManualUpdateFollowsAChangedSetting(t *testing.T) {
 }
 
 // stopBefore runs an Update that ends at the boundary of stage, as a kill ends it there.
-func stopBefore(t *testing.T, stage string, run func()) {
+func (fx *loopFixture) stopBefore(t *testing.T, stage string, run func()) {
 	t.Helper()
-	kept := boundary
-	boundary = func(name string) {
+	fx.stage = func(name string) {
 		if name == stage {
 			panic(stage)
 		}
 	}
 	defer func() {
-		boundary = kept
+		fx.stage = nil
 		switch r := recover(); r {
 		case stage:
 		case nil:

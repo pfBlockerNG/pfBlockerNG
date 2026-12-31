@@ -33,7 +33,7 @@ func TestAnUpdateThatIsNoApplyIsSkippedWhileThePackageIsOff(t *testing.T) {
 		t.Run(req.Trigger, func(t *testing.T) {
 			fx := newLoopFixture(t)
 			switchedOff(t, fx)
-			seen := recordBoundaries(t)
+			seen := fx.recordBoundaries()
 			if _, err := fx.run(t, req); !errors.Is(err, ErrDeferred) {
 				t.Fatalf("run = %v, want ErrDeferred (skipped)", err)
 			}

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
@@ -18,6 +19,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link/linktest"
@@ -271,6 +273,10 @@ type loopFixture struct {
 	settings                                                                  map[string]map[string]any
 	token                                                                     string
 	link                                                                      *process.Link
+	clock                                                                     func() time.Time                                                                              // nil: time.Now
+	stage                                                                     func(name string)                                                                             // called at every stage boundary; nil: none
+	extrasRun                                                                 func(*feedfetch.Fetcher, context.Context, feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) // nil: the real one
+	lookup                                                                    func(ctx context.Context, network, host string) ([]netip.Addr, error)                         // nil: the system resolver
 }
 
 func mkdirs(t *testing.T, dirs ...string) {
@@ -393,8 +399,28 @@ func (fx *loopFixture) reply(t *testing.T) {
 	touch(t, filepath.Join(fx.adapterDir, "reply"), string(b))
 }
 
+// loop is fx's loop. A clock, stage or extrasRun that a test sets later holds for it too.
 func (fx *loopFixture) loop() *Loop {
-	return &Loop{SettingsCmd: fx.adapter, ResourceDir: fx.store, DBDir: fx.db,
+	return &Loop{
+		now: func() time.Time {
+			if fx.clock != nil {
+				return fx.clock()
+			}
+			return time.Now()
+		},
+		stage: func(name string) {
+			if fx.stage != nil {
+				fx.stage(name)
+			}
+		},
+		extrasRun: func(f *feedfetch.Fetcher, ctx context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
+			if fx.extrasRun != nil {
+				return fx.extrasRun(f, ctx, v)
+			}
+			return f.RunExtras(ctx, v)
+		},
+		lookup:      fx.lookup,
+		SettingsCmd: fx.adapter, ResourceDir: fx.store, DBDir: fx.db,
 		GeoIPDir: fx.geoip, LogDir: fx.logs, ShareDir: fx.share, ASNTable: filepath.Join(fx.root, "pfblockerng_asn.txt"),
 		ScriptDirs: fx.scriptDirs, link: fx.link}
 }
@@ -661,9 +687,7 @@ func TestTheExtrasRunBeforeTheFeedsAreChecked(t *testing.T) {
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)
 	}
-	prev := extrasRun
-	t.Cleanup(func() { extrasRun = prev })
-	extrasRun = func(_ *feedfetch.Fetcher, _ context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
+	fx.extrasRun = func(_ *feedfetch.Fetcher, _ context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
 		if v.Name == "dcc" {
 			touch(t, filepath.Join(fx.src, "A.txt"), "93.184.216.9\n")
 		}
@@ -735,9 +759,7 @@ func TestAFailedFeedIsAddedThoughNotNamed(t *testing.T) {
 // Updater's own snapshot, never a later one (and never the Core API's, which reaches the Updater not at all).
 func TestTheApplyGetsTheTokenOfTheUpdatersSnapshot(t *testing.T) {
 	fx := newLoopFixture(t)
-	prev := boundary
-	t.Cleanup(func() { boundary = prev })
-	boundary = func(name string) {
+	fx.stage = func(name string) {
 		if name == "work-list" {
 			fx.token = "tok-B" // the Outpost marks a change after the snapshot
 			fx.reply(t)
@@ -786,10 +808,8 @@ func TestAChangedTop1MRebuildsTheDNSBLDataInTheSameUpdate(t *testing.T) {
 	fx.reply(t)
 	csv := filepath.Join(fx.db, "top-1m.csv")
 	touch(t, csv, "1,old.com\n2,old.org\n")
-	prev := extrasRun
-	t.Cleanup(func() { extrasRun = prev })
 	code := 0
-	extrasRun = func(_ *feedfetch.Fetcher, _ context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
+	fx.extrasRun = func(_ *feedfetch.Fetcher, _ context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
 		if v.Name == "dcc" && code == 2 {
 			touch(t, csv, "1,www.new.com\n2,new.org\n3,next.com\n4,last.com\n")
 			return 2, feedfetch.ExtrasResult{OK: true, Top1MChanged: true}
@@ -832,9 +852,7 @@ func TestATop1MWhitelistThatCannotBeRebuiltKeepsThePreviousOneAndIsAnError(t *te
 	policy["top1mInclusions"] = []any{map[string]any{"tld": "com"}}
 	fx.reply(t)
 	touch(t, filepath.Join(fx.db, "pfbalexawhitelist.txt"), "kept.com\n")
-	prev := extrasRun
-	t.Cleanup(func() { extrasRun = prev })
-	extrasRun = func(*feedfetch.Fetcher, context.Context, feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
+	fx.extrasRun = func(*feedfetch.Fetcher, context.Context, feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
 		return 1, feedfetch.ExtrasResult{} // the TOP1M download fails: no top-1m.csv
 	}
 	if _, err := fx.run(t, manual()); err != nil {
@@ -886,7 +904,7 @@ func TestAnApplyThatDefersMakesTheUpdateSkipped(t *testing.T) {
 func TestAnApplyThatRefusesFailsTheUpdate(t *testing.T) {
 	fx := newLoopFixture(t)
 	touch(t, filepath.Join(fx.applyDir, "exit"), "2")
-	seen := recordBoundaries(t)
+	seen := fx.recordBoundaries()
 	_, err := fx.run(t, manual())
 	if err == nil || !strings.Contains(err.Error(), "the apply refused the request (exit status 2)") {
 		t.Fatalf("run = %v, want the apply's refusal", err)
@@ -904,7 +922,7 @@ func TestALoopWithoutAResourceFolderFailsBeforeAnyStageRuns(t *testing.T) {
 	fx := newLoopFixture(t)
 	loop := fx.loop()
 	loop.ResourceDir = ""
-	seen := recordBoundaries(t)
+	seen := fx.recordBoundaries()
 	_, err := fx.runLoop(t, loop, manual())
 	if err == nil || !strings.Contains(err.Error(), "resource") {
 		t.Fatalf("run = %v, want a failure naming the resource folder", err)
@@ -931,9 +949,7 @@ func TestWhileDNSBLIsOffTheRemovedDNSBLBodiesAreDeleted(t *testing.T) {
 	fx.settings["policy/dnsbl"]["enabled"] = false
 	fx.reply(t)
 	var marked []string
-	prev := boundary
-	t.Cleanup(func() { boundary = prev })
-	boundary = func(name string) {
+	fx.stage = func(name string) {
 		if name == "settle" {
 			marked, _ = fx.storeOf().RemovedIDs("dnsbl/")
 		}

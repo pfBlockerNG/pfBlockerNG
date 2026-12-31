@@ -37,7 +37,7 @@ func TestAnUpdateRecordsTheDNSSettingsItStartedWith(t *testing.T) {
 
 	on := fx.settings["policy/dnsbl"]["enabled"] == true
 	changed := false
-	atStage(t, "work-list", func() {
+	fx.atStage("work-list", func() {
 		if changed {
 			return
 		}

@@ -20,7 +20,7 @@ import (
 func liteAnswers(t *testing.T, fx *loopFixture, rows string) *int {
 	t.Helper()
 	runs := new(int)
-	extrasRun = func(_ *feedfetch.Fetcher, ctx context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
+	fx.extrasRun = func(_ *feedfetch.Fetcher, ctx context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
 		*runs++
 		if v.Settings.CountryDownload() != "ipinfo_lite.mmdb" {
 			t.Errorf("the download is %s, want IPinfo's", v.Settings.CountryDownload())
@@ -120,7 +120,7 @@ func TestIPinfoWithoutATokenLeavesTheCountryLists(t *testing.T) {
 	must(t, fx, daily(), 2000, false)
 	wantOpen(t, fx, "with MaxMind", "extra/geoip/GeoLite2-Country.tar.gz download extra_failed 2000")
 	fx.useIPinfo(t, "")
-	extrasAnswer(t)
+	fx.extrasAnswer()
 	for i, req := range []Request{manual(), daily()} {
 		must(t, fx, req, 3000+int64(i), false)
 	}
@@ -144,7 +144,7 @@ func TestARestoredBackupGetsItsCountryData(t *testing.T) {
 	}
 	fx.settings["extras"] = map[string]any{}
 	fx.useIPinfo(t, "tok")
-	extrasAnswer(t)
+	fx.extrasAnswer()
 	runs := liteAnswers(t, fx, "93.184.220.0/24,DE,AS64500\n")
 	must(t, fx, manual(), 1000, false)
 	if got := europeSet(t, fx); got != "93.184.220.0/24" || *runs != 1 {
@@ -214,7 +214,7 @@ func TestAnAliasThatIPinfoLeavesEmptyIsNamed(t *testing.T) {
 func TestReputationIsBuiltAgainForAnotherProvider(t *testing.T) {
 	fx := newLoopFixture(t) // no list of a country, which would have the sets built again anyway
 	fx.settings["extras"] = map[string]any{"maxmindAccount": "1", "maxmindKey": "key", "maxmindLocale": "en"}
-	extrasAnswer(t)
+	fx.extrasAnswer()
 	touch(t, filepath.Join(fx.src, "A.txt"), "93.184.221.1\n93.184.221.2\n93.184.221.3\n")
 	fx.settings["policy/ip"] = map[string]any{"dedup": true, "dMax": true, "dMaxLimit": int64(2), "countryBlacklistAction": "block",
 		"countryWhitelist": []any{map[string]any{"code": "US"}}}

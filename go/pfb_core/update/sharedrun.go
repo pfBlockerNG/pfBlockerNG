@@ -8,7 +8,6 @@ import (
 	"io"
 	"io/fs"
 	"maps"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -21,9 +20,6 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedrun"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
 )
-
-// loopLookup looks up the domain names of a Custom Source, a test's seam: nil is the system resolver.
-var loopLookup func(ctx context.Context, network, host string) ([]netip.Addr, error)
 
 // sharedLists is what an Update knows of the feeds, which the groups share (issue #6119).
 type sharedLists struct {

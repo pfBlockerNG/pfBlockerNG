@@ -407,12 +407,10 @@ func TestASetStaysOpenUntilAnApplyLoadsIt(t *testing.T) {
 	wantOpen(t, fx, "after the apply that takes the sets down")
 }
 
-// extrasAnswer makes every Extras verb answer rows, by the verb's name, while the test runs.
-func extrasAnswer(t *testing.T) map[string][]feedfetch.ExtrasRow {
-	t.Helper()
-	prev, rows := extrasRun, map[string][]feedfetch.ExtrasRow{}
-	t.Cleanup(func() { extrasRun = prev })
-	extrasRun = func(_ *feedfetch.Fetcher, _ context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
+// extrasAnswer makes every Extras verb answer rows, by the verb's name.
+func (fx *loopFixture) extrasAnswer() map[string][]feedfetch.ExtrasRow {
+	rows := map[string][]feedfetch.ExtrasRow{}
+	fx.extrasRun = func(_ *feedfetch.Fetcher, _ context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
 		for _, row := range rows[v.Name] {
 			if !row.OK {
 				return 1, feedfetch.ExtrasResult{Rows: rows[v.Name]}
@@ -436,7 +434,7 @@ func TestAnExtrasFailureIsOpenWithoutASecret(t *testing.T) {
 			"title": "UT1", "selected": true, "categories": "ads", "feed": "https://lists.example/k/ut1.tar.gz?token=" + key,
 			"username": "listuser", "password": password}}}
 		fx.reply(t)
-		rows := extrasAnswer(t)
+		rows := fx.extrasAnswer()
 		rows["dcc"] = []feedfetch.ExtrasRow{{Kind: "geoip", Download: "GeoLite2-Country.tar.gz",
 			Result: feedfetch.Result{Stage: "fetch", Reason: "401 Unauthorized", Status: 401}}}
 		rows["bl"] = []feedfetch.ExtrasRow{{Kind: "blacklist", Download: "ut1.tar.gz", Provider: "ut1", Result: feedfetch.Result{Stage: "fetch",
@@ -540,7 +538,7 @@ func TestAPartOfABuildOpensAndClosesItsFailure(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := newLoopFixture(t)
-			extrasAnswer(t)
+			fx.extrasAnswer()
 			tc.breaks(t, fx)
 			fx.reply(t)
 			must(t, fx, manual(), 1000, false)
@@ -586,9 +584,7 @@ func TestAFailedCountryConversionIsOpen(t *testing.T) {
 	fx := newLoopFixture(t)
 	fx.settings["extras"] = map[string]any{"maxmindAccount": "12345678", "maxmindKey": "key"}
 	fx.reply(t)
-	prev := extrasRun
-	t.Cleanup(func() { extrasRun = prev })
-	extrasRun = func(_ *feedfetch.Fetcher, ctx context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
+	fx.extrasRun = func(_ *feedfetch.Fetcher, ctx context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
 		return 2, feedfetch.ExtrasResult{OK: v.Convert(ctx)} // there is no file to convert
 	}
 	must(t, fx, Request{Trigger: "scheduled", Extras: []string{"extra:dcc"}}, 1000, false)

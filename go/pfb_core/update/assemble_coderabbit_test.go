@@ -81,9 +81,7 @@ func TestASettleThatFailsLeavesTheGenerationToTheNextTick(t *testing.T) {
 	fx := newLoopFixture(t)
 	g := deferredActionEdit(t, fx)
 	blocker := filepath.Join(fx.store, "index.json.tmp")
-	prev := boundary
-	t.Cleanup(func() { boundary = prev })
-	boundary = func(name string) {
+	fx.stage = func(name string) {
 		if name == "settle" { // the store cannot save its index: Applied fails
 			mkdirs(t, filepath.Join(blocker, "x"))
 		}
@@ -91,7 +89,7 @@ func TestASettleThatFailsLeavesTheGenerationToTheNextTick(t *testing.T) {
 	if _, err := fx.run(t, Request{Trigger: "apply"}); err == nil {
 		t.Fatal("run = nil, want the settle's failure")
 	}
-	boundary = prev
+	fx.stage = nil
 	if err := os.RemoveAll(blocker); err != nil {
 		t.Fatal(err)
 	}

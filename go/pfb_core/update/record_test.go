@@ -24,9 +24,8 @@ func recordOf(t *testing.T, dir string) Record {
 // timedRun runs req as an Update the gate started at start and that ends at end.
 func timedRun(t *testing.T, fx *loopFixture, req Request, start, end int64) error {
 	t.Helper()
-	prev := loopNow
-	defer func() { loopNow = prev }()
-	loopNow = func() time.Time { return time.Unix(end, 0) }
+	defer func(prev func() time.Time) { fx.clock = prev }(fx.clock)
+	fx.clock = func() time.Time { return time.Unix(end, 0) }
 	u := fx.updater(t, req)
 	defer u.lock.Close()
 	u.started = start
@@ -80,10 +79,8 @@ func TestTheEndStaysThePreviousOneWhileAnUpdateRuns(t *testing.T) {
 	if err := timedRun(t, fx, manual(), 1000, 1010); err != nil {
 		t.Fatal(err)
 	}
-	prev := boundary
-	t.Cleanup(func() { boundary = prev })
 	seen := map[string]Record{}
-	boundary = func(name string) { seen[name], _ = ReadRecord(fx.state) }
+	fx.stage = func(name string) { seen[name], _ = ReadRecord(fx.state) }
 	if err := timedRun(t, fx, manual(), 2000, 2010); err != nil {
 		t.Fatal(err)
 	}
@@ -277,9 +274,7 @@ func TestTheStartKeepsNoCountsOfAnEarlierDay(t *testing.T) {
 	fx := newLoopFixture(t)
 	state := filepath.Join(fx.state, updaterStateName)
 	touch(t, state, `{"pendingFeeds":[],"failuresDay":"1969-01-01","failures":{"A_v4":3}}`)
-	prev := boundary
-	t.Cleanup(func() { boundary = prev })
-	boundary = func(name string) {
+	fx.stage = func(name string) {
 		if name == "change-detection" {
 			os.Remove(state)
 		}

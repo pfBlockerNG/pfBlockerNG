@@ -18,8 +18,8 @@ import (
 // THEN it runs, and its request names the issue ip_unlocks_unreadable for ip-holes.
 func TestAnUnreadableIPUnlockBodyIsAnIssueOfTheUpdate(t *testing.T) {
 	now := time.Now().Truncate(time.Second)
-	pinLoopNow(t, now)
 	fx := newLoopFixture(t)
+	fx.pinNow(now)
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)
 	}

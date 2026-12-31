@@ -23,11 +23,8 @@ func holeRow(address, table string, expires time.Time) string {
 }
 
 // pinLoopNow makes the loop's clock read now.
-func pinLoopNow(t *testing.T, now time.Time) {
-	t.Helper()
-	prev := loopNow
-	t.Cleanup(func() { loopNow = prev })
-	loopNow = func() time.Time { return now }
+func (fx *loopFixture) pinNow(now time.Time) {
+	fx.clock = func() time.Time { return now }
 }
 
 // wantUnlocked fails t unless the metadata of id names want as the addresses its build left out.
@@ -59,8 +56,8 @@ func wantUnlocked(t *testing.T, s *resources.Store, id string, want ...string) {
 // THEN the set holds 93.184.216.1 again, since feed A still lists it.
 func TestAnUpdateKeepsAnUnlockedIPOutOfItsTableUntilItsExpiry(t *testing.T) {
 	now := time.Now().Truncate(time.Second)
-	pinLoopNow(t, now)
 	fx := newLoopFixture(t)
+	fx.pinNow(now)
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +81,7 @@ func TestAnUpdateKeepsAnUnlockedIPOutOfItsTableUntilItsExpiry(t *testing.T) {
 		t.Errorf("the Update left Core holding %v, want %v: only Core writes its unlocks", got, row)
 	}
 
-	pinLoopNow(t, now.Add(5*time.Minute))
+	fx.pinNow(now.Add(5 * time.Minute))
 	if _, err := fx.run(t, Request{Trigger: "apply"}); err != nil {
 		t.Fatal(err)
 	}
@@ -97,8 +94,8 @@ func TestAnUpdateKeepsAnUnlockedIPOutOfItsTableUntilItsExpiry(t *testing.T) {
 // Scenario: the unlock of an address inside a listed range leaves the rest of the range blocked.
 func TestAnUnlockedIPInsideAListedRangeLeavesTheRestOfTheRangeInTheSet(t *testing.T) {
 	now := time.Now().Truncate(time.Second)
-	pinLoopNow(t, now)
 	fx := newLoopFixture(t)
+	fx.pinNow(now)
 	touch(t, filepath.Join(fx.src, "A.txt"), "93.184.216.0/30\n")
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)
@@ -119,8 +116,8 @@ func TestAnUnlockedIPInsideAListedRangeLeavesTheRestOfTheRangeInTheSet(t *testin
 // Scenario: a listed range written with a zero-padded length (/030), which Core publishes as /30, is carved like /30.
 func TestAnUnlockedIPInsideAZeroPaddedRangeLeavesTheRestOfTheRangeInTheSet(t *testing.T) {
 	now := time.Now().Truncate(time.Second)
-	pinLoopNow(t, now)
 	fx := newLoopFixture(t)
+	fx.pinNow(now)
 	touch(t, filepath.Join(fx.src, "A.txt"), "93.184.216.0/030\n")
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)
@@ -152,8 +149,8 @@ func TestAnIPv6UnlockIsCarvedOutOfItsRange(t *testing.T) {
 // Scenario: an ip-holes row that cannot be read stops no Update: the build keeps every address in its table.
 func TestAnUnreadableIPUnlockRowStopsNoUpdate(t *testing.T) {
 	now := time.Now().Truncate(time.Second)
-	pinLoopNow(t, now)
 	fx := newLoopFixture(t)
+	fx.pinNow(now)
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)
 	}
@@ -177,8 +174,8 @@ func TestAnUnreadableIPUnlockRowStopsNoUpdate(t *testing.T) {
 // AND an Update after the expiry leaves 93.184.216.1 out.
 func TestAnExpiryAddsNothingWhenTheFeedDroppedTheAddress(t *testing.T) {
 	now := time.Now().Truncate(time.Second)
-	pinLoopNow(t, now)
 	fx := newLoopFixture(t)
+	fx.pinNow(now)
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +191,7 @@ func TestAnExpiryAddsNothingWhenTheFeedDroppedTheAddress(t *testing.T) {
 		t.Fatalf("after the feed changed the set holds %v, want feed A's new address and feed B's", got)
 	}
 	wantUnlocked(t, s, "ip-set/Abuse/ipv4")
-	pinLoopNow(t, now.Add(time.Minute))
+	fx.pinNow(now.Add(time.Minute))
 	if _, err := fx.run(t, Request{Trigger: "apply"}); err != nil {
 		t.Fatal(err)
 	}

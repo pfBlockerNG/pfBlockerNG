@@ -36,7 +36,7 @@ func conversionBox(t *testing.T) *loopFixture {
 	}
 	newCountries(t, fx, false)
 	fx.reply(t)
-	extrasAnswer(t)
+	fx.extrasAnswer()
 	must(t, fx, manual(), 1000, false)
 	if got := europeSet(t, fx); got != "93.184.218.0/24" {
 		t.Fatalf("the older set = %q", got)
@@ -53,7 +53,7 @@ func europeSet(t *testing.T, fx *loopFixture) string {
 // (feedfetch's own tests hold it to them).
 func maxMindAnswers(t *testing.T, fx *loopFixture, ok bool) {
 	t.Helper()
-	extrasRun = func(_ *feedfetch.Fetcher, ctx context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
+	fx.extrasRun = func(_ *feedfetch.Fetcher, ctx context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
 		if ok {
 			touch(t, filepath.Join(fx.db, "geoip.update"), "")
 			touch(t, filepath.Join(fx.geoip, feedfetch.GeoIPUnconverted), "")

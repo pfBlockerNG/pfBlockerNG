@@ -122,10 +122,8 @@ func TestTheRetryCapsDayIsTheSchedulersLocalDay(t *testing.T) {
 	}
 	loop := fx.loop()
 	loop.Zoneinfo = "/usr/share/zoneinfo/Pacific/Kiritimati"
-	prev := loopNow
-	t.Cleanup(func() { loopNow = prev })
 	now := time.Date(2026, 11, 23, 5, 0, 0, 0, time.UTC) // 19:00 on 23 November in Kiritimati
-	loopNow = func() time.Time { return now }
+	fx.clock = func() time.Time { return now }
 	owed := func() bool {
 		t.Helper()
 		u := fx.updater(t, Request{Trigger: "retry"})

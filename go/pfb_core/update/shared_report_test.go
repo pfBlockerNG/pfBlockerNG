@@ -74,10 +74,8 @@ func TestWhatAVariantStartsWith(t *testing.T) {
 // GIVEN a Custom Source with a name, whose pre-script failed on a Reload WHEN it is due and the name has the address of before
 // THEN the script runs again: its failure stays open while it fails, and closes once it works.
 func TestTheScriptOfADueCustomSourceRunsThoughItsNamesAreUnchanged(t *testing.T) {
-	old := loopLookup
-	t.Cleanup(func() { loopLookup = old })
-	loopLookup = answersWith("93.184.220.1")
 	fx := newLoopFixture(t)
+	fx.lookup = answersWith("93.184.220.1")
 	fx.group("ipv4")["customList"] = "one.example"
 	fx.useShared(t)
 	fx.listScript(t, "ip_pre_x.sh", "true")

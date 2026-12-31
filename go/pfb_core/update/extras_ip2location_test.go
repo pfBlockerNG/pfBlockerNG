@@ -29,7 +29,7 @@ func TestTheCountryDataComesFromIP2Location(t *testing.T) {
 	x["countryProvider"], x["ip2locationToken"] = "ip2location", "tok2"
 	fx.reply(t)
 	database := filepath.Join(fx.geoip, "ip2location_lite.mmdb")
-	extrasRun = func(_ *feedfetch.Fetcher, ctx context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
+	fx.extrasRun = func(_ *feedfetch.Fetcher, ctx context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
 		if v.Settings.CountryDownload() != "ip2location_lite.mmdb" || v.Settings.IP2LocationToken != "tok2" {
 			t.Errorf("the download is %s with the token %q", v.Settings.CountryDownload(), v.Settings.IP2LocationToken)
 		}
@@ -55,7 +55,7 @@ func TestTheCountryDataComesFromIP2Location(t *testing.T) {
 		t.Errorf("the open failures are %+v (%v), want one that names the provider", state.OpenWork, err)
 	}
 	before := attempts(t, fx)
-	extrasAnswer(t)
+	fx.extrasAnswer()
 	must(t, fx, manual(), 4000, false)
 	if n := attempts(t, fx); n != before {
 		t.Errorf("%d conversions more, want none", n-before)

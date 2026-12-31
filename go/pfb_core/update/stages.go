@@ -161,12 +161,16 @@ func ResetFailures(dir string) error {
 	return writeList(path, string(out))
 }
 
-// The test seams of the Extras verbs and of the dnsbl/* publication; production never sets them.
-var (
-	extrasRun    = (*feedfetch.Fetcher).RunExtras
-	publishDNSBL = dnsbl.Publish
-	loopNow      = time.Now
-)
+// publishDNSBL is the test seam of the dnsbl/* publication; production never sets it.
+var publishDNSBL = dnsbl.Publish
+
+// clock is the time now.
+func (l *Loop) clock() time.Time {
+	if l.now != nil {
+		return l.now()
+	}
+	return time.Now()
+}
 
 // db is a path under the package's database folder.
 func (u *updater) db(names ...string) string {
@@ -279,7 +283,10 @@ func (u *updater) workList() error {
 	}
 	u.extras = Extras{
 		RunVerb: func(ctx context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
-			return extrasRun(fetcher, ctx, v)
+			if u.loop.extrasRun != nil {
+				return u.loop.extrasRun(fetcher, ctx, v)
+			}
+			return fetcher.RunExtras(ctx, v)
 		},
 		GeoIPShare: u.loop.GeoIPDir, DBDir: u.loop.DBDir, CCDir: u.ccDir(), Settings: extras, Enabled: true,
 		Locale: locale,
@@ -361,7 +368,7 @@ func (l *Loop) localFeed(ctx context.Context, url string, w io.Writer) error {
 // fetcherFor on the #3977 branch).
 func (u *updater) fetcher() (*feedfetch.Fetcher, error) {
 	ingest, policy := u.snap["ingest"], u.snap["policy/ip"]
-	f := &feedfetch.Fetcher{Policy: u.loop.FeedPolicy(ingest, u.snap["schedule"]), Lookup: loopLookup,
+	f := &feedfetch.Fetcher{Policy: u.loop.FeedPolicy(ingest, u.snap["schedule"]), Lookup: u.loop.lookup,
 		UserAgent: u.loop.UserAgent, RsyncBin: u.loop.RsyncBin, ProxyUnusable: flag(ingest, "proxyUnusable"), Sanity: flag(ingest, "feedSanity"),
 		ASNDB: filepath.Join(u.loop.GeoIPDir, "asn.mmdb"), ETDir: u.db("ET"), ETMatchFile: u.db("match", "generated", "pfB_Match_ET_v4.txt")}
 	var err error
@@ -532,7 +539,7 @@ func DownloadMissing(dir string, loop *Loop, st *settings.Store) bool {
 	if err != nil {
 		return false
 	}
-	if state.FailuresDay != loopNow().In(zone).Format(time.DateOnly) {
+	if state.FailuresDay != loop.clock().In(zone).Format(time.DateOnly) {
 		state.Failures, state.Unmade = nil, nil
 	}
 	return feedplan.Owed(feedplan.Input{Trigger: "scheduled", Set: feedset.Read(snap, loop.DBDir), ScheduledOff: scheduledOff(snap),
@@ -550,7 +557,7 @@ func (u *updater) changeDetection() error {
 	_, manifestErr := u.store.Get(dnsbl.ManifestID, nil)
 	u.zone = zone
 	// The failed downloads of today only, as pfb_failures() greps the error log for today's date.
-	if day := loopNow().In(zone).Format(time.DateOnly); u.state.FailuresDay != day {
+	if day := u.loop.clock().In(zone).Format(time.DateOnly); u.state.FailuresDay != day {
 		u.state.FailuresDay, u.state.Failures, u.state.Unmade, u.written = day, nil, nil, nil
 	}
 	if u.off {
@@ -807,7 +814,7 @@ func (u *updater) publishIP() error {
 		u.did(countryWork, u.buildFailures([]apply.Issue{issue})...)
 	}
 	out, err := sets.Build(context.Background(), IPInput{Settings: u.snap, Changed: u.changed, GeoSets: u.geoSetsOut,
-		DNSBLIP: u.dnsblOut.DNSBLIP, DNSBLIPOnly: only, Holes: LiveIPHoles(holes, loopNow()), Refused: refused})
+		DNSBLIP: u.dnsblOut.DNSBLIP, DNSBLIPOnly: only, Holes: LiveIPHoles(holes, u.loop.clock()), Refused: refused})
 	u.ipOut = out
 	u.issues = append(u.issues, out.Issues...)
 	if err == nil {

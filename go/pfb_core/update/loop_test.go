@@ -110,13 +110,10 @@ var plantedSecrets = []string{"MMKEYsecret01", "IPINFOsecret02", "IP2LOCsecret04
 	"u:FEEDSIXsecret06", "u:DNSBLsecret07", "PROVIDERsecret08", "CROWDSECsecret10",
 	"CAPTCHAsecret11", "SETsecret12"}
 
-// recordBoundaries records every stage boundary the loop reaches while the test runs.
-func recordBoundaries(t *testing.T) *[]string {
-	t.Helper()
+// recordBoundaries records every stage boundary the loop of fx reaches.
+func (fx *loopFixture) recordBoundaries() *[]string {
 	var seen []string
-	prev := boundary
-	boundary = func(name string) { seen = append(seen, name) }
-	t.Cleanup(func() { boundary = prev })
+	fx.stage = func(name string) { seen = append(seen, name) }
 	return &seen
 }
 
@@ -228,8 +225,9 @@ func TestOnlyAScheduledUpdateIsSkippedWhenScheduledWorkIsDisabled(t *testing.T) 
 		{"apply", nil, wantBoundaries},
 	} {
 		t.Run(tc.trigger, func(t *testing.T) {
-			seen := recordBoundaries(t)
-			u := loopAnswering(t, disabledReply).updater(t, Request{Trigger: tc.trigger})
+			fx := loopAnswering(t, disabledReply)
+			seen := fx.recordBoundaries()
+			u := fx.updater(t, Request{Trigger: tc.trigger})
 			if err := u.run(); !errors.Is(err, tc.want) || tc.want == nil && err != nil {
 				t.Fatalf("run = %v, want %v", err, tc.want)
 			}
@@ -274,13 +272,14 @@ func TestASnapshotThatCannotBeReadFailsTheUpdateBeforeAnyLaterStage(t *testing.T
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			u := tc.prepare(t)
-			seen := recordBoundaries(t)
+			var seen []string
+			u.loop.stage = func(name string) { seen = append(seen, name) }
 			err := u.run()
 			if err == nil || errors.Is(err, ErrDeferred) {
 				t.Fatalf("run = %v, want a failure", err)
 			}
-			if !slices.Equal(*seen, []string{"snapshot"}) {
-				t.Errorf("boundaries:\n have %q\n want only the snapshot's", *seen)
+			if !slices.Equal(seen, []string{"snapshot"}) {
+				t.Errorf("boundaries:\n have %q\n want only the snapshot's", seen)
 			}
 		})
 	}
