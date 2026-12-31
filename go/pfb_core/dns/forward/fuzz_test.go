@@ -81,7 +81,7 @@ func FuzzForwardQuery(f *testing.F) {
 		if len(query) < 12 || len(query) > maxMessage {
 			return // no transport hands these over
 		}
-		reply, refused := refuse(query)
+		reply, refused := Refuse(query)
 		if refused {
 			if len(reply) < 12 || !bytes.Equal(reply[:2], query[:2]) || reply[2]&0x80 == 0 || rcodeOf(reply) == 0 {
 				t.Fatalf("%x was refused with %x", query, reply)
@@ -107,7 +107,7 @@ func FuzzForwardQuery(f *testing.F) {
 				t.Fatalf("%x reaches a server with the OPT record %+v", query, o)
 			}
 		}
-		if _, again := refuse(hop); again {
+		if _, again := Refuse(hop); again {
 			t.Fatalf("%x is not refused, but what a server sees of it is: %x", query, hop)
 		}
 		requirePadded(t, hop, Pad(hop, queryBlock), queryBlock)
@@ -139,7 +139,7 @@ func FuzzForwardReply(f *testing.F) {
 		if len(query) < 12 || len(query) > maxMessage || len(reply) > maxMessage {
 			return
 		}
-		if _, refused := refuse(query); refused {
+		if _, refused := Refuse(query); refused {
 			return
 		}
 		whole, err := dnswire.Parse(reply)
