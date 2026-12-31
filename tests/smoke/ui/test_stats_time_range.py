@@ -187,7 +187,7 @@ def test_stats_time_range_is_one_shared_window_for_every_panel(
         _expect()(top.locator(".panel-body #Alert_Stats_Range")).to_have_count(1)
         _expect()(top.locator(".panel-heading #Alert_Stats_Range")).to_have_count(0)
         title = {"dnsbl_reply_stat": "DNS Reply Statistics", "ip_block_stat": "IP Block Statistics"}[view]
-        assert top.locator(".panel-title").inner_text().split("Total event", 1)[0].strip() == title
+        assert top.locator(".panel-title").inner_text().split("Total Event", 1)[0].strip() == title
         assert {"24", "48", "168", "max"} <= set(select.locator("option").evaluate_all("o => o.map(e => e.value)"))
         _expect()(select.locator('option[value="max"]')).to_have_text("All time")
 
