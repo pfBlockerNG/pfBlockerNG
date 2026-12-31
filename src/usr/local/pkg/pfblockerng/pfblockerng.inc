@@ -20920,8 +20920,8 @@ function pfb_sync_send_record(array $attempts, string $dbdir, array $io = array(
 }
 
 /**
- * Issue #6405: the text of a sentence that a background job stored for the panels of the Sync page. They are stored in English, as the log and
- * the notice say them, so a new sentence needs a row here. What is not known, of a newer version for example, is shown as it is stored.
+ * Issue #6405: the text of a sentence that a background job stored for the panels of the Sync page. They are stored in English, and the log
+ * and the notice have some of them, so a new sentence needs a row here. What is not known, of a newer version for example, is shown as it is stored.
  */
 function pfb_sync_stored_text(string $stored): string {
 	if (str_contains($stored, ' | ')) {	// the checks of a target

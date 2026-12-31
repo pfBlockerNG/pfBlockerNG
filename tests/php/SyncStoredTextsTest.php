@@ -100,7 +100,7 @@ final class SyncStoredTextsTest extends TestCase
 	public function testAnotherSentenceIsShownAsItIsStored(): void
 	{
 		config_set_path('system/language', 'fr');
-		foreach (['', 'of a newer version', '192.0.2.1:443', 'timeout after 5 seconds'] as $sentence) {
+		foreach (['', 'of a newer version', PFB_SYNC_OPEN_PERMIT . 'of a newer version', '192.0.2.1:443', 'timeout after 5 seconds'] as $sentence) {
 			$this->assertSame($sentence, pfb_sync_stored_text($sentence));
 		}
 	}
