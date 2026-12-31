@@ -151,7 +151,7 @@ if ($action === '' && $pfb_groups_changed) {
 	pfb_core_settings_changed(NULL, TRUE);
 }
 
-if (!empty($action) && isset($gtype) && isset($rowid)) {
+if (!empty($action) && isset($rowid)) {
 
 	switch ($action) {
 		case 'del':
