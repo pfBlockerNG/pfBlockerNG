@@ -70,7 +70,7 @@ var feedRefusals = []reason.Kind{
 	reason.New("feed_ftp_path", "feed ftp path contains a control character"),
 	reason.New("feed_ftp_login", "feed ftp credentials contain a control character"),
 	reason.New("feed_ftp_no_file", "feed ftp URL names no file"),
-	reason.New("local_feed_unreadable", "not a regular file directly in a folder a local feed may sit in"), // the Outpost's, after its own words
+	reason.New("local_feed_unreadable", "not a regular file directly in a folder a local feed may sit in"), // pfSense's Outpost's, after the path
 }
 
 // feedRefusal is the code for refused, the gate's English; nothing for an accepted source, or for a job of the Outpost that failed.

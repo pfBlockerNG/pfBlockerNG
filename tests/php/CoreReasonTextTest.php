@@ -104,7 +104,7 @@ final class CoreReasonTextTest extends TestCase
 	#[TestWith([['message' => 'must be a list'], 'must be a list'])]
 	#[TestWith([[], ''])]
 	#[TestWith([['code' => 'unknown_asn', 'message' => 'm', 'params' => ['asn' => 'AS64500']], "AS64500 est absent des données ASN."])]
-	#[TestWith([['code' => 'dnsbl_group_in_use', 'message' => 'm', 'params' => ['policy' => 'Soir', 'group' => 'Ads']], 'La politique de groupe Soir nécessite que le groupe DNSBL Ads existe et soit activé.'])]
+	#[TestWith([['code' => 'dnsbl_group_in_use', 'message' => 'm', 'params' => ['policy' => 'Soir', 'group' => 'Ads']], "La politique de groupe «\u{a0}Soir\u{a0}» nécessite que le groupe DNSBL «\u{a0}Ads\u{a0}» existe et soit activé."])]
 	public function testARefusalInFrench(array $fault, string $text): void
 	{
 		config_set_path('system/language', 'fr');
@@ -116,7 +116,7 @@ final class CoreReasonTextTest extends TestCase
 		config_set_path('system/language', 'pt_BR');
 		$clients = ['users' => [['name' => 'Ana', 'identifiers' => [['identifier' => '192.0.2.1']]]]];
 		$fault = ['field' => 'policy/clients.users[0].identifiers[0].identifier', 'message' => 'm', 'code' => 'identifier_taken', 'params' => ['user' => 'Bia']];
-		$this->assertStringEndsWith(' "192.0.2.1": já pertence ao usuário Bia', pfb_policy_error_text($fault, $clients));
+		$this->assertStringEndsWith(' "192.0.2.1": já pertence ao usuário "Bia"', pfb_policy_error_text($fault, $clients));
 		$this->assertSame('users: já está em uso', pfb_policy_error_text(['field' => 'users', 'code' => 'name_taken', 'message' => 'm'], $clients), 'a field without a name of its own');
 
 		$refused = static fn(): array => ['status' => 400, 'body' => ['error' => ['code' => 'invalid_argument', 'message' => 'x',

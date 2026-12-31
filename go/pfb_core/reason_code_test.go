@@ -78,9 +78,9 @@ func TestEachReasonOfTheFeedURLGateHasACode(t *testing.T) {
 	for _, kind := range feedRefusals {
 		coded[kind.With().Message] = true
 	}
-	found := 0
+	found, gate := 0, `"(feed (?:host|ftp|rsync) [^"]*)"`
 	for name, reasons := range map[string]string{
-		"feedfetch/vet.go": `"(feed host [^"]*)"`, "feedfetch/ftp.go": `"(feed ftp [^"]*)"`, "feedfetch/rsync_unix.go": `"(feed rsync [^"]*)"`,
+		"feedfetch/vet.go": gate, "feedfetch/ftp.go": gate, "feedfetch/rsync_unix.go": gate,
 		"../internal/localfeed/localfeed.go": `"%s is (not a regular file [^"]*)"`,
 	} {
 		src, err := os.ReadFile(name)
