@@ -235,12 +235,12 @@ final class AlertsUnlockedRowWhitelistIconTest extends TestCase
 		$this->assertStringContainsString(
 			'IPLCK|192.0.2.11|pfB_Exact_v4',
 			$html,
-			"unlocked Block row must show Re-Lock, got:\n{$html}"
+			"unlocked Block row must show Block Again, got:\n{$html}"
 		);
 		$this->assertStringContainsString(
 			'PFBIPSUP|add|192.0.2.11|pfB_Exact_v4',
 			$html,
-			"issue #1526: unlocked Block row must still show suppression '+' next to Re-Lock, got:\n{$html}"
+			"issue #1526: unlocked Block row must still show suppression '+' next to Block Again, got:\n{$html}"
 		);
 	}
 
@@ -265,12 +265,12 @@ final class AlertsUnlockedRowWhitelistIconTest extends TestCase
 		$this->assertStringContainsString(
 			'DNSBL_LCK|' . $domain . '|DNSBL',
 			$html,
-			"unlocked DNSBL row must show Re-Lock, got:\n{$html}"
+			"unlocked DNSBL row must show Block Again, got:\n{$html}"
 		);
 		$this->assertStringContainsString(
 			'DNSBLWT|add|' . $domain,
 			$html,
-			"issue #1526: unlocked DNSBL row must still show whitelist '+' next to Re-Lock, got:\n{$html}"
+			"issue #1526: unlocked DNSBL row must still show whitelist '+' next to Block Again, got:\n{$html}"
 		);
 	}
 
@@ -286,12 +286,12 @@ final class AlertsUnlockedRowWhitelistIconTest extends TestCase
 		$this->assertStringContainsString(
 			'IPLCK|192.0.2.11|pfB_Exact_v4',
 			$html,
-			"Unlocked panel IP row must keep Re-Lock, got:\n{$html}"
+			"Unlocked panel IP row must keep Block Again, got:\n{$html}"
 		);
 		$this->assertStringContainsString(
 			'PFBIPSUP|add|192.0.2.11|pfB_Exact_v4',
 			$html,
-			"issue #1526: Unlocked panel IP row must show suppression '+' next to Re-Lock, got:\n{$html}"
+			"issue #1526: Unlocked panel IP row must show suppression '+' next to Block Again, got:\n{$html}"
 		);
 	}
 
@@ -308,12 +308,12 @@ final class AlertsUnlockedRowWhitelistIconTest extends TestCase
 		$this->assertStringContainsString(
 			'DNSBL_LCK|' . $domain . '|DNSBL',
 			$html,
-			"Unlocked panel DNSBL row must keep Re-Lock, got:\n{$html}"
+			"Unlocked panel DNSBL row must keep Block Again, got:\n{$html}"
 		);
 		$this->assertStringContainsString(
 			'DNSBLWT|add|' . $domain . '|DNSBL',
 			$html,
-			"issue #1526: Unlocked panel DNSBL row must show whitelist '+' next to Re-Lock, got:\n{$html}"
+			"issue #1526: Unlocked panel DNSBL row must show whitelist '+' next to Block Again, got:\n{$html}"
 		);
 	}
 
@@ -353,7 +353,7 @@ final class AlertsUnlockedRowWhitelistIconTest extends TestCase
 		$this->assertStringContainsString(
 			'IPLCK|' . $host . '|pfB_Deny_v6',
 			$html,
-			"Unlocked panel v6 row must keep Re-Lock, got:\n{$html}"
+			"Unlocked panel v6 row must keep Block Again, got:\n{$html}"
 		);
 		$this->assertStringContainsString(
 			'PFBIPSUP|add|' . $host . '|pfB_Deny_v6|NEW_pfB_Whitelist_v6|pfB_Permit_v6',
@@ -402,17 +402,17 @@ final class AlertsUnlockedRowWhitelistIconTest extends TestCase
 
 	/**
 	 * issue #1508: the panel row of a temporary lock (a Relock of a whitelisted domain) offers to end the lock, which the
-	 * whitelist then allows again, and no whitelist "+": the domain is whitelisted already. An unlock row keeps Re-Lock.
+	 * whitelist then allows again, and no whitelist "+": the domain is whitelisted already. An unlock row keeps Block Again.
 	 */
 	public function testATemporaryLockPanelRowOffersToEndTheLockAndNoWhitelistPlus(): void
 	{
 		$domain = 'relocked.example';
 		$unlock = implode('', pfb_alerts_unlocked_entry_actions('dnsbl', $domain, 'DNSBL', $GLOBALS['clists'], FALSE));
-		$this->assertStringContainsString('DNSBL_LCK|' . $domain . '|DNSBL', $unlock, "an unlock row must offer Re-Lock, got:\n{$unlock}");
+		$this->assertStringContainsString('DNSBL_LCK|' . $domain . '|DNSBL', $unlock, "an unlock row must offer Block Again, got:\n{$unlock}");
 
 		$lock = implode('', pfb_alerts_unlocked_entry_actions('dnsbl', $domain, 'DNSBL', $GLOBALS['clists'], TRUE));
 		$this->assertStringContainsString('DNSBL_REULCK|' . $domain . '|DNSBL', $lock, "a lock row must offer to end the lock, got:\n{$lock}");
-		$this->assertStringNotContainsString('DNSBL_LCK|', $lock, "a lock row must not offer Re-Lock, got:\n{$lock}");
+		$this->assertStringNotContainsString('DNSBL_LCK|', $lock, "a lock row must not offer Block Again, got:\n{$lock}");
 		$this->assertStringNotContainsString('DNSBLWT|add|', $lock, "a lock row must not offer the whitelist plus, got:\n{$lock}");
 	}
 }

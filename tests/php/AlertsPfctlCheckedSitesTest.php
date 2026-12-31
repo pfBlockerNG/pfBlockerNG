@@ -353,7 +353,7 @@ SH
 			['address' => '192.0.2.9', 'table' => 'pfB_Keep_v4', 'expires' => 1900000000]];
 		$result = pfb_alerts_ip_action('lock', '198.51.100.20', 'pfB_Deny_v4', '', [], $this->core($held));
 
-		$this->assertStringContainsString('re-locked', $result['savemsg']);
+		$this->assertStringContainsString('is blocked again', $result['savemsg']);
 		$this->assertTrue($result['redirect']);
 		$this->assertSame([$held[1]], $this->sets()[0]['unlocks'] ?? NULL);
 		$this->assertArrayNotHasKey('exempt', $this->sets()[0], 'a Lock puts the address back');
@@ -384,7 +384,7 @@ SH
 		$result = pfb_alerts_ip_action('lock', '198.51.100.20', 'pfB_Deny_v4', '', [], $this->core($held,
 			['status' => 503, 'body' => ['error' => ['code' => 'unavailable', 'message' => 'pfctl: busy']], 'error' => NULL]));
 
-		$this->assertStringContainsString('was not re-locked', $result['savemsg']);
+		$this->assertStringContainsString('was not blocked again', $result['savemsg']);
 		$this->assertStringContainsString('pfctl: busy', $result['savemsg']);
 	}
 
@@ -990,7 +990,7 @@ SH
 		$result = pfb_alerts_ip_action('lock', $ip, 'pfB_Deny_v4', '', [],
 			$this->core([['address' => $ip, 'table' => 'pfB_Deny_v4', 'expires' => 1900000000]]));
 
-		$this->assertStringContainsString('re-locked', $result['savemsg']);
+		$this->assertStringContainsString('is blocked again', $result['savemsg']);
 		$this->assertSame([], $this->sets()[0]['unlocks'] ?? NULL, 'the unlock is ended');
 	}
 

@@ -208,7 +208,7 @@ final class InterfaceTextsTest extends TestCase
 	/** Issue #6467: a translator cannot see that two names mean one thing. */
 	public function testARetiredNameDoesNotComeBack(): void
 	{
-		$retired = '/no-AAAA|No AAAA Domains|Only Selected Domain Suffixes|TLD Allow list|max\/dMax|Bypass all|\b[pd]MAX\b|DNSBL[ -]IP\b|\bDNSBLIP\b|Source Definitions|Header\/Label/';
+		$retired = '/no-AAAA|No AAAA Domains|Only Selected Domain Suffixes|TLD Allow list|max\/dMax|Bypass all|\b[pd]MAX\b|DNSBL[ -]IP\b|\bDNSBLIP\b|Source Definitions|Header\/Label|Private-Address|Download Failure Threshold|Force parse|Re-Lock/';
 		$this->assertSame([], preg_grep($retired, self::english()));
 	}
 

@@ -2830,14 +2830,14 @@ or when it ends, if an Update runs).
 ### Operator surface — the Update page & the knobs
 
 The **Update page** (`www/pfblockerng/pfblockerng_update.php`) starts and views the one Update through Core (issue #3941): an explicit
-**Run Scope** selector (`pfb_scope`: ip/dnsbl/both), a **Force parse** checkbox (`pfb_force_parse`) and a **Force download** radio group
+**Run Scope** selector (`pfb_scope`: ip/dnsbl/both), a **Process Again** checkbox (`pfb_force_parse`) and a **Force download** radio group
 (`pfb_force_download`: none/scheduled/feeds/all) feeding one **Run now**, which is `StartUpdate {trigger: manual, scope, forceParse,
 forceDownload}` (`pfb_update_start()`, issue #5906). An Update already running is Core's `conflict`: the page says "An Update is running."
-and views it. With nothing forced, the Update is a plain detector-respecting one. **Force parse** parses every list again, a cached one
+and views it. With nothing forced, the Update is a plain detector-respecting one. **Process Again** parses every list again, a cached one
 without downloading it. **Force download** downloads unconditionally, whether a feed is due or not: **Scheduled feeds** leaves out a feed
-that has a saved download and is on **Download once** or has its Update Frequency on Never; **All feeds** takes those too (issue #5857), and **Force parse** parses them from their saved download; **All
+that has a saved download and is on **Download once** or has its Update Frequency on Never; **All feeds** takes those too (issue #5857), and **Process Again** parses them from their saved download; **All
 downloadable data** also takes the MaxMind, ASN, TOP1M and Blacklist data of the scope. A
-downloaded feed whose body is unchanged is not parsed again unless **Force parse** is on as well, it has a list script, or a setting that its parse reads changed. The log is polled, not streamed: the client calls
+downloaded feed whose body is unchanged is not parsed again unless **Process Again** is on as well, it has a list script, or a setting that its parse reads changed. The log is polled, not streamed: the client calls
 `?ajax=update[&after=<cursor>]` once a second, which relays `GetUpdate` (`pfb_update_view_response()`); the cursor is Core's opaque
 `next` string, and `update.startedAt` changing starts a clean log. A read-only **Schedule** view is Core's `GetSchedule`
 (last-run / next-due per job; "The pfBlockerNG service is not answering" in a row when no reply came, Core's own message when it answered with an
@@ -3045,7 +3045,7 @@ rebuilds the canonical set, which blocks that coverage again unless another stor
 The `entry_delete` gate validates `PFB_FILTER_IP` (both families), and the Alerts Exempt
 icons render for any Block/non-GeoIP row — v6 and broader-than-`/24` v4 rows included; the
 unlock-icon eligibility is deliberately unchanged. A row that names a Custom Source offers neither "+" nor
-Unlock/Re-Lock (issue #4718): no unlock covers its entries, and an Exempt group covers them only when the source has a
+Unlock/Block Again (issue #4718): no unlock covers its entries, and an Exempt group covers them only when the source has a
 domain name, which the row does not tell; the trash-can stays.
 
 **Tests.** Off-appliance: Core's ipset corpus (the `suppress` rows), `tests/php/V6CidrSubtractTest.php` (the live

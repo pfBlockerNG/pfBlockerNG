@@ -252,7 +252,7 @@ may open the wizard itself until you finish or skip it.
 | Had TLD blacklist and whitelist together | **TLD Allow List**, and the Custom Source `User_TLD_Blacklist` on **DNSBL** |
 | Had a DNSBL Whitelist or a Regex List | They are the Custom Sources `User_DNSBL_Whitelist`, set to **Permit**, and `User_Regex_Blacklist`, each in a group of its own on **DNSBL** |
 | Saw every feed on one Feeds page | Feeds has **IPv4 / IPv6 / DNSBL** sub-tabs. You add a feed with **+**, choose its group, and save that |
-| Used Force / Reload on Update | Update has **Run**, **Hooks**, and **Edit Hooks**. **Run Scope** is Both / IP / DNSBL. **Force parse** and **Force download** are separate (see below) |
+| Used Force / Reload on Update | Update has **Run**, **Hooks**, and **Edit Hooks**. **Run Scope** is Both / IP / DNSBL. **Process Again** and **Force download** are separate (see below) |
 | Had an IPv4 Suppression list | It is the Custom Source `User_IPv4_Whitelist` in a group of its own on **IPv4**, with the action **Exempt**. IPv6 has the same |
 | Looked at package logs only under Logs | You can also enable syslog and use **Status → System Logs → Packages → pfBlockerNG** |
 
@@ -263,7 +263,7 @@ feed pass runs (see **Pending changes** below).
 On **Update**, before you press Run Now:
 
 - **Run Scope** — Both, IP only, or DNSBL only
-- **Force parse** — on = rebuild every list, from files already on disk
+- **Process Again** — on = rebuild every list, from files already on disk
   unless they are downloaded too. Off = only lists that actually changed
 - **Force download** — **None** = everyday run. **Scheduled feeds** =
   re-fetch the feeds, but not one that has its saved download and is
@@ -292,7 +292,7 @@ block lists, and make no rule and no alias.
       entries and comments of your old list
 - [ ] Add an **IPv6** group with the action **Exempt** and a Custom Source with a
       test IPv6 address you do **not** want blocked, save
-- [ ] **Update → Run Now**, **Force parse** on, Scope **IP**
+- [ ] **Update → Run Now**, **Process Again** on, Scope **IP**
 - [ ] Confirm that address is no longer in the deny table / still reaches you.
       Use an IPv6 you **already saw blocked** in Reports, or skip this if you
       have no IPv6 deny hits yet — an unused address proves nothing
@@ -306,7 +306,7 @@ The **+** icon on Reports adds the address to `User_IPv4_Whitelist` or
 **Suppression** checkbox) on the IP page, and applies only while that is on.
 
 - [ ] Set the IPv4 **CIDR Limit** to 8, save, then **Update → Run Now**,
-      **Force parse** on, Scope **IP**
+      **Process Again** on, Scope **IP**
 - [ ] A feed range such as `8.8.8.8/1` now shows as the single address `8.8.8.8/32`
       in the list's alias, and in `pfB_DNSBLIP_v4` when a DNSBL feed listed it
 
@@ -754,7 +754,7 @@ applied as add/remove on the live table.
 - [ ] Nothing forced, Scope **Both**, Run Now — this is everyday use
 - [ ] Confirm the log talks about skipped/unchanged lists when nothing
       moved
-- [ ] **Force parse** on, Scope **IP** after you edited an Exempt group by hand
+- [ ] **Process Again** on, Scope **IP** after you edited an Exempt group by hand
 
 ### Pending changes
 
@@ -794,8 +794,8 @@ apply at the next schedule check, normally within 15 minutes, or when you
 - [ ] **Update → Edit Hooks** — the script editor
 - [ ] **General → Scheduling** — master **Scheduled Feed Updates**, default
       time
-- [ ] **General → Block Private-Address** — stop feeds that resolve to
-      private/internal IPs; exceptions list is for an internal mirror
+- [ ] **General → Block Downloads from Private Addresses** — stop feeds that resolve to
+      private/internal IPs; **Allowed Private Hosts** is for an internal mirror
 - [ ] **General → Advanced Text Editor** — line numbers and highlighting on
       list and script fields; regex and hook scripts can show errors in the
       gutter before you save
@@ -819,7 +819,7 @@ apply at the next schedule check, normally within 15 minutes, or when you
 
 - [ ] Enable / disable still works
 - [ ] Keep Settings is on
-- [ ] Block Private-Address is in the state you expect
+- [ ] Block Downloads from Private Addresses is in the state you expect
 - [ ] Scheduled Feed Updates is on if you want cron
 - [ ] Scheduling saves and comes back after reload
 - [ ] Log line limits and day limits both save
