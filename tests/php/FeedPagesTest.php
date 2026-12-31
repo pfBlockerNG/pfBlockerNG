@@ -1316,7 +1316,7 @@ final class FeedPagesTest extends TestCase
 		$this->assertSame(['Your Feeds', 'Search', 'Predefined Feeds', 'Feeds Catalog'], $titles);
 		$labels = array_map(static fn($l): string => $l->textContent, iterator_to_array($page->querySelectorAll('.pfb-finder label')));
 		$this->assertSame(['Name', 'Language', 'License', 'Commercial Use', 'Account', 'Sort by'], $labels);
-		foreach (['#pfb_catalog .pfb-finder [data-find]', '#pfb_catalog details', '#pfb_catalog [role=status] [data-similar][hidden]', '#pfb_catalog [role=status] [data-none][hidden]'] as $part) {
+		foreach (['#pfb_catalog .pfb-finder [data-find]', '#pfb_catalog .list-group > .list-group-item', '#pfb_catalog [role=status] [data-similar][hidden]', '#pfb_catalog [role=status] [data-none][hidden]'] as $part) {
 			$this->assertNotNull($page->querySelector($part), $part);
 		}
 	}
