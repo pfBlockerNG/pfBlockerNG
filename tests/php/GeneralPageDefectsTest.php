@@ -135,19 +135,22 @@ final class GeneralPageDefectsTest extends TestCase
 	public function testTheKeepSettingsHelpListsTheStepsThatDownloadAllFeedsAgain(): void
 	{
 		$name = static fn(string $key): string => '<strong>' . pfb_text_html($key) . '</strong>';
-		$this->assertStringEndsWith('<p>To download all feeds again:</p><ol>'
+		$this->assertStringEndsWith('<div class="infoblock"><p>To download all feeds again, with pfBlockerNG on:</p><ol>'
 			. "<li>Open {$name('tab.update')}.</li>"
 			. "<li>Set {$name('update.scope.label')} to {$name('update.scope.both')}.</li>"
 			. "<li>Turn on {$name('update.parse.label')}.</li>"
 			. "<li>Set {$name('update.download.label')} to {$name('update.download.feeds')}.</li>"
 			. "<li>Click {$name('update.run.label')}.</li>"
-			. '</ol>', self::keepSettingsHelp());
+			. '</ol></div>', self::keepSettingsHelp());
 	}
 
+	/** Both sentences stand before the info block, so they show without opening it. */
 	public function testTheKeepSettingsHelpSaysWhatDeletesTheLists(): void
 	{
 		$this->assertStringStartsWith('<p><strong>Keep Settings</strong> keeps the settings and downloaded lists when the package is removed.'
-			. ' Turning pfBlockerNG off or updating the package does not delete them.</p>', self::keepSettingsHelp());
+			. ' Turning pfBlockerNG off or updating the package does not delete them.</p>'
+			. '<p><span class="text-danger"><strong>Warning:</strong></span> With <strong>Keep Settings</strong> off, removing the package, including removal'
+			. ' during a major pfSense upgrade, deletes its settings, logs and lists.</p><div class="infoblock">', self::keepSettingsHelp());
 	}
 
 	private static function keepSettingsHelp(): string
