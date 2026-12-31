@@ -44,14 +44,15 @@ final class SyncStoredTextsTest extends TestCase
 	{
 		return pfb_sync_effective_findings(['maxmind_missing' => ['license key', 'account ID'], 'geoip_token_missing' => 'IPinfo', 'asn_token_missing' => 'IPinfo',
 			'top1m_token_missing' => TRUE, 'reserved_headers' => ['Mine (pfblockernglistsv4)'], 'blacklist_missing' => ['regprov'],
-			'open_permits' => ['IPv6 group Mine', 'GeoIP North America'], 'drift' => TRUE]);
+			'open_permits' => ['IPv6 group Mine', 'GeoIP North America'],
+			'inverted_lists' => [['Invert Source', 'inbound Permit', 'IPv4 group Mine'], ['Invert Destination', 'outbound Deny', 'IPv6 group Mine']], 'drift' => TRUE]);
 	}
 
 	/** Each sentence has a text of its own in each language, with its value in it; what stores it still says it so. */
 	public function testEachStoredSentenceHasATextInEachLanguage(): void
 	{
 		$stored = [...self::findings(), 'pfb_sync_policy_merge: invalid incoming value at pfblockerngblacklist/item/0', 'pfb_sync_policy_merge: invalid current value at pfblockerngblacklist/item/0'];
-		$this->assertCount(12, $stored);
+		$this->assertCount(14, $stored);
 		foreach (self::STORED as $file => $sentences) {
 			$source = (string) file_get_contents(dirname(__DIR__, 2) . "/src/usr/local/pkg/pfblockerng/{$file}");
 			$source = (string) preg_replace('/^function pfb_sync_stored_text\(.*?^}/ms', '', $source);	// it has each sentence itself
@@ -93,6 +94,24 @@ final class SyncStoredTextsTest extends TestCase
 		config_set_path('system/language', 'fr');
 		foreach ($names as $name => $key) {
 			$this->assertStringContainsString("GeoIP {$french["tab.geoip.{$key}"]} ", pfb_sync_stored_text(PFB_SYNC_OPEN_PERMIT . "GeoIP {$name}"));
+		}
+	}
+
+	/** Issue #6646: an inverted list names its box and its rule as the group editor does, in the language. */
+	public function testAnInvertedListNamesItsBoxAndItsRuleInTheLanguage(): void
+	{
+		$french = json_decode((string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/i18n/fr.json'), TRUE);
+		config_set_path('system/language', 'fr');
+		$line = static fn(string $box, string $rule): string => pfb_sync_stored_text(pfb_sync_effective_findings(['inverted_lists' => [[$box, $rule, 'IPv4 group Mine']]])[0]);
+		foreach ([['Invert Source', 'inbound Match', 'in', 'match_inbound'], ['Invert Destination', 'outbound Permit', 'out', 'permit_outbound'], ['Invert Source', 'inbound Deny', 'in', 'deny_inbound']] as [$box, $rule, $dir, $action]) {
+			$text = $line($box, $rule);
+			$this->assertStringContainsString($french["rules.advanced.{$dir}.invert.label"], $text);
+			$this->assertStringContainsString($french["rules.action.{$action}"], $text);
+			$this->assertStringContainsString('IPv4', $text);
+		}
+		$this->assertSame($stored = PFB_SYNC_INVERTED_LIST . 'of a newer version', pfb_sync_stored_text($stored));
+		foreach (['fr', 'pt_BR'] as $language) {	// a key that a language lacks is shown in English, so it has to be there
+			$this->assertArrayHasKey('sync.finding.inverted_list', json_decode((string) file_get_contents(dirname(__DIR__, 2) . "/src/usr/local/pkg/pfblockerng/i18n/{$language}.json"), TRUE), $language);
 		}
 	}
 

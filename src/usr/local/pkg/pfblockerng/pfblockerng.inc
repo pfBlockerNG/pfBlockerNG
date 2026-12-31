@@ -20968,6 +20968,15 @@ function pfb_sync_stored_text(string $stored): string {
 		};
 		return $continent === '' ? $stored : pfb_text('sync.finding.open_permit.continent', ['continent' => $continent]);
 	}
+	if (str_starts_with($stored, PFB_SYNC_INVERTED_LIST)) {	// issue #6646
+		if (preg_match('/^(Invert (?:Source|Destination)) is on: the (in|out)bound (Permit|Deny|Match) rule matches every address not in the group; fix it on the sender\): (IPv[46]) group (.*)$/Ds',
+		    substr($stored, strlen(PFB_SYNC_INVERTED_LIST)), $m) !== 1) {
+			return $stored;
+		}
+		return pfb_text('sync.finding.inverted_list', ['family' => $m[4], 'group' => $m[5],
+			'box' => $m[1] === 'Invert Source' ? pfb_text('rules.advanced.in.invert.label') : pfb_text('rules.advanced.out.invert.label'),
+			'action' => pfb_rule_action_choices()["{$m[3]}_" . ucfirst($m[2]) . 'bound']]);
+	}
 	$value = '';
 	if (preg_match('/^(GeoIP: |ASN: |Header skipped as reserved: |Blacklist |pfb_sync_\w+: invalid (?:incoming|current) value (?:at|in) )(.+?)( token missing|: username or password missing|)$/D', $stored, $m) === 1) {
 		$value = $m[2];

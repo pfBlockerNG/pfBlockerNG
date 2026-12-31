@@ -3097,6 +3097,7 @@
 	"sync.finding.category_login": "Le nom d'utilisateur ou le mot de passe pour {provider} est manquant",
 	"sync.finding.changed_locally": "Politique modifiée localement depuis la dernière réception acceptée",
 	"sync.finding.geoip_token": "Le jeton {provider} pour GeoIP est manquant",
+	"sync.finding.inverted_list": "L'option {box} est activée pour le groupe {family} {group}. Sa règle « {action} » s'applique à toutes les adresses qui ne sont pas dans le groupe. La règle est active sur ce pare-feu. Corrigez le groupe sur l'émetteur.",
 	"sync.finding.maxmind_account": "L'identifiant de compte MaxMind est manquant",
 	"sync.finding.maxmind_key": "La clé de licence MaxMind est manquante",
 	"sync.finding.open_permit.continent": "GeoIP {continent} autorise le trafic entrant sans préciser de protocole, ou sans port ni destination valides. La règle est active sur ce pare-feu. Corrigez ce réglage sur l'émetteur.",

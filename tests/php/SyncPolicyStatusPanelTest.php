@@ -216,7 +216,7 @@ final class SyncPolicyStatusPanelTest extends TestCase
 
 		$inverted = pfb_sync_effective_findings(['inverted_lists' => [['Invert Source', 'inbound Permit', 'IPv4 group G']]])[0];	// issue #6646
 		$cell     = $this->cell($this->receiverPanel(self::accepting(), NULL, self::findings($inverted, 'MaxMind: license key missing')), 'findings');
-		$this->assertStringContainsString("<li>{$mark}" . htmlspecialchars($inverted, ENT_QUOTES) . '</li>', $cell);
+		$this->assertStringContainsString("<li>{$mark}The IPv4 group G has Invert Source enabled. Its Permit Inbound rule applies to every address that is not in the group. ", $cell);
 		$this->assertSame(1, substr_count($cell, 'text-danger'));
 	}
 
