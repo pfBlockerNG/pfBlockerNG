@@ -112,7 +112,8 @@ Activate once after cloning: `sh scripts/setup-hooks.sh` (sets `core.hooksPath`)
 - **`commit-msg`** — rejects any `Co-authored-by:` trailer after Git's message
   editor runs, closing the post-`prepare-commit-msg` insertion window.
 - **`pre-push`** — enforces release tag scheme via `scripts/release-version.sh`; denies
-  agent branch rewrites over unfetched remote history (#1307); validates the final
+  agent pushes to `devel` of this repository and agent branch rewrites over unfetched remote
+  history (#1307); validates the final
   message of every outgoing commit and each outgoing agent commit's author/committer
   identity (same rule) and good signature from the configured user email. Outgoing means
   not reachable from the push remote's remote-tracking refs or from `refs/upstream/*`
