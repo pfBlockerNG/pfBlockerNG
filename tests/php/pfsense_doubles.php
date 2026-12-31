@@ -2057,12 +2057,16 @@ if (!class_exists('XML_RPC2_Client')) {
 		public function getFaultString() { return $this->getMessage(); }
 	}
 	class XML_RPC2_CurlException extends Exception {}
+	class XML_RPC2_InvalidUriException extends Exception {}
 	class XML_RPC2_Client {
 		private int $calls = 0;
 
 		private function __construct(private string $ip, private array $options) {}
 
 		public static function create($url, $options) {
+			if (parse_url($url) === FALSE) {	// as the real client: the whole URL, password included, is in the message (issue #6665)
+				throw new XML_RPC2_InvalidUriException("Client URI '{$url}' is not valid");
+			}
 			preg_match('~^(\w+)://([^:@]*):([^@]*)@(.*):([^:/]*)/xmlrpc\.php$~', $url, $m);
 			$GLOBALS['pfb_test_xmlrpc_connection'] = $GLOBALS['pfb_test_xmlrpc_connections'][] = [
 				'ip' => $m[4], 'port' => $m[5], 'username' => rawurldecode($m[2]), 'password' => rawurldecode($m[3]), 'protocol' => $m[1],
