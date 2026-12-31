@@ -169,6 +169,55 @@ def test_entries_are_found_added_moved_and_removed(
         _drop_feeds(vm, "ipv4", "smkone", "smktwo", "smkthree")
 
 
+@pytest.mark.parametrize("gtype", ["ipv4", "dnsbl"])
+def test_the_form_of_a_group_has_a_label_for_each_field_and_a_table_as_wide_as_its_panel(
+    browser_page: Page, webui: WebUI, screenshot_dir: Path, gtype: str
+) -> None:
+    """Issue #6700: the layout that pfSense's own pages have.
+
+    Given: the editor of a new group
+    When:  it is opened on a desktop
+    Then:  Name and Description have a row each, no row is there only for an info button, the table is as wide as its
+           panel, and nothing repeats the notice about pending changes
+    """
+    page = browser_page
+    _open(page, webui, f"{CATEGORY_PAGE}?type={gtype}&rowid=9999")
+    for field, label in (("aliasname", "Name"), ("description", "Description")):
+        row = page.locator(".form-group").filter(has=page.locator(f"#{field}"))
+        expect(row.locator("label.control-label")).to_have_text(label)
+        expect(row.locator("input")).to_have_count(1)
+
+    panel, table = page.locator("#groupentries").bounding_box(), page.locator("#pfb_entries").bounding_box()
+    assert panel is not None and table is not None
+    assert table["width"] > panel["width"] - 40, f"the table takes {table['width']}px of {panel['width']}px"
+    guide = page.locator("#groupentries [id^=showinfo]")
+    expect(guide).to_have_count(1)
+    beside, icon = page.locator("#enableall").bounding_box(), guide.bounding_box()
+    assert beside is not None and icon is not None
+    assert abs(beside["y"] - icon["y"]) < 15, "the info button is not in the row of the other buttons"
+    guide.click()
+    expect(page.get_by_text("A feed can be in several groups and is downloaded once.")).to_be_visible()
+
+    expect(page.locator(".bs-callout")).to_have_count(0)
+    _shot(page, screenshot_dir, f"group_editor_new_{gtype}")
+
+
+def test_the_script_columns_are_there_only_for_a_country_or_an_as_number(browser_page: Page, webui: WebUI) -> None:
+    """Issue #6700: a feed has its scripts on its own page, so a group of feeds has nothing to show in these columns."""
+    page = browser_page
+    _open(page, webui, f"{CATEGORY_PAGE}?type=ipv4&rowid=9999")
+    script = page.locator("#pfb_entries th", has_text="Pre-process Script")
+    expect(script).to_be_hidden()
+    page.evaluate(
+        "() => ['feed|smk', 'country|NL'].forEach(value =>"
+        " pfb_group_entry_add(document, {value: value, name: 'smk', label: 'smk', action: ''}))"
+    )
+    expect(script).to_be_visible()
+    expect(page.locator("#script_pre-1")).to_be_visible()
+    page.locator("#pfb_entries .pfb-entry-remove").last.click()
+    expect(script).to_be_hidden()
+
+
 def test_only_a_custom_source_offers_no_aaaa(
     browser_page: Page, webui: WebUI, smoke_vm: helpers.SmokeVM, screenshot_dir: Path
 ) -> None:

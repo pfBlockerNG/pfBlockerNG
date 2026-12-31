@@ -8,7 +8,7 @@ use PHPUnit\Framework\TestCase;
 
 /** Issue #6106 -- a feed of the catalog is added to a group of the user's choice, or to a new one that is named for its category. */
 #[CoversFunction('pfb_group_prefill')]
-#[CoversFunction('pfb_group_add_to_html')]
+#[CoversFunction('pfb_group_add_to')]
 #[CoversFunction('pfb_catalog_categories')]
 #[CoversFunction('pfb_catalog_frequencies')]
 #[CoversFunction('pfb_group_entry_search')]
@@ -160,7 +160,7 @@ final class CatalogFeedToGroupTest extends TestCase
 
 	public function testTheChoiceOfTheGroup(): void
 	{
-		$choice = static fn(int $rowid): Dom\Element => Dom\HTMLDocument::createFromString('<!DOCTYPE html>' . pfb_group_add_to_html('ipv4', self::BOTH, 'cat.ip.file-sharing', [['aliasname' => 'Mine'], ['aliasname' => 'A<b>']], $rowid), LIBXML_NOERROR)->querySelector('#pfb_add_to');
+		$choice = static fn(int $rowid): Dom\Element => Dom\HTMLDocument::createFromString('<!DOCTYPE html>' . pfb_group_add_to('ipv4', self::BOTH, 'cat.ip.file-sharing', [['aliasname' => 'Mine'], ['aliasname' => 'A<b>']], $rowid), LIBXML_NOERROR)->querySelector('#pfb_add_to');
 		$menu = $choice(1);
 		$links = [];
 		foreach ($menu->querySelectorAll('li a') as $link) {
@@ -171,8 +171,9 @@ final class CatalogFeedToGroupTest extends TestCase
 		$this->assertSame(['' => ['A new group: File_sharing', NULL], 'Mine' => ['Mine', NULL], 'A<b>' => ['A<b>', 'true']], $links);
 		$button = $menu->querySelector('button');
 		$this->assertStringContainsString('A<b>', $button->textContent, 'the group that is open');
-		$this->assertSame(['Add Both to:', trim($button->textContent)], array_map(static fn(string $id): string => trim($menu->querySelector("#{$id}")->textContent), explode(' ', $button->getAttribute('aria-labelledby'))));
+		$this->assertSame(['Add Both to', trim($button->textContent)], array_map(static fn(string $id): string => trim($menu->querySelector("#{$id}")->textContent), explode(' ', $button->getAttribute('aria-labelledby'))));
 		$this->assertStringContainsString('A new group: File_sharing', $choice(2)->querySelector('button')->textContent);
+		$this->assertSame('Add Both to', pfb_group_add_to('ipv4', self::BOTH, '', [], 0)->title, 'the label of its row');
 	}
 
 	public function testALinkOfTheFeedsPageNamesItsCategory(): void
