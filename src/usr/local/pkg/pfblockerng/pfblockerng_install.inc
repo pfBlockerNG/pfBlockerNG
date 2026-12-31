@@ -736,6 +736,8 @@ if (!isset($pfb_ip_cfg['v4suppression'])) {
 			// raw value the pass still needs to see.
 			$pfb_ip_cfg['v4suppression'] = pfb_text_area_encode($customlist) ?: '';
 			PfbConfig::writeSectionRawSystem('installedpackages/pfblockerngipsettings/config/0', $pfb_ip_cfg);
+			// issue #6617: the pass would empty the list in a section that counts as new
+			$pfb_registry_modes[PFB_SECTIONS['ip']] = 'OLDCFG';
 			// unset($config['aliases']['alias'][$key]);
 			$ufound = TRUE;
 			break;

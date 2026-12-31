@@ -101,9 +101,10 @@ final class InstallRdnsSeedAfterPassTest extends TestCase
 	 * And the installer forces that mode wherever it plants operator data into the IP
 	 * section before the pass runs.
 	 *
-	 * Two such places, both of which fire exactly when the captured mode is NEWCFG: the
-	 * General -> IP settings reshape (guarded by its own `empty($pfb_ip_section)`) and
-	 * the cross-section rDNS preservation seed. A section that has just received migrated
+	 * Three such places, all of which fire when the captured mode is NEWCFG: the
+	 * General -> IP settings reshape (guarded by its own `empty($pfb_ip_section)`),
+	 * the cross-section rDNS preservation seed and the import of the pfBlockerNGSuppress
+	 * alias. A section that has just received migrated
 	 * operator data, or a seed whose whole purpose is preserving historical behaviour, IS
 	 * an existing install -- so the captured mode must be corrected, not trusted.
 	 */
@@ -113,8 +114,8 @@ final class InstallRdnsSeedAfterPassTest extends TestCase
 		$this->assertIsString($src, 'installer source must be readable');
 
 		$pattern = '/\\$pfb_registry_modes\\[PFB_SECTIONS\\[.ip.\\]\\]\\s*=\\s*.OLDCFG./';
-		$this->assertSame(2, preg_match_all($pattern, $src),
-			'both pre-pass IP writers -- the General -> IP reshape and the rDNS seed -- must '
+		$this->assertSame(3, preg_match_all($pattern, $src),
+			'the pre-pass IP writers -- the General -> IP reshape, the rDNS seed and the alias import -- must '
 			. "correct the captured mode to OLDCFG, or the pass's NEWCFG branch overwrites "
 			. 'what they just planted');
 
@@ -143,15 +144,29 @@ final class InstallRdnsSeedAfterPassTest extends TestCase
 	{
 		config_set_path('installedpackages/pfblockerng/config/0', $general);
 		config_set_path('installedpackages/pfblockerngipsettings/config/0', $ip_before);
+		$ip = self::ipSettingsAfterTheInstaller();
+		$this->assertSame($stored, [$ip['enable_rdns'], $ip['suppression_cidr'], $ip['suppression_cidr_v6'], $ip['autorule_suffix']]);
+	}
+
+	/** Issue #6617: the alias of 2.x stays in the firewall when the settings are deleted. Its import is the user's, so the pass keeps it. */
+	public function testTheSuppressionListOfTheOldAliasOutlivesAnInstallationWithoutSettings(): void
+	{
+		config_set_path('aliases/alias', [['name' => 'pfBlockerNGSuppress', 'address' => '192.0.2.7/32', 'detail' => 'mail']]);
+		$ip = self::ipSettingsAfterTheInstaller();
+		$this->assertSame(['', "192.0.2.7/32 # mail\n"], [$ip['enable_rdns'], base64_decode($ip['v4suppression'])]);
+	}
+
+	/** @return array<string, string> */
+	private static function ipSettingsAfterTheInstaller(): array
+	{
 		pfb_settings_family_record('4.0');
 		$sections = static fn(): array => array_combine(PFB_SECTIONS, array_map(static fn(string $path): array => PfbConfig::readSection($path), PFB_SECTIONS));
 		$modes = pfb_registry_section_modes($sections());
 		pfb_run_migrations();
-		$seed = pfb_test_page_region('src/usr/local/pkg/pfblockerng/pfblockerng_install.inc', '$pfb_rdns_seed = ', '// Upgrade pfBlockerNGSuppress alias');
+		$seed = pfb_test_page_region('src/usr/local/pkg/pfblockerng/pfblockerng_install.inc', '$pfb_rdns_seed = ', '// Convert dnsbl_info CSV');
 		$modes = pfb_test_page_eval($seed, ['pfb_registry_modes' => $modes])['pfb_registry_modes'];
 		pfb_install_registry_writeback($sections(), $modes);
 		pfb_install_suppression_cidr_seed($modes);
-		$ip = PfbConfig::readSection(PFB_SECTIONS['ip']);
-		$this->assertSame($stored, [$ip['enable_rdns'], $ip['suppression_cidr'], $ip['suppression_cidr_v6'], $ip['autorule_suffix']]);
+		return PfbConfig::readSection(PFB_SECTIONS['ip']);
 	}
 }
