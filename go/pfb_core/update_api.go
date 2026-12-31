@@ -17,6 +17,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/hooks"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/contain"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/reason"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/schedule"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/scheduler"
@@ -382,6 +383,13 @@ func withCountryDataAge(get method, st *settings.Store, sched *scheduler.Schedul
 	return get
 }
 
+// Why Core refuses for now what a page asks for.
+var (
+	updateRunning = reason.New("update_running", "an Update is running")
+	coreBusy      = reason.New("core_busy", "Core is still finishing a change of its own, such as the end of a temporary unlock")
+	noDNSBLBuild  = reason.New("no_dnsbl_build", "Core holds no DNSBL build to unlock a domain in; run an Update first")
+)
+
 // updateMethods are the Update and schedule methods over sched and gate (docs/misc/core-api-protocol.md, "Update and
 // schedule"). Without a scheduler (no --update-cmd) each answers unavailable.
 func updateMethods(stateDir string, sched *scheduler.Scheduler, gate *update.Gate) map[string]method {
@@ -447,8 +455,10 @@ func updateMethods(stateDir string, sched *scheduler.Scheduler, gate *update.Gat
 			req.SetForce(p.ForceParse != nil && *p.ForceParse, download)
 			err := sched.StartWith(req)
 			switch {
+			case errors.Is(err, update.ErrHeld):
+				return nil, newError(codeConflict, err.Error()).because(coreBusy)
 			case errors.Is(err, update.ErrRunning):
-				return nil, newError(codeConflict, err.Error())
+				return nil, newError(codeConflict, err.Error()).because(updateRunning)
 			case errors.Is(err, update.ErrStopped), errors.Is(err, scheduler.ErrModel):
 				return nil, newError(codeUnavailable, err.Error())
 			case err != nil:

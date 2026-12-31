@@ -29,9 +29,9 @@ final class UpdateViewResponseTest extends TestCase
 	}
 
 	/** @return array{status: int, body: array, error: null} */
-	private static function refused(int $status, string $code, string $message): array
+	private static function refused(int $status, string $code, string $message, ?string $reason = NULL): array
 	{
-		return ['status' => $status, 'body' => ['error' => ['code' => $code, 'message' => $message]], 'error' => NULL];
+		return ['status' => $status, 'body' => ['error' => ['code' => $code, 'message' => $message] + ($reason === NULL ? [] : ['reasonCode' => $reason])], 'error' => NULL];
 	}
 
 	/** @return array{status: int, body: null, error: string} */
@@ -226,7 +226,7 @@ final class UpdateViewResponseTest extends TestCase
 
 	public function testAnUpdateThatIsRunningIsReportedAsSuch(): void
 	{
-		$message = pfb_update_start('both', FALSE, 'none', $this->core(self::refused(409, 'conflict', 'an Update is running')));
+		$message = pfb_update_start('both', FALSE, 'none', $this->core(self::refused(409, 'conflict', 'an Update is running', 'update_running')));
 
 		$this->assertSame('An Update is running.', $message);
 	}

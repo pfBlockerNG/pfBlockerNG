@@ -28,6 +28,9 @@ const holdWait = 3 * time.Second
 // heldError refuses an Update during a Hold older than holdWait. Callers handle it as ErrRunning; only the reason differs.
 type heldError struct{}
 
+// ErrHeld is that refusal.
+var ErrHeld error = heldError{}
+
 func (heldError) Error() string {
 	return "Core is still finishing a change of its own, such as the end of a temporary unlock"
 }
@@ -203,7 +206,7 @@ func (g *Gate) Start(req Request, commit func() (map[string]int64, error)) error
 	for g.holding && !g.stopped {
 		left := holdWait - time.Since(g.heldAt)
 		if left <= 0 {
-			return heldError{}
+			return ErrHeld
 		}
 		wake := time.AfterFunc(left, func() { g.mu.Lock(); g.unheld.Broadcast(); g.mu.Unlock() }) // under mu: Start waits by then
 		g.waiting++

@@ -10,9 +10,14 @@ require_once dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_p
 
 /** Issue #6462 -- the pages say in the language of the interface why Core refuses a setting: Core sends a code and its values for it. */
 #[CoversFunction('pfb_core_reason_text')]
+#[CoversFunction('pfb_core_failure_text')]
 #[CoversFunction('pfb_core_settings_validate')]
+#[CoversFunction('pfb_dns_server_check_table')]
+#[CoversFunction('pfb_feed_url_core_refusal')]
 #[CoversFunction('pfb_get_gateways')]
 #[CoversFunction('pfb_policy_error_text')]
+#[CoversFunction('pfb_update_core_failure')]
+#[CoversFunction('pfb_update_start')]
 final class CoreReasonTextTest extends TestCase
 {
 	/**
@@ -22,28 +27,34 @@ final class CoreReasonTextTest extends TestCase
 	private const ENGLISH = [
 		'above_maximum', 'api_key_placeholder', 'authorization_and_basic', 'baseline_id', 'basic_field_name', 'below_minimum', 'continents_incomplete',
 		'credential_field_in_host', 'credential_fields_missing', 'credential_set_and_own', 'credential_set_format', 'credential_set_missing', 'credentials_in_url',
-		'credentials_need_http', 'credentials_need_scheme', 'entry_reference', 'hook_credential_sets', 'hook_script_name', 'invalid_address', 'invalid_address_or_cidr',
+		'credentials_need_http', 'credentials_need_scheme', 'entry_reference', 'feed_ftp_login', 'hook_credential_sets', 'hook_script_name', 'invalid_address', 'invalid_address_or_cidr',
 		'invalid_bind_address', 'invalid_bind_address_family', 'invalid_header_name', 'invalid_header_value', 'invalid_proxy_url', 'left_out_empty', 'left_out_taken',
 		'local_path', 'lookup_frequency', 'missing_alias', 'missing_schedule', 'name_required', 'not_a_boolean', 'not_a_box_address', 'not_a_list', 'not_a_quarter_hour',
 		'not_a_string', 'not_allowed', 'not_an_integer', 'not_an_object', 'not_of_a_download', 'not_of_a_feed_entry', 'not_of_a_typed_feed', 'platform_refused',
 		'platform_without_aliases', 'platform_without_schedules', 'read_only_projection', 'repeated_header', 'required', 'reserved_alias', 'reserved_group_name',
-		'reserved_header', 'reserved_value', 'unknown_credential_set', 'unknown_feed', 'unknown_field', 'unknown_list_script', 'unknown_projection', 'unsupported_type',
+		'reserved_header', 'reserved_value', 'server_address', 'server_host', 'server_transport', 'unknown_credential_set', 'unknown_feed', 'unknown_field', 'unknown_list_script', 'unknown_projection', 'unsupported_type',
 		'url_required', 'variant_of_itself'
 	];
 	/** The codes about a line of a typed text, for which the page of the feeds has texts of its own. */
 	private const TYPED = ['no_aaaa_line', 'typed_as_number', 'typed_exempt_size', 'typed_line', 'typed_other_family', 'typed_regex', 'typed_regex_too_long'];
 
 	private mixed $priorConfig;
+	private mixed $priorMarker;
 
 	protected function setUp(): void
 	{
 		$this->priorConfig = $GLOBALS['config'] ?? NULL;
+		$this->priorMarker = $GLOBALS['pfb']['pending_marker'] ?? NULL;
 		$GLOBALS['config'] = [];
 	}
 
 	protected function tearDown(): void
 	{
 		$GLOBALS['config'] = $this->priorConfig;
+		if (($GLOBALS['pfb']['pending_marker'] ?? NULL) !== $this->priorMarker) {
+			@unlink($GLOBALS['pfb']['pending_marker']);
+			$GLOBALS['pfb']['pending_marker'] = $this->priorMarker;
+		}
 	}
 
 	/** @return array<string, list<string>> the codes Core can send and the values of each, as its documentation lists them, which a Go test holds to the code */
@@ -72,7 +83,7 @@ final class CoreReasonTextTest extends TestCase
 				config_set_path('system/language', $language);
 				$texts["{$code} {$language}"] = $text = pfb_core_reason_text($fault);
 				$this->assertStringNotContainsString('as Core says it', $text, $code);
-				foreach (array_diff($params, ['pattern']) as $name) {	// a regular expression says nothing to the user
+				foreach (array_diff($params, ['pattern', 'detail']) as $name) {	// a regular expression, and English words of the platform, say nothing to the user
 					$this->assertStringContainsString("<{$name}>", $text, $code);
 				}
 			}
@@ -111,6 +122,72 @@ final class CoreReasonTextTest extends TestCase
 		$refused = static fn(): array => ['status' => 400, 'body' => ['error' => ['code' => 'invalid_argument', 'message' => 'x',
 			'fieldErrors' => [['field' => 'changes.dns.decisionCacheMax', 'message' => 'm', 'code' => 'pattern_mismatch', 'params' => ['pattern' => '^x$']]]]], 'error' => NULL];
 		$this->assertStringEndsWith('decisionCacheMax: não está no formato exigido', pfb_core_settings_validate($refused)[0]);
+	}
+
+	/** Core's answer to a call that it refuses, with the code of its reason. */
+	private static function refused(string $message, string $reason): Closure
+	{
+		return static fn(): array => ['status' => 409, 'body' => ['error' => ['code' => 'conflict', 'message' => $message, 'reasonCode' => $reason]], 'error' => NULL];
+	}
+
+	/** Core refuses a source of a feed, and the page says why in the language of the interface; a reason without a code stays as Core says it. */
+	public function testARefusedSourceOfAFeedIsToldInTheLanguage(): void
+	{
+		$GLOBALS['pfb_test_core_call'] = static function () use (&$body): array {
+			return ['status' => 200, 'body' => ['allowed' => FALSE] + $body, 'error' => NULL];
+		};
+		try {
+			foreach (['', 'fr', 'pt_BR'] as $language) {
+				config_set_path('system/language', $language);
+				$body = ['reason' => 'as Core says it', 'reasonCode' => 'feed_host_unresolved'];
+				$this->assertSame(pfb_core_reason_text(['code' => 'feed_host_unresolved']), pfb_feed_url_core_refusal('https://a.example/l', 'auto'));
+				$body = ['reason' => 'as Core says it', 'reasonCode' => 'local_feed_unreadable', 'reasonParams' => ['detail' => 'as Core says it']];
+				$this->assertStringNotContainsString('as Core says it', (string) pfb_feed_url_core_refusal('/tmp/l', 'auto'));
+				$body = ['reason' => 'as Core says it'];
+				$this->assertSame(pfb_text('feed.error.address.not_allowed', ['reason' => 'as Core says it']), pfb_feed_url_core_refusal('https://a.example/l', 'auto'));
+			}
+		} finally {
+			unset($GLOBALS['pfb_test_core_call']);
+		}
+	}
+
+	/** Whether an Update runs is read from the code: Core's words, which can change, no longer decide what a page says. */
+	public function testAnUpdateThatRunsIsKnownByItsCode(): void
+	{
+		$GLOBALS['pfb']['pending_marker'] = (string) tempnam(sys_get_temp_dir(), 'pfb_pending_');
+		$runs = self::refused('in other words', 'update_running');
+		$this->assertSame('An Update is running.', pfb_update_start('both', FALSE, 'none', $runs));
+		$this->assertStringContainsString('An Update is already running', (string) pfb_apply_update_start($runs));
+		$busy = self::refused('as Core says it', 'core_busy');
+		foreach (['', 'fr', 'pt_BR'] as $language) {
+			config_set_path('system/language', $language);
+			$why = pfb_core_reason_text(['code' => 'core_busy']);
+			$this->assertNotSame('', $why);
+			$this->assertSame(pfb_text('update.not_started', ['reason' => $why]), pfb_update_start('both', FALSE, 'none', $busy));
+			$this->assertSame(pfb_text('update.apply.not_started', ['reason' => $why]), pfb_apply_update_start($busy));
+		}
+	}
+
+	/** A log line, and the command line, which decides on its class, keep Core's own words. */
+	public function testALogKeepsCoresWords(): void
+	{
+		config_set_path('system/language', 'fr');
+		$this->assertSame('conflict: as Core says it', pfb_update_core_failure(self::refused('as Core says it', 'update_running')()));
+		$this->assertSame(pfb_core_reason_text(['code' => 'no_dnsbl_build']), pfb_core_failure_text(self::refused('as Core says it', 'no_dnsbl_build')()));
+		$this->assertSame('conflict: as Core says it', pfb_core_failure_text(self::refused('as Core says it', 'of_a_newer_core')()));
+	}
+
+	/** The server check: why no address of a server was asked. The reason of an address is that of the network, in Core's words. */
+	public function testTheServerCheckSaysInTheLanguageWhyAServerWasNotAsked(): void
+	{
+		config_set_path('system/language', 'pt_BR');
+		$html = pfb_dns_server_check_table([
+			['server' => 'dot://dns.test', 'host' => 'dns.test', 'addresses' => [], 'reason' => 'as Core says it', 'reasonCode' => 'bootstrap_timeout', 'reasonParams' => ['host' => 'dns.<b>']],
+			['server' => 'dot://dns.test', 'host' => 'dns.test', 'addresses' => [], 'reason' => 'an old <reason>'],
+		]);
+		$this->assertStringNotContainsString('as Core says it', $html);
+		$this->assertStringContainsString(htmlspecialchars(pfb_core_reason_text(['code' => 'bootstrap_timeout', 'params' => ['host' => 'dns.<b>']])), $html);
+		$this->assertStringContainsString('an old &lt;reason&gt;', $html);
 	}
 
 	/** The rules keep the value `default` in every language. */

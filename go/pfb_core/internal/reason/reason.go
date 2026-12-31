@@ -31,3 +31,12 @@ func (k Kind) With(values ...any) *Reason {
 	}
 	return r
 }
+
+// Why is a Reason as an answer carries it beside its own `reason` or `message` (issue #6462).
+type Why struct {
+	ReasonCode   string         `json:"reasonCode,omitempty"`
+	ReasonParams map[string]any `json:"reasonParams,omitempty"`
+}
+
+// Why is r beside its English.
+func (r *Reason) Why() Why { return Why{r.Code, r.Params} }

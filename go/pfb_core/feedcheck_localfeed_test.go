@@ -52,6 +52,8 @@ func TestCheckFeedURLAsksTheOutpostWhetherItServesALocalFeed(t *testing.T) {
 	}
 	if got := checkFeed(t, h, refused, false); got.Allowed || !strings.Contains(got.Reason, "a folder a local feed may sit in") {
 		t.Errorf("CheckFeedURL %s = %+v, want refused with the Outpost's reason", refused, got)
+	} else if got.ReasonCode != "local_feed_unreadable" || got.ReasonParams["detail"] != got.Reason { // issue #6462
+		t.Errorf("CheckFeedURL %s = %+v, want the code local_feed_unreadable, and the Outpost's reason as its detail", refused, got)
 	}
 	// each job is answered before CheckFeedURL answers, so whatever the Outpost was asked is already here
 	for _, want := range []string{served, refused} {

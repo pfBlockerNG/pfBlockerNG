@@ -34,6 +34,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/eventlog"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/reason"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/pinhole"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
@@ -684,18 +685,26 @@ type serverCheckRow struct {
 	Address   string `json:"address"`
 }
 
+// Why a row cannot be checked.
+var (
+	serverTransport = reason.New("server_transport", "must be normal, auto, doq, doh or dot")
+	serverAddress   = reason.New("server_address", "must be one IPv4 or IPv6 address")
+	serverHost      = reason.New("server_host", "must be a DNS hostname, with Encrypted (Auto) or (DoH) optionally with :port")
+)
+
 // server is the row's server: a Normal one at one IPv4 or IPv6 address; an encrypted one at such an address, a host name that is no
 // IP address (with Encrypted (Auto) or (DoH) optionally with DoH's port), or both.
 func (r serverCheckRow) server() (forward.Server, error) {
-	refuse := func(field, message string) (forward.Server, error) {
-		return forward.Server{}, newError(codeInvalidArgument, "the row cannot be checked", fieldError{Field: "row." + field, Message: message})
+	refuse := func(field string, why reason.Kind) (forward.Server, error) {
+		r := why.With()
+		return forward.Server{}, newError(codeInvalidArgument, "the row cannot be checked", fieldError{Field: "row." + field, Message: r.Message, Code: r.Code})
 	}
 	t, known := dnslisten.Transports[r.Transport]
 	if !known {
-		return refuse("transport", "must be normal, auto, doq, doh or dot")
+		return refuse("transport", serverTransport)
 	}
 	if a, err := netip.ParseAddr(r.Address); r.Address != "" && (err != nil || a.Zone() != "") || r.Address == "" && t == "udp" {
-		return refuse("address", "must be one IPv4 or IPv6 address")
+		return refuse("address", serverAddress)
 	}
 	if t == "udp" { // a Normal server is asked at its address alone
 		r.Host = ""
@@ -704,7 +713,7 @@ func (r serverCheckRow) server() (forward.Server, error) {
 	_, ipErr := netip.ParseAddr(name)
 	sv, ok := dnslisten.CustomServer(t, strings.TrimSpace(r.Address+" "+r.Host))
 	if r.Host == "" && r.Address == "" || ipErr == nil || strings.Count(r.Host, ":") > 1 || !ok {
-		return refuse("host", "must be a DNS hostname, with Encrypted (Auto) or (DoH) optionally with :port")
+		return refuse("host", serverHost)
 	}
 	return forwardServer(sv), nil
 }

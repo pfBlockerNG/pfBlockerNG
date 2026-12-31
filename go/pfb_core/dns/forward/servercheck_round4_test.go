@@ -3,6 +3,7 @@ package forward
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"net"
 	"net/netip"
 	"strings"
@@ -91,6 +92,10 @@ func TestABootstrapReadDeadlineRunningOutBeforeTheChecksTimerSaysTheCheckTimedOu
 		[]netip.AddrPort{netip.MustParseAddrPort(silent.LocalAddr().String())}, nil, watchdog)
 	if len(got) != 1 || len(got[0].Addresses) != 0 || !strings.Contains(got[0].Reason, "timed out") {
 		t.Errorf("%+v; want no address, the check timed out", got)
+	}
+	// issue #6462: a code of its own, not that of a host that does not resolve
+	if body, _ := json.Marshal(got); !strings.Contains(string(body), `"reason":"the check timed out before the bootstrap servers resolved dns.test","reasonCode":"bootstrap_timeout","reasonParams":{"host":"dns.test"}`) {
+		t.Errorf("%s; want the reason's code and its host", body)
 	}
 }
 

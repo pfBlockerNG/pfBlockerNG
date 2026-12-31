@@ -19,6 +19,9 @@ them. The pages are converted one after the other: a page that still calls `gett
   in Core's English, and refuses a new code that is in neither place.
 - Background jobs store what the panels of the Sync page show (findings, and why a receive, an apply or a send failed) in English. The page looks up
   its text by the stored sentence in `pfb_sync_stored_text()`. A new or changed sentence needs its row there.
+- A refusal of Core that a person can cause and mend has a code too, `reasonCode` ([core-api-protocol.md](core-api-protocol.md#the-code-of-a-reason)),
+  and `pfb_core_why_text()` has its text. Two kinds of errors stay as they are, in English (issue #6462): what comes from outside of pfBlockerNG, which is an error of
+  the operating system, the network, a server or a program, and what only a mistake in a client causes, such as a malformed call.
 - **Firewall** in a page title is a menu of pfSense, which pfSense translates: it stays `gettext('Firewall')`.
 
 ## Use a text

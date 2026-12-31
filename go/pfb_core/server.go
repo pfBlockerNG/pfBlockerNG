@@ -20,6 +20,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/peercred"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/unixsock"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/applied"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/reason"
 )
 
 // docs/misc/core-api-protocol.md is the contract this file serves: POST /v1/<Method>, one JSON object in and out (a
@@ -68,12 +69,19 @@ type apiError struct {
 	Code        string       `json:"code"`
 	Message     string       `json:"message"`
 	FieldErrors []fieldError `json:"fieldErrors,omitempty"`
+	reason.Why
 }
 
 func (e *apiError) Error() string { return e.Code + ": " + e.Message }
 
 func newError(code, message string, fields ...fieldError) *apiError {
 	return &apiError{Code: code, Message: message, FieldErrors: fields}
+}
+
+// because is e with the reason why, for a program that shows its own text.
+func (e *apiError) because(why reason.Kind) *apiError {
+	e.Why = why.With().Why()
+	return e
 }
 
 // method is one API method. params is the request body, a JSON object; mutating methods carry a requestId in it and
