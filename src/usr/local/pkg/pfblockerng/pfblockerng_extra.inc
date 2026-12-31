@@ -4671,8 +4671,8 @@ function pfb_migration_registry(): array
 }
 
 /**
- * Issue #5976: the scripts of each group move to its feeds (pfb_feed_group_scripts()). No script runs on a Custom List any more: a notice
- * names each one that loses one.
+ * Issue #5976: the scripts of each group move to its feeds (pfb_feed_group_scripts()). No script runs on the entries typed in a group any more: a
+ * notice names each group that loses one.
  *
  * @param array<string, mixed> $sections the IPv4, IPv6 and DNSBL groups, by config path
  * @return ?array<string, mixed> NULL when nothing changed
@@ -4697,8 +4697,8 @@ function pfb_feed_scripts_migrate(array $sections): ?array
 		return NULL;
 	}
 	if ($custom !== []) {
-		file_notice('pfBlockerNG List Script', 'pfBlockerNG: list scripts now run for each feed, and no longer for a Custom List. These groups have a Custom List that a script'
-			. ' changed or read until now: ' . implode(', ', $custom) . '. Check their Custom List entries.', 'pfBlockerNG',
+		file_notice('pfBlockerNG List Script', 'pfBlockerNG: list scripts now run for each feed, and no longer for the entries that were typed in a group. In these groups a script'
+			. ' changed or read such entries until now: ' . implode(', ', $custom) . '. Check the Custom Lists that hold them now.', 'pfBlockerNG',
 			'/pfblockerng/pfblockerng_category.php?type=' . strtolower(explode(' | ', $custom[0])[0]), 2);
 	}
 	if (in_array(config_get_path(PFB_SECTIONS['sync'] . '/varsynconchanges'), ['auto', 'manual'], TRUE)) {

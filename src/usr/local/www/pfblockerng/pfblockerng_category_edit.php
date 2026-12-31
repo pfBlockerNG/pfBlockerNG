@@ -146,7 +146,7 @@ $scripts_shown = $with['scripts'] !== array('pre' => array(), 'post' => array())
 
 $table = '<table class="table table-striped table-condensed" id="pfb_entries"><thead><tr><th>' . pfb_text_html('feed.name.label') . '</th><th>' . pfb_text_html('feeds.kind.label') . '</th><th>'
 	. pfb_text_html('group.state.label') . '</th>' . ($gtype === 'dnsbl' ? '<th>' . pfb_text_html('group.action.label') . '</th>' : '')
-	. ($scripts_shown ? '<th class="pfb-entry-script">' . pfb_text_html('feed.script.pre') . '</th><th class="pfb-entry-script">' . pfb_text_html('feed.script.post') . '</th>' : '') . '<th></th></tr></thead><tbody>';
+	. ($scripts_shown ? '<th class="pfb-entry-script">' . pfb_text_html('feed.script.pre') . '</th><th class="pfb-entry-script">' . pfb_text_html('feed.script.post') . '</th>' : '') . '<th></th>' . ($pconfig['sort'] === 'sort' ? '' : '<th></th>') . '</tr></thead><tbody>';	// the last one for the controls that move a row
 foreach (array_values($rows) as $n => $row) {
 	$table .= pfb_group_row_html($gtype, (string) $n, $row, $with);
 }
@@ -459,11 +459,11 @@ events.push(function() {
 		menu._resizeMenu = function() { this.menu.element.outerWidth(this.element.outerWidth()); };	// or a long line makes it wider than a phone
 		menu._renderItem = function(list, item) {
 			const name = item.ref || item.name;
-			const line = $('<div>').append($('<span>').append($('<b>').text(name), ' ', $('<small>').text(item.info || '')), $('<span class="label label-default">').text(item.tag || item.kind));
+			const line = $('<div>').append($('<span>').append($('<b>').text(name), ' ', [item.short, item.info].filter(Boolean).map(function(text) { return $('<small>').text(text + ' '); })), $('<span class="label label-default">').text(item.tag || item.kind));
 			if (item.warning) {
 				line.children().first().append(' ', $('<small class="text-danger">').text(item.warning));
 			}
-			return $('<li>').attr('aria-label', [name, item.tag || item.kind, item.info, item.warning].filter(Boolean).join(', ')).append(line).appendTo(list);
+			return $('<li>').attr('aria-label', [name, item.short, item.tag || item.kind, item.info, item.warning].filter(Boolean).join(', ')).append(line).appendTo(list);
 		};
 	});
 	function syncContent() {
@@ -524,6 +524,7 @@ events.push(function() {
 .pfb-add-menu { max-height: 50vh; overflow-x: hidden; overflow-y: auto; }
 .pfb-add-menu .ui-menu-item > div { align-items: baseline; display: flex; gap: 8px; justify-content: space-between; }
 .pfb-add-menu .ui-menu-item > div > :first-child { min-width: 0; overflow-wrap: anywhere; }
+#pfb_entries > tbody > tr:not(.pfb-entry) { display: none; }	/* pfSense puts an empty row in an empty table */
 #pfb_entries .form-control { min-width: 8em; }	/* or a full table squeezes them until their text is gone */
 @media (max-width: 767px) {	/* a phone: the name with its kind below, the lists beside them, and the icons at the right */
 	#pfb_entries, #pfb_entries > tbody { display: block; }

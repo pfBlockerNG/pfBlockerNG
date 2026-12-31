@@ -548,8 +548,10 @@ final class FeedPagesTest extends TestCase
 		$found = static fn(string $kind, string $term, string $gtype = 'ipv4'): array => array_map(static fn(array $item): array => array_diff_key($item, ['action' => 0, 'noaaaa' => 0]), pfb_group_entry_search($gtype, $kind, $term));
 
 		$this->assertSame([['value' => 'feed|' . self::OWN, 'name' => 'Mine', 'kind' => 'Feed', 'info' => 'https://mine.example/l']], $found('feed', 'mine.ex'));
-		$this->assertSame(['Opened'], array_column($found('feed', 'open'), 'name'), 'a stored catalog feed is offered once, with its own name');
-		$this->assertSame([['value' => 'feed|' . self::KEYED, 'name' => 'Keyed', 'kind' => 'Predefined feed, added with this group', 'tag' => 'Predefined', 'info' => 'The Keyed list (Account needed)']], $found('feed', 'keyed'));
+		$opened = [['value' => 'feed|' . self::OPEN, 'name' => 'The Open list', 'kind' => 'Feed', 'short' => 'Opened', 'info' => 'https://open.example/l']];
+		$this->assertSame($opened, $found('feed', 'open'), 'a stored catalog feed is offered once, with the name that the Feeds page shows');
+		$this->assertSame($opened, $found('feed', 'opened'), 'the name in the logs finds it too, and changes nothing in what is shown');
+		$this->assertSame([['value' => 'feed|' . self::KEYED, 'name' => 'The Keyed list', 'kind' => 'Predefined feed, added with this group', 'tag' => 'Predefined', 'short' => 'Keyed', 'info' => 'Account needed']], $found('feed', 'keyed'));
 		$this->assertSame([], $found('feed', 'typed'), 'a Custom List has a choice of its own');
 		$this->assertSame([['value' => 'feed|' . self::TYPED, 'name' => 'Typed', 'kind' => 'Custom List']], $found('list', ''));
 
@@ -559,7 +561,7 @@ final class FeedPagesTest extends TestCase
 		$this->assertSame([['value' => 'country|Africa', 'name' => 'Africa', 'kind' => 'Continent', 'ref' => '']], $found('country', 'africa'), 'a continent is no country');
 		$this->assertSame(['GeoIP'], array_column($found('country', 'satellite'), 'kind'));
 		$this->assertCount(6, $found('country', ''), 'all of them, before the user types');
-		$this->assertSame([['value' => 'asn|AS64500', 'name' => 'AS64500', 'kind' => 'AS number', 'ref' => 'AS64500 Example Net']], $found('asn', 'example net'));
+		$this->assertSame([['value' => 'asn|AS64500', 'name' => 'AS64500', 'kind' => 'AS Number', 'ref' => 'AS64500 Example Net']], $found('asn', 'example net'));
 
 		$this->calls = [];
 		$this->assertSame([], $found('asn', 'ex'), 'Core is asked from three characters on');
@@ -711,6 +713,25 @@ final class FeedPagesTest extends TestCase
 		$this->assertSame(['', 'Remove from this group', 'Remove from this group', 'button'], [trim($remove->textContent), $remove->getAttribute('title'), $remove->getAttribute('aria-label'), $remove->getAttribute('type')]);
 	}
 
+	/** Issue #6714: an entry has the name that the Feeds page shows: the catalog's, and that of the user for a feed or a version of their own. */
+	public function testAnEntryHasTheNameOfTheFeedsPage(): void
+	{
+		$version = self::own(['id' => self::TYPED, 'name' => 'Version', 'catalog_feed' => self::OPEN]);
+		$with = ['feeds' => [self::OWN => self::own(), self::TYPED => $version, self::OPEN => self::own(['id' => self::OPEN, 'name' => 'Opened'])], 'catalog' => pfb_catalog_feeds('ipv4')];
+		$name = static fn(string $id): string => pfb_group_entry_name(['value' => "feed|{$id}"] + PFB_ENTRY_ROW, $with);
+		$this->assertSame(['Mine', 'The Open list (Version)', 'The Open list', 'The Keyed list', 'gone'], array_map($name, [self::OWN, self::TYPED, self::OPEN, self::KEYED, 'gone']));
+	}
+
+	/** Issue #6714: the panel has buttons for a country and an AS number, and the editor of a Custom List has none. */
+	public function testTheHelpOfACustomListSaysWhereACountryGoes(): void
+	{
+		$here = 'For a country or an AS number, use the buttons above.';
+		$this->assertStringContainsString($here, pfb_group_add_panel('ipv4'));
+		$this->assertStringNotContainsString('AS number', pfb_group_add_panel('dnsbl'));
+		$this->assertStringContainsString('For a country or an AS number, use <strong>Add Source</strong> on the page of a group.', pfb_feed_text_help('ipv4'));
+		$this->assertStringNotContainsString($here, pfb_feed_text_help('ipv4'));
+	}
+
 	/** Issue #6700: the kind of an entry is Country or AS number, and which one it is stands with its name. */
 	public function testACountryAndAnAsNumberShowWhichOneTheyAre(): void
 	{
@@ -725,8 +746,8 @@ final class FeedPagesTest extends TestCase
 		$this->assertSame(['Continent', ''], $cells('country|Africa', 'Africa', ['Africa' => 'Continent']), 'a continent is no country');
 		$this->assertSame(['Continent', 'Africa'], $cells('country|Africa', 'South', ['Africa' => 'Continent']));
 		$this->assertSame(['GeoIP', ''], $cells('country|Proxy_and_Satellite', 'Proxy_and_Satellite', ['Proxy_and_Satellite' => 'GeoIP']));
-		$this->assertSame(['AS number', 'AS64500'], $cells('asn|AS64500', 'Net', []));
-		$this->assertSame(['AS number', ''], $cells('asn|AS64500', 'AS64500', []));
+		$this->assertSame(['AS Number', 'AS64500'], $cells('asn|AS64500', 'Net', []));
+		$this->assertSame(['AS Number', ''], $cells('asn|AS64500', 'AS64500', []));
 	}
 
 	public function testTheHelpAndTheErrorOfTheNameSayWhichLetters(): void
@@ -751,7 +772,7 @@ final class FeedPagesTest extends TestCase
 		pfb_category_settings_save(self::categoryPost());
 		$this->assertStringNotContainsString($off, $row('category|ut1/adult'));
 		$this->assertArrayNotHasKey('warning', pfb_group_entry_search('dnsbl', 'category', 'Adult')[0]);
-		$this->assertStringContainsString('DomainsPredefined feed', $row('feed|' . self::DOMAINS));
+		$this->assertStringContainsString('The Domains listPredefined feed', $row('feed|' . self::DOMAINS));
 		$this->assertStringContainsString('does not exist any more', $row('feed|' . self::OWN));
 	}
 

@@ -49,6 +49,8 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.ui_browser
 
 PHONE: ViewportSize = {"width": 390, "height": 844}
+# feeds of the catalog whose name differs from the one in the logs
+FOUND_FEED = {"ipv4": "abuse_feodo_c2", "dnsbl": "easylist_adware"}
 
 
 def _save(page: Page) -> None:
@@ -358,9 +360,10 @@ def test_a_found_feed_starts_with_its_action(browser_page: Page, webui: WebUI) -
         response = route.fetch()
         found = response.json()
         for item in found:
-            if item["name"] in ("OISD", "AdGuard_DNS_Filter"):
-                served[item["name"]] = item["action"]
-            if item["name"] == "AdGuard_DNS_Filter":
+            name = item.get("short", item["name"])
+            if name in ("OISD", "AdGuard_DNS_Filter"):
+                served[name] = item["action"]
+            if name == "AdGuard_DNS_Filter":
                 item["action"] = "Permit"
         route.fulfill(response=response, json=found)
 
@@ -392,7 +395,7 @@ def test_enter_in_the_panel_does_not_save(browser_page: Page, webui: WebUI) -> N
 @pytest.mark.parametrize(
     ("gtype", "kinds"),
     [
-        ("ipv4", ["Feed", "Country (GeoIP)", "AS number", "Existing Custom List", "New Custom List"]),
+        ("ipv4", ["Feed", "Country (GeoIP)", "AS Number", "Existing Custom List", "New Custom List"]),
         ("dnsbl", ["Feed", "DNSBL Category", "Existing Custom List", "New Custom List"]),
     ],
 )
@@ -413,6 +416,8 @@ def test_the_panel_says_what_can_be_added_and_fits_a_phone(
         _open(page, webui, f"{CATEGORY_PAGE}?type={gtype}&rowid=9999")
         panel = page.locator("#pfb_add_panel")
         expect(panel).to_be_hidden()
+        # pfSense puts an empty row in an empty table
+        expect(page.locator("#pfb_entries > tbody > tr:visible")).to_have_count(0)
         page.locator("#addsource").click()
         expect(page.locator("#addsource")).to_have_attribute("aria-expanded", "true")
         buttons = panel.locator("[data-add]")
@@ -446,12 +451,16 @@ def test_the_panel_says_what_can_be_added_and_fits_a_phone(
             assert cut == [], cut
             _no_sideways_scroll(page)
             _shot(page, screenshot_dir, f"add_source_{gtype}_{button.get_attribute('data-add')}_{name}")
-        term = "OISD" if gtype == "dnsbl" else "Spamhaus"
-        _add_panel(page, "feed").locator("input").press_sequentially(term)
+        feed = catalog_feed(gtype, FOUND_FEED[gtype])
+        long_name, short = feed["feed"], feed["header"]
+        _add_panel(page, "feed").locator("input").press_sequentially(short)
         found = page.locator(".ui-autocomplete:visible .ui-menu-item")
-        expect(found.first).to_contain_text(term, timeout=JS_TIMEOUT_MS)
+        expect(found.first).to_contain_text(short, timeout=JS_TIMEOUT_MS)
         expect(found.first).to_contain_text("Predefined")
-        assert re.search(r"^\w+, Predefined, ", found.first.get_attribute("aria-label") or "")
+        names = found.first.evaluate("li => [...li.querySelectorAll('b, small')].map(el => el.textContent)")
+        assert names[0] == long_name, f"the name of the Feeds page comes first: {names}"
+        assert short in names[1:], f"the name that was searched for: {names}"
+        assert (found.first.get_attribute("aria-label") or "").startswith(f"{long_name}, {short}, Predefined")
         _no_sideways_scroll(page)
         _shot(page, screenshot_dir, f"add_source_{gtype}_found_{name}")
         page.keyboard.press("Escape")
@@ -506,6 +515,11 @@ def test_a_new_custom_list_is_checked_then_added_and_saved_with_the_group(
         expect(form.locator("#pfb_new_text")).to_have_value("")
         expect(rows.locator("[name^=name-]")).to_have_value("smktyped")
         expect(rows).to_contain_text("New Custom List, saved with this group")
+        ends = page.locator("#pfb_entries").evaluate(
+            "table => ['th', '.pfb-entry > td'].map(cell => Math.round(Math.max("
+            "...[...table.querySelectorAll(cell)].map(el => el.getBoundingClientRect().right))))"
+        )
+        assert ends[0] == ends[1], f"the header ends at {ends[0]} and the rows at {ends[1]}"
         _shot(page, screenshot_dir, f"add_source_{gtype}_added")
 
         _save(page)

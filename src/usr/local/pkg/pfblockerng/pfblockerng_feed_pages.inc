@@ -134,15 +134,15 @@ function pfb_feed_contents(): array {
 	return ['domains' => pfb_text('feed.content.domains'), 'regex' => pfb_text('feed.content.regex'), 'tlds' => pfb_text('feed.content.tlds')];
 }
 
-/** What to type in a Custom List of $gtype, as HTML: in DNSBL one text for each content, of which the page's script shows that of the chosen one. */
-function pfb_feed_text_help(string $gtype): string {
+/** What to type in a Custom List of $gtype, as HTML: in DNSBL one text for each content, of which the page's script shows that of the chosen one. $elsewhere says where a country or an AS number goes instead. */
+function pfb_feed_text_help(string $gtype, string $elsewhere = ''): string {
 	return match ($gtype) {
 		'ipv4'  => pfb_text_html('feed.text.help.ipv4'),
 		'ipv6'  => pfb_text_html('feed.text.help.ipv6'),
 		default => '<span data-content="domains">' . pfb_text_html('feed.text.help.dnsbl') . '</span><span data-content="regex">' . pfb_text_html('feed.text.help.regex', [],
 			['link' => '<a target="_blank" rel="noopener noreferrer" href="https://github.com/google/re2/wiki/Syntax">' . pfb_text_html('feed.text.help.regex.link') . '</a>'])
 			. ' ' . pfb_text_html('feed.text.help.regex_limits') . '</span><span data-content="tlds">' . pfb_text_html('feed.text.help.tlds') . '</span>',
-	} . '<br />' . pfb_text_html('feed.text.help.comment') . ($gtype === 'dnsbl' ? '' : ' ' . pfb_text_html('feed.text.help.asn'));
+	} . '<br />' . pfb_text_html('feed.text.help.comment') . ($gtype === 'dnsbl' ? '' : ' ' . ($elsewhere ?: pfb_text_html('feed.text.help.asn')));
 }
 
 /** The Update Frequencies that a feed offers. A Custom Source looks its names up, so it has no `Never`. @return array<string, string> */
@@ -470,10 +470,10 @@ function pfb_group_entry_kinds(string $gtype): array {
  * first and then the catalog's others, but none that the catalog calls discontinued, except the user's own version of one.
  *
  * Each has the entry's `value`, `<kind>|<ref>`, the `name` it gets, and the `kind` that its row shows. A country or an AS number has `ref`, which
- * one it is. `info` and a short `tag` in place of `kind` are for the search alone, and `warning` says why the entry does nothing. A feed has the
+ * one it is, and a feed has `short`, its name in the logs, where that is another. `short`, `info` and a short `tag` in place of `kind` are for the search alone, and `warning` says why the entry does nothing. A feed has the
  * `action` that it starts with in a DNSBL group, and a stored one `noaaaa`, whether it can have the action No AAAA.
  *
- * @return list<array{value: string, name: string, kind: string, ref?: string, tag?: string, info?: string, warning?: string, action?: string, noaaaa?: bool}>
+ * @return list<array{value: string, name: string, kind: string, ref?: string, short?: string, tag?: string, info?: string, warning?: string, action?: string, noaaaa?: bool}>
  */
 function pfb_group_entry_search(string $gtype, string $kind, string $term): array {
 	$term = trim($term);
@@ -486,6 +486,7 @@ function pfb_group_entry_search(string $gtype, string $kind, string $term): arra
 			$catalog = pfb_catalog_feeds($gtype);
 			$offers = array_column(pfb_catalog_offers($gtype), NULL, 'id');
 			$discontinued = array_diff_key($catalog, $offers);
+			$short = static fn(string $name, string $shown): array => $name === $shown ? [] : ['short' => $name];	// what the logs show
 			foreach (pfb_shared_feeds_stored("feeds/{$gtype}", 0) as $feed) {
 				if (!is_array($feed) || !is_string($feed['id'] ?? NULL) || !is_string($feed['name'] ?? NULL)) {
 					continue;
@@ -494,14 +495,17 @@ function pfb_group_entry_search(string $gtype, string $kind, string $term): arra
 				$typed = isset($feed['text']);
 				$url = $typed ? '' : (string) (pfb_feed_now($feed, $catalog)['url'] ?? '');
 				if ($typed === ($kind === 'list') && !isset($discontinued[$feed['id']]) && $has($feed['name'], $catalog[$feed['id']]['feed'] ?? $catalog[$feed['catalog_feed'] ?? '']['feed'] ?? '', $url)) {
-					$found[] = ['value' => "feed|{$feed['id']}", 'name' => $feed['name'], 'kind' => $typed ? pfb_text('feeds.kind.typed') : pfb_text('group.kind.feed')] + ($typed ? [] : ['info' => $url])
+					$shown = pfb_feed_shown_name($feed, $catalog);
+					$found[] = ['value' => "feed|{$feed['id']}", 'name' => $shown, 'kind' => $typed ? pfb_text('feeds.kind.typed') : pfb_text('group.kind.feed')]
+						+ (isset($catalog[$feed['id']]) ? $short($feed['name'], $shown) : []) + ($typed ? [] : ['info' => $url])
 						+ ['action' => (($offers[$feed['id']] ?? $offers[$feed['catalog_feed'] ?? ''] ?? [])['permit'] ?? FALSE) ? 'Permit' : 'Deny', 'noaaaa' => pfb_feed_takes_no_aaaa($feed)];
 				}
 			}
 			foreach ($kind === 'feed' ? array_diff_key($offers, $stored) : [] as $id => $feed) {
 				if ($has($feed['header'], $feed['feed'] ?? '', $feed['url'])) {
-					$found[] = ['value' => "feed|{$id}", 'name' => $feed['header'], 'kind' => pfb_text('group.kind.catalog'), 'tag' => pfb_text('group.add.predefined'),
-						'info' => trim(($feed['feed'] ?? '') . ($feed['register'] === '' ? '' : ' (' . pfb_text('feeds.account') . ')')), 'action' => $feed['permit'] ? 'Permit' : 'Deny'];
+					$shown = ($feed['feed'] ?? '') ?: $feed['header'];
+					$found[] = ['value' => "feed|{$id}", 'name' => $shown, 'kind' => pfb_text('group.kind.catalog'), 'tag' => pfb_text('group.add.predefined')]
+						+ $short($feed['header'], $shown) + ['info' => $feed['register'] === '' ? '' : pfb_text('feeds.account'), 'action' => $feed['permit'] ? 'Permit' : 'Deny'];
 				}
 			}
 			break;
@@ -786,11 +790,17 @@ function pfb_group_add_to(string $gtype, string $id, string $category, array $gr
 		. htmlspecialchars($choices[$open]) . " <span class=\"caret\"></span></button><ul class=\"dropdown-menu\">{$html}</ul></div>");
 }
 
+/** The name that the pages show for the stored feed $feed: the catalog's for a feed of it, with the user's own after it for an own version of one. */
+function pfb_feed_shown_name(array $feed, array $catalog): string {
+	[$name, $of] = [(string) ($feed['name'] ?? ''), $catalog[$feed['catalog_feed'] ?? '']['feed'] ?? ''];
+	return ($catalog[$feed['id']]['feed'] ?? '') ?: ($of === '' ? $name : "{$of} ({$name})");
+}
+
 /** The name that the group editor shows for the entry $row. @param array<string, mixed> $with the feeds, catalog and providers of pfb_group_row_html() */
 function pfb_group_entry_name(array $row, array $with): string {
 	[$kind, $ref] = array_pad(explode('|', $row['value'], 2), 2, '');
 	return match ($kind) {
-		'feed'     => (string) ($with['feeds'][$ref]['name'] ?? $with['catalog'][$ref]['header'] ?? $ref),
+		'feed'     => isset($with['feeds'][$ref]) ? pfb_feed_shown_name($with['feeds'][$ref], $with['catalog']) : (($with['catalog'][$ref]['feed'] ?? '') ?: $with['catalog'][$ref]['header'] ?? $ref),
 		'category' => (string) ($with['providers'][strtok($ref, '/')]['categories'][explode('/', $ref, 2)[1] ?? '']['name'] ?? $ref),
 		default    => $row['name'] === '' ? $ref : $row['name'],
 	};
@@ -873,7 +883,7 @@ function pfb_group_add_panel(string $gtype): string {
 	foreach ($gtype === 'dnsbl' ? pfb_feed_contents() : [] as $content => $label) {
 		$contents .= "<option value=\"{$content}\">" . htmlspecialchars($label) . '</option>';
 	}
-	$text_help = pfb_feed_text_help($gtype);
+	$text_help = pfb_feed_text_help($gtype, pfb_text_html('group.add.new.help.asn'));
 	return '<div id="pfb_add_panel" class="well well-sm" role="group" aria-labelledby="pfb_add_title" hidden>'
 		. '<div class="pfb-add-head"><strong id="pfb_add_title">' . pfb_text_html('group.add.button') . '</strong><button type="button" class="btn btn-xs btn-default" id="pfb_add_close">' . pfb_text_html('common.close') . '</button></div>'
 		. "<div class=\"pfb-add-kinds\">{$buttons}" . $button('new', pfb_text_html('group.add.new')) . "</div>{$fields}"
