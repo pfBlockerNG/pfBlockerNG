@@ -229,6 +229,44 @@ function pfb_core_failure_text(array $answer): ?string {
 }
 
 /**
+ * Why Core refuses a setting, in the language of the UI, for a page: the text for the code of a field error
+ * (docs/misc/core-api-protocol.md, "Codes of the settings checks"). A code that no save of a page causes, or one of a newer Core, is
+ * told in Core's own words.
+ *
+ * @param array<mixed> $fault
+ */
+function pfb_core_reason_text(array $fault): string {
+	$param = static fn(string $name): string => is_scalar($fault['params'][$name] ?? NULL) ? (string) $fault['params'][$name] : '';
+	return match ($fault['code'] ?? '') {
+		'already_listed'         => pfb_text('core.reason.already_listed'),
+		'bypass_all_alone'       => pfb_text('core.reason.bypass_all_alone'),
+		'dnsbl_group_in_use'     => pfb_text('core.reason.dnsbl_group_in_use', ['policy' => $param('policy'), 'group' => $param('group')]),
+		'doh_server_required'    => pfb_text('core.reason.doh_server_required'),
+		'duplicate_key'          => pfb_text('core.reason.duplicate_key'),
+		'empty_user_group'       => pfb_text('core.reason.empty_user_group'),
+		'identifier_taken'       => pfb_text('core.reason.identifier_taken', ['user' => $param('user')]),
+		'identifiers_required'   => pfb_text('core.reason.identifiers_required'),
+		'invalid_identifier'     => pfb_text('core.reason.invalid_identifier'),
+		'invalid_network'        => pfb_text('core.reason.invalid_network'),
+		'name_taken'             => pfb_text('core.reason.name_taken'),
+		'no_aaaa_source'         => pfb_text('group.error.no_aaaa_source'),
+		'no_country_data'        => pfb_text('group.error.no_country_data', ['country' => $param('country')]),
+		'pattern_mismatch'       => pfb_text('core.reason.pattern_mismatch'),
+		'policy_decides_nothing' => pfb_text('core.reason.policy_decides_nothing'),
+		'tld_allow_tld_required' => pfb_text('core.reason.tld_allow_tld_required'),
+		'top_list_tld_required'  => pfb_text('core.reason.top_list_tld_required'),
+		'unknown_asn'            => pfb_text('core.reason.unknown_asn', ['asn' => $param('asn')]),
+		'unknown_category'       => pfb_text('group.error.category', ['category' => $param('category')]),
+		'unknown_country'        => pfb_text('group.error.country', ['country' => $param('country')]),
+		'unknown_dnsbl_group'    => pfb_text('core.reason.unknown_dnsbl_group', ['group' => $param('group')]),
+		'unknown_user'           => pfb_text('core.reason.unknown_user'),
+		'unknown_user_group'     => pfb_text('core.reason.unknown_user_group'),
+		'user_groups_required'   => pfb_text('core.reason.user_groups_required'),
+		default                  => is_scalar($fault['message'] ?? NULL) ? (string) $fault['message'] : '',
+	};
+}
+
+/**
  * "Clear Failed Downloads" (issue #4257, owner 2026-11-26): ask Core to reset the Core Updater's retry count of every feed
  * (ResetFeedFailures), so the next Update that comes to a cleared feed fetches it instead of skipping it. NULL once Core reset it; otherwise why not, as
  * one line for the log: the rest of the clear never depends on Core. The call is bounded by PFB_CORE_PAGE_TIMEOUT.
@@ -7333,7 +7371,7 @@ function pfb_core_settings_validate(?callable $call = NULL, array $dns = []): ar
 	$text = static fn(mixed $value): string => is_scalar($value) ? (string) $value : '';
 	foreach ((array) ($error['fieldErrors'] ?? []) as $fault) {
 		$fault = (array) $fault;
-		$messages[] = pfb_text('dns.error.settings', ['reason' => preg_replace('/^changes\.(dns\.)?/', '', $text($fault['field'] ?? '')) . ': ' . $text($fault['message'] ?? '')]);
+		$messages[] = pfb_text('dns.error.settings', ['reason' => preg_replace('/^changes\.(dns\.)?/', '', $text($fault['field'] ?? '')) . ': ' . pfb_core_reason_text($fault)]);
 	}
 	return $messages ?: [pfb_text('dns.error.settings', ['reason' => $text($error['message'] ?? '')])];
 }
@@ -13507,7 +13545,7 @@ function pfblockerng_retire_cron_jobs(): void {
 // A $stored gateway stays an option when it is gone, so that a save does not replace it with 'default' (issue #5939)
 function pfb_get_gateways(string ...$stored): array {
 	$gateway = array();
-	$gateway['default'] = 'default';
+	$gateway['default'] = pfb_text('common.default_choice');
 
 	foreach (config_get_path('gateways/gateway_item', []) as $item) {
 		$gateway[$item['name']] = $item['name'];

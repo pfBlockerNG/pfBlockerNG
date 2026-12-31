@@ -325,6 +325,17 @@ final class FeedPagesTest extends TestCase
 		$this->assertSame(['New: line 2: a/b has a character that a regular expression cannot have.', ...$rest], $errors('regex'));
 	}
 
+	/** Issue #6462: the other refusals of Core are told in the language of the interface too. */
+	public function testCoreRefusesAFeedInTheLanguageOfTheInterface(): void
+	{
+		config_set_path('system/language', 'fr');
+		$fault = static fn(string $code, array $params): array => ['field' => 'changes.feeds/ipv4.feeds[0].name', 'message' => 'm', 'code' => $code, 'params' => $params];
+		$this->answers['ValidateSettings'] = ['status' => 400, 'body' => ['error' => ['code' => 'invalid_argument', 'message' => 'x', 'fieldErrors' => [
+			$fault('unknown_asn', ['asn' => 'AS64500']), $fault('unknown_country', ['country' => 'XX'])]]], 'error' => NULL];
+		$this->assertSame(["New: Le numéro d'AS AS64500 n'existe pas dans les données ASN.", "New: Pays absent des données GeoIP\u{a0}: XX."],
+			pfb_feed_save(self::post(['new' => 'typed', 'text' => '192.0.2.1']), 'ipv4')['errors']);
+	}
+
 	/** What the form says of the source of a catalog feed is not the user's to change. */
 	public function testACatalogFeedKeepsTheCatalogsSource(): void
 	{
