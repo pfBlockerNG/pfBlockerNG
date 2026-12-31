@@ -117,12 +117,11 @@ jobs:
           FAILED=0
           for RUN in $RUNS; do
             echo "https://github.com/${REPO}/actions/runs/${RUN}" | tee -a "$GITHUB_STEP_SUMMARY"
-            # Not `gh run watch`: one failed API call ends it. This also waits out a run that GitHub's read API does
-            # not know yet (#5127, #6720). The job's time limit bounds the wait.
-            until [ "$(gh run view "$RUN" --repo "$REPO" --json status --jq .status)" = completed ]; do
+            # Not `gh run watch`: one failed API call ends it. A run has no conclusion until it ends, and none while
+            # GitHub's read API does not know it yet (#5127, #6720). The job's time limit bounds the wait.
+            until CONCLUSION="$(gh run view "$RUN" --repo "$REPO" --json conclusion --jq .conclusion | grep .)"; do
               sleep 60
             done
-            CONCLUSION="$(gh run view "$RUN" --repo "$REPO" --json conclusion --jq .conclusion)"
             echo "run ${RUN}: ${CONCLUSION}"
             [ "$CONCLUSION" = success ] || FAILED=1
           done

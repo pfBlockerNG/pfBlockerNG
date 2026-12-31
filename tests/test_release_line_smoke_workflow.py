@@ -106,14 +106,15 @@ def test_the_marker_is_written_only_by_devel_when_the_tests_start() -> None:
 def test_release_4_0_runs_both_suites_on_the_newest_version_and_fails_with_either(
     tmp_path: Path, red: str, code: int
 ) -> None:
-    # The first status query of each run fails, as for a run that the API does not know yet; that is no verdict.
+    # The first query of each run fails and the second finds it still running; neither is a verdict.
     gh = """echo "$*" >> "$LOG"
 case "$*" in
   "workflow run smoke.yml "*) echo https://github.com/o/r/actions/runs/11 ;;
   "workflow run ui-tests.yml "*) echo https://github.com/o/r/actions/runs/22 ;;
-  "run view $RED "*conclusion*) echo failure ;;
-  "run view "*conclusion*) echo success ;;
-  "run view "*status*) [ -e "seen$3" ] || { : > "seen$3"; exit 1; }; echo completed ;;
+  "run view "*conclusion*)
+    echo x >> "seen$3"
+    case "$(grep -c x "seen$3") $3" in 1*) exit 1 ;; 2*) echo ;; *" $RED") echo failure ;; *) echo success ;; esac ;;
+  "run view "*status*) echo completed ;;
 esac"""
     log = tmp_path / "log"
     done = _run(
@@ -129,7 +130,7 @@ esac"""
     for call in started:
         assert "--ref release/4.0 -f scope=full -f version=26.10" in call
     assert "-f tier=all" in started[1]
-    assert [c.split()[2] for c in calls if "conclusion" in c] == ["11", "22"]
+    assert [c.split()[2] for c in calls if "conclusion" in c] == ["11"] * 3 + ["22"] * 3
 
 
 def test_release_4_0_fails_when_a_suite_does_not_start(tmp_path: Path) -> None:
