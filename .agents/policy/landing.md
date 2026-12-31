@@ -184,7 +184,7 @@ Poll until every **required** check complete, excluding only the advisory contex
   equal `reviewed_sha`, else restart the affected review plus exact-head CI. Re-run the catch-all
   sweep here: its gate-time run predates the CI wait.
 - **Set the PR title to `<scope>: <summary> (#issue)`** and put `Fixes #N` in the PR body. The title
-  becomes the commit's title; the queue ignores `--subject` and `--body`.
+  becomes the commit's title (a repository setting); the queue ignores `--subject` and `--body`.
 - **Add to the queue:** `gh pr merge N --squash --match-head-commit "$reviewed_sha"`. The command returns
   before the PR lands. A PR whose checks still run enters the queue by itself once they pass.
   `gh` needs the repository setting "Allow auto-merge" for this (cli/cli#13398).
@@ -193,6 +193,7 @@ Poll until every **required** check complete, excluding only the advisory contex
   `merge_group` run or rebase, fix, and queue it again. Take a PR out before you push to it.
 - **To take it out yourself:** "Remove from queue" on the PR page, or
   `gh api graphql -f query='mutation{dequeuePullRequest(input:{id:"<PR node ID>"}){clientMutationId}}'`.
+  Checks still running, so not queued yet: `gh pr merge N --disable-auto`.
 - **Never pass `--admin`:** it lands past the queue. Only the owner does that, in an emergency.
 - After `MERGED`: fetch `origin`, require GitHub's signature on the landed commit, and compare the
   PR's head with `reviewed_sha`. A newer head did not land: keep branch and worktree, and take the
