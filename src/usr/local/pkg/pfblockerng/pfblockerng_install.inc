@@ -681,11 +681,9 @@ else {
 // Reverse DNS lookups (enable_rdns) default OFF for new installs; preserve the
 // historical always-on behaviour for existing installs with a one-time seed.
 update_status(" Reverse DNS lookup default...");
-// issue #1775: pfb_gconfig_operator_view() strips the installer's settings_family
-// marker so a marker-only section (General never saved -- genuine fresh install)
-// reads empty here too, same chokepoint as the #1770/#1771 grandfathers above.
-$pfb_rdns_seed = pfb_rdns_seed_value(
-	pfb_gconfig_operator_view(PfbConfig::readSection('installedpackages/pfblockerng/config/0')),
+// issue #6614: the migrations above write schedule keys into General on a new box too, so whether it is new is the mode captured before them.
+$pfb_rdns_seed = $pfb_registry_modes[PFB_SECTIONS['gen']] === 'NEWCFG' ? null : pfb_rdns_seed_value(
+	PfbConfig::readSection('installedpackages/pfblockerng/config/0'),
 	PfbConfig::readSection('installedpackages/pfblockerngipsettings/config/0')
 );
 if ($pfb_rdns_seed !== null) {
@@ -738,6 +736,8 @@ if (!isset($pfb_ip_cfg['v4suppression'])) {
 			// raw value the pass still needs to see.
 			$pfb_ip_cfg['v4suppression'] = pfb_text_area_encode($customlist) ?: '';
 			PfbConfig::writeSectionRawSystem('installedpackages/pfblockerngipsettings/config/0', $pfb_ip_cfg);
+			// issue #6617: the pass would empty the list in a section that counts as new
+			$pfb_registry_modes[PFB_SECTIONS['ip']] = 'OLDCFG';
 			// unset($config['aliases']['alias'][$key]);
 			$ufound = TRUE;
 			break;

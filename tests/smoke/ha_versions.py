@@ -148,7 +148,7 @@ def without_registry_moves(
     The VALUES of arrived and retired leaves are intentionally not checked: an arrival is not always its registry
     default (``grandfather`` maps, install-time seeds and the #2308 schedule migration set it from what the node
     stored), and a retired leaf's old value is whatever the node held. Those rules are pinned where they live
-    (``CfgRegistryGrandfatherGateTest``, ``InstallGrandfatherChokepointTest``).
+    (``CfgRegistryGrandfatherGateTest``, ``InstallRdnsSeedAfterPassTest``).
     """
     arrived = set(branch) - set(previous) - {_SCOPE_LEAF}
     retired = set(previous) - set(branch) - {_TOGGLE_LEAF}

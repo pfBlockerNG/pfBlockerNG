@@ -2,7 +2,10 @@
 
 declare(strict_types=1);
 
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
+
+require_once __DIR__ . '/PageStatementLoader.php';
 
 /**
  * issue #2123 review finding — the enable_rdns seed must be APPLIED after the registry
@@ -28,6 +31,9 @@ use PHPUnit\Framework\TestCase;
 final class InstallRdnsSeedAfterPassTest extends TestCase
 {
 	private const INSTALLER = __DIR__ . '/../../src/usr/local/pkg/pfblockerng/pfblockerng_install.inc';
+	/** General and IP settings as an installation of 4.0 before #6617 stored them. */
+	private const GENERAL_4_0 = ['enable_cb' => 'on', 'pfb_scheduled_feed_updates' => 'on', 'pfb_schedule_weekday' => '7', 'pfb_schedule_hour' => '3', 'pfb_schedule_minute' => '15'];
+	private const IP_4_0 = ['enable_rdns' => 'on', 'suppression_cidr' => 'Disabled', 'suppression_cidr_v6' => 'Disabled', 'autorule_suffix' => 'standard'];
 
 	protected function setUp(): void
 	{
@@ -95,9 +101,10 @@ final class InstallRdnsSeedAfterPassTest extends TestCase
 	 * And the installer forces that mode wherever it plants operator data into the IP
 	 * section before the pass runs.
 	 *
-	 * Two such places, both of which fire exactly when the captured mode is NEWCFG: the
-	 * General -> IP settings reshape (guarded by its own `empty($pfb_ip_section)`) and
-	 * the cross-section rDNS preservation seed. A section that has just received migrated
+	 * Three such places, all of which fire when the captured mode is NEWCFG: the
+	 * General -> IP settings reshape (guarded by its own `empty($pfb_ip_section)`),
+	 * the cross-section rDNS preservation seed and the import of the pfBlockerNGSuppress
+	 * alias. A section that has just received migrated
 	 * operator data, or a seed whose whole purpose is preserving historical behaviour, IS
 	 * an existing install -- so the captured mode must be corrected, not trusted.
 	 */
@@ -107,8 +114,8 @@ final class InstallRdnsSeedAfterPassTest extends TestCase
 		$this->assertIsString($src, 'installer source must be readable');
 
 		$pattern = '/\\$pfb_registry_modes\\[PFB_SECTIONS\\[.ip.\\]\\]\\s*=\\s*.OLDCFG./';
-		$this->assertSame(2, preg_match_all($pattern, $src),
-			'both pre-pass IP writers -- the General -> IP reshape and the rDNS seed -- must '
+		$this->assertSame(3, preg_match_all($pattern, $src),
+			'the pre-pass IP writers -- the General -> IP reshape, the rDNS seed and the alias import -- must '
 			. "correct the captured mode to OLDCFG, or the pass's NEWCFG branch overwrites "
 			. 'what they just planted');
 
@@ -117,5 +124,49 @@ final class InstallRdnsSeedAfterPassTest extends TestCase
 		$this->assertSame(1, preg_match($pattern, $src, $m, PREG_OFFSET_CAPTURE));
 		$this->assertLessThan($pass, $m[0][1],
 			'the mode correction must happen before the pass consumes the mode map');
+	}
+
+	/**
+	 * Issue #6617: the installer's steps in its order, from the modes it takes before the migrations to the limits it stores after the
+	 * pass. The migrations write schedule keys into General, also on a box that never had pfBlockerNG. An upgrade keeps what is stored,
+	 * and the behaviour of the version before for what is not.
+	 *
+	 * @param array<string, mixed> $general the General section before the installation
+	 * @param array<string, string> $ip_before the IP section before the installation
+	 * @param list<string> $stored Reverse DNS, the two CIDR limits and the suffix of auto rules
+	 */
+	#[TestWith([[], [], ['', '8', '32', 'autorule']], 'new installation')]
+	#[TestWith([['enable_cb' => 'on'], [], ['on', 'Disabled', 'Disabled', 'standard']], 'upgrade of a version without these settings')]
+	#[TestWith([self::GENERAL_4_0, self::IP_4_0, ['on', 'Disabled', 'Disabled', 'standard']], 'upgrade of 4.0 with the values of an upgrade')]
+	#[TestWith([self::GENERAL_4_0, ['enable_rdns' => '', 'suppression_cidr' => '16', 'suppression_cidr_v6' => '48', 'autorule_suffix' => 'ar'],
+		['', '16', '48', 'ar']], 'upgrade of 4.0 with values of the user')]
+	public function testANewInstallationGetsItsOwnIpSettingsAndAnUpgradeKeepsIts(array $general, array $ip_before, array $stored): void
+	{
+		config_set_path('installedpackages/pfblockerng/config/0', $general);
+		config_set_path('installedpackages/pfblockerngipsettings/config/0', $ip_before);
+		$ip = self::ipSettingsAfterTheInstaller();
+		$this->assertSame($stored, [$ip['enable_rdns'], $ip['suppression_cidr'], $ip['suppression_cidr_v6'], $ip['autorule_suffix']]);
+	}
+
+	/** Issue #6617: the alias of 2.x stays in the firewall when the settings are deleted. Its import is the user's, so the pass keeps it. */
+	public function testTheSuppressionListOfTheOldAliasOutlivesAnInstallationWithoutSettings(): void
+	{
+		config_set_path('aliases/alias', [['name' => 'pfBlockerNGSuppress', 'address' => '192.0.2.7/32', 'detail' => 'mail']]);
+		$ip = self::ipSettingsAfterTheInstaller();
+		$this->assertSame(['', "192.0.2.7/32 # mail\n"], [$ip['enable_rdns'], base64_decode($ip['v4suppression'])]);
+	}
+
+	/** @return array<string, string> */
+	private static function ipSettingsAfterTheInstaller(): array
+	{
+		pfb_settings_family_record('4.0');
+		$sections = static fn(): array => array_combine(PFB_SECTIONS, array_map(static fn(string $path): array => PfbConfig::readSection($path), PFB_SECTIONS));
+		$modes = pfb_registry_section_modes($sections());
+		pfb_run_migrations();
+		$seed = pfb_test_page_region('src/usr/local/pkg/pfblockerng/pfblockerng_install.inc', '$pfb_rdns_seed = ', '// Convert dnsbl_info CSV');
+		$modes = pfb_test_page_eval($seed, ['pfb_registry_modes' => $modes])['pfb_registry_modes'];
+		pfb_install_registry_writeback($sections(), $modes);
+		pfb_install_suppression_cidr_seed($modes);
+		return PfbConfig::readSection(PFB_SECTIONS['ip']);
 	}
 }
