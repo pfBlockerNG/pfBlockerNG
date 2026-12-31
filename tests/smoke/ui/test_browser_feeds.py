@@ -231,7 +231,26 @@ def test_the_catalog_is_searched_sorted_and_filtered(browser_page: Page, webui: 
             value in facts.split()
             for facts in rows.evaluate_all("(rows, fact) => rows.map(r => r.dataset[fact])", fact)
         )
+    allowed = rows.get_by_role("img", name="Commercial use: allowed", exact=True)
+    expect(allowed).to_have_count(rows.count())
+    expect(allowed.first).to_be_visible()
     _shot(page, screenshot_dir, "feeds_catalog_filtered")
+
+    catalog.locator('[data-filter="languages"]').select_option("")
+    for use, words in (("no", "not allowed"), ("unknown", "unknown")):
+        catalog.locator('[data-filter="commercial"]').select_option(use)
+        expect(rows.get_by_role("img", name=f"Commercial use: {words}", exact=True).first).to_be_visible()
+
+    catalog.locator('[data-filter="commercial"]').select_option("")
+    find.fill("-")
+    page.set_viewport_size({"width": 390, "height": 844})
+    categories.first.locator("summary").click()
+    width = rows.locator(".pfb-notes").first.evaluate(
+        "n => { n.textContent = 'A long note. '.repeat(20); return n.getBoundingClientRect().width; }"
+    )
+    assert width < 390, f"a long note is {width}px wide on a phone"
+    rows.get_by_role("img", name=re.compile("^Commercial use: ")).first.scroll_into_view_if_needed()
+    _shot(page, screenshot_dir, "feeds_catalog_phone")
 
 
 def test_open_fails_on_a_full_page_whose_jquery_never_loads(browser_page: Page, webui: WebUI) -> None:

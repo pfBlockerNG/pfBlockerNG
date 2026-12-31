@@ -89,8 +89,8 @@ final class FeedsByCategoryTest extends TestCase
 	{
 		[$full, $other] = iterator_to_array(self::page()->querySelectorAll('tbody tr'));
 		$this->assertSame(['Full <list> Experimental Norwegian Bokmål, DanishNot proven yet. D This feed uses the Pre-process Script ip_pre_pfB_Full.star. Already included in: Bare', 'Full', 'Honeypots',
-			'Every 30 minutes', 'ca. 2010', "Provider's own termsCommercial use: allowed", '', ''], self::cells($full));
-		$this->assertSame(['Full <list> Alternative Account needed Norwegian Bokmål, DanishNot proven yet. D', 'Full_30d', 'Honeypots', 'Every 30 minutes', 'ca. 2010', "Provider's own termsCommercial use: allowed", '', ''], self::cells($other));
+			'Every 30 minutes', 'ca. 2010', "Provider's own terms", '', '', ''], self::cells($full));
+		$this->assertSame(['Full <list> Alternative Account needed Norwegian Bokmål, DanishNot proven yet. D', 'Full_30d', 'Honeypots', 'Every 30 minutes', 'ca. 2010', "Provider's own terms", '', '', ''], self::cells($other));
 		$facts = ['data-first' => 'ca. 2010', 'data-license' => 'custom', 'data-commercial' => 'yes', 'data-languages' => 'nb da'];
 		foreach ([[$full, 'no', self::FULL], [$other, 'yes', self::OTHER_CUT]] as [$row, $account, $id]) {
 			foreach ($facts + ['data-account' => $account, 'data-id' => $id] as $name => $value) {
@@ -107,15 +107,29 @@ final class FeedsByCategoryTest extends TestCase
 	public function testAFactThatIsNotKnownSaysSo(): void
 	{
 		$bare = self::page()->querySelector('[data-name="A bare list Bare"]');
-		$this->assertSame(['A bare list', 'Bare', 'Unknown', 'Unknown', 'Unknown', 'UnknownCommercial use: unknown', '', ''], self::cells($bare));
+		$this->assertSame(['A bare list', 'Bare', 'Unknown', 'Unknown', 'Unknown', 'Unknown', '', '', ''], self::cells($bare));
 		$this->assertSame(['', 'unknown', 'unknown', 'no', ''], array_map(static fn(string $n): ?string => $bare->getAttribute("data-{$n}"), ['first', 'license', 'commercial', 'account', 'languages']));
+	}
+
+	/** Three shapes, so that nobody has to tell the colours apart, and the same words for a mouse and for a screen reader. */
+	public function testCommercialUseIsAnIconInAColumnOfItsOwn(): void
+	{
+		$headings = array_map(static fn($h): string => $h->textContent, iterator_to_array(self::page()->querySelector('thead')->querySelectorAll('th')));
+		$this->assertSame(['License', 'Commercial use'], array_slice($headings, 5, 2));
+		$rows = self::page()->querySelectorAll('tbody tr');
+		$this->assertCount(count($headings), $rows->item(0)->querySelectorAll('td'));
+		$this->assertStringContainsString('fa-check ', $rows->item(0)->querySelectorAll('td')->item(6)->innerHTML);
+		foreach (['yes' => ['fa-check text-success', 'allowed'], 'no' => ['fa-times text-danger', 'not allowed'], 'unknown' => ['fa-question text-muted', 'unknown'], '' => ['fa-question text-muted', 'unknown'], 'new' => ['fa-question text-muted', 'unknown']] as $use => [$class, $words]) {
+			$this->assertSame("<i class=\"fa-solid {$class}\" role=\"img\" aria-label=\"Commercial use: {$words}\" title=\"Commercial use: {$words}\"></i>", pfb_feed_commercial_html(['commercial_use' => $use]));
+		}
+		$this->assertStringContainsString('fa-question', pfb_feed_commercial_html([]));
 	}
 
 	/** By its ID alone, whatever the group is called. */
 	public function testAFeedOfAGroupIsShownAsPresent(): void
 	{
 		config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS['ipv4'] . '/config', [['aliasname' => 'Mine', 'action' => 'Deny_Both', 'item' => [['kind' => 'feed', 'feed' => self::OTHER_CUT, 'state' => 'Enabled']]]]);
-		$uses = array_map(static fn($r): string => self::cells($r)[6], iterator_to_array(self::page()->querySelectorAll('tbody tr')));
+		$uses = array_map(static fn($r): string => self::cells($r)[7], iterator_to_array(self::page()->querySelectorAll('tbody tr')));
 		$this->assertSame(['', 'Mine', '', 'Mine', ''], $uses);
 	}
 

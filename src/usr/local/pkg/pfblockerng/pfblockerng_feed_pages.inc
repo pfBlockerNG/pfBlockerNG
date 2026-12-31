@@ -863,6 +863,16 @@ function pfb_feed_updates_html(string $frequency): string {
 	};
 }
 
+/** Whether the terms of a feed allow commercial use, as an icon with its words. @param array<string, mixed> $feed */
+function pfb_feed_commercial_html(array $feed): string {
+	[$icon, $words] = match ($feed['commercial_use'] ?? '') {
+		'yes'   => ['fa-check text-success', pfb_text_html('feeds.commercial.yes')],
+		'no'    => ['fa-times text-danger', pfb_text_html('feeds.commercial.no')],
+		default => ['fa-question text-muted', pfb_text_html('feeds.commercial.unknown')],
+	};
+	return "<i class=\"fa-solid {$icon}\" role=\"img\" aria-label=\"{$words}\" title=\"{$words}\"></i>";
+}
+
 /** The license of a feed, as a link to it where the catalog has one. @param array<string, mixed> $feed */
 function pfb_feed_license_html(array $feed): string {
 	$name = match ($feed['license'] ?? 'unknown') {
@@ -894,11 +904,6 @@ function pfb_feed_offer_html(string $gtype, array $feed, array $names, array $gr
 	$notes = array_filter([$feed['info'] ?? '', ($feed['script'] ?? '') === '' ? '' : pfb_text('feeds.catalog.script', ['name' => $feed['script']]),
 		$included === [] ? '' : pfb_text('feeds.included_in', ['names' => implode(', ', $included)])]);
 	$first = htmlspecialchars($feed['first_published'] ?? '');
-	$commercial = match ($feed['commercial_use'] ?? '') {
-		'yes'   => pfb_text_html('feeds.commercial.yes'),
-		'no'    => pfb_text_html('feeds.commercial.no'),
-		default => pfb_text_html('feeds.commercial.unknown'),
-	};
 	$data = ['id' => $feed['id'], 'name' => ($feed['feed'] ?? '') . " {$feed['header']}", 'first' => $feed['first_published'] ?? '', 'license' => $feed['license'] ?? 'unknown', 'commercial' => $feed['commercial_use'] ?? 'unknown',
 		'account' => $feed['register'] === '' ? 'no' : 'yes', 'languages' => implode(' ', $feed['languages'] ?? [])];
 	$attributes = implode(array_map(static fn(string $key, string $value): string => " data-{$key}=\"" . htmlspecialchars($value) . '"', array_keys($data), $data));
@@ -911,7 +916,7 @@ function pfb_feed_offer_html(string $gtype, array $feed, array $names, array $gr
 		. ($notes === [] ? '' : '<div class="small text-muted pfb-notes">' . htmlspecialchars(implode("\n", $notes)) . '</div>')
 		. '</td><td>' . (isset($feed['credential']) ? htmlspecialchars($feed['header']) : pfb_feed_link_html($feed['url'], htmlspecialchars($feed['header']))) . '</td><td>' . pfb_feed_method_html($feed['method'] ?? '') . '</td><td>' . pfb_feed_updates_html($feed['update_frequency'] ?? '')
 		. '</td><td class="pfb-first">' . match (TRUE) { $first === '' => pfb_text_html('feeds.unknown'), isset($feed['first_published_url']) => pfb_feed_link_html($feed['first_published_url'], $first), default => $first }
-		. '</td><td>' . pfb_feed_license_html($feed) . "<br /><span class=\"small text-muted\">{$commercial}</span></td><td>"
+		. '</td><td>' . pfb_feed_license_html($feed) . '</td><td class="text-center">' . pfb_feed_commercial_html($feed) . '</td><td>'
 		. implode(', ', pfb_feed_use_links($gtype, pfb_feed_uses($feed['id'], $groups))) . '</td><td>'
 		. pfb_feeds_add_html($gtype, $feed['id'], $category, pfb_text_html('feeds.catalog.add', ['name' => $feed['header']])) . "</td></tr>\n";
 }
@@ -940,8 +945,9 @@ function pfb_feeds_by_category_html(string $gtype): string {
 	$offers = pfb_catalog_offers($gtype);
 	$names = array_column($offers, 'header', 'id');
 	$groups = pfb_shared_feeds_stored("feeds/{$gtype}", 1);
-	$head = implode(array_map(static fn(string $text): string => "<th>{$text}</th>", [pfb_text_html('feeds.catalog.feed'), pfb_text_html('feeds.catalog.download'), pfb_text_html('feeds.method.label'),
-		pfb_text_html('feeds.updated.label'), pfb_text_html('feeds.first_published.label'), pfb_text_html('feeds.license.label'), pfb_text_html('feed.groups.label'), pfb_text_html('common.actions')]));
+	$head = '<th>' . implode('</th><th>', [pfb_text_html('feeds.catalog.feed'), pfb_text_html('feeds.catalog.download'), pfb_text_html('feeds.method.label'),
+		pfb_text_html('feeds.updated.label'), pfb_text_html('feeds.first_published.label'), pfb_text_html('feeds.license.label')])
+		. '</th><th class="text-center">' . implode('</th><th>', [pfb_text_html('feeds.filter.commercial'), pfb_text_html('feed.groups.label'), pfb_text_html('common.actions')]) . '</th>';
 	$html = '';
 	foreach (pfb_catalog_categories($gtype) as $category) {
 		$feeds = array_filter($offers, static fn(array $feed): bool => in_array($category['id'], $feed['categories'] ?? [], TRUE));
