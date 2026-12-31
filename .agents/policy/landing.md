@@ -139,6 +139,11 @@ Commit only after the finding this fix answers is posted (see "Replies and the a
 **Post before you fix (PR findings).** The PR timeline is the audit trail; comment timestamps cannot be corrected afterwards, so a fix landing before the finding it answers makes the record unreconstructable. A finding already public — a bot's or contributor's comment — satisfies this without a further audit comment first. The pre-PR adversarial review has no PR yet: its findings ledger, with the fixing commit per finding, goes up as the PR's first audit comment.
 
 - Reply on **every** thread/finding, always via body **file** (never inline bodies — shells mangle backticks and `${...}`), stating verdict plainly: applied (cite commit) / skipped (validated reason) / deferred (link issue). Inline findings get threaded replies (REST `pulls/N/comments/{id}/replies` endpoint); nitpick/outside-diff-range findings (no thread) get one top-level comment.
+- **Reply, then resolve** (owner, 2026-12-31): the queue takes no PR with an open review thread. The PR's
+  author resolves each thread once its verdict is posted and the fix pushed, never without that reply;
+  a thread that needs a human decision stays open. IDs:
+  `gh api graphql -f query='{repository(owner:"O",name:"R"){pullRequest(number:N){reviewThreads(first:100){nodes{id isResolved path}}}}}'`,
+  then `gh api graphql -f query='mutation{resolveReviewThread(input:{threadId:"ID"}){thread{isResolved}}}'`.
 - **No synthetic attribution** — public bodies contain only substantive project content;
   add no generated-by, model, client, or harness footer.
 - **Deferred findings → tracking issue in SAME public repo** (finding already public on PR — routing it private disclose nothing and hide work; genuinely undisclosed vulnerability you found yourself still follow private disclosure rules). Body self-contained: finding, `file:line`, why out of scope for this PR, validated issue-gate block (producer, supported path, privilege, hand-crafted yes/no, impact scope, black-box reproduction), and link back to review comment; link issue in thread reply. Optionally also fix it in own branch + PR — issue is required artifact.
