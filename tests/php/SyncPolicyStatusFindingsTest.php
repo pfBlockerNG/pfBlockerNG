@@ -429,6 +429,10 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 		$this->assertSame(['inbound'], $this->gather()['rules_unwritten'], 'its outbound rule has the twin on the Inbound interfaces');
 		config_set_path($dnsbl, ['action' => 'Deny_Outbound', 'autoaddr_out' => 'on', 'aliasaddr_out' => 'Clients']);
 		$this->assertSame([], $this->gather()['rules_unwritten'], 'no twin with a Custom Source');
+		config_set_path($dnsbl, ['action' => 'Deny_Outbound', 'aliasaddr_out' => 'Clients']);
+		$this->assertSame(['inbound'], $this->gather()['rules_unwritten'], 'the Custom Source counts only while its box is on');
+		config_set_path($dnsbl, ['action' => 'Deny_Outbound', 'autoaddr_out' => 'on']);
+		$this->assertSame(['inbound'], $this->gather()['rules_unwritten'], 'and only with an alias');
 		PfbConfig::write('ip/fw_self_outbound', PfbToggle::Off);
 
 		$this->interfaces('', '');
@@ -442,6 +446,17 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 		$this->assertSame(['inbound'], $this->gather()['rules_unwritten'], 'a group with a rule action has the auto rules on, also without an entry');
 		config_set_path($dnsbl, ['action' => 'Alias_Deny']);
 		$this->assertSame([], $this->gather()['rules_unwritten'], 'an alias-only action has no rule');
+		config_set_path($dnsbl, ['action' => 'Match_Inbound']);
+		$this->assertSame(['inbound'], $this->gather()['rules_unwritten'], 'a Match is a rule too');
+
+		config_set_path($groups, [['aliasname' => 'A', 'action' => 'Alias_Deny']]);
+		$this->interfaces('', '');
+		config_set_path($dnsbl, ['action' => 'Permit_Inbound']);
+		$this->assertSame([], $this->gather()['rules_unwritten'], 'an alias-only group turns no auto rule on');
+		config_set_path('installedpackages/pfblockerngeurope/config/0', ['action' => 'Alias_Match']);
+		$this->assertSame([], $this->gather()['rules_unwritten'], 'nor does an alias-only continent');
+		config_set_path('installedpackages/pfblockerngeurope/config/0', ['action' => 'Match_Outbound']);
+		$this->assertSame(['inbound'], $this->gather()['rules_unwritten'], 'a rule action of a continent turns the auto rules on, also without a country');
 
 		config_set_path($dnsbl, ['action' => 'Deny_Both']);
 		$this->interfaces('', '');
