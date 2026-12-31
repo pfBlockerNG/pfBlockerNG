@@ -176,6 +176,7 @@ print ($section);
 #pfb_catalog .pfb-cat-info { cursor: default; display: block; }
 #pfb_catalog .pfb-cat-info > .alert { display: block; margin: 8px 0 0; padding: 8px 12px; }
 #pfb_catalog .pfb-first { white-space: nowrap; }
+#pfb_feeds .btn { position: relative; }	/* else the hidden words of its .sr-only make the page wider than a phone */
 #pfb_feeds .btn i, #pfb_catalog table i.fa-solid { font-size: 14px; }
 #pfb_catalog .fa-question { opacity: .67; }
 #pfb_catalog .pfb-notes { max-width: 75vw; opacity: .78; overflow-wrap: break-word; white-space: pre-line; }
