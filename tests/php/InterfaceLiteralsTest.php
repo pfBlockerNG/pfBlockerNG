@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/InterfaceLiterals.php';
@@ -86,7 +87,7 @@ final class InterfaceLiteralsTest extends TestCase
 			}
 			$read[] = $name;
 			$source = (string) file_get_contents($path);
-			$page = str_starts_with($name, 'usr/local/www/') || str_ends_with($name, '_page.inc');
+			$page = str_starts_with($name, 'usr/local/www/') || str_ends_with($name, '_page.inc') || str_ends_with($name, '/pfblockerng_stats.inc');
 			$known = (self::NOT_CONVERTED[$name] ?? []) + (self::NOT_SHOWN[$name] ?? []);
 			$texts = $file->getExtension() === 'js' ? InterfaceLiterals::inScript($source) : InterfaceLiterals::inPhp($source, $page);
 			$texts = array_map(static fn(array $text): array => [$text[0], strtok($text[1], "\n")], $texts);
@@ -130,6 +131,9 @@ final class InterfaceLiteralsTest extends TestCase
 			'a group' => ['$group = new Form_Group(\'Ports\');', ['Ports']],
 			'a placeholder in a list' => ['$form->add(new Form_Input(\'x\', pfb_text(\'x.y\'), \'text\', \'\', [\'placeholder\' => \'port\']));', ['port']],
 			'help' => ['$input->setHelp(\'default: 5\');', ['default: 5']],
+			'help in lower-case code' => ['$input->sethelp(\'seconds\');', ['seconds']],
+			'a button named like its text' => ['$form->add(new Form_Button(\'Apply\', \'Apply\'));', ['Apply']],
+			'a line break in other quotes' => ['return \'<td></td>\' . "\\n\\t";', []],
 			'help in two parts' => ['$input->setHelp(\'in\' . \' seconds\');', ['in seconds']],
 			'gettext' => ['return gettext("up to date");', ['up to date']],
 			'text after a tag' => ['return "<td>{$n}</td><td>lists</td>";', ['lists']],
@@ -164,6 +168,15 @@ final class InterfaceLiteralsTest extends TestCase
 		$source = "<?php\n\$note = 'The list is empty.';\nshow(\"<p>x</p>\", 'press save to keep it');\n\$mode = 'deny both';\nreturn pfb_text('x.y', ['name' => 'DoH Interface(s)', 'server' => 'MaxMind Inc.']);\n";
 		$this->assertSame([[2, 'The list is empty.'], [3, 'press save to keep it'], [5, 'DoH Interface(s)']], InterfaceLiterals::inPhp($source, TRUE));
 		$this->assertSame([], InterfaceLiterals::inPhp($source, FALSE));
+	}
+
+	/** What a log or an exception says, and what the code compares with, is no text of the page. */
+	#[TestWith(['pfb_logger("The list is empty.", 1);'])]
+	#[TestWith(['throw new \RuntimeException("The list is empty.");'])]
+	#[TestWith(['if ($x === "The list is empty." || "The list is empty." == $x) { exit; }'])]
+	public function testASentenceOnAPageThatNoPersonReadsIsLeftOut(string $source): void
+	{
+		$this->assertSame([], InterfaceLiterals::inPhp("<?php\n{$source}", TRUE));
 	}
 
 	/** A shared file also has functions for the log, so there a sentence counts in the functions that use the language files. */

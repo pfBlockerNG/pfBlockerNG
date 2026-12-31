@@ -16,7 +16,8 @@ TEXTS = Path("src/usr/local/pkg/pfblockerng/i18n")
 TITLE = "[translations] {}: texts without a translation"
 GH = """#!/bin/sh
 case "$*" in
-  "issue list "*) [ -n "$GH_OPEN" ] || exit 1 ;;
+  "issue list "*"--state open --label translation "*) [ -n "$GH_OPEN" ] || exit 1 ;;
+  "issue list "*) printf 'not the open ones of the label: %s\\n' "$*" >&2; exit 1 ;;
 esac
 case "$*" in
   "issue list "*) printf '%s\\n' "$GH_OPEN" ;;
@@ -86,6 +87,11 @@ def test_the_issue_lists_the_texts_and_how_many_there_are(tmp_path: Path) -> Non
     assert "```text\nb: Two: `<port>` @all\nc: Three\n```\n" in body, "an empty text is shown in English too"
     assert "**2**" in body
     assert "a: One" not in body
+
+
+def test_an_open_issue_gets_the_current_list(tmp_path: Path) -> None:
+    _, body = _run(tmp_path, {"en": {"a": "One", "b": "Two"}, "fr": {"a": "Un"}}, [TITLE.format("fr")])
+    assert "```text\nb: Two\n```\n" in body
 
 
 def test_the_notice_of_an_unread_translation_is_not_missed(tmp_path: Path) -> None:

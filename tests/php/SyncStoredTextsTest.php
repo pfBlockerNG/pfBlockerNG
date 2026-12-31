@@ -47,8 +47,8 @@ final class SyncStoredTextsTest extends TestCase
 			'top1m_token_missing' => TRUE, 'reserved_headers' => ['Mine (pfblockernglistsv4)'], 'blacklist_missing' => ['regprov'], 'drift' => TRUE]);
 	}
 
-	/** Each sentence has a text of its own in each language, with its value in it; what stores it still says it so. */
-	public function testEachStoredSentenceHasATextInEachLanguage(): void
+	/** Each sentence has a text of its own, with its value in it, also in a language that has it (issue #6689); what stores it still says it so. */
+	public function testEachStoredSentenceHasAText(): void
 	{
 		$stored = [...self::findings(), 'pfb_sync_policy_merge: invalid incoming value at pfblockerngblacklist/item/0', 'pfb_sync_policy_merge: invalid current value at pfblockerngblacklist/item/0'];
 		$this->assertCount(10, $stored);
@@ -67,13 +67,21 @@ final class SyncStoredTextsTest extends TestCase
 			$this->assertSame('pfb_sync_incoming_now: invalid incoming value in pfblockerngblacklist', $refusal->getMessage());
 		}
 		$english = array_combine($stored, array_map('pfb_sync_stored_text', $stored));
+		$folder = dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/i18n';
+		$all = json_decode((string) file_get_contents("{$folder}/en.json"), TRUE);
 		foreach (['fr', 'pt_BR'] as $language) {
 			config_set_path('system/language', $language);
+			$own = json_decode((string) file_get_contents("{$folder}/{$language}.json"), TRUE);
 			$texts = [];
 			foreach (array_unique($stored) as $sentence) {
-				$texts[$sentence] = $text = pfb_sync_stored_text($sentence);
-				$this->assertNotSame($sentence, $text, $language);
-				$this->assertNotSame($english[$sentence], $text, "a text that {$language} does not have is shown in English");
+				$text = pfb_sync_stored_text($sentence);
+				if ($text === $english[$sentence]) {
+					$keys = array_flip(array_keys($all, $text, TRUE));
+					$this->assertTrue($sentence !== $text || $keys !== [], "no text for: {$sentence}");
+					$this->assertSame([], array_intersect_key($own, $keys), "{$language} has a text for: {$sentence}");
+					continue;	// not translated yet: the page shows it in English
+				}
+				$texts[$sentence] = $text;
 				preg_match('/IPinfo|Mine \(pfblockernglistsv4\)|regprov|Mine|IPv6|pfblockerngblacklist\S*/', $sentence, $value);
 				$this->assertStringContainsString($value[0] ?? '', $text, $language);
 			}

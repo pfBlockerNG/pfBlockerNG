@@ -16,9 +16,9 @@ final class InterfaceLiterals
 	private const LISTS = ['$tld_list', '$options_safesearch_doh_list', '$options_et_categories'];
 	/** Which arguments of a function or of a form class a person reads; of the other form classes it is the second one. */
 	private const SHOWN = ['Form' => [0], 'Form_Section' => [0], 'Form_Group' => [0], 'Form_StaticText' => [0, 1], 'Form_Checkbox' => [1, 2], 'Form_Select' => [1, 3],
-		'print_info_box' => [0], 'print_callout' => [0, 2], 'setHelp' => [0], 'gettext' => [0]];
+		'print_info_box' => [0], 'print_callout' => [0, 2], 'setHelp' => [0], 'sethelp' => [0], 'gettext' => [0]];
 	/** What a log, a notice, the configuration history or an exception says stays in English; the others take no text. */
-	private const HIDDEN = '/^(?:pfb_logger|localize_text|write_config|log_error|error_log|logger|syslog|file_notice|pfb_dns_proxy_notify|header|preg_\w+|pfb_filter|\w*(?:Exception|Error))$/D';
+	private const HIDDEN = '/^(?:pfb_logger|localize_text|write_config|log_error|logger|syslog|file_notice|pfb_dns_proxy_notify|header|preg_\w+|pfb_filter|\w*(?:Exception|Error))$/D';
 
 	/** @param bool $page the file is a page: every sentence in it counts, also one that no known function shows
 	 *  @return list<array{int, string}> the line and the text of each */
@@ -35,7 +35,8 @@ final class InterfaceLiterals
 			}
 		}
 		for ($i = count($tokens) - 1; $i > 1; $i--) {	// 'a' . 'b' is one text
-			if ($tokens[$i]->is(T_CONSTANT_ENCAPSED_STRING) && $tokens[$i - 1]->is('.') && $tokens[$i - 2]->is(T_CONSTANT_ENCAPSED_STRING)) {
+			if ($tokens[$i]->is(T_CONSTANT_ENCAPSED_STRING) && $tokens[$i - 1]->is('.') && $tokens[$i - 2]->is(T_CONSTANT_ENCAPSED_STRING)
+				&& $tokens[$i]->text[0] === $tokens[$i - 2]->text[0]) {
 				$tokens[$i - 2]->text = substr($tokens[$i - 2]->text, 0, -1) . substr($tokens[$i]->text, 1);
 				array_splice($tokens, $i - 1, 2);
 			}
@@ -74,7 +75,7 @@ final class InterfaceLiterals
 				continue;
 			}
 			$around = array_values(array_filter($calls, static fn(array $call): bool => $call['of'] !== ''));
-			$name = $before->is(',') && ($tokens[$i - 2] ?? $token)->text === $token->text;	// a hidden field has its name for a label
+			$name = $before->is(',') && strtolower($token->text) === $token->text && ($tokens[$i - 2] ?? $token)->text === $token->text;	// a hidden field has its name for a label
 			$key = $before->is('(') && ($tokens[$i - 2] ?? $token)->is(['pfb_text', 'pfb_text_html']);
 			if ($key || $name || in_array($assigned, self::LISTS, TRUE) || preg_grep(self::HIDDEN, array_column($around, 'of')) !== []) {
 				continue;

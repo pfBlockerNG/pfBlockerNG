@@ -146,6 +146,10 @@ final class HelpTextHouseStyleTest extends TestCase
 	public function testTheNoAaaaHelpNamesTheChoicesAsTheListShowsThem(string $language): void
 	{
 		$texts = json_decode((string) file_get_contents(__DIR__ . "/../../src/usr/local/pkg/pfblockerng/i18n/{$language}.json"), TRUE);
+		if (!isset($texts['policy.feature.fallthrough'], $texts['policy.no_aaaa.help'], $texts['common.off'])) {
+			$this->expectNotToPerformAssertions();	// not translated yet (issue #6689)
+			return;
+		}
 		$this->assertStringStartsWith("**{$texts['policy.feature.fallthrough']}**", $texts['policy.no_aaaa.help']);
 		$this->assertStringContainsString("**{$texts['common.off']}**", $texts['policy.no_aaaa.help']);
 	}
