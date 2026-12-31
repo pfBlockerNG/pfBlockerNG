@@ -140,3 +140,69 @@ func TestABlockAfterSafeSearchOfBaselineHasItsOwnRowAlone(t *testing.T) {
 		t.Errorf("%q, want one DNSBL row", rows)
 	}
 }
+
+// Scenario (#6608): an encrypted query from loopback is a client's, through a proxy on the firewall
+// GIVEN DNS Reply Logging and the resolver's counter on
+// WHEN a query arrives from a loopback address over each transport
+// THEN one over plain DNS has the type resolver and is not counted, and an encrypted one has the type reply and is counted.
+func TestAnEncryptedQueryFromLoopbackIsAClients(t *testing.T) {
+	b := baseline()
+	f := b.open(t)
+	queue := make(chan dbTask, 8)
+	worker := f.module.dbWorker.Swap(newDbWorker(f.module, queue))
+	t.Cleanup(func() { f.module.dbWorker.Store(worker) }) // which Close stops
+	f.module.sqlite3ResolverCon.Store(true)
+	for transport, client := range map[string]bool{"UDP": false, "TCP": false, "DoT": true, "DoH": true, "DoQ": true} {
+		for _, from := range []string{"127.0.0.1", "::1"} {
+			b.rows = nil
+			f.Resolve(qtypeWire(t, "free.example.", RR_TYPE_A), from, upstream(t), transport, "192.0.2.1", "em0")
+			kind, counted := "resolver", 0
+			if client {
+				kind, counted = "reply", 1
+			}
+			if len(b.rows) != 1 || !strings.HasPrefix(b.rows[0], "DNS-reply,"+kind+",") || len(queue) != counted {
+				t.Errorf("%s from %s: %q, counted %d times, want one row of type %s and %d", transport, from, b.rows, len(queue), kind, counted)
+			}
+			for len(queue) > 0 {
+				<-queue
+			}
+		}
+	}
+}
+
+// Scenario (#6608): the row of a control command does not depend on its spelling
+// GIVEN the legacy control transport on
+// WHEN the firewall sends a command in lower or in mixed case
+// THEN it has one row, of the type resolver and with the name as asked.
+func TestAControlCommandInAnyCaseHasARow(t *testing.T) {
+	b := baseline()
+	b.dns["control"], b.dns["controlLegacy"] = true, true
+	f := b.open(t)
+	for _, name := range []string{"python_control.enable", "Python_Control.enable"} {
+		if rows := rowsOf(t, b, f, "127.0.0.1", name, RR_TYPE_TXT); len(rows) != 1 || !strings.HasPrefix(rows[0], "DNS-reply,resolver,") || !strings.Contains(rows[0], ","+name+",") {
+			t.Errorf("%s: %q, want one row of type resolver with the name as asked", name, rows)
+		}
+	}
+}
+
+// Scenario: a proxy on the firewall does not give its clients the legacy control transport
+// GIVEN the legacy control transport on, which takes commands from the firewall alone
+// WHEN a command arrives from a loopback address over each transport
+// THEN one over plain DNS is answered, and an encrypted one is a client's query, which goes to Unbound.
+func TestAnEncryptedControlCommandIsAClientsQuery(t *testing.T) {
+	b := baseline()
+	b.dns["control"], b.dns["controlLegacy"] = true, true
+	f := b.open(t)
+	for transport, client := range map[string]bool{"UDP": false, "TCP": false, "DoT": true, "DoH": true, "DoQ": true} {
+		for _, from := range []string{"127.0.0.1", "::1"} {
+			asked := false
+			f.Resolve(qtypeWire(t, "python_control.enable.", RR_TYPE_TXT), from, func(wire []byte) []byte {
+				asked = true
+				return replyTo(t, wire, RCODE_NXDOMAIN)
+			}, transport, "192.0.2.1", "em0")
+			if asked != client {
+				t.Errorf("%s from %s: Unbound asked %t, want %t", transport, from, asked, client)
+			}
+		}
+	}
+}

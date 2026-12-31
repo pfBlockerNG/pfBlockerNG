@@ -3,7 +3,7 @@
 // same getDetailsReply, so the same columns, escaping and r_addr values) and goes through the same log pipeline to the same
 // file. The rows are the module mode's, call for call: the pass after Unbound's reply (MODDONE) logs a "reply" row, and a
 // SERVFAIL (Unbound's, or the proxy's own when Unbound stays silent) goes through the servfail callback as it does in module
-// mode, which makes a SERVFAIL Unbound sent two rows there and here.
+// mode, which makes a SERVFAIL Unbound sent a client two rows there and here; the firewall itself gets one.
 //
 // What init_standard would have set up for that one function is all that is set up: the DNS Reply Logging switch, the
 // RCODE names, an empty noAAAA table, the GeoIP reader (as the module opens it, when its database is installed) and the log

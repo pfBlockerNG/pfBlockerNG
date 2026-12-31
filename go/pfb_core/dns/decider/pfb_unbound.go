@@ -1116,7 +1116,7 @@ func (m *pfbUnbound) evaluate(q *layerQuery) (v verdict) {
 		l := &layers[i]
 		if v.action == "" {
 			if rule := m.noAAAARule(q, l); rule != "" {
-				v.layer, v.action, v.rule = i, "noaaaa", rule
+				v.layer, v.action, v.rule = i, actionNoAAAA, rule
 				if !name.blocked {
 					if m.trace != nil {
 						m.trace.layer(m, q, i, nil)
@@ -1276,7 +1276,7 @@ func (m *pfbUnbound) act(q *layerQuery, v verdict) (answered bool) {
 	}
 	q.decided(&qstate.layers[v.layer], v.action, v.rule)
 	switch {
-	case v.action == "noaaaa":
+	case v.action == actionNoAAAA:
 		q.answer(noData(newDNSMessage(qstate.qinfo.qnameStr, RR_TYPE_A, RR_CLASS_IN, PKT_QR|PKT_RA), q.name))
 	case v.safe.a == "nxdomain":
 		q.refuse()
@@ -1315,8 +1315,14 @@ func (m *pfbUnbound) config(l *queryLayer) evaluateConfig {
 	return cfg
 }
 
-// loopback are the addresses that the firewall's own queries come from.
-var loopback = []string{"127.0.0.1", "::1", "::ffff:127.0.0.1"}
+// actionNoAAAA is what a layer did when it answered an AAAA query with no address, for a name on No AAAA.
+const actionNoAAAA = "noaaaa"
+
+// fromFirewall is whether the firewall itself asked. It asks over plain DNS; an encrypted query from loopback is a client's, through a
+// proxy on the firewall.
+func fromFirewall(client, transport string) bool {
+	return slices.Contains([]string{"127.0.0.1", "::1", "::ffff:127.0.0.1"}, client) && !slices.Contains([]string{"DoT", "DoH", "DoQ"}, transport)
+}
 
 // legacyControl is Python_control: TXT commands from pfSense's local IP; whether it answered the query.
 // PFBL-03: DEPRECATED legacy DNS-TXT control transport. Inert unless the operator explicitly opts back in via
@@ -1326,7 +1332,7 @@ func (m *pfbUnbound) legacyControl(q *layerQuery) bool {
 	settings := q.qstate.snap.settings
 	// PFBL-03: accept the loopback address over either family (the old check was IPv4-only).
 	if !settings.pythonControlLegacy || !settings.pythonControl || q.qType != RR_TYPE_TXT || !strings.HasPrefix(q.name, "python_control.") ||
-		!slices.Contains(loopback, q.client) {
+		!fromFirewall(q.client, q.qstate.pfbTransport) {
 		return false
 	}
 	// PFBL-03: route to the SINGLE shared handler (also used by the local privileged command channel) -- one

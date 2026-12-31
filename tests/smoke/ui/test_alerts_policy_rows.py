@@ -86,11 +86,8 @@ def test_a_row_names_the_policy_that_decided_it(smoke_vm: helpers.SmokeVM, webui
 def test_unified_marks_the_replies_to_the_firewall_itself(smoke_vm: helpers.SmokeVM, webui: WebUI) -> None:
     """Unified marks a reply to either loopback address as the firewall's own, and no client's (#6608)."""
     vm = smoke_vm
-    switches = ["installedpackages/pfblockerngdnsblsettings/config/0/pfb_dnsbl", helpers.dns_config_path("pfb_dns")]
-    original = {path: helpers.config_get_state(vm, path) for path in switches}
     backups = _backup_seeded_files(vm, (UNIFIED_LOG,))
     try:
-        helpers.set_dnsbl_enabled(vm, True)
         asked = [
             (helpers.unique_domain(), client, kind, title)
             for client, kind, title in (
@@ -112,9 +109,5 @@ def test_unified_marks_the_replies_to_the_firewall_itself(smoke_vm: helpers.Smok
             row = row_containing(unified.text, name)
             assert f'<tr title="{title}"' in row, (client, row)
     finally:
-        try:
-            for path, state in original.items():
-                helpers.config_restore_state(vm, path, state)
-        finally:
-            errors = _restore_seeded_files(vm, backups)
-            assert not errors, errors
+        errors = _restore_seeded_files(vm, backups)
+        assert not errors, errors
