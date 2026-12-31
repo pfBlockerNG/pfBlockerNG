@@ -394,9 +394,59 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 		config_set_path($groups, [['aliasname' => 'A', 'action' => 'Deny_Outbound', 'autoaddr_out' => 'on', 'aliasaddr_out' => 'Clients'] + $on]);
 		$this->assertSame([], $this->gather()['rules_unwritten'], 'a rule with a Custom Source has no twin');
 
+		config_set_path($groups, [['aliasname' => 'A', 'action' => 'Deny_Outbound', 'aliasaddr_out' => 'Clients'] + $on]);
+		$this->assertSame(['inbound'], $this->gather()['rules_unwritten'], 'the Custom Source counts only while its box is on');
+
 		config_set_path($groups, []);
+		config_set_path('installedpackages/pfblockerngeurope/config/0', ['action' => 'Match_Outbound']);
+		$this->assertSame([], $this->gather()['rules_unwritten'], 'a continent without a country gets no rule');
 		config_set_path('installedpackages/pfblockerngeurope/config/0', ['action' => 'Match_Outbound', 'countries6' => 'DE']);
 		$this->assertSame(['inbound'], $this->gather()['rules_unwritten']);
+	}
+
+	/**
+	 * Issue #6657: the rule of the DNSBL IPs list is a rule like the others. A Deny of it turns the auto rules on by itself; a Permit or a
+	 * Match of it is placed only while another rule action has them on (issue #5693).
+	 */
+	public function testTheRuleOfTheDnsblIpsNeedsItsInterfaceToo(): void
+	{
+		$dnsbl  = 'installedpackages/pfblockerngdnsblsettings/config/0';
+		$groups = 'installedpackages/' . PFB_GROUPS_SECTIONS['ipv4'] . '/config';
+		$GLOBALS['pfb']['pfb_dns'] = $GLOBALS['pfb']['dnsbl'] = PfbToggle::On;
+		$this->interfaces('', '');
+		config_set_path($dnsbl, ['action' => 'Deny_Both']);
+		$this->assertSame(['inbound', 'outbound'], $this->gather()['rules_unwritten']);
+
+		$this->interfaces('wan', '');
+		config_set_path($dnsbl, ['action' => 'Deny_Inbound']);
+		$this->assertSame([], $this->gather()['rules_unwritten'], 'its side has an interface');
+		config_set_path($dnsbl, ['action' => 'Deny_Outbound']);
+		$this->assertSame(['outbound'], $this->gather()['rules_unwritten']);
+
+		$this->interfaces('', 'lan');
+		$this->assertSame([], $this->gather()['rules_unwritten'], 'before-state: no twin for the firewall\'s own traffic');
+		PfbConfig::write('ip/fw_self_outbound', PfbToggle::On);
+		$this->assertSame(['inbound'], $this->gather()['rules_unwritten'], 'its outbound rule has the twin on the Inbound interfaces');
+		config_set_path($dnsbl, ['action' => 'Deny_Outbound', 'autoaddr_out' => 'on', 'aliasaddr_out' => 'Clients']);
+		$this->assertSame([], $this->gather()['rules_unwritten'], 'no twin with a Custom Source');
+		PfbConfig::write('ip/fw_self_outbound', PfbToggle::Off);
+
+		$this->interfaces('', '');
+		foreach (['Permit_Inbound', 'Match_Both', 'Alias_Deny', 'Disabled', 'bogus'] as $action) {
+			config_set_path($dnsbl, ['action' => $action]);
+			$this->assertSame([], $this->gather()['rules_unwritten'], "{$action}: no rule action has the auto rules on, so the Update places no rule");
+		}
+		config_set_path($groups, [['aliasname' => 'A', 'action' => 'Deny_Outbound']]);
+		$this->interfaces('', 'lan');
+		config_set_path($dnsbl, ['action' => 'Permit_Inbound']);
+		$this->assertSame(['inbound'], $this->gather()['rules_unwritten'], 'a group with a rule action has the auto rules on, also without an entry');
+		config_set_path($dnsbl, ['action' => 'Alias_Deny']);
+		$this->assertSame([], $this->gather()['rules_unwritten'], 'an alias-only action has no rule');
+
+		config_set_path($dnsbl, ['action' => 'Deny_Both']);
+		$this->interfaces('', '');
+		$GLOBALS['pfb']['dnsbl'] = PfbToggle::Off;
+		$this->assertSame([], $this->gather()['rules_unwritten'], 'DNSBL is off: no DNSBL IP rule');
 	}
 
 	/** Issue #6646: the group editor refuses Invert Source and Invert Destination with a rule action; a receive stores them, so the receiver names them. */

@@ -20785,6 +20785,7 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 	$kinds = $providers = $reserved = $open = $inverted = $sides = array();
 	// The sides a rule needs an interface for. Issue #3382: an outbound rule without a Custom Source has a twin for the firewall's own traffic on the Inbound interfaces.
 	$self = PfbConfig::read('ip/fw_self_outbound') === PfbToggle::On;
+	$auto = FALSE;	// a group or a continent with a rule action turns the auto rules on (pfblockerng_apply.inc, "Configure Rule Suffix")
 	$needs = static function (string $side, array $row) use (&$sides, $self): void {
 		$sides += $side === 'Both' ? array('inbound' => TRUE, 'outbound' => TRUE) : array(strtolower($side) => TRUE);
 		if ($side !== 'Inbound' && $self && !(pfb_dnsbl_toggle_enabled($row['autoaddr_out'] ?? '') && ($row['aliasaddr_out'] ?? '') !== '')) {
@@ -20798,6 +20799,7 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 				if (!is_array($group) || !pfb_group_action_valid($group['action'] ?? NULL, $gtype) || $group['action'] === 'Disabled') {
 					continue;
 				}
+				$auto = $auto || preg_match('/^(Permit|Deny|Match)_/', $group['action']) === 1;
 				if (!is_array($group['item'] ?? NULL)) {
 					continue;
 				}
@@ -20842,6 +20844,7 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 			$action = is_array($row) ? ($row['action'] ?? 'Disabled') : 'Disabled';
 			if ($action !== 'Disabled' && pfb_group_action_valid($action, 'geoip')) {
 				$kinds['country'] = TRUE;
+				$auto = $auto || preg_match('/^(Permit|Deny|Match)_/', $action) === 1;
 				if (($row['countries4'] ?? '') . ($row['countries6'] ?? '') === '') {	// a continent without a country gets no rule
 					continue;
 				}
@@ -20852,6 +20855,12 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 					$needs($rule[1], $row);
 				}
 			}
+		}
+		// The rule of the DNSBL IPs list is a group of its own with the DNSBL page's settings. Its Deny turns the auto rules on by itself;
+		// the Update places its Permit or Match only while another rule action has them on (issue #5693).
+		if (pfb_dnsbl_active() && preg_match('/^(Permit|Deny|Match)_(Inbound|Outbound|Both)$/', pfb_dnsblip_action_value(pfb_core_table_text('dnsbl/action')), $rule) === 1
+		    && ($auto || $rule[1] === 'Deny')) {
+			$needs($rule[2], array('autoaddr_out' => PfbConfig::read('dnsbl/autoaddr_out'), 'aliasaddr_out' => PfbConfig::read('dnsbl/aliasaddr_out')));
 		}
 	}
 
