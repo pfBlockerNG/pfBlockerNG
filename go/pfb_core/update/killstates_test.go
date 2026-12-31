@@ -281,6 +281,7 @@ func TestAFailedKillStatesIsLoggedAndFailsNoUpdate(t *testing.T) {
 		"it does not answer": {func(t *testing.T, fx *loopFixture, k *killer) {
 			ctx, cancel := context.WithCancel(t.Context())
 			k.hang = cancel
+			fx.ops = realOperations()
 			fx.ops.killContext = func() (context.Context, context.CancelFunc) { return ctx, cancel }
 		}, "Kill States failed, the number of connections ended is not known: "},
 		"a custom list that does not read": {func(t *testing.T, fx *loopFixture, _ *killer) {
@@ -297,6 +298,7 @@ func TestAFailedKillStatesIsLoggedAndFailsNoUpdate(t *testing.T) {
 				t.Fatal(err)
 			}
 			tc.setup(t, fx, k)
+			u.loop.ops = fx.ops
 			u.snap["feeds/ipv4"] = stored(t, map[string]map[string]any{"feeds/ipv4": fx.settings["feeds/ipv4"]})["feeds/ipv4"]
 			var errorLog strings.Builder
 			u.sinks.Errors = &errorLog

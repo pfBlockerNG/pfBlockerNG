@@ -18,7 +18,7 @@ import (
 // (pfb_validator_write), the FTP size, which PHP never writes, and the content digests.
 var dnsblOrigSidecars = append(feedfetch.ValidatorSuffixes(), feedfetch.DigestSuffixes()...)
 
-// moveDNSBLOrig moves PHP's DNSBL downloads into the Core Updater's DNSBL feed folder, once, at the cutover (issue #4258):
+// moveDNSBLDownloads moves PHP's DNSBL downloads into the Core Updater's DNSBL feed folder, once, at the cutover (issue #4258):
 // each <db>/dnsblorig/<feed>.orig, a regular file of a valid feed name, goes to <db>/dnsbl with its validators and digests,
 // so the first Update builds nothing anew that did not change. A feed whose .orig the Core Updater holds is its own:
 // it is left as it is, and PHP's superseded copies are removed. Anything else in dnsblorig stays.
@@ -28,7 +28,7 @@ var dnsblOrigSidecars = append(feedfetch.ValidatorSuffixes(), feedfetch.DigestSu
 // validators and digests only beside a copy, so what a cut-short move linked is never trusted on its own. Nothing else writes
 // dnsbl or dnsblorig while the move runs (PHP's DNSBL pass no longer runs at the cutover): the caller runs the Core Updater's recovery of the feed folder (feedrun.Recover) first, then
 // the move until it returns nil, and only then the first Update, which would otherwise publish over a half-moved feed.
-func (o *operations) moveDNSBLOrig(dbDir string) error {
+func (o *operations) moveDNSBLDownloads(dbDir string) error {
 	from, to := filepath.Join(dbDir, "dnsblorig"), filepath.Join(dbDir, "dnsbl")
 	entries, err := os.ReadDir(from)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -117,7 +117,7 @@ func (u *updater) moveDNSBLOrig() error {
 			return fmt.Errorf("the DNSBL feed folder cannot be recovered before PHP's downloads in dnsblorig move into it: %w", err)
 		}
 	}
-	if err := u.loop.ops.orReal().moveDNSBLOrig(u.loop.DBDir); err != nil {
+	if err := u.loop.ops.orReal().moveDNSBLDownloads(u.loop.DBDir); err != nil {
 		return fmt.Errorf("PHP's DNSBL downloads in dnsblorig cannot be moved into the DNSBL feed folder: %w", err)
 	}
 	return nil

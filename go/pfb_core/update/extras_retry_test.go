@@ -147,6 +147,7 @@ func TestARetriedConversionStaysNewUntilItsSetsAreBuilt(t *testing.T) {
 	fx := conversionBox(t)
 	touch(t, filepath.Join(fx.geoip, feedfetch.GeoIPUnconverted), "")
 	maxMindAnswers(t, fx, false)
+	fx.ops = realOperations()
 	fx.ops.rename = func(string, string) error { return errors.New("no room") }
 	must(t, fx, daily(), 2000, false)
 	if !exists(filepath.Join(fx.db, "geoip.update")) || exists(filepath.Join(fx.geoip, feedfetch.GeoIPUnconverted)) {

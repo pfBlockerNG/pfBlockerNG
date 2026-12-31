@@ -105,7 +105,7 @@ func TestEveryDNSBLDownloadMovesWithItsValidatorsAndDigests(t *testing.T) {
 	t.Parallel()
 	db := dnsblOrigFixture(t)
 
-	if err := realOperations().moveDNSBLOrig(db); err != nil {
+	if err := realOperations().moveDNSBLDownloads(db); err != nil {
 		t.Fatal(err)
 	}
 
@@ -124,7 +124,7 @@ func TestTheMoveMakesTheCoreUpdatersFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := realOperations().moveDNSBLOrig(db); err != nil {
+	if err := realOperations().moveDNSBLDownloads(db); err != nil {
 		t.Fatal(err)
 	}
 
@@ -136,12 +136,12 @@ func TestTheMoveMakesTheCoreUpdatersFolder(t *testing.T) {
 func TestASecondMoveChangesNothing(t *testing.T) {
 	t.Parallel()
 	db := dnsblOrigFixture(t)
-	if err := realOperations().moveDNSBLOrig(db); err != nil {
+	if err := realOperations().moveDNSBLDownloads(db); err != nil {
 		t.Fatal(err)
 	}
 	before := filesUnder(t, db)
 
-	if err := realOperations().moveDNSBLOrig(db); err != nil {
+	if err := realOperations().moveDNSBLDownloads(db); err != nil {
 		t.Fatal(err)
 	}
 
@@ -180,7 +180,7 @@ func TestAMoveCutShortAtAnyStepCompletesOnTheNext(t *testing.T) {
 	want := wantMoved()
 	for step := 1; ; step++ {
 		db := dnsblOrigFixture(t)
-		err := cutAt(step).moveDNSBLOrig(db)
+		err := cutAt(step).moveDNSBLDownloads(db)
 		if err == nil {
 			if step == 1 {
 				t.Fatal("the move made no write")
@@ -202,7 +202,7 @@ func TestAMoveCutShortAtAnyStepCompletesOnTheNext(t *testing.T) {
 			}
 		}
 
-		if err := realOperations().moveDNSBLOrig(db); err != nil {
+		if err := realOperations().moveDNSBLDownloads(db); err != nil {
 			t.Fatalf("step %d: the next move: %v", step, err)
 		}
 
@@ -230,7 +230,7 @@ func TestTheMoveNeverReplacesACopyFoundInDNSBL(t *testing.T) {
 		return os.Link(from, to)
 	}
 
-	if err := o.moveDNSBLOrig(db); err == nil {
+	if err := o.moveDNSBLDownloads(db); err == nil {
 		t.Fatal("the move reported no error over a copy it did not move")
 	}
 
@@ -244,7 +244,7 @@ func TestNoDNSBLDownloadsNoMove(t *testing.T) {
 	t.Parallel()
 	db := t.TempDir()
 
-	if err := realOperations().moveDNSBLOrig(db); err != nil {
+	if err := realOperations().moveDNSBLDownloads(db); err != nil {
 		t.Fatal(err)
 	}
 

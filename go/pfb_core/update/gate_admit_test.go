@@ -73,7 +73,7 @@ func TestWorkerViewUsesLocalStatusOnlyBeforeFirstPublication(t *testing.T) {
 		t.Fatalf("fixture published worker status before the guarded View: %v", err)
 	}
 	restarted := New(log.Name(), nil, nil)
-	restarted.briefHold = 0
+	restarted.briefHold = time.Nanosecond
 	restarted.Admit = command.Admit
 	if view, err := restarted.View(0, 0); err == nil {
 		t.Fatalf("restarted Gate used another process's in-memory fallback: %+v", view)
