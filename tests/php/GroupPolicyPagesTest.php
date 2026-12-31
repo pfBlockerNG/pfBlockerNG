@@ -37,6 +37,7 @@ require_once __DIR__ . '/PageStatementLoader.php';
 #[CoversFunction('pfb_policy_alias_sizes')]
 #[CoversFunction('pfb_policy_missing')]
 #[CoversFunction('pfb_policy_row_buttons')]
+#[CoversFunction('pfb_policy_row_icon')]
 #[CoversFunction('pfb_policy_done_url')]
 final class GroupPolicyPagesTest extends TestCase
 {
@@ -788,6 +789,7 @@ final class GroupPolicyPagesTest extends TestCase
 			$row = [];
 			foreach ((new DOMXPath($page))->query('.//a|.//button|.//span', $cell) as $action) {
 				$this->assertSame($action->getAttribute('title'), $action->getAttribute('aria-label'));
+				$this->assertSame($action->nodeName === 'span' ? 'true' : '', $action->getAttribute('aria-hidden'));
 				$row[] = $action->getAttribute('title');
 			}
 			$rows[] = $row;
@@ -805,6 +807,12 @@ final class GroupPolicyPagesTest extends TestCase
 		$this->assertStringContainsString('href="/p.php?act=user&amp;id=A%26B+%22%3Ci%3E"', $buttons);
 		$this->assertStringContainsString('value="A&amp;B &quot;&lt;i&gt;"', $buttons);
 		$this->assertStringNotContainsString('<i>', $buttons);
+		$this->dnsblGroups(['Ads' => 'unbound']);
+		$this->group('Kids');
+		$this->assertSame([], $this->policy('A&B'));
+		$this->assertSame([], $this->policy('C&D'));
+		$this->assertStringContainsString('title="Move A&amp;B down"', $this->listed());
+		$this->assertStringContainsString('title="Move C&amp;D up"', $this->listed());
 		$this->assertSame('/p.php?savemsg=A%26B+was+saved.+It+applies+with+the+next+Update.', pfb_policy_done_url('/p.php', 'A&B was saved.'));
 	}
 }

@@ -732,7 +732,7 @@ function pfb_policy_display_tabs(string $active): void {
 
 /**
  * One action of a row, as an icon: a link when $does is an href, else a button that posts $does. $title is its tooltip and its accessible
- * name. Without one, the row lacks the action and keeps the gap, so that each action has the same place in every row.
+ * name. Both are HTML already. Without a title, the row lacks the action and keeps the gap, so that each action has the same place in every row.
  */
 function pfb_policy_row_icon(string $icon = '', string $title = '', string $does = ''): string {
 	// the font weight that the solid icons need, and margins that leave the row as high as its text
@@ -740,8 +740,8 @@ function pfb_policy_row_icon(string $icon = '', string $title = '', string $does
 	if ($title === '') {
 		return "<span {$size} aria-hidden=\"true\"></span>";
 	}
-	$tag = str_starts_with($does, 'href=') ? 'a' : 'button type="submit"';
-	return "<{$tag} {$does} class=\"btn btn-link fa-solid {$icon}\" {$size} title=\"{$title}\" aria-label=\"{$title}\"></" . strtok($tag, ' ') . '>';
+	$attributes = "{$does} class=\"btn btn-link fa-solid {$icon}\" {$size} title=\"{$title}\" aria-label=\"{$title}\"";
+	return str_starts_with($does, 'href=') ? "<a {$attributes}></a>" : "<button type=\"submit\" {$attributes}></button>";
 }
 
 /**
