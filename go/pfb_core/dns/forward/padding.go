@@ -18,9 +18,13 @@ const (
 // additional records come before it. start is 0 when there is none. last is where the message's last record ends.
 type optRecord struct{ start, data, end, before, last int }
 
-// findOPT is wire's OPT record; false when wire has not one question, or not all the records it counts.
+// findOPT is wire's OPT record; false when wire has more than one question, one that cannot be read, or not all the records it counts. A server's bare error has no
+// question.
 func findOPT(wire []byte) (o optRecord, ok bool) {
 	off := questionEnd(wire)
+	if off == 0 && len(wire) >= 12 && binary.BigEndian.Uint16(wire[4:]) == 0 {
+		off = 12
+	}
 	if off == 0 {
 		return o, false
 	}
@@ -51,8 +55,7 @@ func Pad(wire []byte, block int) []byte {
 	}
 	out := bytes.Clone(wire[:o.last])
 	if o.start == 0 {
-		out = append(out, 0, 0, byte(dnswire.TYPE_OPT), byte(dnswire.EDNS_UDP_SIZE>>8), byte(dnswire.EDNS_UDP_SIZE&0xff), 0, 0, 0, 0, 0, 0)
-		binary.BigEndian.PutUint16(out[10:], binary.BigEndian.Uint16(out[10:])+1)
+		out = addOPT(out, 0)
 		o.data = len(out)
 	}
 	size := len(out) + 4 // the option's code and length
@@ -86,23 +89,51 @@ func WithOPT(query, reply []byte) []byte {
 	if !ok || r.start != 0 || r.last > maxMessage-11 {
 		return reply
 	}
-	do := query[q.data-4] & 0x80
-	out := append(bytes.Clone(reply[:r.last]), 0, 0, byte(dnswire.TYPE_OPT), byte(dnswire.EDNS_UDP_SIZE>>8), byte(dnswire.EDNS_UDP_SIZE&0xff), 0, 0, do, 0, 0, 0)
+	return addOPT(reply[:r.last], query[q.data-4]&doBit)
+}
+
+const doBit = 0x80 // in the first of an OPT record's two bytes of flags
+
+// addOPT is a copy of wire, which ends with its last record, with an OPT record of pfB-DNS: its UDP size, the flag do, and no option.
+func addOPT(wire []byte, do byte) []byte {
+	out := append(bytes.Clone(wire), 0, 0, byte(dnswire.TYPE_OPT), byte(dnswire.EDNS_UDP_SIZE>>8), byte(dnswire.EDNS_UDP_SIZE&0xff), 0, 0, do, 0, 0, 0)
 	binary.BigEndian.PutUint16(out[10:], binary.BigEndian.Uint16(out[10:])+1)
 	return out
 }
 
-// unpadded is an encrypted server's reply to query, as Pad sent it, for the client that asked query: without the padding, which hid the
-// reply's length on the way here, and without an OPT record when query has none (RFC 6891 7). What it changes has no record after the
-// OPT record: servers put it last, and a compressed name in a later record could point past the bytes that go.
-func unpadded(query, reply []byte) []byte {
+// forClient is a server's reply to pfB-DNS as the client that asked query gets it, over the bytes of reply. The OPT record is between two
+// neighbours (RFC 6891 6.1.1): the client gets pfB-DNS's UDP size and its own DO bit, with the server's error code and options, and no
+// record when it sent none (RFC 6891 7).
+func forClient(query, reply []byte) []byte {
+	q, _ := findOPT(query)
+	if q.start == 0 {
+		return withoutOPT(reply)
+	}
+	if o, ok := findOPT(reply); ok && o.start != 0 {
+		binary.BigEndian.PutUint16(reply[o.data-8:], dnswire.EDNS_UDP_SIZE)
+		reply[o.data-4], reply[o.data-3] = query[q.data-4]&doBit, 0
+		return reply
+	}
+	return WithOPT(query, reply)
+}
+
+// withoutOPT is wire without its OPT record, over the bytes of wire. A record after the OPT record goes too: servers put the OPT record
+// last, and a compressed name in a later record could point past the bytes that go.
+func withoutOPT(wire []byte) []byte {
+	o, ok := findOPT(wire)
+	if !ok || o.start == 0 {
+		return wire
+	}
+	binary.BigEndian.PutUint16(wire[10:], uint16(o.before))
+	return wire[:o.start]
+}
+
+// unpadded is an encrypted server's reply without the padding, which hid its length on the way here. What it changes has no record after
+// the OPT record, as in withoutOPT.
+func unpadded(reply []byte) []byte {
 	o, ok := findOPT(reply)
 	if !ok || o.start == 0 {
 		return reply
-	}
-	if binary.BigEndian.Uint16(query[10:]) == 0 {
-		binary.BigEndian.PutUint16(reply[10:], uint16(o.before))
-		return reply[:o.start]
 	}
 	kept, found := reply[:o.data], false
 	for at := o.data; at+4 <= o.end; {

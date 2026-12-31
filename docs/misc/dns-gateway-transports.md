@@ -366,10 +366,24 @@ The length of an encrypted message can tell which name it is about, so DNS messa
 - A DoQ reply to a query without EDNS is not padded, although RFC 9250 5.4 requires it: RFC 6891 section 7 forbids an OPT record in that
   reply, and quic-go (checked at v0.66.0) has no option to pad the QUIC packets instead (issue #6543).
 - A query that pfB-DNS sends itself (Standalone, a domain override, the fallback) to a DoT, DoH or DoQ server is always padded, to a
-  multiple of 128 bytes. A query without an OPT record gets one for it. The padding of the server's reply is taken out before the reply is
-  cached or sent on, and so is the OPT record when the client's query had none.
+  multiple of 128 bytes. The padding of the server's reply is taken out before the reply is cached or sent on.
 
 Plain UDP and TCP messages are never padded.
+
+## EDNS towards the servers
+
+EDNS is between two neighbours (RFC 6891 section 6.1.1), so pfB-DNS has an OPT record of its own on each side of a query that it forwards itself
+(Standalone, a domain override, the fallback; issues #6223, #6544 and #6551):
+
+- **A server** gets a record with the UDP size 1232 for every query, also when the client sent none. Only the client's DO bit goes on, none of its
+  options and other flags. So clients with and without EDNS share a cached reply.
+- **A client** that sent a record gets one with the UDP size 1232, its own DO bit, and the server's error code and options. A client that sent none
+  gets none (RFC 6891 section 7), and over UDP a reply over 512 bytes is cut, with TC set.
+- **A plain server that does not know EDNS** answers FORMERR or NOTIMP without an OPT record. It is asked again without the record. An encrypted
+  server is not, because the padding is in the record. A server that does not answer the query with
+  the record, or the second one, has failed: the next server is asked.
+
+Unbound gets the client's query as it is.
 
 ## Hostile messages and fuzzing
 

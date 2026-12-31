@@ -10,13 +10,13 @@ import (
 )
 
 // cacheKey is what a cached reply answers (#4298): the question, the route that answered it, and the DO and CD bits, so that a
-// DNSSEC client is never served a reply asked without them, the RD and AD bits, which shape a reply and its flags (#6304), and whether
-// the query had EDNS, so that a client without it never gets an OPT record (RFC 6891 7).
+// DNSSEC client is never served a reply asked without them, and the RD and AD bits, which shape a reply and its flags (#6304). Whether
+// the client has EDNS is not in it: the servers are asked the same, and forClient makes the client's reply.
 type cacheKey struct {
 	name          string // the question's name in wire form, ASCII lower case
 	qtype, qclass uint16
 	route         string
-	edns, do, cd  bool
+	do, cd        bool
 	rd, ad        bool
 	clears        uint64 // the cache's when the query came in, so that a reply that was on its way at a clear is not served after it
 }
@@ -220,7 +220,7 @@ func keyOf(query []byte, route string) (cacheKey, bool) {
 			return key, true
 		}
 		if rh.Type == dnsmessage.TypeOPT {
-			key.edns, key.do = true, rh.TTL&0x8000 != 0
+			key.do = rh.TTL&0x8000 != 0
 			return key, true
 		}
 		if err := p.SkipAdditional(); err != nil {

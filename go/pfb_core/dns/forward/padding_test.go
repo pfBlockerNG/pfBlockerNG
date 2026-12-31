@@ -46,7 +46,7 @@ func (s *paddingServer) exchange(_ context.Context, wire []byte) ([]byte, error)
 // Scenario (#6303): a query on an encrypted transport tells nobody its length, and the padding of a server's reply ends at pfB-DNS.
 //
 // Given a server of each transport, when a client with EDNS and one without ask it, then an encrypted server is sent a query of 128
-// bytes with its padding, a plain one the client's own query; and each client gets the answer without the padding, the first with
+// bytes with its padding, a plain one a query with an empty OPT record; and each client gets the answer without the padding, the first with
 // the server's other options, the second without an OPT record, from the server as from the cache.
 func TestAQueryToAnEncryptedServerIsPaddedAndItsReplysPaddingIsTakenOut(t *testing.T) {
 	for tr, encrypted := range map[Transport]bool{DoT: true, DoH3: true, DoH2: true, DoQ: true, UDP: false, TCP: false} {
@@ -62,13 +62,13 @@ func TestAQueryToAnEncryptedServerIsPaddedAndItsReplysPaddingIsTakenOut(t *testi
 					if len(m.Answers) != 1 {
 						t.Fatalf("%s, edns %v, from the %s: %+v; want one answer", tr, edns, from, m)
 					}
-					if !encrypted {
-						continue
-					}
 					if !edns {
 						if len(m.Additionals) != 0 {
 							t.Errorf("%s, no edns, from the %s: the client got %+v; want no additional record", tr, from, m.Additionals)
 						}
+						continue
+					}
+					if !encrypted {
 						continue
 					}
 					if len(m.Additionals) != 1 {
@@ -84,8 +84,8 @@ func TestAQueryToAnEncryptedServerIsPaddedAndItsReplysPaddingIsTakenOut(t *testi
 				}
 				sent := s.seen[0]
 				if !encrypted {
-					if !bytes.Equal(sent, wire) {
-						t.Errorf("%s: the server was sent %x, want the client's query %x", tr, sent, wire)
+					if want := hopEDNS(wire); !bytes.Equal(sent, want) {
+						t.Errorf("%s: the server was sent %x, want %x", tr, sent, want)
 					}
 					continue
 				}
@@ -115,6 +115,7 @@ func TestPadBringsAMessageToTheBlockOrLeavesItAsItIs(t *testing.T) {
 		{"an OPT record", edns, 128, 128},
 		{"no byte short of the block", edns, full, full},
 		{"one byte over the block", edns, full - 1, 2 * (full - 1)},
+		{"a header alone, as of a bare error (#6551)", make([]byte, 12), 128, 128},
 		{"bytes after the last record", append(bytes.Clone(plain), 1, 2, 3), 128, 128},
 	} {
 		got := Pad(c.wire, c.block)
@@ -134,7 +135,7 @@ func TestPadBringsAMessageToTheBlockOrLeavesItAsItIs(t *testing.T) {
 		return append(w, make([]byte, n)...)
 	}
 	for name, wire := range map[string][]byte{"a record after the OPT record": afterOPT, "3 bytes of room": filled(3), "a record cut short": edns[:len(edns)-1],
-		"a header alone": make([]byte, 12), "nothing": nil} {
+		"nothing": nil} {
 		if got := Pad(wire, 128); !bytes.Equal(got, wire) {
 			t.Errorf("%s: %d bytes became %d; want the message as it was", name, len(wire), len(got))
 		}
@@ -161,7 +162,11 @@ func TestUnpaddedTakesOddRepliesAsTheyCome(t *testing.T) {
 	} {
 		for i, want := range []string{c.edns, c.plain} {
 			edns := i == 0
-			if got := unpadded(query(t, "www.example.", dnsmessage.TypeA, edns, false), []byte(c.reply)); string(got) != want {
+			got := unpadded([]byte(c.reply))
+			if !edns {
+				got = withoutOPT(got)
+			}
+			if string(got) != want {
 				t.Errorf("%s, edns %v:\ngot  %x\nwant %x", c.name, edns, got, want)
 			}
 		}
