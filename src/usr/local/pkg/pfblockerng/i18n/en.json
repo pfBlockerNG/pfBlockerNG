@@ -3089,6 +3089,8 @@
 	"sync.finding.geoip_token": "The {provider} token for GeoIP is missing",
 	"sync.finding.maxmind_account": "The MaxMind Account ID is missing",
 	"sync.finding.maxmind_key": "The MaxMind License Key is missing",
+	"sync.finding.open_permit.continent": "GeoIP {continent} has an inbound permit without a protocol, or with neither a port nor a destination. The rule is active on this firewall. Fix this setting on the sender.",
+	"sync.finding.open_permit.group": "The {family} group {group} has an inbound permit without a protocol, or with neither a port nor a destination. The rule is active on this firewall. Fix the group on the sender.",
 	"sync.finding.reserved_name": "The feed {feed} is skipped because its name is reserved",
 	"sync.finding.top1m_token": "The API token of the TOP1M provider is missing",
 	"sync.mode.auto": "Sync to configured system backup server",

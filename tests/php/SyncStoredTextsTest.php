@@ -43,14 +43,15 @@ final class SyncStoredTextsTest extends TestCase
 	private static function findings(): array
 	{
 		return pfb_sync_effective_findings(['maxmind_missing' => ['license key', 'account ID'], 'geoip_token_missing' => 'IPinfo', 'asn_token_missing' => 'IPinfo',
-			'top1m_token_missing' => TRUE, 'reserved_headers' => ['Mine (pfblockernglistsv4)'], 'blacklist_missing' => ['regprov'], 'drift' => TRUE]);
+			'top1m_token_missing' => TRUE, 'reserved_headers' => ['Mine (pfblockernglistsv4)'], 'blacklist_missing' => ['regprov'],
+			'open_permits' => ['IPv6 group Mine', 'GeoIP North America'], 'drift' => TRUE]);
 	}
 
 	/** Each sentence has a text of its own in each language, with its value in it; what stores it still says it so. */
 	public function testEachStoredSentenceHasATextInEachLanguage(): void
 	{
 		$stored = [...self::findings(), 'pfb_sync_policy_merge: invalid incoming value at pfblockerngblacklist/item/0', 'pfb_sync_policy_merge: invalid current value at pfblockerngblacklist/item/0'];
-		$this->assertCount(10, $stored);
+		$this->assertCount(12, $stored);
 		foreach (self::STORED as $file => $sentences) {
 			$source = (string) file_get_contents(dirname(__DIR__, 2) . "/src/usr/local/pkg/pfblockerng/{$file}");
 			$source = (string) preg_replace('/^function pfb_sync_stored_text\(.*?^}/ms', '', $source);	// it has each sentence itself
@@ -71,12 +72,25 @@ final class SyncStoredTextsTest extends TestCase
 			foreach (array_unique($stored) as $sentence) {
 				$texts[$sentence] = $text = pfb_sync_stored_text($sentence);
 				$this->assertNotSame($sentence, $text, $language);
-				preg_match('/IPinfo|Mine \(pfblockernglistsv4\)|regprov|pfblockerngblacklist\S*/', $sentence, $value);
+				preg_match('/IPinfo|Mine \(pfblockernglistsv4\)|regprov|Mine|IPv6|pfblockerngblacklist\S*/', $sentence, $value);
 				$this->assertStringContainsString($value[0] ?? '', $text, $language);
 			}
 			// the two refusals of a damaged received value may read the same
 			unset($texts['pfb_sync_incoming_now: invalid incoming value in pfblockerngblacklist']);
 			$this->assertSame([], array_diff_key($texts, array_unique($texts)), 'a text of its own for each sentence');
+		}
+	}
+
+	/** An open permit names its continent as the GeoIP pages do. */
+	public function testAnOpenPermitNamesItsContinentInTheLanguage(): void
+	{
+		$names = ['Top Spammers' => 'top_spammers', 'Africa' => 'africa', 'Antarctica' => 'antarctica', 'Asia' => 'asia', 'Europe' => 'europe', 'North America' => 'north_america',
+			'Oceania' => 'oceania', 'South America' => 'south_america', 'Proxy and Satellite' => 'proxy_and_satellite'];
+		$this->assertSame(array_keys($GLOBALS['pfb']['continents']), array_keys($names));
+		$french = json_decode((string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/i18n/fr.json'), TRUE);
+		config_set_path('system/language', 'fr');
+		foreach ($names as $name => $key) {
+			$this->assertStringContainsString("GeoIP {$french["tab.geoip.{$key}"]} ", pfb_sync_stored_text(PFB_SYNC_OPEN_PERMIT . "GeoIP {$name}"));
 		}
 	}
 

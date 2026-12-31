@@ -20927,6 +20927,25 @@ function pfb_sync_stored_text(string $stored): string {
 	if (str_contains($stored, ' | ')) {	// the checks of a target
 		return implode(' | ', array_map('pfb_sync_stored_text', explode(' | ', $stored)));
 	}
+	if (str_starts_with($stored, PFB_SYNC_OPEN_PERMIT)) {	// issue #6595
+		$entry = substr($stored, strlen(PFB_SYNC_OPEN_PERMIT));
+		if (preg_match('/^(IPv[46]) group (.*)$/Ds', $entry, $m) === 1) {
+			return pfb_text('sync.finding.open_permit.group', ['family' => $m[1], 'group' => $m[2]]);
+		}
+		$continent = match ($entry) {
+			'GeoIP Top Spammers'        => pfb_text('tab.geoip.top_spammers'),
+			'GeoIP Africa'              => pfb_text('tab.geoip.africa'),
+			'GeoIP Antarctica'          => pfb_text('tab.geoip.antarctica'),
+			'GeoIP Asia'                => pfb_text('tab.geoip.asia'),
+			'GeoIP Europe'              => pfb_text('tab.geoip.europe'),
+			'GeoIP North America'       => pfb_text('tab.geoip.north_america'),
+			'GeoIP Oceania'             => pfb_text('tab.geoip.oceania'),
+			'GeoIP South America'       => pfb_text('tab.geoip.south_america'),
+			'GeoIP Proxy and Satellite' => pfb_text('tab.geoip.proxy_and_satellite'),
+			default                     => '',
+		};
+		return $continent === '' ? $stored : pfb_text('sync.finding.open_permit.continent', ['continent' => $continent]);
+	}
 	$value = '';
 	if (preg_match('/^(GeoIP: |ASN: |Header skipped as reserved: |Blacklist |pfb_sync_\w+: invalid (?:incoming|current) value (?:at|in) )(.+?)( token missing|: username or password missing|)$/D', $stored, $m) === 1) {
 		$value = $m[2];
