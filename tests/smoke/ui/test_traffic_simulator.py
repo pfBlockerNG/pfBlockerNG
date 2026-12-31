@@ -148,7 +148,7 @@ def test_the_page_says_why_a_client_does_not_reach_a_target(
     report = _report(_simulate(webui, BLOCKED_IP, OTHER_CLIENT, port="8443"))
     assert "The client does not reach the target: the firewall stops the connection." in report
     assert "Connection: TCP 8443, in on LAN" in report
-    assert f'Firewall: {BLOCKED_IP} [Blocked]: Rejected by "{IP_ALIAS}".' in report
+    assert f'Firewall: {BLOCKED_IP} [Blocked]: Rejected by "{IP_ALIAS} auto rule".' in report
     assert reached in _report(_simulate(webui, FREE_IP, OTHER_CLIENT))
 
     # An IPv4-only name has no IPv6 address, which is no block
