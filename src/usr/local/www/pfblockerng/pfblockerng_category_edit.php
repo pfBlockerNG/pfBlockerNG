@@ -136,7 +136,8 @@ $form->add($section);
 // The entries of the group
 $with = array('feeds' => array_column(array_filter(pfb_shared_feeds_stored("feeds/{$gtype}", 0), 'is_array'), NULL, 'id'), 'catalog' => pfb_catalog_feeds($gtype),
 	'scripts' => $gtype === 'dnsbl' ? array('pre' => array(), 'post' => array()) : pfb_list_script_options('ip', pfb_list_scripts_core(), $rows),
-	'providers' => $gtype === 'dnsbl' ? pfb_category_providers() : array());
+	'providers' => $gtype === 'dnsbl' ? pfb_category_providers() : array(),
+	'countries' => preg_grep('/^country\|/', array_column($rows, 'value')) === array() ? array() : pfb_geoip_countries());
 $scripts_shown = $with['scripts'] !== array('pre' => array(), 'post' => array());
 
 $table = '<table class="table table-striped table-condensed" id="pfb_entries"><thead><tr><th>' . pfb_text_html('feed.name.label') . '</th><th>' . pfb_text_html('feeds.kind.label') . '</th><th>'
@@ -406,7 +407,7 @@ events.push(function() {
 	const table = document.getElementById('pfb_entries');
 	function reorder() {	// gives each row that has none its controls
 <?php if ($pconfig['sort'] !== 'sort') { ?>
-		pfb_reorder_init('#pfb_entries > tbody', 'tr', null, <?=config_path_enabled('system/webgui', 'roworderdragging') ? 'false' : 'true'?>, <?=$json(pfb_reorder_texts())?>);
+		pfb_reorder_init('#pfb_entries > tbody', '.pfb-entry', null, <?=config_path_enabled('system/webgui', 'roworderdragging') ? 'false' : 'true'?>, <?=$json(pfb_reorder_texts())?>);
 <?php } ?>
 	}
 	$('#addentry').autocomplete({

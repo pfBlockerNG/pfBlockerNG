@@ -424,6 +424,12 @@ function pfb_category_providers(string $language = 'EN', string $files = __DIR__
 	return $providers;
 }
 
+/** The countries of the GeoIP database: the name of each by its code. @return array<string, string> */
+function pfb_geoip_countries(): array {
+	preg_match_all('/(?:^|,)\s*(\w+)\s*\[\s*(.*?)\s*\]/u', pfb_geoip_isos(), $found);
+	return array_combine($found[1], $found[2]);
+}
+
 /**
  * What the group editor offers for $term, the best first: the type's stored feeds, then the catalog's others, then countries, AS numbers and
  * categories, but no feed that the catalog calls discontinued. Each has the entry's `value`, `<kind>|<ref>`, the `name` it gets, and a `label`
@@ -465,14 +471,17 @@ function pfb_group_entry_search(string $gtype, string $term): array {
 			}
 		}
 	} elseif ($term !== '') {
-		foreach (explode(',', pfb_geoip_isos()) as $country) {
-			if ($has($country) && preg_match('/^(\w+)\s*\[\s*(.*?)\s*\]$/Du', trim($country), $m) === 1) {
-				$found[] = ['value' => "country|{$m[1]}", 'name' => $m[1], 'label' => pfb_text('group.entry.country', ['name' => $m[2], 'code' => $m[1]])];
+		foreach (pfb_geoip_countries() as $code => $name) {
+			if ($has($code, $name)) {
+				$found[] = ['value' => "country|{$code}", 'name' => $code, 'label' => pfb_text('group.entry.country', ['name' => $name, 'code' => $code]),
+					'kind' => pfb_text('group.kind.country'), 'ref' => "{$name} ({$code})"];
 			}
 		}
 		foreach (mb_strlen($term) > 2 ? pfb_asn_search($term) : [] as $asn) {
 			if (preg_match('/^(AS\d+)\b\s*(.*)$/Du', trim($asn), $m) === 1) {
-				$found[] = ['value' => "asn|{$m[1]}", 'name' => $m[1], 'label' => pfb_text('group.entry.asn', ['asn' => $m[1], 'name' => trim($m[2], "[] |\t")])];
+				$name = trim($m[2], "[] |\t");
+				$found[] = ['value' => "asn|{$m[1]}", 'name' => $m[1], 'label' => pfb_text('group.entry.asn', ['asn' => $m[1], 'name' => $name]),
+					'kind' => pfb_text('group.kind.asn'), 'ref' => trim("{$m[1]} {$name}")];
 			}
 		}
 	}
@@ -706,8 +715,8 @@ function pfb_group_entry_name(array $row, array $with): string {
 /**
  * The group editor's table row number $n of the entry $row, or with $row['value'] '' the template that its script fills in for a new one.
  *
- * @param array{feeds: array<string, array<string, mixed>>, catalog: array<string, array<string, mixed>>, scripts: array{pre: array<string, string>, post: array<string, string>}, providers: array<string, array<string, mixed>>} $with
- *   the type's stored feeds by ID, pfb_catalog_feeds(), the scripts to choose from, and pfb_category_providers()
+ * @param array{feeds: array<string, array<string, mixed>>, catalog: array<string, array<string, mixed>>, scripts: array{pre: array<string, string>, post: array<string, string>}, providers: array<string, array<string, mixed>>, countries?: array<string, string>} $with
+ *   the type's stored feeds by ID, pfb_catalog_feeds(), the scripts to choose from, pfb_category_providers(), and pfb_geoip_countries()
  */
 function pfb_group_row_html(string $gtype, string $n, array $row, array $with, bool $named = FALSE): string {
 	[$kind, $ref] = array_pad(explode('|', $row['value'], 2), 2, '');
@@ -721,11 +730,12 @@ function pfb_group_row_html(string $gtype, string $n, array $row, array $with, b
 	};
 	$feed = $with['feeds'][$ref] ?? NULL;
 	$name = pfb_group_entry_name($row, $with);
+	$which = $kind === 'country' && isset($with['countries'][$ref]) ? "{$with['countries'][$ref]} ({$ref})" : (in_array($kind, ['country', 'asn'], TRUE) && $ref !== $name ? $ref : '');
 	$what = match (TRUE) {
 		$row['value'] === ''                    => '',
 		$kind === 'new'                         => pfb_text_html('group.kind.new', ['text' => (string) base64_decode($ref)]),
-		$kind === 'country'                     => pfb_text_html('group.kind.country', ['code' => $ref]),
-		$kind === 'asn'                         => pfb_text_html('group.kind.asn', ['asn' => $ref]),
+		$kind === 'country'                     => pfb_text_html('group.kind.country'),
+		$kind === 'asn'                         => pfb_text_html('group.kind.asn'),
 		$kind === 'category'                    => pfb_text_html('group.kind.category', ['provider' => (string) ($with['providers'][strtok($ref, '/')]['title'] ?? strtok($ref, '/'))])
 			. (in_array(strtok($ref, '/'), pfb_category_providers_on(PfbConfig::readSection('installedpackages/pfblockerngblacklist')), TRUE) ? ''
 				: ' <span class="text-danger">' . pfb_text_html('group.entry.provider_off') . '</span>'),
@@ -734,7 +744,7 @@ function pfb_group_row_html(string $gtype, string $n, array $row, array $with, b
 		isset($with['catalog'][$ref])           => pfb_text_html('group.kind.catalog'),
 		default                                 => '<span class="text-danger">' . pfb_text_html('group.kind.gone') . '</span>',
 	};
-	$shown = $named ? "<input type=\"text\" class=\"form-control\" name=\"name-{$n}\" id=\"name-{$n}\" value=\"" . htmlspecialchars($name) . '" aria-label="' . pfb_text_html('feed.name.label') . '" />'
+	$shown = $named ? "<input type=\"text\" class=\"form-control\" name=\"name-{$n}\" id=\"name-{$n}\" value=\"" . htmlspecialchars($name) . '" aria-label="' . pfb_text_html('feed.name.label') . '" /><small class="pfb-entry-ref text-muted">' . htmlspecialchars($which) . '</small>'
 		: '<span class="pfb-entry-name">' . ($feed !== NULL && $kind === 'feed' ? '<a target="_blank" rel="noopener noreferrer" href="' . htmlspecialchars(pfb_feed_url($gtype, $ref)) . '">' . htmlspecialchars($name) . '</a>' : htmlspecialchars($name)) . '</span>';
 	$scripts = '';
 	if ($gtype !== 'dnsbl') {
