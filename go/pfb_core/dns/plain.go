@@ -193,7 +193,7 @@ func (g *gateway) serveUDP(conn *net.UDPConn) {
 			}
 		}
 		src, dst := proxyEndpoints(from, local)
-		disp, reply, _ := g.judge(src.Addr(), dst.Addr(), true, true, wire)
+		disp, reply := g.screened(src.Addr(), dst.Addr(), listener, clientUDP, wire)
 		reply, opened := g.replying(src.Addr(), true, wire, reply)
 		switch disp {
 		case replyNow:
@@ -496,7 +496,7 @@ func (g *gateway) serveConn(conn *net.TCPConn, peer netip.AddrPort, tlsConf *tls
 			}
 			return
 		}
-		switch disp, reply := g.screen(src.Addr(), dst.Addr(), plain, false, wire); disp {
+		switch disp, reply := g.screen(src.Addr(), dst.Addr(), listener.Addr(), transport, wire); disp {
 		case hangUp: // a deny this frame met before it reached the connection: ended as that deny would have
 			hungUp.Store(true)
 			dmu.Lock()

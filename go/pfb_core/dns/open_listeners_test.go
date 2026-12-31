@@ -100,7 +100,7 @@ func TestAnOpenListenerAllowsWhomNoRowNames(t *testing.T) {
 		{"fe80::5", "fe80::1:1", toDecider},
 		{"fe80::5", "fe80::1:1%em0", toDecider}, // DoH gives the interface too
 	} {
-		if got, _ := g.screen(netip.MustParseAddr(c.client), netip.MustParseAddr(c.listener), true, true, query); got != c.want {
+		if got, _ := g.screen(netip.MustParseAddr(c.client), netip.MustParseAddr(c.listener), netip.Addr{}, clientUDP, query); got != c.want {
 			t.Errorf("%s asks %s: disposition %v, want %v", c.client, c.listener, got, c.want)
 		}
 	}

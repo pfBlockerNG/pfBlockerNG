@@ -132,6 +132,8 @@ func (echoFrontend) Resolve(wire []byte, _ string, _ func([]byte) []byte, _, _, 
 	return echoWithQR(seenQuery{wire: wire})[0]
 }
 
+func (echoFrontend) Answered([]byte, string, []byte, string, string, string) {}
+
 func (echoFrontend) Close() {}
 
 // fakeDecider is the decider boot of the gateway role, by what PFB_FAKE_FRONTEND names; unset, it is nil and the gateway
@@ -561,5 +563,7 @@ func (f *drainFrontend) Resolve(wire []byte, _ string, fwd func([]byte) []byte, 
 	fwd(wire) // returns once the stopping gateway cancels the query
 	return nil
 }
+
+func (*drainFrontend) Answered([]byte, string, []byte, string, string, string) {}
 
 func (f *drainFrontend) Close() { f.closedWithQuery <- f.running.Load() != 0 }

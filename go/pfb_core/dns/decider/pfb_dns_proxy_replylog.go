@@ -11,6 +11,7 @@
 package decider
 
 import (
+	"cmp"
 	"fmt"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/dnswire"
@@ -40,6 +41,17 @@ func (m *pfbUnbound) closeReplyLog() {
 	m.closeMaxmind()
 }
 
+// Answered logs and counts reply, which the caller gave clientIP itself instead of asking Resolve (#6640), as the reply to any other
+// query. It does not wait.
+func (f *Frontend) Answered(wire []byte, clientIP string, reply []byte, transport, listenerIP, listenerInterface string) {
+	if f.module == nil && f.replyLog == nil {
+		return
+	}
+	if query, refusal, err := dnswire.ParseQuery(wire); err == nil && refusal == 0 {
+		f.logReply(query, clientIP, reply, transport, listenerIP, listenerInterface)
+	}
+}
+
 // logReply is ReplyLog.__call__: it logs one answered query and never fails the answer: a reply that does not parse gets
 // the rows its header gives (replyRow), and the failure is one error line.
 func (f *Frontend) logReply(query *dnswire.Message, clientIP string, reply []byte, transport, listenerIP, listenerInterface string) {
@@ -52,10 +64,11 @@ func (f *Frontend) logReply(query *dnswire.Message, clientIP string, reply []byt
 
 // replyRow is ReplyLog._log; reply is nil when Unbound did not answer, else at least a header (Frontend.ask).
 func (f *Frontend) replyRow(query *dnswire.Message, clientIP string, reply []byte, transport, listenerIP, listenerInterface string) error {
-	m := f.replyLog
+	m := cmp.Or(f.module, f.replyLog)
 	question := query.Questions[0]
 	qstate := newModuleQstate(queryInfo{question.Name, question.Qtype, question.Qclass}, clientIP, 0, query.Flags, transport, listenerIP, listenerInterface)
-	if reply == nil { // Unbound did not answer: the proxy sends the client a SERVFAIL
+	qstate.snap = m.snapshot.Load() // no layer decided the query, so none is named in the row
+	if reply == nil {               // Unbound did not answer: the proxy sends the client a SERVFAIL
 		qstate.returnRcode = RCODE_SERVFAIL
 		m.fireReplyCallback("reply_servfail", qstate, nil)
 		return nil

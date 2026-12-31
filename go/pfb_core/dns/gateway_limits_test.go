@@ -42,6 +42,8 @@ func (d *heldQueries) Resolve(wire []byte, _ string, _ func([]byte) []byte, _, _
 	return echoAnswer(decidedQuery{wire: wire})
 }
 
+func (*heldQueries) Answered([]byte, string, []byte, string, string, string) {}
+
 func (d *heldQueries) Degraded() []decider.DegradedPart { return nil }
 func (d *heldQueries) Close()                           {}
 

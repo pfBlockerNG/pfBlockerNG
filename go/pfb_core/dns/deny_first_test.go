@@ -31,16 +31,16 @@ func TestScreenHangsUpOnADeniedClientWhateverItSends(t *testing.T) {
 	frames := nonQueryFrames(t)
 	frames["query"] = query
 	for name, wire := range frames {
-		if disp, reply := g.screen(netip.MustParseAddr(clientDenied), local, true, false, wire); disp != hangUp || reply != nil {
+		if disp, reply := g.screen(netip.MustParseAddr(clientDenied), local, local, clientTCP, wire); disp != hangUp || reply != nil {
 			t.Errorf("denied client, %s: screen = (%d, %x), want hangUp (%d) and no reply", name, disp, reply, hangUp)
 		}
 	}
 	for name, wire := range nonQueryFrames(t) {
-		if disp, reply := g.screen(netip.MustParseAddr(clientRefused), local, true, false, wire); disp != discard || reply != nil {
+		if disp, reply := g.screen(netip.MustParseAddr(clientRefused), local, local, clientTCP, wire); disp != discard || reply != nil {
 			t.Errorf("refused client, %s: screen = (%d, %x), want discard (%d) and no reply", name, disp, reply, discard)
 		}
 	}
-	disp, reply := g.screen(netip.MustParseAddr(clientRefused), local, true, false, query)
+	disp, reply := g.screen(netip.MustParseAddr(clientRefused), local, local, clientTCP, query)
 	if disp != replyNow {
 		t.Fatalf("refused client, query: disposition %d, want replyNow (%d)", disp, replyNow)
 	}

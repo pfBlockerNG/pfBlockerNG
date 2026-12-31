@@ -37,7 +37,18 @@ func screenAs(g *gateway, local string, plain, udp bool, wire []byte) (dispositi
 	if local != "" {
 		at = netip.MustParseAddr(local)
 	}
-	return g.screen(netip.MustParseAddr(clientAllowed), at, plain, udp, wire)
+	return g.screen(netip.MustParseAddr(clientAllowed), at, at, transportOf(plain, udp), wire)
+}
+
+// transportOf is a transport that is plain DNS or not, and that has datagrams or not.
+func transportOf(plain, udp bool) clientTransport {
+	switch {
+	case !plain:
+		return clientDoT
+	case udp:
+		return clientUDP
+	}
+	return clientTCP
 }
 
 func requireDeciders(t *testing.T, disp disposition, reply []byte, what string) {

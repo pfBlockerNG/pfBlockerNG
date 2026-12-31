@@ -45,7 +45,7 @@ func TestWhatPfbDNSAnswersItselfFollowsTheEDNSOfTheQuery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			disp, reply := r.g.screen(netip.MustParseAddr(c.client), at, true, true, wire)
+			disp, reply := r.g.screen(netip.MustParseAddr(c.client), at, at, clientUDP, wire)
 			return disp, reply, wire
 		}
 		for _, q := range []struct {
@@ -86,7 +86,7 @@ func TestWhatPfbDNSAnswersItselfFollowsTheEDNSOfTheQuery(t *testing.T) {
 	short := append(ddrQuery(t, 1, "nas.example.lan.", dnsmessage.TypeA, 1232), 0, ednsCookie, 0, 8, 1)
 	short[len(short)-6] = 5 // the length of the OPT record's options
 	for what, wire := range map[string][]byte{"AXFR": ddrQuery(t, 1, "nas.example.lan.", 252, 0), "IXFR": ddrQuery(t, 1, "nas.example.lan.", 251, 0), "an option cut short": short} {
-		if disp, reply := r.g.screen(netip.MustParseAddr(clientAllowed), at, true, true, wire); disp != toDecider || reply != nil {
+		if disp, reply := r.g.screen(netip.MustParseAddr(clientAllowed), at, at, clientUDP, wire); disp != toDecider || reply != nil {
 			t.Errorf("%s of a local record: answered (%v) %x, want it passed on", what, disp, reply)
 		}
 	}
