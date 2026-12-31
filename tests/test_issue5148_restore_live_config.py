@@ -71,6 +71,16 @@ def test_the_restore_is_the_file_copy_alone_before_26_10(tmp_path: Path) -> None
     assert (tmp_path / "config.xml").read_text() == "baseline"
 
 
+def test_the_restore_never_shows_a_half_written_file(tmp_path: Path) -> None:
+    """pfSense puts its last backup back when it reads a half-written config.xml (issue #6337)."""
+    (tmp_path / "config.xml").touch()
+    with (tmp_path / "config.xml").open() as reader:
+        result = _run_restore(tmp_path, "<?php\n")
+
+        assert result.returncode == 0, result
+        assert reader.read() == "left by the test", "the restore wrote into the file that another process reads"
+
+
 def test_no_smoke_file_puts_the_config_back_by_hand() -> None:
     by_hand = re.compile(r"rm -f /tmp/config\.cache")
     found = {p.name: len(by_hand.findall(p.read_text())) for p in SMOKE.rglob("*.py")}
