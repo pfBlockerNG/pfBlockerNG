@@ -60,9 +60,10 @@ function pfb_group_entry_add(document, item) {
 		});
 	});
 	row.querySelector('[name^="entry-"]').value = item.value;
-	row.querySelector('.pfb-entry-kind').textContent = item.label;
+	row.querySelector('.pfb-entry-kind').textContent = item.kind || item.label;
 	if (named) {
 		row.querySelector('[name^="name-"]').value = item.name;
+		row.querySelector('.pfb-entry-ref').textContent = item.ref || '';
 	} else {
 		row.querySelector('.pfb-entry-name').textContent = item.name;
 	}
