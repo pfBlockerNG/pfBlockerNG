@@ -18,7 +18,7 @@ const (
 // additional records come before it. start is 0 when there is none. last is where the message's last record ends.
 type optRecord struct{ start, data, end, before, last int }
 
-// findOPT is wire's OPT record; false when wire has more than one question, or not all the records it counts. A server's bare error has no
+// findOPT is wire's OPT record; false when wire has more than one question, one that cannot be read, or not all the records it counts. A server's bare error has no
 // question.
 func findOPT(wire []byte) (o optRecord, ok bool) {
 	off := questionEnd(wire)
@@ -112,6 +112,7 @@ func forClient(query, reply []byte) []byte {
 	if o, ok := findOPT(reply); ok && o.start != 0 {
 		binary.BigEndian.PutUint16(reply[o.data-8:], dnswire.EDNS_UDP_SIZE)
 		reply[o.data-4], reply[o.data-3] = query[q.data-4]&doBit, 0
+		return reply
 	}
 	return WithOPT(query, reply)
 }

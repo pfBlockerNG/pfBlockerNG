@@ -164,7 +164,7 @@ func TestUnpaddedTakesOddRepliesAsTheyCome(t *testing.T) {
 			edns := i == 0
 			got := unpadded([]byte(c.reply))
 			if !edns {
-				got = withoutOPT([]byte(c.reply))
+				got = withoutOPT(got)
 			}
 			if string(got) != want {
 				t.Errorf("%s, edns %v:\ngot  %x\nwant %x", c.name, edns, got, want)

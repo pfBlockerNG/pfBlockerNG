@@ -159,7 +159,7 @@ func FuzzForwardReply(f *testing.F) {
 		}
 		bare := unpadded(bytes.Clone(reply))
 		if binary.BigEndian.Uint16(query[10:]) == 0 {
-			bare = forClient(query, bytes.Clone(reply))
+			bare = forClient(query, bare)
 		}
 		if len(bare) > len(reply) || !matches(query, bare) {
 			t.Fatalf("without its padding, the reply %x to %x is %x", reply, query, bare)

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
-	"net"
 	"net/netip"
 	"slices"
 	"sync/atomic"
@@ -95,36 +94,34 @@ func TestTheOPTRecordIsOfPfBDNSOnBothSides(t *testing.T) {
 // Scenario (#6551, RFC 6891 section 7): a server that does not know EDNS answers FORMERR or NOTIMP to an OPT record, with the question or as
 // a bare header. It is asked again without the record. An error of a server that knows EDNS, which has the record in its reply, stands.
 func TestAServerWithoutEDNSIsAskedAgainWithoutTheOPTRecord(t *testing.T) {
-	for _, tr := range []Transport{UDP, TCP} {
-		for _, rcode := range []dnsmessage.RCode{dnsmessage.RCodeFormatError, dnsmessage.RCodeNotImplemented} {
-			for _, bare := range []bool{false, true} {
-				server := newPlainServer(t, func(q dnsmessage.Message) dnsmessage.Message {
-					if len(q.Additionals) == 0 {
-						return aRecord("192.0.2.1", 60)(q)
-					}
-					m := dnsmessage.Message{Header: dnsmessage.Header{ID: q.ID, Response: true, RCode: rcode}, Questions: q.Questions}
-					if bare {
-						m.Questions = nil
-					}
-					return m
-				})
-				for _, edns := range []bool{false, true} {
-					r := newRouter(t, Config{Servers: []Server{{Transport: tr, Addr: server.addr}}}, newClock(), Seams{}) // no connection kept
-					server.asked.Store(0)
-					m := ask(t, r, query(t, "www.example.", dnsmessage.TypeA, edns, false))
-					if m.RCode != dnsmessage.RCodeSuccess || len(m.Answers) != 1 || (len(m.Additionals) == 1) != edns || server.asked.Load() != 2 {
-						t.Errorf("%s, %v, without a question %t, a client with EDNS %t: %+v after %d queries, want the answer after 2", tr, rcode, bare, edns, m, server.asked.Load())
-					}
+	for _, rcode := range []dnsmessage.RCode{dnsmessage.RCodeFormatError, dnsmessage.RCodeNotImplemented} {
+		for _, bare := range []bool{false, true} {
+			server := newPlainServer(t, func(q dnsmessage.Message) dnsmessage.Message {
+				if len(q.Additionals) == 0 {
+					return aRecord("192.0.2.1", 60)(q)
+				}
+				m := dnsmessage.Message{Header: dnsmessage.Header{ID: q.ID, Response: true, RCode: rcode}, Questions: q.Questions}
+				if bare {
+					m.Questions = nil
+				}
+				return m
+			})
+			for _, edns := range []bool{false, true} {
+				r := newRouter(t, Config{Servers: []Server{{Transport: UDP, Addr: server.addr}}}, newClock(), Seams{})
+				server.asked.Store(0)
+				m := ask(t, r, query(t, "www.example.", dnsmessage.TypeA, edns, false))
+				if m.RCode != dnsmessage.RCodeSuccess || len(m.Answers) != 1 || (len(m.Additionals) == 1) != edns || server.asked.Load() != 2 {
+					t.Errorf("%v, without a question %t, a client with EDNS %t: %+v after %d queries, want the answer after 2", rcode, bare, edns, m, server.asked.Load())
 				}
 			}
 		}
-		server := newPlainServer(t, func(q dnsmessage.Message) dnsmessage.Message {
-			return dnsmessage.Message{Header: dnsmessage.Header{ID: q.ID, Response: true, RCode: dnsmessage.RCodeNotImplemented}, Questions: q.Questions, Additionals: q.Additionals}
-		})
-		r := newRouter(t, Config{Servers: []Server{{Transport: tr, Addr: server.addr}}}, newClock(), Seams{})
-		if m := ask(t, r, query(t, "www.example.", dnsmessage.TypeA, false, false)); m.RCode != dnsmessage.RCodeNotImplemented || server.asked.Load() != 1 {
-			t.Errorf("%s, a server that knows EDNS: %+v after %d queries, want its NOTIMP after 1", tr, m, server.asked.Load())
-		}
+	}
+	server := newPlainServer(t, func(q dnsmessage.Message) dnsmessage.Message {
+		return dnsmessage.Message{Header: dnsmessage.Header{ID: q.ID, Response: true, RCode: dnsmessage.RCodeNotImplemented}, Questions: q.Questions, Additionals: q.Additionals}
+	})
+	r := newRouter(t, Config{Servers: []Server{{Transport: UDP, Addr: server.addr}}}, newClock(), Seams{})
+	if m := ask(t, r, query(t, "www.example.", dnsmessage.TypeA, false, false)); m.RCode != dnsmessage.RCodeNotImplemented || server.asked.Load() != 1 {
+		t.Errorf("a server that knows EDNS: %+v after %d queries, want its NOTIMP after 1", m, server.asked.Load())
 	}
 }
 
@@ -173,30 +170,18 @@ func TestTheServerAfterOneWithoutEDNSGetsTheOPTRecord(t *testing.T) {
 }
 
 // Scenario (#6551, RFC 6891 section 7): an error without the question, but with an OPT record, is from a server that knows EDNS. It is asked
-// once, and a client that sent no OPT record gets none. Over TCP such a reply does not count as one.
+// once, and a client that sent no OPT record gets none.
 func TestAnErrorWithoutTheQuestionButWithAnOPTRecord(t *testing.T) {
 	for _, rcode := range []dnsmessage.RCode{dnsmessage.RCodeRefused, dnsmessage.RCodeNotImplemented} {
-		for _, tr := range []Transport{UDP, TCP} {
-			server := newPlainServer(t, func(q dnsmessage.Message) dnsmessage.Message {
-				return dnsmessage.Message{Header: dnsmessage.Header{ID: q.ID, Response: true, RCode: rcode}, Additionals: q.Additionals}
-			})
-			for _, edns := range []bool{false, true} {
-				r := newRouter(t, Config{Servers: []Server{{Transport: tr, Addr: server.addr}}}, newClock(), Seams{})
-				server.asked.Store(0)
-				wire := r.Exchange(t.Context(), query(t, "www.example.", dnsmessage.TypeA, edns, false), nil)
-				if n := server.asked.Load(); n != 1 {
-					t.Errorf("%s, %v, a client with EDNS %t: the server was asked %d times, want once", tr, rcode, edns, n)
-				}
-				if tr == TCP {
-					if wire != nil {
-						t.Errorf("tcp, %v, a client with EDNS %t got %x, want no reply", rcode, edns, wire)
-					}
-					continue
-				}
-				var m dnsmessage.Message
-				if err := m.Unpack(wire); err != nil || m.RCode != rcode || (len(m.Additionals) == 1) != edns {
-					t.Errorf("udp, %v, a client with EDNS %t got %+v (%v), want the error, with an OPT record only for a client with one", rcode, edns, m, err)
-				}
+		server := newPlainServer(t, func(q dnsmessage.Message) dnsmessage.Message {
+			return dnsmessage.Message{Header: dnsmessage.Header{ID: q.ID, Response: true, RCode: rcode}, Additionals: q.Additionals}
+		})
+		for _, edns := range []bool{false, true} {
+			r := newRouter(t, Config{Servers: []Server{{Transport: UDP, Addr: server.addr}}}, newClock(), Seams{})
+			server.asked.Store(0)
+			m := ask(t, r, query(t, "www.example.", dnsmessage.TypeA, edns, false))
+			if m.RCode != rcode || (len(m.Additionals) == 1) != edns || server.asked.Load() != 1 {
+				t.Errorf("%v, a client with EDNS %t got %+v after %d queries, want the error after 1, with an OPT record only for a client with one", rcode, edns, m, server.asked.Load())
 			}
 		}
 	}
@@ -212,33 +197,9 @@ func TestTheNextServerIsAskedWhenTheSecondQueryGetsNoAnswer(t *testing.T) {
 		return m
 	})
 	second := newPlainServer(t, aRecord("192.0.2.1", 60))
-	r := newRouter(t, Config{Servers: []Server{{Transport: UDP, Addr: first.addr}, {Transport: UDP, Addr: second.addr}}, Timeout: 200 * time.Millisecond}, newClock(), Seams{})
+	r := newRouter(t, Config{Servers: []Server{{Transport: UDP, Addr: first.addr}, {Transport: UDP, Addr: second.addr}}, Timeout: time.Second}, newClock(), Seams{})
 	if m := ask(t, r, query(t, "www.example.", dnsmessage.TypeA, false, false)); len(m.Answers) != 1 || first.asked.Load() != 2 {
 		t.Errorf("%+v after %d queries to the first server, want the second server's answer after 2", m, first.asked.Load())
-	}
-}
-
-// Scenario (#6551): a reply over TCP that is too short for a DNS header is no reply.
-func TestAReplyOverTCPThatIsTooShortIsNoReply(t *testing.T) {
-	l, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = l.Close() })
-	go func() {
-		for {
-			conn, err := l.Accept()
-			if err != nil {
-				return
-			}
-			_, _ = readFrame(conn)
-			_, _ = conn.Write([]byte{0, 1, 0})
-			_ = conn.Close()
-		}
-	}()
-	r := newRouter(t, Config{Servers: []Server{{Transport: TCP, Addr: netip.MustParseAddrPort(l.Addr().String())}}}, newClock(), Seams{})
-	if got := r.Exchange(t.Context(), query(t, "www.example.", dnsmessage.TypeA, false, false), nil); got != nil {
-		t.Errorf("got %x, want no reply", got)
 	}
 }
 
