@@ -1,7 +1,7 @@
 """release/3.3 Feeds page: the table "Unknown user defined Feeds" (issue #6770).
 
-The group editor does not check the source and the header of a Disabled row, and the table printed both without
-escaping. The tests run the PRODUCTION table (tests/php/run_feeds_unknown_table_3_3.php).
+The group editor can store a source and a header that it did not check, and the table printed both without escaping.
+The tests run the PRODUCTION table (tests/php/run_feeds_unknown_table_3_3.php).
 
 NOT covered: a browser, and the rest of the page.
 """
@@ -20,7 +20,7 @@ HTML = [
     "<img src=x onerror=alert(6770)>",
     '" onmouseover="alert(6770)" x="',
     "' onmouseover='alert(6770)' x='",
-    "</td><b>x</b>&amp;",
+    "</td><b>x</b>",
 ]
 
 
@@ -86,6 +86,12 @@ def test_html_in_the_header_is_shown_as_text(html: str) -> None:
 
     assert table.cells[3].strip() == html
     assert table.elements == show("https://example.com/").elements
+
+
+def test_a_value_the_editor_stored_encoded_is_not_encoded_twice() -> None:
+    table = show("AS797 [ AT&amp;T Soci&eacute;t&eacute; &lt;b&gt; ]", header="A &amp; B")
+
+    assert [cell.strip() for cell in table.cells[2:]] == ["AS797 [ AT&T Société <b> ]", "A & B"]
 
 
 @pytest.mark.parametrize("url", ["javascript:void('http://example.com/')", "data:text/plain,https://example.com/"])

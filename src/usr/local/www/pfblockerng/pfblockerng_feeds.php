@@ -802,8 +802,8 @@ print ($section);
 
 				<td>
 					<?php
-								// Issue #6770: the group editor does not check the source and the header of a Disabled row.
-								$url = htmlspecialchars($row['url']);
+								// Issue #6770: source and header can be stored unchecked. The group editor stores an ASN source and a header already encoded.
+								$url = htmlspecialchars($row['url'], double_encode: FALSE);
 								if (str_starts_with($url, 'http://') || str_starts_with($url, 'https://')) {
 									print ("<a target=\"_blank\" href=\"{$url}\">{$url}</a>");
 								} else {
@@ -814,7 +814,7 @@ print ($section);
 
 				<td>
 					<?php
-								print (htmlspecialchars($row['header']));
+								print (htmlspecialchars($row['header'], double_encode: FALSE));
 					?>
 				</td>
 			</tr>
