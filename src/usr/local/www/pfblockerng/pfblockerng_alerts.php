@@ -75,7 +75,7 @@ $uni_defaults = array(
 	'match'    => array('light_default' => '#B3E5FC', 'dark_default' => '#336279', 'light_help' => pfb_text_html('reports.color.ip_match'),       'dark_help' => pfb_text_html('reports.color.ip_match'),       'gated' => FALSE, 'safe_read' => FALSE),
 	'dnsbl'    => array('light_default' => '#EF9A9A', 'dark_default' => '#B81717', 'light_help' => pfb_text_html('reports.color.dnsbl_block'),    'dark_help' => pfb_text_html('reports.color.dnsbl_block'),    'gated' => TRUE,  'safe_read' => FALSE),
 	'upstream' => array('light_default' => '#CE93D8', 'dark_default' => '#9C27B0', 'light_help' => pfb_text_html('reports.color.upstream_block'), 'dark_help' => pfb_text_html('reports.color.upstream_block'), 'gated' => TRUE,  'safe_read' => TRUE),
-	'reply'    => array('light_default' => '#E8E8E8', 'dark_default' => '#54585E', 'light_help' => pfb_text_html('reports.color.dns_reply_resolver'), 'dark_help' => pfb_text_html('reports.color.dns_reply'), 'gated' => TRUE, 'safe_read' => FALSE),
+	'reply'    => array('light_default' => '#E8E8E8', 'dark_default' => '#54585E', 'light_help' => pfb_text_html('reports.color.dns_reply_resolver'), 'dark_help' => pfb_text_html('reports.color.dns_reply_resolver'), 'gated' => TRUE, 'safe_read' => FALSE),
 );
 
 foreach ($uni_defaults as $u_type => $u_cfg) {

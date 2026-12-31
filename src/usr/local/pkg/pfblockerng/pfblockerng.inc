@@ -18258,8 +18258,8 @@ function pfb_collect_localhosts() {
 	}
 
 	// Add localhost hostname
-	if (!isset($local_hosts['127.0.0.1'])) {
-		$local_hosts['127.0.0.1'] = strtolower((config_get_path('system/hostname', 'pfSense')) . '.' . (config_get_path('system/domain', 'localdomain')));
+	foreach (['127.0.0.1', '::1'] as $loopback) {
+		$local_hosts[$loopback] ??= strtolower((config_get_path('system/hostname', 'pfSense')) . '.' . (config_get_path('system/domain', 'localdomain')));
 	}
 
 	return $local_hosts;

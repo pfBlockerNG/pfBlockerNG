@@ -57,6 +57,16 @@ final class CoreSettingsDnsOpFirewallTest extends TestCase
 		$this->assertSame('laptop', $clients['192.168.89.30'], 'a DHCP lease');
 	}
 
+	/** Issue #6639: both loopback addresses are the firewall, unless the user names them. */
+	public function testBothLoopbackAddressesHaveTheNameOfTheFirewall(): void
+	{
+		$GLOBALS['config'] = ['system' => ['hostname' => 'FW', 'domain' => 'example.test']];
+		$this->assertSame(['127.0.0.1' => 'fw.example.test', '::1' => 'fw.example.test'], pfb_collect_localhosts());
+
+		$GLOBALS['config']['unbound'] = ['hosts' => [['ip' => '::1', 'descr' => 'Mine']]];
+		$this->assertSame(['::1' => 'mine', '127.0.0.1' => 'fw.example.test'], pfb_collect_localhosts());
+	}
+
 	/** The facts are read every few minutes: a row that names nothing is passed over, and fails neither them nor adds a log line. */
 	public function testRowsThatNameNothingArePassedOver(): void
 	{
@@ -74,7 +84,7 @@ final class CoreSettingsDnsOpFirewallTest extends TestCase
 		try {
 			$clients = (array) pfb_core_firewall_platform()['clients'];
 
-			unset($clients['127.0.0.1']);
+			unset($clients['127.0.0.1'], $clients['::1']);
 			$this->assertSame(['192.168.89.31' => 'laptop', '192.168.89.15' => 'nas', '192.168.89.20' => 'printer', '2001:db8::20' => 'printer'], $clients);
 			$this->assertSame('', file_get_contents($log));
 		} finally {

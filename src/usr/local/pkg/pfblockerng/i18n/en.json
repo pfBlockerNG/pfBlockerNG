@@ -2369,7 +2369,6 @@
 	"reports.chart.style.greyscale": "Grey-Scale",
 	"reports.chart.style.multi": "Multi-Color",
 	"reports.chart.style.twotone": "Two-Tone",
-	"reports.color.dns_reply": "DNS Reply Event color",
 	"reports.color.dns_reply_resolver": "DNS Reply Event color (Resolver only)",
 	"reports.color.dnsbl_block": "DNSBL Block Event color",
 	"reports.color.ip_block": "IP Block Event color",

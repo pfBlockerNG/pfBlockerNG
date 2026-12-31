@@ -2369,7 +2369,6 @@
 	"reports.chart.style.greyscale": "Escala de cinza",
 	"reports.chart.style.multi": "Várias cores",
 	"reports.chart.style.twotone": "Dois tons",
-	"reports.color.dns_reply": "Cor do evento de resposta DNS",
 	"reports.color.dns_reply_resolver": "Cor do evento de resposta DNS (somente resolvedor)",
 	"reports.color.dnsbl_block": "Cor do evento de bloqueio do DNSBL",
 	"reports.color.ip_block": "Cor do evento de bloqueio de IP",
