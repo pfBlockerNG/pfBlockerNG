@@ -495,7 +495,7 @@ func (u *upstream) exchange(ctx context.Context, wire []byte) []byte {
 // ask asks the server over t, at each of addrs in turn: over an encrypted t with a padded query, so that its length does not tell
 // which name it asks for (#6303). A plain server that does not know EDNS is asked again without the OPT record; an encrypted one is not,
 // because the padding is in it.
-// shortcut: nothing is remembered of such a server, so each query to it goes twice, until one is found in use
+// shortcut: nothing is remembered of such a server, so each query to it goes twice or more, until one is found in use
 func (u *upstream) ask(ctx context.Context, t Transport, addrs []netip.Addr, wire []byte) ([]byte, error) {
 	err := errors.New("no address: the bootstrap servers did not resolve the server's name")
 	sent := wire
@@ -513,9 +513,7 @@ func (u *upstream) ask(ctx context.Context, t Transport, addrs []netip.Addr, wir
 			reply = unpadded(reply)
 		}
 		if !t.Encrypted() && knowsNoEDNS(reply) {
-			if again, errAgain := c.exchange(ctx, withoutOPT(bytes.Clone(wire))); errAgain == nil {
-				reply, err = again, nil
-			}
+			reply, err = c.exchange(ctx, withoutOPT(bytes.Clone(wire)))
 		}
 		if err == nil || ctx.Err() != nil {
 			return reply, err

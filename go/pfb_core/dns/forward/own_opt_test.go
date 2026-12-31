@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"net"
 	"net/netip"
 	"slices"
 	"sync/atomic"
@@ -201,18 +202,43 @@ func TestAnErrorWithoutTheQuestionButWithAnOPTRecord(t *testing.T) {
 	}
 }
 
-// Scenario (#6551): the server's error is the answer when it does not answer the query without the OPT record.
-func TestAServersErrorIsKeptWhenItDoesNotAnswerTheSecondQuery(t *testing.T) {
-	server := newPlainServer(t, func(q dnsmessage.Message) dnsmessage.Message {
+// Scenario (#6551): a server that does not answer the query without the OPT record has failed: its error is not the answer, the next server's is.
+func TestTheNextServerIsAskedWhenTheSecondQueryGetsNoAnswer(t *testing.T) {
+	first := newPlainServer(t, func(q dnsmessage.Message) dnsmessage.Message {
 		m := dnsmessage.Message{Header: dnsmessage.Header{ID: q.ID, Response: true, RCode: dnsmessage.RCodeFormatError}, Questions: q.Questions}
 		if len(q.Additionals) == 0 {
 			m.ID++ // not a reply to it
 		}
 		return m
 	})
-	r := newRouter(t, Config{Servers: []Server{{Transport: UDP, Addr: server.addr}}, Timeout: 200 * time.Millisecond}, newClock(), Seams{})
-	if m := ask(t, r, query(t, "www.example.", dnsmessage.TypeA, false, false)); m.RCode != dnsmessage.RCodeFormatError || server.asked.Load() != 2 {
-		t.Errorf("%+v after %d queries, want the server's FORMERR after 2", m, server.asked.Load())
+	second := newPlainServer(t, aRecord("192.0.2.1", 60))
+	r := newRouter(t, Config{Servers: []Server{{Transport: UDP, Addr: first.addr}, {Transport: UDP, Addr: second.addr}}, Timeout: 200 * time.Millisecond}, newClock(), Seams{})
+	if m := ask(t, r, query(t, "www.example.", dnsmessage.TypeA, false, false)); len(m.Answers) != 1 || first.asked.Load() != 2 {
+		t.Errorf("%+v after %d queries to the first server, want the second server's answer after 2", m, first.asked.Load())
+	}
+}
+
+// Scenario (#6551): a reply over TCP that is too short for a DNS header is no reply.
+func TestAReplyOverTCPThatIsTooShortIsNoReply(t *testing.T) {
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	go func() {
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = readFrame(conn)
+			_, _ = conn.Write([]byte{0, 1, 0})
+			_ = conn.Close()
+		}
+	}()
+	r := newRouter(t, Config{Servers: []Server{{Transport: TCP, Addr: netip.MustParseAddrPort(l.Addr().String())}}}, newClock(), Seams{})
+	if got := r.Exchange(t.Context(), query(t, "www.example.", dnsmessage.TypeA, false, false), nil); got != nil {
+		t.Errorf("got %x, want no reply", got)
 	}
 }
 

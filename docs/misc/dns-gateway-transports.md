@@ -380,8 +380,8 @@ EDNS is between two neighbours (RFC 6891 section 6.1.1), so pfB-DNS has an OPT r
 - **A client** that sent a record gets one with the UDP size 1232, its own DO bit, and the server's error code and options. A client that sent none
   gets none (RFC 6891 section 7), and over UDP a reply over 512 bytes is cut, with TC set.
 - **A plain server that does not know EDNS** answers FORMERR or NOTIMP without an OPT record. It is asked again without the record. An encrypted
-  server is not, because the padding is in the record. A server that does not answer a query with the record at all counts as one that
-  does not answer.
+  server is not, because the padding is in the record. A server that does not answer the query with
+  the record, or the second one, has failed: the next server is asked.
 
 Unbound gets the client's query as it is.
 
