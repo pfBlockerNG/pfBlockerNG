@@ -214,7 +214,7 @@ final class SyncPolicyStatusPanelTest extends TestCase
 		$this->assertStringContainsString('<li>' . pfb_sync_stored_text('MaxMind: license key missing') . '</li>', $cell);
 		$this->assertSame(1, substr_count($cell, 'text-danger'));
 
-		$inverted = pfb_sync_effective_findings(['inverted_lists' => [['Invert Source', 'IPv4 group G']]])[0];	// issue #6646
+		$inverted = pfb_sync_effective_findings(['inverted_lists' => [['Invert Source', 'inbound Permit', 'IPv4 group G']]])[0];	// issue #6646
 		$cell     = $this->cell($this->receiverPanel(self::accepting(), NULL, self::findings($inverted, 'MaxMind: license key missing')), 'findings');
 		$this->assertStringContainsString("<li>{$mark}" . htmlspecialchars($inverted, ENT_QUOTES) . '</li>', $cell);
 		$this->assertSame(1, substr_count($cell, 'text-danger'));
