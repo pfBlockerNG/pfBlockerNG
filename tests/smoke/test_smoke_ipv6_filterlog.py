@@ -63,8 +63,9 @@ def v6_deny_list(smoke_vm: SmokeVM) -> h.IpCase:
         pytest.skip("SMOKE_PKG not set — no built .pkg to deploy")
     h.deploy(smoke_vm)
     feed = h.write_local_feed(smoke_vm, "pfb_v6filterlog.txt", f"{NET}\n")
+    # The feed's name is not part of the alias, so a row that shows only the alias does not pass for naming the feed.
     case = h.IpCase(
-        aliasname="pfb_v6filterlog", feed_url=feed, action="Deny_Outbound", family="v6", header="pfb_v6filterlog"
+        aliasname="pfb_v6filterlog", feed_url=feed, action="Deny_Outbound", family="v6", header="pfb_v6listednet"
     )
     h.inject(smoke_vm, case)
     _enable_ip_floating_logged_rule(smoke_vm)
