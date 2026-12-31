@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -19,15 +18,6 @@ import (
 // an error of the test, never a skip.
 
 var lowerHexRE = regexp.MustCompile(`^(?:[0-9a-f]{2})+$`)
-
-// readCorpus decodes testdata/<file> into v, refusing unknown keys and anything after the document.
-func readCorpus(file string, v any) error {
-	data, err := os.ReadFile("testdata/" + file)
-	if err != nil {
-		return err
-	}
-	return decodeCorpus(data, v)
-}
 
 func decodeCorpus(data []byte, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(data))

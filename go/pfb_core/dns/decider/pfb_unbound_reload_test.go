@@ -3,11 +3,8 @@
 package decider
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -23,42 +20,6 @@ func rlQuietLog(t *testing.T) {
 	previous := logOutput
 	logOutput = io.Discard
 	t.Cleanup(func() { logOutput = previous })
-}
-
-// rlModule is a booted module.
-func rlModule(t *testing.T) *pfbUnbound {
-	t.Helper()
-	rlQuietLog(t)
-	m := modMust(t, modIniDir(t, "[MAIN]\npython_enable = true\n"))
-	return m
-}
-
-// rlManifestModule is rlModule over a module directory holding a manifest and its feeds (opManifestModule).
-func rlManifestModule(t *testing.T, main []string, feeds map[string][]string) (*pfbUnbound, string) {
-	t.Helper()
-	rlQuietLog(t)
-	dir := opManifestModule(t, main, feeds)
-	m := modMust(t, dir)
-	return m, dir
-}
-
-// rlWriteFeeds rewrites the manifest and the raw feed files of a module directory.
-func rlWriteFeeds(t *testing.T, dir string, feeds map[string][]string) {
-	t.Helper()
-	rows := []map[string]string{}
-	for name, lines := range feeds {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		rows = append(rows, map[string]string{"raw": name, "feed": name, "group": name, "log_flag": "1", "provenance": "feed"})
-	}
-	manifest, err := json.Marshal(map[string]any{"version": 1, "config": map[string]any{}, "feeds": rows})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "pfb_py_sources.json"), manifest, 0o644); err != nil {
-		t.Fatal(err)
-	}
 }
 
 // --- b. the RAM gate ---

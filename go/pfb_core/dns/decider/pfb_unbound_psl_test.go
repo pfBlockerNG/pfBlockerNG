@@ -97,10 +97,6 @@ func pslNormalizeQueryResult(name string) string {
 	return pslResult(strings.Join(labels, "|"), err)
 }
 
-func pslResolutionRow(r pslResolution) [4]any {
-	return [4]any{r.icannSuffix, r.publicSuffix, r.registrableDomain, r.privateActive}
-}
-
 func TestParsePslRulesPreservesSectionsRulesAndMarkers(t *testing.T) { // test_parser_preserves_sections_rules_and_markers
 	rules := pslMustParse(t, pslResolverAuthority)
 	for _, c := range []struct {

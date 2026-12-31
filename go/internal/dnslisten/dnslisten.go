@@ -250,7 +250,7 @@ func (p *Plan) forwards(s Settings) bool {
 func (f *Facts) SystemServers(s Settings, own, warnings []string) ([]SystemServer, []string) {
 	var servers []SystemServer
 	for _, srv := range f.System.Servers {
-		servers = append(servers, SystemServer{srv.Address, srv.Host})
+		servers = append(servers, SystemServer(srv))
 	}
 	if f.System.AllowOverride && s.SystemTransport() == "udp" {
 		for _, a := range f.System.DynamicServers {

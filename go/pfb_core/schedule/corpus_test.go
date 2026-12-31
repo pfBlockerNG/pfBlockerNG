@@ -136,7 +136,7 @@ type corpusEntry struct {
 }
 
 func (e corpusEntry) entry() Entry {
-	return Entry{ID: e.ID, Cadence: e.Cadence, Enabled: e.Enabled, Override: e.Override}
+	return Entry(e)
 }
 
 // state reads a corpus items object the way the state file holds it.

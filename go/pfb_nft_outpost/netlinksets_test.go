@@ -54,8 +54,7 @@ func TestARefillGivesTheKernelTheFewestRanges(t *testing.T) {
 // end and "..." for a start marked as having none.
 func sentElements(t *testing.T, m netlink.Message) (set string, elements []string) {
 	t.Helper()
-	var each func(kind string, b []byte, f func(typ uint16, b []byte))
-	each = func(kind string, b []byte, f func(uint16, []byte)) {
+	each := func(kind string, b []byte, f func(uint16, []byte)) {
 		ad, err := netlink.NewAttributeDecoder(b)
 		if err != nil {
 			t.Fatalf("the %s: %v", kind, err)

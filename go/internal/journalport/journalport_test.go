@@ -250,7 +250,7 @@ func TestTheLossesAreSaidOnceAMinute(t *testing.T) {
 		if got := log.all(); len(got) != 0 {
 			t.Errorf("logged %q before the minute", got)
 		}
-		time.Sleep(1)
+		time.Sleep(time.Nanosecond)
 		synctest.Wait()
 		if got := log.all(); len(got) != 1 || !strings.HasPrefix(got[0], "3 ") {
 			t.Errorf("logged %q, want the 3 lost entries in one line", got)
@@ -261,7 +261,7 @@ func TestTheLossesAreSaidOnceAMinute(t *testing.T) {
 		if got := log.all(); len(got) != 1 {
 			t.Errorf("logged %q, want no second line within the minute", got)
 		}
-		time.Sleep(1)
+		time.Sleep(time.Nanosecond)
 		synctest.Wait()
 		if got := log.all(); len(got) != 2 || !strings.HasPrefix(got[1], "1 ") {
 			t.Errorf("logged %q, want one more line, with the one entry lost since", got)

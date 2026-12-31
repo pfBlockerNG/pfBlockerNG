@@ -651,7 +651,7 @@ func TestDoHACLAppliesToTheClientTheTrustedFrontEndNames(t *testing.T) {
 	requireRefused(t, query, body)
 
 	viaXFF := newDoHClient(t, addr, m, dohOptions{source: clientAllowed})
-	resp, body = viaXFF.do(viaXFF.get(dnsParam(query), "X-Forwarded-For", clientRefused))
+	_, body = viaXFF.do(viaXFF.get(dnsParam(query), "X-Forwarded-For", clientRefused))
 	requireRefused(t, query, body)
 
 	denied := newDoHClient(t, addr, m, dohOptions{source: clientAllowed})

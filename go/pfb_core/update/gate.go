@@ -442,5 +442,6 @@ func (g *Gate) Stop() {
 		cancel()
 	}
 	g.admit.Lock()
+	//lint:ignore SA2001 the lock is free once the Update has finished
 	g.admit.Unlock()
 }

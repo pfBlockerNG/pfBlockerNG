@@ -22,10 +22,10 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 )
 
-// e2eKillAt makes a worker whose state directory holds the file kill record each boundary it reaches in the file reached
+// This makes a worker whose state directory holds the file kill record each boundary it reaches in the file reached
 // there, and kill itself with SIGKILL at the boundary kill names. It reads e2eWorkerStages to be initialized after it, so
 // that recorder, when set, still runs first.
-var e2eKillAt = func() bool {
+var _ = func() bool {
 	_ = e2eWorkerStages
 	if len(os.Args) != 3 || os.Args[1] != workerArg {
 		return false

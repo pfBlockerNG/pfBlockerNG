@@ -124,7 +124,7 @@ func TestQueryFrameNamesTheTransportOfTheClient(t *testing.T) {
 					done <- clientResult{err: err}
 					return
 				}
-				if _, err := s.Write(framed(wire)); err == nil {
+				if _, err = s.Write(framed(wire)); err == nil {
 					err = s.Close()
 				}
 				if err != nil {

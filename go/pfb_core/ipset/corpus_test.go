@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -873,29 +874,28 @@ func TestCorpusRouting(t *testing.T) {
 // Every op is replayed by exactly one group test: runGroup(t, "<op>", ...) appears once per op in the test sources, so no case
 // is left without a runner and none runs twice.
 func TestEveryOpHasOneGroupTest(t *testing.T) {
-	files, err := parser.ParseDir(token.NewFileSet(), ".", nil, 0)
+	files, err := filepath.Glob("*_test.go")
 	if err != nil {
 		t.Fatal(err)
 	}
 	calls := map[string]int{}
-	for _, pkg := range files {
-		for name, f := range pkg.Files {
-			if !strings.HasSuffix(name, "_test.go") {
-				continue
-			}
-			ast.Inspect(f, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok || len(call.Args) < 2 {
-					return true
-				}
-				if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "runGroup" {
-					if lit, ok := call.Args[1].(*ast.BasicLit); ok {
-						calls[strings.Trim(lit.Value, `"`)]++
-					}
-				}
-				return true
-			})
+	for _, name := range files {
+		f, err := parser.ParseFile(token.NewFileSet(), name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
 		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok || len(call.Args) < 2 {
+				return true
+			}
+			if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "runGroup" {
+				if lit, ok := call.Args[1].(*ast.BasicLit); ok {
+					calls[strings.Trim(lit.Value, `"`)]++
+				}
+			}
+			return true
+		})
 	}
 	for _, op := range corpusOps {
 		if calls[op] != 1 {

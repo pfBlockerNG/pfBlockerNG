@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 )
 
 const (
@@ -22,12 +21,6 @@ const (
 type Command struct {
 	Path string
 	Loop *Loop // nil: the worker runs Path; else the Core Updater loop (issue #4038)
-}
-
-// isDeferral reports whether err, from cmd.Wait, is the program's exit with status 75.
-func isDeferral(err error) bool {
-	var exit *exec.ExitError
-	return errors.As(err, &exit) && exit.ExitCode() == deferredStatus
 }
 
 // scratch is a temp file in dir, with the func that closes and removes it.

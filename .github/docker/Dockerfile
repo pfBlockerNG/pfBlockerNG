@@ -105,6 +105,7 @@ ENV UV_PYTHON_DOWNLOADS=never
 ARG GO_VERSION=1.27.5
 ARG GO_SHA256=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
 ARG GOVULNCHECK_VERSION=v1.11.0
+ARG STATICCHECK_VERSION=v0.8.2
 ARG NODE_VERSION=24.19.0
 ARG NODE_SHA256=14b342e71204f811bde6153be8e04b62aef63c236fef92b55f9c83154b409647
 ARG MARKDOWNLINT_CLI2_VERSION=0.23.2
@@ -169,11 +170,13 @@ RUN set -eu; \
     rm -rf /tmp/gomod; \
     go clean -cache
 
-# govulncheck for the Go vulnerability scan. `go install` checks the module against sum.golang.org;
-# its module cache is a throwaway, so the baked one holds only go/go.mod's modules.
+# govulncheck for the Go vulnerability scan and staticcheck for the Go gate. `go install` checks the modules against
+# sum.golang.org; their module cache is a throwaway, so the baked one holds only go/go.mod's modules.
 RUN set -eu; \
-    GOBIN=/usr/local/bin GOMODCACHE=/tmp/govulncheck-mod go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"; \
-    GOMODCACHE=/tmp/govulncheck-mod go clean -modcache; \
+    export GOBIN=/usr/local/bin GOMODCACHE=/tmp/tools-mod; \
+    go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"; \
+    go install "honnef.co/go/tools/cmd/staticcheck@${STATICCHECK_VERSION}"; \
+    go clean -modcache; \
     go clean -cache
 
 # The job workspace directory belongs to the runner's uid, not root; without this git refuses
@@ -215,6 +218,7 @@ RUN set -eu; \
     python3 -m venv /tmp/v; rm -rf /tmp/v; \
     go version | grep -q " go${GO_VERSION} "; \
     govulncheck -version | grep -qx "Scanner: govulncheck@${GOVULNCHECK_VERSION}"; \
+    staticcheck -version | grep -q "(${STATICCHECK_VERSION#v})$"; \
     [ "$(go env CGO_ENABLED)" = 1 ]; \
     [ "$(node --version)" = "v${NODE_VERSION}" ]; \
     markdownlint-cli2 --help | grep -q "^markdownlint-cli2 v${MARKDOWNLINT_CLI2_VERSION} "; \

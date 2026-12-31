@@ -32,9 +32,6 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 )
 
-// testMaxmindDB is the GeoIP database flag default of the tests: a path that does not exist, so that no test reads the host's.
-const testMaxmindDB = "/nonexistent/pfb-dns-test/GeoLite2-Country.mmdb"
-
 // The test binary doubles as the gateway: the process-level tests start it with a role as its first argument instead of
 // building anything.
 func TestMain(m *testing.M) {
@@ -175,16 +172,6 @@ func fakeEvent(format string, args ...any) {
 	}
 	defer f.Close()
 	fmt.Fprintf(f, format+"\n", args...)
-}
-
-// readEvents is the lines of an events file, in the order the processes wrote them.
-func readEvents(t *testing.T, path string) []string {
-	t.Helper()
-	b, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
 }
 
 // gatewayProcess is the gateway as its own process with its stderr read line by line.

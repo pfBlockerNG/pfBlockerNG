@@ -357,8 +357,8 @@ def test_the_go_quality_canary_declares_the_baked_go() -> None:
     workflow = (_WORKFLOWS / "test.yml").read_text(encoding="utf-8")
     directives = re.findall(r"module canary\\n\\ngo (\d+\.\d+\.\d+)\\n", workflow)
 
-    # Floor: one go.mod printf per canary module (gofmt, failing test); fewer means the printf moved.
-    assert len(directives) >= 2, f"test.yml's go-quality canary go.mod printfs moved: found {directives}"
+    # Floor: one go.mod printf per canary module (gofmt, staticcheck, failing test); fewer means the printf moved.
+    assert len(directives) >= 3, f"test.yml's go-quality canary go.mod printfs moved: found {directives}"
     assert set(directives) == {_image_pin("GO_VERSION")}, (
         f"test.yml's go-quality canary declares go {directives}, the ci image bakes {_image_pin('GO_VERSION')}"
     )
@@ -376,6 +376,13 @@ def test_the_contributing_go_row_names_the_pinned_govulncheck() -> None:
     assert len(rows) == 1, f"CONTRIBUTING.md's Go row moved: {rows}"
     named = re.findall(r"govulncheck (v\d+\.\d+\.\d+)", rows[0])
     assert named == [_image_pin("GOVULNCHECK_VERSION")], f"CONTRIBUTING.md's Go row names govulncheck {named}"
+
+
+def test_the_ci_image_has_the_staticcheck_that_the_gate_pins() -> None:
+    """scripts/staticcheck.sh runs the installed staticcheck only when it is its own version: with another one in the
+    image, every CI run would fetch the tool."""
+    script = (_WORKFLOWS.parents[1] / "scripts" / "staticcheck.sh").read_text(encoding="utf-8")
+    assert re.findall(r"^version=(\S+)$", script, re.M) == [_image_pin("STATICCHECK_VERSION")]
 
 
 def _version(text: str) -> tuple[int, ...]:
