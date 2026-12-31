@@ -93,7 +93,7 @@ translate `en.json`; [interface-texts.md](interface-texts.md) says how to add a 
 | --- | --- | --- | --- |
 | Update | The run that downloads the feeds, builds the lists and applies saved changes. | A new version of the package, which is on **Software**. | `general.apply` |
 | Force Download, Process Again | Download again, or process all lists again, although nothing seems to have changed. | Using force against an error. | `update.download.help.fails` |
-| Download once | A feed that is downloaded once and then kept. | A download that is started by hand. | `feed.state.help.hold` |
+| Download once | A feed that is downloaded once and then kept. | A download that is started by hand. | `feed.state.hold` |
 | Certificate check | Whether the server of a feed proves with its certificate that it is the right one. | A check of the feed's content. | `feed.skip_cert.label` |
 | Event | One entry of a report: a block, a permit, a match or a DNS reply. | An appointment. | `reports.event.ip_block` |
 | Alerts | The report of the latest events. | A warning that is sent. | `dnsbl.block_log.help` |

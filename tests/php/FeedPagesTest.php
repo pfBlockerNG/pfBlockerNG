@@ -1610,7 +1610,7 @@ final class FeedPagesTest extends TestCase
 		$this->assertSame($texts('option'), $texts('.infoblock > ul > li > strong:first-child'));
 		$this->assertCount(2, $texts('.infoblock li'));
 		$mode->querySelector('.infoblock')->remove();
-		$this->assertStringContainsString('Default: Normal.', $mode->textContent, 'what stays visible');
+		$this->assertMatchesRegularExpression('~When the feed is downloaded\.\s+Default: Normal\.~', $mode->textContent, 'what stays visible');
 	}
 
 	/** Issue #6731: the help of Format has one item for each choice that the menu of the tab has, in its order and under its name. */
