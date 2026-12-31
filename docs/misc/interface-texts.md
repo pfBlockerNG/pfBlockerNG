@@ -17,6 +17,8 @@ them. The pages are converted one after the other: a page that still calls `gett
 - Core says why it refuses a setting with a code and its values ([core-api-protocol.md](core-api-protocol.md#codes-of-the-settings-checks)).
   `pfb_core_reason_text()` has the text of each code that a save of a page can cause; `tests/php/CoreReasonTextTest.php` lists the others, which stay
   in Core's English, and refuses a new code that is in neither place.
+- Background jobs store what the panels of the Sync page show (findings, and why a receive, an apply or a send failed) in English. The page looks up
+  its text by the stored sentence in `pfb_sync_stored_text()`. A new or changed sentence needs its row there.
 - **Firewall** in a page title is a menu of pfSense, which pfSense translates: it stays `gettext('Firewall')`.
 
 ## Use a text

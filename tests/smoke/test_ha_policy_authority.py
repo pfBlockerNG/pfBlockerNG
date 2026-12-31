@@ -127,7 +127,6 @@ from .ui.test_sync_status_panels import (
     _receiver,
     _sender,
     assert_row,
-    php_escape,
     render_sync_page,
     sender_rows,
 )
@@ -413,6 +412,7 @@ def test_invalid_payload_is_refused_whole(ha_pair: HaPair, baseline: Baseline, u
     assert_sent(sync, "manual", digest)
     last = refused(sync)
     reason = f"pfb_sync_policy_merge: invalid incoming value at {GROUPS_V4}/*/{first + 1}"
+    told = f"the received value at {GROUPS_V4}/*/{first + 1} is not valid"  # what the page makes of it
     assert last.get("reason") == reason, f"B's refusal reason: expected {reason!r}, got {last.get('reason')!r}"
     after = node_state(b)
     assert after.installedpackages_sha256 == before.installedpackages_sha256, (
@@ -439,7 +439,7 @@ def test_invalid_payload_is_refused_whole(ha_pair: HaPair, baseline: Baseline, u
 
     with guest_webui(b) as ui_b:
         receiver = _receiver(render_sync_page(b, ui_b))
-    assert_row(receiver, "receive", f"{TIME} {DASH} refused: {re.escape(php_escape(reason))}")
+    assert_row(receiver, "receive", f"{TIME} {DASH} refused: {re.escape(told)}")
     assert_row(receiver, "incoming", DASH)
     assert_row(receiver, "accepted", DASH)
     assert_row(receiver, "apply", "no apply record")

@@ -20920,6 +20920,71 @@ function pfb_sync_send_record(array $attempts, string $dbdir, array $io = array(
 	return $published;
 }
 
+/**
+ * Issue #6405: the text of a sentence that a background job stored for the panels of the Sync page. They are stored in English, and the log
+ * and the notice have some of them, so a new sentence needs a row here. What is not known, of a newer version for example, is shown as it is stored.
+ */
+function pfb_sync_stored_text(string $stored): string {
+	if (str_contains($stored, ' | ')) {	// the checks of a target
+		return implode(' | ', array_map('pfb_sync_stored_text', explode(' | ', $stored)));
+	}
+	if (str_starts_with($stored, PFB_SYNC_OPEN_PERMIT)) {	// issue #6595
+		$entry = substr($stored, strlen(PFB_SYNC_OPEN_PERMIT));
+		if (preg_match('/^(IPv[46]) group (.*)$/Ds', $entry, $m) === 1) {
+			return pfb_text('sync.finding.open_permit.group', ['family' => $m[1], 'group' => $m[2]]);
+		}
+		$continent = match ($entry) {
+			'GeoIP Top Spammers'        => pfb_text('tab.geoip.top_spammers'),
+			'GeoIP Africa'              => pfb_text('tab.geoip.africa'),
+			'GeoIP Antarctica'          => pfb_text('tab.geoip.antarctica'),
+			'GeoIP Asia'                => pfb_text('tab.geoip.asia'),
+			'GeoIP Europe'              => pfb_text('tab.geoip.europe'),
+			'GeoIP North America'       => pfb_text('tab.geoip.north_america'),
+			'GeoIP Oceania'             => pfb_text('tab.geoip.oceania'),
+			'GeoIP South America'       => pfb_text('tab.geoip.south_america'),
+			'GeoIP Proxy and Satellite' => pfb_text('tab.geoip.proxy_and_satellite'),
+			default                     => '',
+		};
+		return $continent === '' ? $stored : pfb_text('sync.finding.open_permit.continent', ['continent' => $continent]);
+	}
+	$value = '';
+	if (preg_match('/^(GeoIP: |ASN: |Header skipped as reserved: |Blacklist |pfb_sync_\w+: invalid (?:incoming|current) value (?:at|in) )(.+?)( token missing|: username or password missing|)$/D', $stored, $m) === 1) {
+		$value = $m[2];
+	}
+	return match ($value === '' ? $stored : "{$m[1]}*{$m[3]}") {
+		'MaxMind: license key missing'     => pfb_text('sync.finding.maxmind_key'),
+		'MaxMind: account ID missing'      => pfb_text('sync.finding.maxmind_account'),
+		'GeoIP: * token missing'           => pfb_text('sync.finding.geoip_token', ['provider' => $value]),
+		'ASN: * token missing'             => pfb_text('sync.finding.asn_token', ['provider' => $value]),
+		'TOP1M: provider token missing'    => pfb_text('sync.finding.top1m_token'),
+		'Header skipped as reserved: *'    => pfb_text('sync.finding.reserved_name', ['feed' => $value]),
+		'Blacklist *: username or password missing' => pfb_text('sync.finding.category_login', ['provider' => $value]),
+		'Policy changed locally since the last accepted receive' => pfb_text('sync.finding.changed_locally'),
+		'syncscope is not policy'          => pfb_text('sync.refused.scope'),
+		'pfb_sync_policy_merge: invalid incoming value at *', 'pfb_sync_incoming_now: invalid incoming value in *'
+			=> pfb_text('sync.refused.received_value', ['path' => $value]),
+		'pfb_sync_policy_merge: invalid current value at *' => pfb_text('sync.refused.stored_value', ['path' => $value]),
+		'pfb_sync_incoming_block: invalid incoming value for the logging of blocked names' => pfb_text('sync.refused.block_logging'),
+		'DNSBL accounting or reload not confirmed; pending changes kept' => pfb_text('sync.apply.dnsbl_reload'),
+		'firewall reload not confirmed; pending changes kept' => pfb_text('sync.apply.firewall_reload'),
+		'a resource was not applied; pending changes kept' => pfb_text('sync.apply.part'),
+		'a table outside the request was not applied; pending changes kept' => pfb_text('sync.apply.table'),
+		'the result line could not be written; pending changes kept' => pfb_text('sync.apply.result'),
+		'no response from the XMLRPC client' => pfb_text('sync.failed.no_answer'),
+		'authentication failed'            => pfb_text('sync.failed.authentication'),
+		'the peer returned an XMLRPC fault' => pfb_text('sync.failed.fault'),
+		'timeout'                          => pfb_text('sync.failed.timeout'),
+		'TLS error'                        => pfb_text('sync.failed.tls'),
+		'connection error'                 => pfb_text('sync.failed.connection'),
+		'transport error'                  => pfb_text('sync.failed.transport'),
+		'Password parameter missing.'      => pfb_text('sync.failed.no_password'),
+		'Mis-configured Target IP/Host address.' => pfb_text('sync.failed.host'),
+		'Mis-configured Target Port setting.' => pfb_text('sync.failed.port'),
+		'pfSense HA sync'                  => pfb_text('sync.sender.target.ha'),
+		default                            => $stored,
+	};
+}
+
 /*
  * The Sync page's receiver panel: only what this node recorded when a peer sent it a policy. '' without a
  * receive record, so a peer that never sent one (or cannot) is never labeled accepted. The apply record has
@@ -20938,7 +21003,7 @@ function pfb_sync_receiver_panel(array $receive, ?bool $drift, array $findings, 
 	$when = static fn (mixed $time): string => is_int($time) ? date('Y-m-d H:i:s', $time) : pfb_text('sync.panel.unknown_time');
 	$ul   = static fn (array $escaped): string => '<ul><li>' . implode('</li><li>', $escaped) . '</li></ul>';
 	$strs = static fn (mixed $values): array => array_values(array_filter(is_array($values) ? $values : array(), 'is_string'));
-	$why  = static fn (mixed $reason): string => is_string($reason) ? $reason : '';	// as recorded, in English like the log line
+	$why  = static fn (mixed $reason): string => is_string($reason) ? pfb_sync_stored_text($reason) : '';
 
 	$received = match ($last['outcome'] ?? NULL) {
 		'changed'   => pfb_text_html('sync.receiver.received.changed'),
@@ -20992,7 +21057,7 @@ function pfb_sync_receiver_panel(array $receive, ?bool $drift, array $findings, 
 			NULL    => pfb_text_html('sync.receiver.drift.unknown'),
 		}),
 		'findings' => array(pfb_text_html('sync.receiver.findings.label'), $found === array() ? pfb_text_html('sync.receiver.findings.none') : $ul(array_map(
-			static fn (string $line): string => (str_starts_with($line, PFB_SYNC_OPEN_PERMIT) ? '<span class="text-danger">' . pfb_text_html('common.warning') . '</span> ' : '') . $e($line), $found))),
+			static fn (string $line): string => (str_starts_with($line, PFB_SYNC_OPEN_PERMIT) ? '<span class="text-danger">' . pfb_text_html('common.warning') . '</span> ' : '') . $e(pfb_sync_stored_text($line)), $found))),
 		'copied'   => array(pfb_text_html('sync.receiver.copied.label'), $objects === array() ? pfb_text_html('sync.receiver.copied.none') : $ul($objects)),
 	);
 
@@ -21019,12 +21084,13 @@ function pfb_sync_sender_panel(array $send): string {
 		$error  = $attempt['error'] ?? NULL;
 		$result = match ($attempt['outcome'] ?? NULL) {
 			'sent'   => pfb_text_html('sync.sender.sent'),
-			'failed' => is_string($error) && $error !== '' ? pfb_text_html('sync.sender.failed.reason', array('reason' => $error)) : pfb_text_html('sync.sender.failed'),
+			'failed' => is_string($error) && $error !== '' ? pfb_text_html('sync.sender.failed.reason', array('reason' => pfb_sync_stored_text($error))) : pfb_text_html('sync.sender.failed'),
 			'handed' => pfb_text_html('sync.sender.handed'),
 			default  => pfb_text_html('sync.sender.unknown'),
 		};
 		$digest = $attempt['digest'] ?? NULL;
-		$rows  .= '<tr><td>' . $e($attempt['target'] ?? NULL) . '</td><td>'
+		$target = $attempt['target'] ?? NULL;
+		$rows  .= '<tr><td>' . $e(is_string($target) ? pfb_sync_stored_text($target) : NULL) . '</td><td>'
 		    . (is_int($attempt['time'] ?? NULL) ? date('Y-m-d H:i:s', $attempt['time']) : pfb_text_html('sync.panel.unknown_time')) . '</td><td>'
 		    . (is_string($digest) && $digest !== '' ? $e($digest) : pfb_text_html('sync.sender.no_digest')) . "</td><td>{$result}</td></tr>";
 	}
