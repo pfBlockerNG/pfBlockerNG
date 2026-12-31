@@ -32,13 +32,6 @@ func leaveReceipt(t *testing.T, receipt string) (logPath string, held *os.File) 
 	return logPath, held
 }
 
-func setBriefHold(t *testing.T, d time.Duration) {
-	t.Helper()
-	old := briefHold
-	briefHold = d
-	t.Cleanup(func() { briefHold = old })
-}
-
 // afterItWaits releases held once call, which runs fn, sleeps between two tries for the lock, and returns fn's error. It reads the
 // goroutines' stacks, never the elapsed time: the deadline only salvages a stuck run. A call that does not wait fails the test.
 func afterItWaits(t *testing.T, held *os.File, call string, fn func() error) error {
@@ -69,12 +62,11 @@ func TestAHoldAndAStartWaitForABriefHolderOfTheLock(t *testing.T) {
 	for _, receipt := range []string{"recorded", "none"} {
 		for _, call := range []string{"Hold", "Start"} {
 			t.Run(call+", receipt "+receipt, func(t *testing.T) {
-				setBriefHold(t, time.Minute)
 				logPath, held := leaveReceipt(t, receipt)
 				ran := make(chan struct{}, 1)
 				note := func() error { ran <- struct{}{}; return nil }
 				g := New(logPath, nil, nil)
-				g.Admit = (&Command{Path: "/bin/true"}).Admit
+				g.Admit = (&Command{Path: "/bin/true", briefHold: time.Minute}).Admit
 				g.run = func(ctx context.Context, _ Request, _ *os.File) (Result, error) { return Result{}, note() }
 				t.Cleanup(g.Stop)
 				err := afterItWaits(t, held, "(*Command).Admit", func() error {
@@ -95,11 +87,10 @@ func TestAHoldAndAStartWaitForABriefHolderOfTheLock(t *testing.T) {
 // issue #4395: a poll that reads the receipt as the Update's own completion records it, or a worker that is about to exit, does not
 // keep the result out of the schedule.
 func TestARecoveryWaitsForABriefHolderOfTheLock(t *testing.T) {
-	setBriefHold(t, time.Minute)
 	logPath, held := leaveReceipt(t, "unrecorded")
 	recorded := 0
-	err := afterItWaits(t, held, "update.Recover", func() error {
-		return Recover(logPath, func(int64, map[string]int64, Result, error) error { recorded++; return nil })
+	err := afterItWaits(t, held, "update.recoverWithin", func() error {
+		return recoverWithin(time.Minute, logPath, func(int64, map[string]int64, Result, error) error { recorded++; return nil })
 	})
 	if state, readErr := readWorkerState(logPath + ".status"); err != nil || recorded != 1 || readErr != nil || !state.Settled {
 		t.Errorf("Recover once the brief holder is gone = %v, recorded %d times, receipt %+v (%v); want it recorded once", err, recorded, state, readErr)
@@ -109,10 +100,9 @@ func TestARecoveryWaitsForABriefHolderOfTheLock(t *testing.T) {
 // issue #4395: before the first Update there is no receipt. A poll in the moment a recovery holds the lock is answered that no Update
 // ran, once the lock is free, and does not fail: the Update page would stop polling.
 func TestAViewBeforeTheFirstUpdateWaitsForABriefHolderOfTheLock(t *testing.T) {
-	setBriefHold(t, time.Minute)
 	logPath, held := leaveReceipt(t, "none")
 	g := New(logPath, nil, nil)
-	g.Admit = (&Command{Path: "/bin/true"}).Admit
+	g.Admit, g.briefHold = (&Command{Path: "/bin/true"}).Admit, time.Minute
 	t.Cleanup(g.Stop)
 	var view View
 	err := afterItWaits(t, held, "(*Gate).View", func() (err error) { view, err = g.View(0, 0); return err })
@@ -125,12 +115,12 @@ func TestAViewBeforeTheFirstUpdateWaitsForABriefHolderOfTheLock(t *testing.T) {
 func TestAnAdmissionNamesWhyTheLockStaysHeld(t *testing.T) {
 	for receipt, want := range map[string]error{"recorded": ErrRunning, "none": ErrRunning, "unrecorded": ErrRecoveryRequired} {
 		t.Run(receipt, func(t *testing.T) {
-			setBriefHold(t, 0)
+			brief := time.Nanosecond
 			if receipt == "unrecorded" {
-				setBriefHold(t, time.Hour) // this answer never waits: the recovery may need a lock that the caller holds
+				brief = time.Hour // this answer never waits: the recovery may need a lock that the caller holds
 			}
 			logPath, _ := leaveReceipt(t, receipt)
-			if a, err := (&Command{Path: "/bin/true"}).Admit(logPath); !errors.Is(err, want) {
+			if a, err := (&Command{Path: "/bin/true", briefHold: brief}).Admit(logPath); !errors.Is(err, want) {
 				a.Close()
 				t.Errorf("Admit with the receipt %s and the lock held = %v, want %v", receipt, err, want)
 			}

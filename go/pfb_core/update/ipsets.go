@@ -902,7 +902,7 @@ func writeList(path, text string) error {
 	if sameContent(path, []byte(text)) {
 		return nil
 	}
-	staged, err := stageFile(path, []byte(text))
+	staged, err := realOperations().stageFile(path, []byte(text))
 	if err != nil {
 		return err
 	}

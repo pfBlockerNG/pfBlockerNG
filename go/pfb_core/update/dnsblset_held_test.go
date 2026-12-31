@@ -34,9 +34,8 @@ func newRAMBox(t *testing.T, room int, groups ...any) *ramBox {
 	b := &ramBox{DNSBLSet: dnsblTree(t), t: t, room: room, groups: groups}
 	b.Snapshot = filepath.Join(t.TempDir(), "dnsbl.snapshot")
 	b.Log = &b.log
-	real := checkRAM
-	t.Cleanup(func() { checkRAM = real })
-	checkRAM = func(set dnsbl.Set, _, _ map[string]any, policies ...decider.Policies) error {
+	b.ops = realOperations()
+	b.ops.checkRAM = func(set dnsbl.Set, _, _ map[string]any, policies ...decider.Policies) error {
 		b.checks++
 		sets, entries := []dnsbl.Set{set}, len(set.Top1m)
 		for _, l := range policies[0].Layers {
@@ -136,6 +135,7 @@ func on(name string) map[string]any { return dnsblFeed(name, "enabled", "deny") 
 // and the other goes out;
 // WHEN the box has the room, THEN the next build has the new list, though no feed changed, and nothing waits.
 func TestTheFeedThatOutgrewTheRAMWaitsAndTheOthersGoOut(t *testing.T) {
+	t.Parallel()
 	b := newRAMBox(t, 100, dnsblGroup("G", "unbound", "", on("Big"), on("Other")))
 	staged(t, b.DNSBLSet, "Big", names("big", 10)...)
 	staged(t, b.DNSBLSet, "Other", names("other", 10)...)
@@ -168,6 +168,7 @@ func TestTheFeedThatOutgrewTheRAMWaitsAndTheOthersGoOut(t *testing.T) {
 
 // The feed that grew the most waits first, not the largest one, then the next until the rest fits; a feed that did not grow never waits.
 func TestTheFeedsThatGrewTheMostWait(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		room       int
 		wait       []string
@@ -198,6 +199,7 @@ func TestTheFeedsThatGrewTheMostWait(t *testing.T) {
 
 // A feed that was never published has no last list: it is left out, and its group stays in use, with no entry. A Custom Source never waits.
 func TestANewFeedThatDoesNotFitIsLeftOutAndACustomSourceNeverWaits(t *testing.T) {
+	t.Parallel()
 	group := dnsblGroup("G", "unbound", "", on("Other"))
 	b := newRAMBox(t, 100, group, dnsblGroup("Fresh", "unbound", "", on("New")))
 	staged(t, b.DNSBLSet, "Other", names("other", 10)...)
@@ -222,6 +224,7 @@ func TestANewFeedThatDoesNotFitIsLeftOutAndACustomSourceNeverWaits(t *testing.T)
 // When not even the last lists fit, the build is refused as a whole and the snapshot stays. The feeds keep the last lists that were in use, so
 // that a later build still knows which one grew.
 func TestLastListsThatDoNotFitRefuseTheBuildAndStayTheLast(t *testing.T) {
+	t.Parallel()
 	group := dnsblGroup("G", "unbound", "", on("Big"), on("Other"))
 	b := newRAMBox(t, 100, group)
 	staged(t, b.DNSBLSet, "Big", names("big", 10)...)
@@ -250,6 +253,7 @@ func TestLastListsThatDoNotFitRefuseTheBuildAndStayTheLast(t *testing.T) {
 
 // A feed that Baseline and a Group Policy use counts for both, and waits for both.
 func TestAFeedWaitsForEveryLayer(t *testing.T) {
+	t.Parallel()
 	b := newRAMBox(t, 100, dnsblGroup("Games", "unbound", "", on("Shared")), dnsblGroup("Ads", "unbound", "", on("Other")))
 	b.client = clientSettings(t, `{"id":"p.kids","name":"Kids","enabled":true,"userGroups":[{"group":"g"}],"dnsblGroups":[{"group":"Games"}]}`)["policy/clients"]
 	staged(t, b.DNSBLSet, "Shared", names("shared", 10)...)
@@ -266,6 +270,7 @@ func TestAFeedWaitsForEveryLayer(t *testing.T) {
 
 // What the publication leaves out does not count: repeats, also in the TOP1M list, and rows that the store cannot hold, which are still reported.
 func TestRowsThatAreNotPublishedDoNotMakeAFeedWait(t *testing.T) {
+	t.Parallel()
 	b := newRAMBox(t, 60, dnsblGroup("G", "unbound", "", on("Ads")))
 	b.top1m = true
 	touch(t, b.Top1m, strings.Repeat(strings.Join(names("top", 10), "\n")+"\n", 3))
@@ -278,6 +283,7 @@ func TestRowsThatAreNotPublishedDoNotMakeAFeedWait(t *testing.T) {
 
 // Two feeds of one name share one list, which has the rows of both and waits as one.
 func TestFeedsOfOneNameWaitTogether(t *testing.T) {
+	t.Parallel()
 	set := dnsbl.Set{Feeds: []dnsbl.Feed{{Name: "Ads", Group: "DNSBL_A", Rows: names("a", 30)}, {Name: "Other", Group: "DNSBL_A", Rows: names("o", 10)},
 		{Name: "Ads", Group: "DNSBL_B", Rows: names("b", 30)}}}
 	b := newRAMBox(t, 70)
@@ -294,6 +300,7 @@ func TestFeedsOfOneNameWaitTogether(t *testing.T) {
 
 // Many feeds that grew take few checks: each reads every list.
 func TestManyGrownFeedsTakeFewChecks(t *testing.T) {
+	t.Parallel()
 	var feeds []map[string]any
 	for i := range 60 {
 		feeds = append(feeds, on(fmt.Sprintf("F%02d", i)))
@@ -309,9 +316,10 @@ func TestManyGrownFeedsTakeFewChecks(t *testing.T) {
 
 // An error of the check other than the RAM's holds no feed back: the snapshot's build reports it.
 func TestACheckThatFailsHoldsNoFeedBack(t *testing.T) {
+	t.Parallel()
 	b := newRAMBox(t, 100, dnsblGroup("G", "unbound", "", on("Ads")))
 	staged(t, b.DNSBLSet, "Ads", "ads.example")
-	checkRAM = func(dnsbl.Set, map[string]any, map[string]any, ...decider.Policies) error {
+	b.ops.checkRAM = func(dnsbl.Set, map[string]any, map[string]any, ...decider.Policies) error {
 		return errors.New("no figure")
 	}
 	if out := b.build(); len(waiting(out)) != 0 {

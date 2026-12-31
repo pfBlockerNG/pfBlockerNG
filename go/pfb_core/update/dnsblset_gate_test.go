@@ -99,16 +99,17 @@ func TestAFeedIdentityFieldOfTheWrongTypeRefusesTheBuild(t *testing.T) {
 // WHEN removing a stale feed's file fails THEN its parsed rows stay, removed last, so the next Update finds the feed again,
 // removes the rest and raises the issue.
 func TestAFailedCleanupLeavesTheFeedToTheNextUpdate(t *testing.T) {
+	t.Parallel()
 	s, settings := sideListTree(t) // Old is staged and no longer configured
 	touch(t, filepath.Join(s.FeedDir, "Old.parsed.v4.ip"), "192.0.2.7\n")
 	failing := filepath.Join(s.FeedDir, "Old.parsed.v4.ip")
-	dnsblRemove = func(name string) error {
+	s.ops = realOperations()
+	s.ops.remove = func(name string) error {
 		if name == failing {
 			return errors.New("injected removal failure")
 		}
 		return os.Remove(name)
 	}
-	t.Cleanup(func() { dnsblRemove = os.Remove })
 	if _, err := s.Build(context.Background(), DNSBLInput{Settings: settings}); err == nil {
 		t.Fatal("the removal failed: no error")
 	}
@@ -116,7 +117,7 @@ func TestAFailedCleanupLeavesTheFeedToTheNextUpdate(t *testing.T) {
 		t.Fatalf("Old's parsed rows after a failed cleanup: %v, want kept", err)
 	}
 
-	dnsblRemove = os.Remove
+	s.ops = nil
 	out, err := s.Build(context.Background(), DNSBLInput{Settings: settings})
 	if err != nil {
 		t.Fatal(err)
@@ -132,16 +133,17 @@ func TestAFailedCleanupLeavesTheFeedToTheNextUpdate(t *testing.T) {
 // WHEN a stale feed's file cannot be inspected (an error other than its absence) THEN the build fails before the parsed rows
 // are touched, so the next Update finds the feed again and removes every file.
 func TestAFileTheCleanupCannotInspectLeavesTheFeedToTheNextUpdate(t *testing.T) {
+	t.Parallel()
 	s, settings := sideListTree(t) // Old is staged and no longer configured
 	touch(t, filepath.Join(s.FeedDir, "Old.orig"), "raw\n")
 	failing := filepath.Join(s.FeedDir, "Old.orig")
-	dnsblLstat = func(name string) (fs.FileInfo, error) {
+	s.ops = realOperations()
+	s.ops.lstat = func(name string) (fs.FileInfo, error) {
 		if name == failing {
 			return nil, fs.ErrPermission
 		}
 		return os.Lstat(name)
 	}
-	t.Cleanup(func() { dnsblLstat = os.Lstat })
 	if _, err := s.Build(context.Background(), DNSBLInput{Settings: settings}); !errors.Is(err, fs.ErrPermission) {
 		t.Fatalf("the file cannot be inspected: %v, want that error", err)
 	}
@@ -151,7 +153,7 @@ func TestAFileTheCleanupCannotInspectLeavesTheFeedToTheNextUpdate(t *testing.T) 
 		}
 	}
 
-	dnsblLstat = os.Lstat
+	s.ops = nil
 	out, err := s.Build(context.Background(), DNSBLInput{Settings: settings})
 	if err != nil {
 		t.Fatal(err)

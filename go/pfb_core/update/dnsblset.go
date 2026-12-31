@@ -39,6 +39,7 @@ type DNSBLSet struct {
 	// writes none.
 	Snapshot string
 	Log      io.Writer // the Update log's lines: a feed's regex cost warning; nil discards
+	ops      *operations
 }
 
 // DNSBLInput is what one Update hands the DNSBL build.
@@ -71,9 +72,6 @@ type dnsblSource struct {
 	// stem names its files in FeedDir: that of the feedset.List, which each of its groups reads
 	stem string
 }
-
-// dnsblRemove removes, and dnsblLstat inspects, a file of the removed-list cleanup: a test's fault seams.
-var dnsblRemove, dnsblLstat = os.Remove, os.Lstat
 
 // dnsblipList is a DNSBLIP list Build writes once every step that can fail has passed.
 type dnsblipList struct {
@@ -199,7 +197,7 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 		if s.Snapshot != "" {
 			waiting, tooLarge = s.fitRAM(in.Settings, &set, dropped)
 		}
-		res, err := publishDNSBL(s.Store, set)
+		res, err := dnsbl.Publish(s.Store, set)
 		if err != nil {
 			return out, err
 		}
@@ -445,6 +443,7 @@ func (s DNSBLSet) cleanup(feeds []dnsblSource, held []*feedset.List) ([]string, 
 	if err != nil {
 		return nil, err
 	}
+	ops := s.ops.orReal()
 	var removed []string
 	for _, p := range parsed {
 		name := strings.TrimSuffix(filepath.Base(p), ".parsed.ndjson")
@@ -457,14 +456,14 @@ func (s DNSBLSet) cleanup(feeds []dnsblSource, held []*feedset.List) ([]string, 
 		}
 		files = append(slices.DeleteFunc(files, func(f string) bool { return f == p }), p)
 		for _, f := range files {
-			info, err := dnsblLstat(f)
+			info, err := ops.lstat(f)
 			if errors.Is(err, fs.ErrNotExist) || err == nil && info.IsDir() {
 				continue
 			}
 			if err != nil { // before the parsed rows, which come last: the next Update finds the feed again
 				return removed, err
 			}
-			if err := dnsblRemove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			if err := ops.remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return removed, err
 			}
 		}
@@ -579,7 +578,7 @@ func (s DNSBLSet) writeDNSBLIP(lists []dnsblipList) ([]GeoSet, error) {
 	for _, l := range lists {
 		l.set.Changed = !sameContent(l.set.Path, l.body)
 		if l.set.Changed {
-			staged, err := stageFile(l.set.Path, l.body)
+			staged, err := s.ops.orReal().stageFile(l.set.Path, l.body)
 			if err != nil {
 				return sets, err
 			}

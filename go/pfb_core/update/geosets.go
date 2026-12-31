@@ -37,6 +37,7 @@ type GeoSets struct {
 	// GeoIPChanged: stage 5's conversion changed the country lists (ExtrasOutcome.GeoIPChanged): every set is rebuilt.
 	GeoIPChanged bool
 	Log          io.Writer // the main log: a country list that cannot be read is logged; nil discards
+	ops          *operations
 }
 
 // GeoSet is one continent set Build visited.
@@ -59,15 +60,6 @@ var ErrNoCountryData = errors.New("the country folder holds no country data")
 // isoCode is the projection's country code pattern (docs/misc/core-api-protocol.md, feeds/geoip): only such a code is
 // joined into a path.
 var isoCode = regexp.MustCompile(`^(A[12]_)?[A-Z][A-Z0-9](_rep)?$`)
-
-// geoRename publishes a staged file: a test seam for a rename that fails.
-var geoRename = os.Rename
-
-// geoWrite writes a staged set: a test seam for a disk without room.
-var geoWrite = func(f *os.File, b []byte) error {
-	_, err := f.Write(b)
-	return err
-}
 
 // continents are the GeoIP continents in the package's order ($pfb['continents']).
 var continents = []string{"pfB_Top", "pfB_Africa", "pfB_Antarctica", "pfB_Asia", "pfB_Europe", "pfB_NAmerica", "pfB_Oceania",
@@ -173,6 +165,7 @@ func (g GeoSets) build(s GeoSet, isos []string, suffix string) (bool, error) {
 	if !g.Force && !g.GeoIPChanged && sameContent(orig, body) && sameContent(s.Path, body) {
 		return false, nil
 	}
+	ops := g.ops.orReal()
 	var staged []string
 	defer func() {
 		for _, p := range staged {
@@ -180,14 +173,14 @@ func (g GeoSets) build(s GeoSet, isos []string, suffix string) (bool, error) {
 		}
 	}()
 	for _, target := range []string{s.Path, orig} {
-		p, err := stageFile(target, body)
+		p, err := ops.stageFile(target, body)
 		if err != nil {
 			return false, err
 		}
 		staged = append(staged, p)
 	}
 	for i, target := range []string{s.Path, orig} {
-		if err := geoRename(staged[i], target); err != nil {
+		if err := ops.rename(staged[i], target); err != nil {
 			return false, err
 		}
 	}
@@ -202,12 +195,12 @@ func sameContent(path string, body []byte) bool {
 }
 
 // stageFile writes body to a new file of mode 0644 beside target, synced, and returns its name.
-func stageFile(target string, body []byte) (string, error) {
+func (o *operations) stageFile(target string, body []byte) (string, error) {
 	f, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+".*")
 	if err != nil {
 		return "", err
 	}
-	err = geoWrite(f, body)
+	err = o.write(f, body)
 	if err == nil {
 		err = f.Chmod(0o644)
 	}
@@ -237,7 +230,7 @@ func rows(v any) []map[string]any {
 }
 
 // geoCatalogMax is the largest geo-catalog body: the Outpost's PFB_GEOIP_CATALOG_MAX (pfblockerng_geoip.inc), 16 MiB.
-var geoCatalogMax = 16 << 20
+const geoCatalogMax = 16 << 20
 
 // asnTableMax bounds the read of the ASN table (today's table is a few MiB).
 const asnTableMax = 64 << 20

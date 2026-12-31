@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -219,6 +220,7 @@ func TestABuiltSetNamesItsGroupFamilyAndAction(t *testing.T) {
 // Hostile: a publication without disk room. The baseline and the list change together or not at all: a write that fails
 // for want of space keeps the previous generation of both, leaves no temporary file and is reported.
 func TestASetWithoutDiskRoomKeepsThePreviousBaselineAndList(t *testing.T) {
+	t.Parallel()
 	for _, failing := range []string{".orig", ".txt"} {
 		t.Run(failing, func(t *testing.T) {
 			root, g := geoTree(t)
@@ -231,13 +233,13 @@ func TestASetWithoutDiskRoomKeepsThePreviousBaselineAndList(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			saved := geoWrite
-			t.Cleanup(func() { geoWrite = saved })
-			geoWrite = func(f *os.File, b []byte) error {
+			g.ops = realOperations()
+			write := g.ops.write
+			g.ops.write = func(f *os.File, b []byte) error {
 				if strings.Contains(filepath.Base(f.Name()), failing) {
 					return syscall.ENOSPC
 				}
-				return saved(f, b)
+				return write(f, b)
 			}
 
 			sets, err := g.Build(context.Background(), africa("ZA"))
@@ -402,17 +404,17 @@ func TestWithoutCountryDataNoSetIsBuilt(t *testing.T) {
 // baseline stays, the set is not reported rebuilt and the error is; the next Build finds the baseline behind and
 // republishes both.
 func TestTheListIsRenamedBeforeItsBaseline(t *testing.T) {
+	t.Parallel()
 	root, g := geoTree(t)
 	writeAll(t, root, map[string]string{"cc/ZA_v4.txt": "41.0.0.0/11\n", "db/original/pfB_Africa_v4.orig": "1.0.0.0/8\n",
 		"db/deny/pfB_Africa_v4.txt": "1.0.0.0/8\n"})
-	saved := geoRename
-	t.Cleanup(func() { geoRename = saved })
+	g.ops = realOperations()
 	renames := 0
-	geoRename = func(from, to string) error {
+	g.ops.rename = func(from, to string) error {
 		if renames++; renames == 2 {
 			return syscall.EIO
 		}
-		return saved(from, to)
+		return os.Rename(from, to)
 	}
 	sets, err := g.Build(context.Background(), africa("ZA"))
 	if err == nil || len(sets) != 1 || sets[0].Changed {
@@ -423,7 +425,7 @@ func TestTheListIsRenamedBeforeItsBaseline(t *testing.T) {
 		t.Errorf("after the failed rename, files = %q, want the new list and the old baseline %q", got, want)
 	}
 
-	geoRename = saved
+	g.ops = nil
 	sets, err = g.Build(context.Background(), africa("ZA"))
 	if err != nil || len(sets) != 1 || !sets[0].Changed {
 		t.Errorf("the next Build = %+v, %v; want the set rebuilt", sets, err)
@@ -500,6 +502,7 @@ func TestACountryCodeOutsideThePatternIsRefused(t *testing.T) {
 // Scenario: the catalog's reads are bounded. An ASN row longer than a resource member is left out; a body over the
 // Outpost's bound (PFB_GEOIP_CATALOG_MAX, 16 MiB) is refused, whether the country rows or the ASN rows make it so.
 func TestTheGeoCatalogIsBounded(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	cc, table := filepath.Join(dir, "cc"), filepath.Join(dir, "asn.txt")
 	page := `{"kind":"page","page":"Africa","continent":"Africa"}`
@@ -510,20 +513,26 @@ func TestTheGeoCatalogIsBounded(t *testing.T) {
 		t.Errorf("GeoCatalog = %d members, %v; want the long row left out", len(members), err)
 	}
 
-	if geoCatalogMax != 16<<20 {
-		t.Errorf("the bound is %d, want PFB_GEOIP_CATALOG_MAX (16 MiB)", geoCatalogMax)
+	// 256 country rows of 64 KiB, the last one shorter by the ASN row above: a body of exactly 16 MiB
+	asn := `{"kind":"asn","asn":2,"name":"ok"}`
+	var rows strings.Builder
+	for i := range 256 {
+		size := 64<<10 - 1 // and its line break
+		if i == 255 {
+			size -= len(asn) + 1
+		}
+		fmt.Fprintf(&rows, "%-*s\n", size, fmt.Sprintf(`{"kind":"page","page":"P%d"}`, i))
 	}
-	saved := geoCatalogMax
-	t.Cleanup(func() { geoCatalogMax = saved })
-	geoCatalogMax = len(page) + 1 + len(`{"kind":"asn","asn":2,"name":"ok"}`) + 1 // exactly the body above
+	catalog := filepath.Join(cc, ".geo_catalog")
+	touch(t, catalog, rows.String())
 	if _, err := GeoCatalog(cc, table); err != nil {
 		t.Errorf("a body at the bound is refused: %v", err)
 	}
-	geoCatalogMax--
+	touch(t, table, "AS2 [ ok+ ]\n")
 	if _, err := GeoCatalog(cc, table); err == nil {
 		t.Error("a body the ASN rows take over the bound is not refused")
 	}
-	geoCatalogMax = len(page) // the country rows alone are over it
+	touch(t, catalog, rows.String()+strings.Repeat(" ", len(asn)+2)) // the country rows alone are over it
 	if _, err := GeoCatalog(cc, filepath.Join(dir, "absent")); err == nil {
 		t.Error("a .geo_catalog over the bound is not refused")
 	}

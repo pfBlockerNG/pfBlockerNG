@@ -275,6 +275,7 @@ type loopFixture struct {
 	link                                                                      *process.Link
 	clock                                                                     func() time.Time                                                                              // nil: time.Now
 	stage                                                                     func(name string)                                                                             // called at every stage boundary; nil: none
+	ops                                                                       *operations                                                                                   // what a test makes fail
 	extrasRun                                                                 func(*feedfetch.Fetcher, context.Context, feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) // nil: the real one
 	lookup                                                                    func(ctx context.Context, network, host string) ([]netip.Addr, error)                         // nil: the system resolver
 }
@@ -310,7 +311,7 @@ func newLoopFixture(t *testing.T) *loopFixture {
 	root := t.TempDir()
 	fx := &loopFixture{root: root, state: filepath.Join(root, "state"), db: filepath.Join(root, "db"), geoip: filepath.Join(root, "GeoIP"),
 		logs: filepath.Join(root, "log"), share: filepath.Join(root, "share"), src: filepath.Join(root, "src"), hooks: filepath.Join(root, "hooks"),
-		store: filepath.Join(root, "store"), applyDir: filepath.Join(root, "apply"), hookDir: filepath.Join(root, "hookrec"), token: "tok-A"}
+		store: filepath.Join(root, "store"), applyDir: filepath.Join(root, "apply"), hookDir: filepath.Join(root, "hookrec"), token: "tok-A", ops: realOperations()}
 	mkdirs(t, fx.db, filepath.Join(fx.geoip, "cc"), fx.logs, fx.share, fx.src, fx.hooks, fx.applyDir, fx.hookDir)
 	if err := os.Mkdir(fx.state, 0o700); err != nil {
 		t.Fatal(err)
@@ -399,10 +400,10 @@ func (fx *loopFixture) reply(t *testing.T) {
 	touch(t, filepath.Join(fx.adapterDir, "reply"), string(b))
 }
 
-// loop is fx's loop, with the clock, stage, extrasRun and lookup that fx has now.
+// loop is fx's loop, with the clock, stage, extrasRun, lookup and ops that fx has now.
 func (fx *loopFixture) loop() *Loop {
 	return &Loop{
-		now: fx.clock, stage: fx.stage, extrasRun: fx.extrasRun,
+		now: fx.clock, stage: fx.stage, extrasRun: fx.extrasRun, ops: fx.ops,
 		lookup:      fx.lookup,
 		SettingsCmd: fx.adapter, ResourceDir: fx.store, DBDir: fx.db,
 		GeoIPDir: fx.geoip, LogDir: fx.logs, ShareDir: fx.share, ASNTable: filepath.Join(fx.root, "pfblockerng_asn.txt"),

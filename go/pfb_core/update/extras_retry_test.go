@@ -143,12 +143,11 @@ func TestADatabaseAStoppedUpdateLeftIsConvertedAtTheNextDailyRun(t *testing.T) {
 // Scenario: GIVEN a retry that succeeds, and a continent set that cannot be written WHEN the Update ends
 // THEN the country data still counts as new, for the next Update.
 func TestARetriedConversionStaysNewUntilItsSetsAreBuilt(t *testing.T) {
+	t.Parallel()
 	fx := conversionBox(t)
 	touch(t, filepath.Join(fx.geoip, feedfetch.GeoIPUnconverted), "")
 	maxMindAnswers(t, fx, false)
-	rename := geoRename
-	t.Cleanup(func() { geoRename = rename })
-	geoRename = func(string, string) error { return errors.New("no room") }
+	fx.ops.rename = func(string, string) error { return errors.New("no room") }
 	must(t, fx, daily(), 2000, false)
 	if !exists(filepath.Join(fx.db, "geoip.update")) || exists(filepath.Join(fx.geoip, feedfetch.GeoIPUnconverted)) {
 		t.Error("want the converted data marked as new, and nothing left to convert")

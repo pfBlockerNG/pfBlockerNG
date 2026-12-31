@@ -15,9 +15,6 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 )
 
-// checkRAM is the RAM gate of the snapshot's build: a test's seam.
-var checkRAM = decider.CheckRAM
-
 // waitingFeed is a DNSBL feed whose new list does not fit in RAM.
 type waitingFeed struct {
 	name  string
@@ -48,7 +45,7 @@ func (s DNSBLSet) fitRAM(settings map[string]map[string]any, set *dnsbl.Set, dro
 			whole.Feeds[i].Rows = use[whole.Feeds[i].Name]
 		}
 		base, policies, _ := s.policyLayers(settings, whole)
-		if err := checkRAM(base, settings["dns"], settings["policy/dnsbl"], policies); errors.Is(err, decider.ErrRAM) {
+		if err := s.ops.orReal().checkRAM(base, settings["dns"], settings["policy/dnsbl"], policies); errors.Is(err, decider.ErrRAM) {
 			return err
 		}
 		return nil // any other error is the snapshot's to report

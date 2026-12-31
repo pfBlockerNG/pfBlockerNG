@@ -161,9 +161,6 @@ func ResetFailures(dir string) error {
 	return writeList(path, string(out))
 }
 
-// publishDNSBL is the test seam of the dnsbl/* publication; production never sets it.
-var publishDNSBL = dnsbl.Publish
-
 // clock is the time now.
 func (l *Loop) clock() time.Time {
 	if l.now != nil {
@@ -705,7 +702,7 @@ func (u *updater) publishDNSBLStage() error {
 	u.top1mWhitelist()
 	out, err := DNSBLSet{Store: u.store, FeedDir: u.db("dnsbl"), ListDir: u.loop.DBDir, Top1m: u.db("pfbalexawhitelist.txt"),
 		PSL: filepath.Join(u.loop.ShareDir, "dnsbl_psl"), SafeSearchDir: u.loop.ShareDir, Snapshot: u.snapshotPath(),
-		Log: u.lineWriter()}.Build(context.Background(),
+		Log: u.lineWriter(), ops: u.loop.ops}.Build(context.Background(),
 		DNSBLInput{Settings: u.snap, Changed: u.changed})
 	u.dnsblOut = out
 	u.issues = append(u.issues, out.Issues...)
@@ -726,7 +723,7 @@ func (u *updater) geoSets() error {
 	}
 	sets, err := GeoSets{CCDir: u.ccDir(), OrigDir: u.db("original"), Folders: u.folders(), Enabled: true,
 		Force: u.req.Trigger == "manual" && u.req.Force == "parse", GeoIPChanged: u.geoMarker || u.extrasOut.GeoIPChanged,
-		Log: u.lineWriter()}.Build(context.Background(), u.snap["feeds/geoip"])
+		Log: u.lineWriter(), ops: u.loop.ops}.Build(context.Background(), u.snap["feeds/geoip"])
 	u.geoSetsOut = sets
 	u.did("geoip")
 	switch {

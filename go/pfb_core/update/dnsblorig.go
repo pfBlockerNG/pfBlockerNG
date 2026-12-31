@@ -14,14 +14,11 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
 )
 
-// dnsblOrigLink and dnsblOrigRemove are the move's writes: a test's fault seams.
-var dnsblOrigLink, dnsblOrigRemove = os.Link, os.Remove
-
 // dnsblOrigSidecars are what the Core Updater reads beside a feed's .orig: the conditional-GET validators
 // (pfb_validator_write), the FTP size, which PHP never writes, and the content digests.
 var dnsblOrigSidecars = append(feedfetch.ValidatorSuffixes(), feedfetch.DigestSuffixes()...)
 
-// MoveDNSBLOrig moves PHP's DNSBL downloads into the Core Updater's DNSBL feed folder, once, at the cutover (issue #4258):
+// moveDNSBLOrig moves PHP's DNSBL downloads into the Core Updater's DNSBL feed folder, once, at the cutover (issue #4258):
 // each <db>/dnsblorig/<feed>.orig, a regular file of a valid feed name, goes to <db>/dnsbl with its validators and digests,
 // so the first Update builds nothing anew that did not change. A feed whose .orig the Core Updater holds is its own:
 // it is left as it is, and PHP's superseded copies are removed. Anything else in dnsblorig stays.
@@ -31,7 +28,7 @@ var dnsblOrigSidecars = append(feedfetch.ValidatorSuffixes(), feedfetch.DigestSu
 // validators and digests only beside a copy, so what a cut-short move linked is never trusted on its own. Nothing else writes
 // dnsbl or dnsblorig while the move runs (PHP's DNSBL pass no longer runs at the cutover): the caller runs the Core Updater's recovery of the feed folder (feedrun.Recover) first, then
 // the move until it returns nil, and only then the first Update, which would otherwise publish over a half-moved feed.
-func MoveDNSBLOrig(dbDir string) error {
+func (o *operations) moveDNSBLOrig(dbDir string) error {
 	from, to := filepath.Join(dbDir, "dnsblorig"), filepath.Join(dbDir, "dnsbl")
 	entries, err := os.ReadDir(from)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -46,14 +43,14 @@ func MoveDNSBLOrig(dbDir string) error {
 		if !ok || !feedset.ValidStem(name) || !e.Type().IsRegular() {
 			continue
 		}
-		if err := moveDNSBLOrigFeed(from, to, name); err != nil {
+		if err := o.moveDNSBLOrigFeed(from, to, name); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", name, err))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-func moveDNSBLOrigFeed(from, to, name string) error {
+func (o *operations) moveDNSBLOrigFeed(from, to, name string) error {
 	src := func(suffix string) string { return filepath.Join(from, name+suffix) }
 	dst := func(suffix string) string { return filepath.Join(to, name+suffix) }
 	if held, err := os.Lstat(dst(".orig")); err == nil {
@@ -61,7 +58,7 @@ func moveDNSBLOrigFeed(from, to, name string) error {
 			return nil // no copy: PHP's stays
 		}
 		// the Core Updater's own, or linked by a move cut short: PHP's copies are superseded, and no later move brings them back
-		return removeDNSBLOrigSources(src)
+		return o.removeDNSBLOrigSources(src)
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
@@ -70,7 +67,7 @@ func moveDNSBLOrigFeed(from, to, name string) error {
 	}
 	for _, s := range dnsblOrigSidecars {
 		// one left with no copy beside it, or linked by a move cut short: what PHP has replaces it
-		if err := dnsblOrigRemove(dst(s)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := o.remove(dst(s)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 		fi, err := os.Lstat(src(s))
@@ -82,20 +79,20 @@ func moveDNSBLOrigFeed(from, to, name string) error {
 		case !fi.Mode().IsRegular():
 			continue
 		}
-		if err := dnsblOrigLink(src(s), dst(s)); err != nil {
+		if err := o.link(src(s), dst(s)); err != nil {
 			return err
 		}
 	}
 	// a link never replaces: a copy found there fails the move rather than being overwritten
-	if err := dnsblOrigLink(src(".orig"), dst(".orig")); err != nil {
+	if err := o.link(src(".orig"), dst(".orig")); err != nil {
 		return err
 	}
-	return removeDNSBLOrigSources(src)
+	return o.removeDNSBLOrigSources(src)
 }
 
 // removeDNSBLOrigSources removes PHP's copies of a moved or superseded feed, its .orig last: while it stays, the next move
 // finds a copy in dnsbl and finishes here.
-func removeDNSBLOrigSources(src func(string) string) error {
+func (o *operations) removeDNSBLOrigSources(src func(string) string) error {
 	for _, s := range slices.Concat(dnsblOrigSidecars, []string{".orig"}) {
 		if fi, err := os.Lstat(src(s)); err != nil || !fi.Mode().IsRegular() {
 			if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -103,7 +100,7 @@ func removeDNSBLOrigSources(src func(string) string) error {
 			}
 			continue
 		}
-		if err := dnsblOrigRemove(src(s)); err != nil {
+		if err := o.remove(src(s)); err != nil {
 			return err
 		}
 	}
@@ -120,7 +117,7 @@ func (u *updater) moveDNSBLOrig() error {
 			return fmt.Errorf("the DNSBL feed folder cannot be recovered before PHP's downloads in dnsblorig move into it: %w", err)
 		}
 	}
-	if err := MoveDNSBLOrig(u.loop.DBDir); err != nil {
+	if err := u.loop.ops.orReal().moveDNSBLOrig(u.loop.DBDir); err != nil {
 		return fmt.Errorf("PHP's DNSBL downloads in dnsblorig cannot be moved into the DNSBL feed folder: %w", err)
 	}
 	return nil
