@@ -487,6 +487,7 @@ events.push(function() {
 		}
 	});
 	$('#pfb_new_add').click(function() {
+		const pressed = $(this).is(':focus');	// not when Enter in the name did it
 		const button = $(this).prop('disabled', true);
 		$.ajax({type: 'POST', url: <?=$json("/pfblockerng/pfblockerng_category_edit.php?type={$gtype}")?>, dataType: 'json',
 			data: {newlist: 1, name: $('#pfb_new_name').val(), text: $('#pfb_new_text').val(), contentkind: $('#pfb_new_content').val()}
@@ -500,7 +501,9 @@ events.push(function() {
 			say([<?=$json(pfb_text('group.add.error.failed'))?>]);
 		}).always(function() {
 			button.prop('disabled', false);
-			($('#pfb_new_text').val() === '' ? $('#pfb_new_name') : button)[0].focus({preventScroll: true});	// a disabled button loses it
+			if (pressed || $('#pfb_new_text').val() === '') {	// a disabled button loses the focus
+				($('#pfb_new_text').val() === '' ? $('#pfb_new_name') : button)[0].focus({preventScroll: true});
+			}
 		});
 	});
 	$(table).on('click', '.pfb-entry-remove', function() { $(this).closest('tr').remove(); });
