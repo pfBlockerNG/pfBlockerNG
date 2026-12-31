@@ -309,6 +309,21 @@ def test_the_tables_of_all_categories_have_the_same_columns(
     assert cut == [], "these texts run into the next column"
 
 
+@pytest.mark.parametrize("gtype", ["ipv4", "dnsbl"])
+@pytest.mark.parametrize("width", [1280, 1024, 390])
+def test_only_on_a_phone_a_category_scrolls_sideways_to_its_actions(
+    browser_page: Page, webui: WebUI, width: int, gtype: str
+) -> None:
+    """Issue #6676: a normal window shows the actions of every feed, and the page itself never scrolls sideways."""
+    page = browser_page
+    page.set_viewport_size({"width": width, "height": 900})
+    _open(page, webui, f"{FEEDS_BASE}?type={gtype}")
+    page.locator("#pfb_catalog details").evaluate_all("categories => categories.forEach(one => { one.open = true; })")
+    wider = "part => part.scrollWidth > part.clientWidth"
+    assert not page.locator("html").evaluate(wider), "the page scrolls sideways"
+    assert page.locator("#pfb_catalog .table-responsive").first.evaluate(wider) == (width == 390)
+
+
 def test_open_fails_on_a_full_page_whose_jquery_never_loads(browser_page: Page, webui: WebUI) -> None:
     """issue #3867: the shared document-ready wait is strict, so a full page that lost jQuery fails loudly."""
     page = browser_page
