@@ -16,6 +16,9 @@ which is then simulated in that direction. The link fills in the form and asks n
 
 In a browser, "Copy Report" puts the report on the clipboard, each row of the page has a label, and the result can be
 read in the light and the dark theme (issue #6705). The words themselves are PfbSimulatorTest's.
+
+A result that can be turned around has a link that opens a box with the changes that do it (issue #6739). Each kind of
+change is made here as the box says, and the page then says the opposite.
 """
 
 from __future__ import annotations
@@ -78,16 +81,25 @@ CONTRAST = """element => {
 class Names(NamedTuple):
     denied: str  # by Kids alone; it resolves to FREE_IP
     listed: str  # by the DNSBL feed
+    free: str  # by nobody; it resolves to FREE_IP
 
 
 @pytest.fixture
 def names(deployed_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[Names]:
     """The lists and the policy, applied. The suite puts the settings back (``_ui_pfb_isolation``)."""
     vm = deployed_vm
-    names = Names(helpers.unique_domain("sim4301denied"), helpers.unique_domain("sim4301listed"))
+    names = Names(*(helpers.unique_domain(f"sim4301{use}") for use in ("denied", "listed", "free")))
     # Not a host override: pfB-DNS answers the firewall's own names before any policy
-    stub_dns.set_records(names.denied, a=(FREE_IP,))
+    for name in names:
+        stub_dns.set_records(name, a=(FREE_IP,))
     helpers.unblock_egress()
+    other = [helpers.unique_domain("sim4301other")]
+    kids = helpers.policy_group_php(
+        "Kids_Ads", [("Permit", other), ("Deny", [names.denied])], names=("Kids_Allowed", "Kids_Blocked")
+    )
+    everyone = helpers.policy_group_php(
+        "Ads_Basic", [("Permit", other), ("Deny", other)], names=("Allowed", "Blocked"), baseline=True
+    )
     try:
         helpers.use_system_dns_upstream(vm)
         helpers.inject(
@@ -108,10 +120,10 @@ def names(deployed_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[Names]:
             f"config_set_path('{helpers.CFG_IP_SETTINGS}/outbound_interface', 'lan');\n"
             "write_config('pfBlockerNG smoke: block for the LAN (#4301)');\n"
             f"$no = pfb_policy_user_group_save(['name' => 'Kids', 'networks' => '{CLIENT_LAN_IP}']);\n"
-            f"{helpers.policy_group_php('smoke4301kids', [('Deny', [names.denied])])}"
+            f"{kids}{everyone}"
             "$group = array_column(pfb_core_policy_clients_settings()['userGroups'], 'id', 'name')['Kids'] ?? '';\n"
             "$post = ['name' => 'Kids', 'enabled' => 'on', 'userGroups' => [$group], 'top1mCount' => '1000',\n"
-            "    'blockResponse' => 'null', 'logBlocks' => 'on', 'dnsblGroups' => ['smoke4301kids']]\n"
+            "    'blockResponse' => 'null', 'logBlocks' => 'on', 'dnsblGroups' => ['Kids_Ads']]\n"
             "    + array_fill_keys(array_keys(pfb_policy_features()), 'fallthrough');\n"
             "$no = array_merge($no, pfb_policy_save($post));\n"
             "echo $no ? 'REFUSED ' . implode('; ', $no) : 'STORED';",
@@ -390,7 +402,7 @@ def test_each_row_has_a_label_and_the_result_can_be_read_in_both_themes(
     page.get_by_label("Client", exact=True).fill(CLIENT_LAN_IP)
     page.get_by_role("button", name="Simulate").click()
     page.locator("#pfb-sim-result").wait_for(timeout=JS_TIMEOUT_MS * 6)
-    # The result says what happens and why, and gives no advice
+    # The result says what happens and why; how to change it is in the box that the link opens
     assert page.locator("#pfb-sim-result h3").all_inner_texts() == ["Steps"]
     # A connection to the Internet leaves from an address of the firewall
     fields = page.locator(".pfb-sim-meta dt").all_text_contents()
@@ -431,3 +443,91 @@ def test_each_row_has_a_label_and_the_result_can_be_read_in_both_themes(
             table.getBoundingClientRect().width / table.parentElement.clientWidth]"""
     )
     assert line == 0 and wide > 0.95, (line, wide)
+
+
+def _ask(page: Page, webui: WebUI, target: str, client: str) -> None:
+    _open(page, webui, PAGE)
+    page.get_by_label("Target", exact=True).fill(target)
+    page.get_by_label("Client", exact=True).fill(client)
+    page.get_by_role("button", name="Simulate").click()
+    page.locator("#pfb-sim-result").wait_for(timeout=JS_TIMEOUT_MS * 6)
+
+
+def _changes(page: Page) -> list[str]:
+    """The lines of the box, which the link opens."""
+    page.get_by_role("button", name="Not what you expected? Click here.").click()
+    box = page.locator("#pfb-sim-change")
+    assert box.is_visible()
+    lines = [line.strip() for line in box.locator("li").all_inner_texts()]
+    print(lines, flush=True)
+    return lines
+
+
+@pytest.mark.ui_browser
+def test_the_box_says_how_to_turn_the_result_around(
+    browser_page: Page, webui: WebUI, deployed_vm: SmokeVM, screenshot_dir: Path, names: Names
+) -> None:
+    page, vm = browser_page, deployed_vm
+    kids, everyone = "Clients of the policy Kids: ", "Every client: "
+    lists = {
+        "blocked": (names.listed, "Kids_Allowed", "Allowed"),
+        "allowed": (names.free, "Kids_Blocked", "Blocked"),
+    }
+    for state, (target, first, second) in lists.items():
+        for size, width, height in (("desktop", 1280, 900), ("phone", 390, 844)):
+            page.set_viewport_size({"width": width, "height": height})
+            _ask(page, webui, target, CLIENT_LAN_IP)
+            how, box = page.locator(".pfb-sim-how"), page.locator("#pfb-sim-change")
+            page.locator("#pfb-sim-result").evaluate("panel => panel.scrollIntoView()")
+            assert not box.is_visible()
+            page.screenshot(path=str(screenshot_dir / f"simulator_{state}_closed_{size}.png"))
+            assert _changes(page) == [
+                f"{kids}add it to the Custom List {first}.",
+                f"{everyone}add it to the Custom List {second}.",
+            ]
+            page.screenshot(path=str(screenshot_dir / f"simulator_{state}_open_{size}.png"))
+            # The box is on the screen as a whole, and next to the link, not over it
+            at, link = box.bounding_box(), how.bounding_box()
+            assert at and link
+            assert at["x"] >= 0 and at["y"] >= 0, at
+            assert at["x"] + at["width"] <= width and at["y"] + at["height"] <= height, at
+            assert at["y"] >= link["y"] + link["height"] or at["y"] + at["height"] <= link["y"], (at, link)
+            page.keyboard.press("Escape")
+            assert not box.is_visible()
+
+        _changes(page)
+        for theme in ("light", "dark"):
+            if theme == "dark":
+                page.evaluate(DARK_THEME)
+            for part in (".pfb-sim-how", "#pfb-sim-change > strong", "#pfb-sim-change li", "#pfb-sim-change li a"):
+                contrast = page.locator(part).first.evaluate(CONTRAST)
+                assert contrast >= 4.5, (state, theme, part, contrast)
+
+        # The link opens the list; the domain in it turns the result around
+        page.locator("#pfb-sim-change").get_by_role("link", name=first, exact=True).click()
+        page.wait_for_url("**/pfblockerng_feed_edit.php?*")
+        assert first in page.locator("input").evaluate_all("inputs => inputs.map(input => input.value)")
+    page.set_viewport_size({"width": 1280, "height": 900})
+
+    _ask(page, webui, BLOCKED_IP, OTHER_CLIENT)
+    assert _changes(page) == [
+        f"{everyone}add {BLOCKED_IP} to a Custom List in a new group with the action Exempt.",
+    ]
+
+    # The rule of the firewall that lets the connection in: the link opens a new rule right above it
+    _ask(page, webui, FREE_IP, OTHER_CLIENT)
+    (ruled, listed) = _changes(page)
+    assert ruled.startswith(f"This client: add a Block rule for {OTHER_CLIENT} above "), ruled
+    assert listed == f"{everyone}add {FREE_IP} to a Custom List in the group smoke4301.", listed
+    page.locator("#pfb-sim-change").get_by_role("link").first.click()
+    page.wait_for_url("**/firewall_rules_edit.php?*")
+    assert page.locator("#interface").input_value() == "lan"
+
+    helpers.set_source_text(vm, "dnsbl", "Kids_Allowed", [names.listed])
+    helpers.set_source_text(vm, "dnsbl", "Kids_Blocked", [names.denied, names.free])
+    helpers.reload(vm, "update")
+    for target, reached in ((names.listed, True), (names.free, False)):
+        report = _report(_simulate(webui, target, CLIENT_LAN_IP))
+        assert ("The connection reaches the target" in report) == reached, report
+        report = _report(_simulate(webui, target, OTHER_CLIENT))
+        assert ("The connection reaches the target" in report) != reached, report

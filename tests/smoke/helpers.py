@@ -1317,16 +1317,23 @@ def baseline_without_group_php(group: str) -> str:
     )
 
 
-def policy_group_php(name: str, sources: list[tuple[str, list[str]]]) -> str:
-    """PHP that adds the DNSBL group ``name``, which Baseline does not use, with a Custom Source of domains per item of
-    ``sources``.
+def policy_group_php(
+    name: str, sources: list[tuple[str, list[str]]], *, names: Sequence[str] = (), baseline: bool = False
+) -> str:
+    """PHP that adds the DNSBL group ``name`` with a Custom Source of domains per item of ``sources``.
 
-    An item is the action (``Deny`` or ``Permit``) and the lines. The snippet has loaded pfblockerng.inc as the page's
-    administrator, and collects refusals in ``$no``.
+    Baseline uses the group only with ``baseline``. An item is the action (``Deny`` or ``Permit``) and the lines;
+    ``names`` are the names of the sources, else ``name`` and their number. The snippet has loaded pfblockerng.inc as
+    the page's administrator, and collects refusals in ``$no``.
     """
     feeds, items = [], []
     for at, (action, lines) in enumerate(sources):
-        feed = {"id": str(uuid.uuid4()), "name": f"{name}_{at}", "text": _b64_textarea(lines), "state": "Enabled"}
+        feed = {
+            "id": str(uuid.uuid4()),
+            "name": names[at] if names else f"{name}_{at}",
+            "text": _b64_textarea(lines),
+            "state": "Enabled",
+        }
         feeds.append(_php_kv_array(feed))
         items.append(_php_kv_array({"kind": "feed", "state": "Enabled", "feed": feed["id"], "action": action}))
     group = {"aliasname": name, "action": "unbound", "block_response": "null", "block_log": "on"}
@@ -1335,7 +1342,7 @@ def policy_group_php(name: str, sources: list[tuple[str, list[str]]]) -> str:
         f"config_set_path({feeds_path}, [...config_get_path({feeds_path}, []), {', '.join(feeds)}]);\n"
         f"config_set_path({groups_path}, [...config_get_path({groups_path}, []), "
         f"{_php_kv_array(group)} + ['item' => [{', '.join(items)}]]]);\n"
-        f"{baseline_without_group_php(name)}\n"
+        + ("" if baseline else f"{baseline_without_group_php(name)}\n")
     )
 
 
