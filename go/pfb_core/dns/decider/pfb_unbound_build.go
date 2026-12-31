@@ -399,6 +399,25 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 		return indexRow[held.index] < indexRow[entry.index]
 	}
 
+	// share is the one payload that every name with an equal one holds (issue #6776), so no payload may be changed. Its key has
+	// every field the build sets.
+	type payloadKey struct {
+		log                                        string
+		index, band                                int
+		important, hasTop1m, subdomainsOnly, regex bool
+		top1mFallback, apex                        *blockEntry // shared ones themselves
+	}
+	payloads := map[payloadKey]*blockEntry{}
+	share := func(e blockEntry) *blockEntry {
+		key := payloadKey{e.log, e.index, e.band, e.important, e.hasTop1m, e.subdomainsOnly, e.regex, e.top1mFallback, e.apex}
+		held := payloads[key]
+		if held == nil {
+			held = &e
+			payloads[key] = held
+		}
+		return held
+	}
+
 	// addExact adds an exact entry. A regex mark sticks to the key, whichever entry wins. top1mSpared keeps what blocks
 	// a name with TOP1M off where that is not the dataDB entry.
 	addExact := func(key string, entry *blockEntry, filtered bool) {
@@ -416,7 +435,11 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 				if outranks(held, entry) {
 					entry = held
 				}
-				entry.regex = mark
+				if entry.regex != mark {
+					marked := *entry
+					marked.regex = mark
+					entry = share(marked)
+				}
 			}
 			dataDB[key], held = entry, entry
 		}
@@ -426,7 +449,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 		}
 		spared := *first
 		spared.regex = regex
-		top1mSpared[key] = &spared
+		top1mSpared[key] = share(spared)
 	}
 
 	importantRules := false // whether evaluate compares the bands of what matches a name
@@ -442,7 +465,9 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 		}
 		if filtered {
 			// Every filtered zone shares one immutable name set, retained by the snapshot.
-			entry.top1m, entry.hasTop1m = top1m, true
+			zone := *entry
+			zone.top1m, zone.hasTop1m = top1m, true
+			entry = share(zone)
 		}
 		ranked := zoneRanked[key]
 		if ranked == nil {
@@ -528,7 +553,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 				if permits {
 					whiteAdd(whiteDB, tld, whiteEntry{wildcard: true, important: true, band: PRIO_USER_ALLOW, hasBand: true, index: idx, hasIndex: true})
 				} else {
-					addZone(tld, &blockEntry{log: logFlag, index: idx, band: PRIO_USER_BLOCK}, false)
+					addZone(tld, share(blockEntry{log: logFlag, index: idx, band: PRIO_USER_BLOCK}), false)
 				}
 			}
 			continue
@@ -655,7 +680,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 			}
 			// Non-ABP block: band 1 (downloaded feed) or the user block (USER Custom_List); never $important (the plain path has no
 			// $options grammar).
-			payload := &blockEntry{log: logFlag, index: idx, important: false, band: blockBand}
+			payload := share(blockEntry{log: logFlag, index: idx, important: false, band: blockBand})
 			if cls == DNSBL_CLASS_ZONE && policy == "apex" {
 				tallyReject(rejects, feed, group, "suffix_demote")
 				addExact(domain, payload, filtered)
@@ -700,14 +725,14 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 			}
 			idx := indexFor(orDefault(b.feed, "DNSBL"), orDefault(b.group, "DNSBL"))
 			// issue #3539: an unset ABP log is Null Blocking ("0"), never VIP.
-			payload := &blockEntry{log: orDefault(b.log, "0"), index: idx, important: b.important, band: b.band}
+			payload := blockEntry{log: orDefault(b.log, "0"), index: idx, important: b.important, band: b.band}
 			_, filtered := top1mRows[feedGroupIndexDB[idx]]
 			if cls == DNSBL_CLASS_ZONE {
 				payload.subdomainsOnly = b.subdomainsOnly
-				addZone(b.key, payload, filtered)
+				addZone(b.key, share(payload), filtered)
 			} else {
 				payload.regex = b.regex
-				addExact(b.key, payload, filtered)
+				addExact(b.key, share(payload), filtered)
 			}
 		}
 
@@ -759,16 +784,18 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 	// Each entry leaves what it does not block to the next lower one: the names TOP1M lists (issue #3648), or the key
 	// itself (issue #4284). zoneEntryFor resolves that one the same way.
 	for key, ranked := range zoneRanked {
-		for at, low := range ranked[:len(ranked)-1] {
-			entry := ranked[at+1]
+		low := ranked[0]
+		for _, higher := range ranked[1:] {
+			entry := *higher
 			if entry.hasTop1m {
 				entry.top1mFallback = low
 			}
 			if entry.subdomainsOnly {
 				entry.apex = low
 			}
+			low = share(entry)
 		}
-		zoneDB[key] = ranked[len(ranked)-1]
+		zoneDB[key] = low
 	}
 
 	result := newBuildResult()
