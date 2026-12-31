@@ -348,6 +348,8 @@ enum PfbForceDownload: string
 
 // Core's refusal of an Update while another runs. It also refuses one (`conflict`) while it finishes work of its own, and says so (issue #6328).
 const PFB_UPDATE_RUNNING = 'conflict: an Update is running';
+// issue #6595: the start of the finding for an inbound permit the editor would refuse; the panel marks these lines, as the rule is in effect
+const PFB_SYNC_OPEN_PERMIT = 'Inbound permit is open and in effect (no protocol, or no port and no destination; fix it on the sender): ';
 
 /**
  * Run Now and the Wizard reload (issue #3941): ask Core for a `manual` Update of $scope, with a forced parse and a forced download
@@ -20675,27 +20677,31 @@ function pfb_blacklist_reg_providers(string $usage_glob = '/usr/local/pkg/pfbloc
 }
 
 /*
- * Facts about received policy that cannot take effect on this node, read from the state the apply pass
+ * Facts about received policy that needs attention on this node (what cannot take effect, and an inbound permit that is open), read from the state the apply pass
  * just used. A missing token is named by its provider ('': none is). Names and flags only, never a credential, VIP address or interface.
  *
- * @return array{vip_disabled: bool, maxmind_missing: list<string>, geoip_token_missing: string, asn_token_missing: string, top1m_token_missing: bool, reserved_headers: list<string>, blacklist_missing: list<string>, vip_conflict: list<string>}
+ * @return array{maxmind_missing: list<string>, geoip_token_missing: string, asn_token_missing: string, top1m_token_missing: bool, reserved_headers: list<string>, blacklist_missing: list<string>, open_permits: list<string>, drift: bool}
  */
 function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblockerng/*_global_usage'): array {
 	global $pfb;
 
 	// What the enabled entries of the enabled groups need (and the enabled continents, which are country lists too).
-	$kinds = $providers = $reserved = array();
+	$kinds = $providers = $reserved = $open = array();
 	if (($pfb['enable'] ?? NULL) === PfbToggle::On) {
 		foreach (array_keys(PFB_GROUPS_SECTIONS) as $gtype) {
 			$used = array();
 			foreach (pfb_shared_feeds_stored("feeds/{$gtype}", 1) as $group) {
-				if (!is_array($group) || !pfb_group_action_valid($group['action'] ?? NULL, $gtype) || $group['action'] === 'Disabled'
-				    || !is_array($group['item'] ?? NULL)) {
+				if (!is_array($group) || !pfb_group_action_valid($group['action'] ?? NULL, $gtype) || $group['action'] === 'Disabled') {
 					continue;
 				}
+				if (!is_array($group['item'] ?? NULL)) {
+					continue;
+				}
+				$live = FALSE;	// a group gets its rule from an entry that is on
 				foreach ($group['item'] as $entry) {
 					$ref = pfb_entry_ref($entry);
 					if ($ref !== '' && ($entry['state'] ?? '') !== 'Disabled') {
+						$live = TRUE;
 						$kinds[$entry['kind']] = TRUE;
 						if ($entry['kind'] === 'feed') {
 							$used[$ref] = TRUE;
@@ -20703,6 +20709,10 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 							$providers[$entry['provider']] = TRUE;
 						}
 					}
+				}
+				// issue #6595: a receive stores a policy without the editor's check, so the permits that check would refuse are listed here
+				if ($live && pfb_permit_inbound_errors($group['action'], $group) !== array()) {
+					$open[] = ($gtype === 'ipv6' ? 'IPv6' : 'IPv4') . ' group ' . ($group['aliasname'] ?? '');
 				}
 			}
 			foreach (pfb_shared_feeds_stored("feeds/{$gtype}", 0) as $feed) {
@@ -20713,9 +20723,13 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 			}
 		}
 		foreach (array_keys($pfb['continents'] ?? array()) as $continent) {
-			$action = config_get_path('installedpackages/pfblockerng' . strtolower(str_replace(' ', '', $continent)) . '/config/0/action', 'Disabled');
+			$row    = config_get_path('installedpackages/pfblockerng' . strtolower(str_replace(' ', '', $continent)) . '/config/0', array());
+			$action = is_array($row) ? ($row['action'] ?? 'Disabled') : 'Disabled';
 			if ($action !== 'Disabled' && pfb_group_action_valid($action, 'geoip')) {
 				$kinds['country'] = TRUE;
+				if (($row['countries4'] ?? '') . ($row['countries6'] ?? '') !== '' && pfb_permit_inbound_errors($action, $row) !== array()) {	// a continent without a country gets no rule
+					$open[] = "GeoIP {$continent}";
+				}
 			}
 		}
 	}
@@ -20753,12 +20767,13 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 					&& (string) PfbConfig::read('dnsbl/top1m_token') === '',
 		'reserved_headers'    => $reserved,
 		'blacklist_missing'   => $blacklist_missing,
+		'open_permits'        => $open,
 		'drift'               => pfb_sync_receive_drift($pfb['outpostdir']) === TRUE,
 	);
 }
 
 /*
- * Maps the facts to fixed, value-free finding strings: sorted, unique.
+ * Maps the facts to fixed, value-free finding strings: unique, the open inbound permits first, each part sorted.
  *
  * @param array<string,mixed> $facts
  * @return list<string>
@@ -20783,12 +20798,17 @@ function pfb_sync_effective_findings(array $facts): array {
 	foreach (($facts['blacklist_missing'] ?? array()) as $xml) {
 		$findings[] = "Blacklist {$xml}: username or password missing";
 	}
+	foreach (($facts['open_permits'] ?? array()) as $entry) {
+		$findings[] = PFB_SYNC_OPEN_PERMIT . $entry;
+	}
 	if (!empty($facts['drift'])) {
 		$findings[] = 'Policy changed locally since the last accepted receive';
 	}
 	$findings = array_values(array_unique($findings));
 	sort($findings, SORT_STRING);
-	return $findings;
+	// a rule in effect comes before what is missing
+	return array_merge(...array_map(static fn (bool $permit): array => array_values(array_filter($findings,
+		static fn (string $line): bool => str_starts_with($line, PFB_SYNC_OPEN_PERMIT) === $permit)), array(TRUE, FALSE)));
 }
 
 // The decoded JSON object or array at $path; NULL when the file is missing, unreadable or holds anything else.
@@ -20841,7 +20861,7 @@ function pfb_sync_findings_record(array $findings, string $dbdir, array $io = ar
 		$io
 	);
 	if ($published && $changed && $findings !== array()) {
-		$text = 'Policy that cannot take effect on this node: ' . implode('; ', $findings);
+		$text = 'Received policy that needs attention on this node: ' . implode('; ', $findings);
 		file_notice('pfBlockerNG Sync', $text, 'pfBlockerNG', '/pfblockerng/pfblockerng_sync.php', 2);
 		logger(LOG_WARNING, $text, LOG_PREFIX_PKG_PFBLOCKERNG);
 	} elseif (!$published && !$untouched) {
@@ -20970,7 +20990,8 @@ function pfb_sync_receiver_panel(array $receive, ?bool $drift, array $findings, 
 			FALSE   => pfb_text_html('sync.receiver.drift.none'),
 			NULL    => pfb_text_html('sync.receiver.drift.unknown'),
 		}),
-		'findings' => array(pfb_text_html('sync.receiver.findings.label'), $found === array() ? pfb_text_html('sync.receiver.findings.none') : $ul(array_map($e, $found))),
+		'findings' => array(pfb_text_html('sync.receiver.findings.label'), $found === array() ? pfb_text_html('sync.receiver.findings.none') : $ul(array_map(
+			static fn (string $line): string => (str_starts_with($line, PFB_SYNC_OPEN_PERMIT) ? '<span class="text-danger">' . pfb_text_html('common.warning') . '</span> ' : '') . $e($line), $found))),
 		'copied'   => array(pfb_text_html('sync.receiver.copied.label'), $objects === array() ? pfb_text_html('sync.receiver.copied.none') : $ul($objects)),
 	);
 
