@@ -464,8 +464,10 @@ def test_core_log_is_cut_to_its_fixed_cap_in_place(deployed_vm: SmokeVM) -> None
         # Put back what core.log held before the seed, then what Core wrote after it.
         restore = (
             f"{{ /bin/cat {shlex.quote(backup)}; /usr/bin/awk -v m={shlex.quote(marker)} "
-            f"'f; index($0, m \" \") == 1 {{ f = 1 }}' {log} | /usr/bin/grep -v -F {shlex.quote(marker)}; }} "
-            f"> {shlex.quote(backup)}.new && /bin/cat {shlex.quote(backup)}.new > {log}; "
+            f"'index($0, m) {{ f = 1; next }} f' {log}; }} "
+            f"> {shlex.quote(backup)}.new && /bin/cat {shlex.quote(backup)}.new > {log} && "
             f"/bin/rm -f {shlex.quote(backup)} {shlex.quote(backup)}.new"
         )
-        vm.ssh(restore, timeout=60)
+        restored = vm.ssh(restore, timeout=60)
+        # The later modules on this VM read core.log too.
+        assert restored.returncode == 0, f"cannot put {LOG_CORE} back: {restored.stderr!r}"

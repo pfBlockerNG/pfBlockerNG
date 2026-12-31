@@ -820,6 +820,9 @@ BASELINE_POLICY_LEAVES = {
     f"{DNSBL}/tld_wildcard_exclusion": "cGZiaGEtYmFzZS1leGNsdWRlZC5jb20K",  # base64 "pfbha-base-excluded.com\n"
     f"{DNSBL}/top1m_inclusion": "pfbha-incl",
     f"{DNSBL}/tld_allow_gtld": "com,net",
+    # Every installation has this one; without it, as after reset_pfb_baseline(), an Update takes the settings for those of an
+    # earlier version and stores the former global_log.
+    f"{DNSBL}/global_log_mode": "default",
 }
 
 
@@ -945,6 +948,9 @@ def arrange_baseline(pair: HaPair) -> Baseline:
     try:
         for vm in (a, b):
             h.set_dnsbl_enabled(vm, True)
+            if vm is b:
+                # Before B makes its first rules: an Update keeps the name suffix of the rules it finds.
+                copy_policy(a, b)
             h.reload(vm, "update", retry_deferred=CORE_RESTART_TIMEOUT)
             settle(vm)
             wait_filter_idle(vm)

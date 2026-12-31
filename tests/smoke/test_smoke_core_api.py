@@ -318,7 +318,7 @@ def php_json(vm: SmokeVM, expression: str) -> Any:
 
 
 def config_dns_settings(vm: SmokeVM) -> dict[str, Any]:
-    """What config.xml says for ``settings/dns``: the 20 fields as ``pfb_core_dns_settings()`` projects them."""
+    """What config.xml says for ``settings/dns``: the 18 fields as ``pfb_core_dns_settings()`` projects them."""
     settings: dict[str, Any] = php_json(vm, "pfb_core_dns_settings()")
     return settings
 
@@ -429,7 +429,7 @@ def test_the_install_leaves_no_settings_file_for_core(core_vm: SmokeVM) -> None:
 def test_the_install_leaves_core_at_the_revision_config_xml_projects(core_vm: SmokeVM) -> None:
     """Core read config.xml through the adapter at its start: its values and its revision are config.xml's."""
     want = config_dns_settings(core_vm)
-    assert len(want) == 20, f"before-state: expected the 20 native fields, got {want}"
+    assert len(want) == 18, f"before-state: expected the 18 native fields, got {want}"
 
     await_core_dns(core_vm, want)
 
