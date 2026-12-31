@@ -1102,7 +1102,7 @@ def test_general_page_lists_the_steps_that_download_all_feeds_again(webui: WebUI
         "<ol><li>Open <strong>Update</strong>.</li>"
         "<li>Set <strong>Run Scope</strong> to <strong>Both</strong>.</li>"
         "<li>Turn on <strong>Process Again</strong>.</li>"
-        "<li>Set <strong>Force download</strong> to <strong>All feeds</strong>.</li>"
+        "<li>Set <strong>Force Download</strong> to <strong>All feeds</strong>.</li>"
         "<li>Click <strong>Run Now</strong>.</li></ol></div>"
     )
     shown = resp.text.partition('name="pfb_keep"')[2].partition('name="pfb_feed_internal_filter"')[0]

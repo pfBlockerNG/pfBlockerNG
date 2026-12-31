@@ -39,7 +39,7 @@ LIST_HELP = (
     (
         SETTINGS,
         "pfb_keep",
-        (("Update",), ("Run Scope", "Both"), ("Process Again",), ("Force download", "All feeds"), ("Run Now",)),
+        (("Update",), ("Run Scope", "Both"), ("Process Again",), ("Force Download", "All feeds"), ("Run Now",)),
     ),
     (GENERAL, "pfb_dns_listen_vip", (("DNS Resolver",), ("DHCPv4",), ("DHCPv6",), ("Router Advertisements",))),
     (GENERAL, "pfb_dns_listen_vip_only", (("pfB-DNS", "Resolver Addresses"), ("DNS Name",))),

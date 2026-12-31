@@ -1523,7 +1523,7 @@
 	"general.internal_filter.label": "Block Downloads from Private Addresses",
 	"general.keep.help": "**Keep Settings** keeps the settings and downloaded lists when the package is removed. Turning pfBlockerNG off or updating the package does not delete them.",
 	"general.keep.help.download": "To download all feeds again, with pfBlockerNG on:",
-	"general.keep.help.download.feeds": "Set **Force download** to **All feeds**.",
+	"general.keep.help.download.feeds": "Set **Force Download** to **All feeds**.",
 	"general.keep.help.download.open": "Open **Update**.",
 	"general.keep.help.download.parse": "Turn on **Process Again**.",
 	"general.keep.help.download.run": "Click **Run Now**.",
