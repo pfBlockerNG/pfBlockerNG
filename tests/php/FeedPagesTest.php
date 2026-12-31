@@ -828,7 +828,7 @@ final class FeedPagesTest extends TestCase
 			['A' => [self::use(self::OPEN)], 'B' => [self::use(self::OPEN, ['state' => 'Disabled'])]]);
 		$dom = Dom\HTMLDocument::createFromString('<!DOCTYPE html><table>' . pfb_feeds_rows_html('ipv4') . '</table>', LIBXML_NOERROR);
 		$rows = array_map(static fn($r): array => array_map(static fn($c): string => trim($c->textContent), iterator_to_array($r->querySelectorAll('td'))), iterator_to_array($dom->querySelectorAll('tr')));
-		$this->assertSame([['The Keyed listBeta', 'Predefined', 'https://keyed.example/{token}', 'Once a day', 'Not used', 'Edit Delete'], ['The Open listAlpha', 'Predefined', 'https://open.example/l', 'Once a day', 'A, B (Off)', 'Edit'], ['Typed', 'Custom List', '', 'Weekly', 'Not used', 'Edit Delete'],
+		$this->assertSame([["The Keyed list\u{A0}Short Name: Beta", 'Predefined', 'https://keyed.example/{token}', 'Once a day', 'Not used', 'Edit Delete'], ["The Open list\u{A0}Short Name: AlphaPre-Process Script: ip_pre_pfB_Open.star", 'Predefined', 'https://open.example/l', 'Once a day', 'A, B (Off)', 'Edit'], ['Typed', 'Custom List', '', 'Weekly', 'Not used', 'Edit Delete'],
 			['zeta<i>', 'Own feed', 'javascript:alert(1)', 'Once a day', 'Not used', 'Edit Delete']], $rows);
 		$this->assertNull($dom->querySelector('a[href^=javascript]'));
 		$this->assertSame(['https://keyed.example/{token}', 'https://paid.example/'], array_map(static fn($a): string => $a->getAttribute('href'),

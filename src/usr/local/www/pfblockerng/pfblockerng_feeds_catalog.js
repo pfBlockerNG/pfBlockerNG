@@ -97,7 +97,7 @@ function pfbFeedCatalog(root) {
 	let narrow = false;	// whether the search or a filter is in use
 	const show = (event) => {
 		const wanted = Object.fromEntries(filters.map((filter) => [filter.dataset.filter, filter.value]));
-		const { hits, similar } = pfbFeedSearch(find.value, rows.map((row) => row.dataset.name));
+		const { hits, similar } = pfbFeedSearch(find.value, rows.map((row) => `${row.dataset.name} ${row.dataset.short}`));
 		const shown = new Set(rows.filter((row, n) => hits[n] && pfbFeedMatches(row.dataset, wanted)));
 		const was = narrow;
 		narrow = pfbPlain(find.value) !== '' || filters.some((filter) => filter.selectedIndex > 0);
