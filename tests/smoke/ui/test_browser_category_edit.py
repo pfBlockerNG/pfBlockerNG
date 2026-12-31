@@ -393,7 +393,7 @@ def test_enter_never_adds_an_entry_of_an_older_search(browser_page: Page, webui:
     expect(found.nth(5)).to_be_visible(timeout=JS_TIMEOUT_MS)
     field.press("ArrowDown")
     held: list[Route] = []
-    page.route(re.compile(r"[?&]term="), held.append)
+    page.route(re.compile(r"[?&]term="), lambda route: held.append(route))
     short = catalog_feed("ipv4", FOUND_FEED["ipv4"])["header"]
     field.press_sequentially(short)
     expect(found).to_have_count(0)
