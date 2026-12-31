@@ -190,6 +190,7 @@ def test_the_catalog_is_searched_sorted_and_filtered(browser_page: Page, webui: 
     expect(rows).to_have_count(0)
     categories.first.locator("summary").click()
     expect(rows.first).to_be_visible()
+    by_name = rows.evaluate_all("rows => rows.map(r => r.dataset.name)")
     _shot(page, screenshot_dir, "feeds_catalog_category")
 
     find.fill("black STEVEN")
@@ -198,9 +199,13 @@ def test_the_catalog_is_searched_sorted_and_filtered(browser_page: Page, webui: 
     find.fill("firebgo")
     expect(catalog.locator("[data-similar]")).to_be_visible()
     assert all("Firebog" in name for name in rows.evaluate_all("rows => rows.map(r => r.dataset.name)"))
+    # An empty category stays hidden during a search.
+    assert 0 < categories.count() < len(offered)
+    assert all(categories.evaluate_all("boxes => boxes.map(b => b.querySelector('tbody tr:not([hidden])') !== null)"))
     _shot(page, screenshot_dir, "feeds_catalog_similar")
     find.fill("no such feed at all")
     expect(rows).to_have_count(0)
+    expect(categories).to_have_count(0)
     expect(catalog.locator("[data-none]")).to_be_visible()
 
     find.fill("-")  # searches for nothing, so it closes the categories, and sorting does not touch them
@@ -219,6 +224,7 @@ def test_the_catalog_is_searched_sorted_and_filtered(browser_page: Page, webui: 
     catalog.locator("[data-sort]").select_option("name")
     names = rows.evaluate_all("rows => rows.map(r => r.dataset.name)")
     assert names[0].lower() < names[-1].lower()
+    assert by_name == names, "the page sorts by name at first"
 
     catalog.locator('[data-filter="commercial"]').select_option("yes")
     catalog.locator('[data-filter="languages"]').select_option(label="German")
@@ -386,3 +392,33 @@ def test_a_feed_is_added_to_the_group_that_the_user_chooses(
         _shot(page, screenshot_dir, "feed_added_to_new_group")
     finally:
         _del_rowid(smoke_vm, CFG_IPV4, rowid)
+
+
+def test_a_stored_feed_that_the_catalog_calls_discontinued_is_marked(
+    browser_page: Page, webui: WebUI, smoke_vm: helpers.SmokeVM, screenshot_dir: Path
+) -> None:
+    """Issue #4232: Your Feeds shows the mark and the note of the catalog."""
+    page = browser_page
+    gone = next(
+        feed
+        for group in BUNDLE["catalog"]["ipv4"].values()
+        for feed in group["feeds"]
+        if feed.get("status") == "discontinued" and feed.get("info")
+    )
+    rowid = _free_rowid(smoke_vm, helpers.CFG_IP_V4_FEEDS)
+    cells = {"id": gone["id"], "name": gone["header"], "url": gone["url"], "state": "Enabled", "cron": "EveryDay"}
+    stored = ", ".join(f"{helpers._php_str(k)} => {helpers._php_str(v)}" for k, v in cells.items())
+    result = helpers.php_eval(
+        smoke_vm,
+        f"config_set_path({helpers._php_str(f'{helpers.CFG_IP_V4_FEEDS}/{rowid}')}, [{stored}]);\n"
+        "write_config('pfBlockerNG smoke: a discontinued feed');\necho 'OK';",
+    )
+    assert "OK" in result.stdout, result.stderr
+    try:
+        _open(page, webui, f"{FEEDS_BASE}?type=ipv4")
+        cell = page.locator("#pfb_feeds tbody tr", has_text=gone["header"]).locator("td").first
+        expect(cell.locator(".label-warning")).to_have_text("Discontinued")
+        expect(cell.locator(".pfb-notes")).to_be_visible()
+        _shot(page, screenshot_dir, "feeds_discontinued")
+    finally:
+        _del_rowid(smoke_vm, helpers.CFG_IP_V4_FEEDS, rowid)

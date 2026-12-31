@@ -133,6 +133,15 @@ final class CatalogFeedToGroupTest extends TestCase
 		$this->assertEquals(['Stored' => 'Permit', 'Own' => 'Deny', 'Version' => 'Permit', 'Domains' => 'Deny'], $actions(), 'also once it is stored, and the own version of it');
 	}
 
+	/** Issue #4232: the page shows a feed by its provider, so the editor finds it by that name too. */
+	public function testAStoredFeedIsFoundByTheNameOfItsProvider(): void
+	{
+		config_set_path('installedpackages/' . PFB_FEEDS_SECTIONS['ipv4'] . '/config', [['id' => self::CUT, 'name' => 'Mine', 'url' => 'https://cut.example/'],
+			['id' => '99999999-9999-4999-8999-999999999999', 'catalog_feed' => self::BOTH, 'name' => 'Version', 'url' => 'https://version.example/'],
+			['id' => '88888888-8888-4888-8888-888888888888', 'name' => 'Own', 'url' => 'https://own.example/']]);
+		$this->assertSame(['Mine', 'Version', 'Both', 'Same'], array_column(pfb_group_entry_search('ipv4', 'both'), 'name'));
+	}
+
 	/** As pfb_feed_kind() and Core have it: a stored feed of the catalog is that feed, whatever its catalog_feed says. */
 	public function testAStoredFeedOfTheCatalogStartsAsThatFeed(): void
 	{

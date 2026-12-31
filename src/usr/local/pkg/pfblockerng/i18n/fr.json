@@ -1478,6 +1478,7 @@
 	"feeds.convert.weekly": "Les noms de domaine de ces sources personnalisées n'étaient résolus qu'une fois. Ils le sont désormais chaque semaine : {names}.",
 	"feeds.delete.label": "Supprimer {name}",
 	"feeds.deleted": "Liste supprimée.",
+	"feeds.discontinued": "N'est plus proposée",
 	"feeds.edit.label": "Modifier {name}",
 	"feeds.experimental": "Expérimental",
 	"feeds.filter.account": "Compte",

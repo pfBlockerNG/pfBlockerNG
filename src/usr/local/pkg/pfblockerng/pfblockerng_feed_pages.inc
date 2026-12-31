@@ -446,9 +446,10 @@ function pfb_geoip_shown(string $code, string $name): array {
 
 /**
  * What the group editor offers for $term, the best first: the type's stored feeds, then the catalog's others, then countries, AS numbers and
- * categories, but no feed that the catalog calls discontinued. Each has the entry's `value`, `<kind>|<ref>`, the `name` it gets, and a `label`
- * that says what it is; a feed also has the `action` that it starts with in a DNSBL group, and a stored one `noaaaa`, whether it can have
- * the action No AAAA. A country or an AS number has the `kind` that its row shows, and `ref`, which one it is.
+ * categories, but no feed that the catalog calls discontinued, except the user's own version of one. Each has the entry's `value`,
+ * `<kind>|<ref>`, the `name` it gets, and a `label` that says what it is; a feed also has the `action` that it starts with in a DNSBL group,
+ * and a stored one `noaaaa`, whether it can have the action No AAAA. A country or an AS number has the `kind` that its row shows, and `ref`,
+ * which one it is.
  *
  * @return list<array{value: string, name: string, label: string, kind?: string, ref?: string, action?: string, noaaaa?: bool}>
  */
@@ -462,7 +463,7 @@ function pfb_group_entry_search(string $gtype, string $term): array {
 	foreach (pfb_shared_feeds_stored("feeds/{$gtype}", 0) as $feed) {
 		if (is_array($feed) && is_string($feed['id'] ?? NULL) && is_string($feed['name'] ?? NULL)) {
 			$stored[$feed['id']] = TRUE;
-			if (!isset($discontinued[$feed['id']]) && $has($feed['name'], isset($feed['text']) ? '' : (string) (pfb_feed_now($feed, $catalog)['url'] ?? ''))) {
+			if (!isset($discontinued[$feed['id']]) && $has($feed['name'], $catalog[$feed['id']]['feed'] ?? $catalog[$feed['catalog_feed'] ?? '']['feed'] ?? '', isset($feed['text']) ? '' : (string) (pfb_feed_now($feed, $catalog)['url'] ?? ''))) {
 				$found[] = ['value' => "feed|{$feed['id']}", 'name' => $feed['name'], 'action' => (($offers[$feed['id']] ?? $offers[$feed['catalog_feed'] ?? ''] ?? [])['permit'] ?? FALSE) ? 'Permit' : 'Deny', 'noaaaa' => pfb_feed_takes_no_aaaa($feed),
 					'label' => isset($feed['text']) ? pfb_text('group.entry.source', ['name' => $feed['name']]) : pfb_text('group.entry.feed', ['name' => $feed['name']])];
 			}
@@ -833,6 +834,7 @@ function pfb_feed_name_line_html(string $provider, string $name): string {
 /** The Feeds page's rows of the stored feeds of $gtype: what each is, where it is used, and its two actions. */
 function pfb_feeds_rows_html(string $gtype): string {
 	$catalog = pfb_catalog_feeds($gtype);
+	$discontinued = array_diff_key($catalog, array_column(pfb_catalog_offers($gtype), NULL, 'id'));
 	$sets = pfb_catalog_credentials();
 	$groups = pfb_shared_feeds_stored("feeds/{$gtype}", 1);
 	$feeds = array_filter(pfb_shared_feeds_stored("feeds/{$gtype}", 0), static fn(mixed $f): bool => is_array($f) && is_string($f['id'] ?? NULL));
@@ -853,13 +855,19 @@ function pfb_feeds_rows_html(string $gtype): string {
 			'skip_cert' => pfb_text_html('feed.skip_cert.mark'),
 			'old_tls'   => pfb_text_html('feed.old_tls.mark'),
 		} . '</div>', pfb_feed_tls_cells($feed)));
+		$gone = $discontinued[$kind === PFB_FEED_VARIANT ? $feed['catalog_feed'] : $feed['id']] ?? NULL;
+		if ($gone !== NULL && $kind === PFB_FEED_VARIANT && !pfb_feed_at_address((string) ($feed['url'] ?? ''), $gone)) {
+			$gone = NULL;	// the user gave it another address
+		}
+		$note = htmlspecialchars($gone['info'] ?? '');
 		$edit = pfb_text_html('feeds.edit.label', ['name' => $title($feed)]);
 		$remove = pfb_text_html('feeds.delete.label', ['name' => $title($feed)]);
 		$delete = $uses !== [] ? '' : '<button type="submit" name="delete" value="' . htmlspecialchars($feed['id']) . "\" class=\"pfb-action fa-solid fa-trash-can\" aria-label=\"{$remove}\" title=\"{$remove}\"><span class=\"sr-only\">"
 			. pfb_text_html('common.delete') . '</span></button>';
 		$source = $kind === PFB_FEED_CATALOG ? $catalog[$feed['id']] : $feed;	// the stored address may hold the user's key in place of _API_KEY_
 		$set = (string) ($feed['credential'] ?? '');
-		$html .= "<tr><td><a href=\"" . htmlspecialchars(pfb_feed_url($gtype, $feed['id'])) . '">' . htmlspecialchars($provider($feed) ?: $name) . '</a>' . pfb_feed_name_line_html($provider($feed), $name) . "{$marks}</td><td>{$kinds[$kind]}</td><td class=\"text-nowrap\">"
+		$html .= "<tr><td><a href=\"" . htmlspecialchars(pfb_feed_url($gtype, $feed['id'])) . '">' . htmlspecialchars($provider($feed) ?: $name) . '</a>' . ($gone === NULL ? '' : ' <span class="label label-warning">' . pfb_text_html('feeds.discontinued') . '</span>')
+			. pfb_feed_name_line_html($provider($feed), $name) . ($note === '' ? '' : "<div class=\"small pfb-notes\">{$note}</div>") . "{$marks}</td><td>{$kinds[$kind]}</td><td class=\"text-nowrap\">"
 			. ($kind === PFB_FEED_TYPED ? '' : pfb_feed_address_html((string) ($source['url'] ?? '')) . pfb_feed_account_html($sets[$set]['register'] ?? $source['register'] ?? '', $set)) . '</td><td>' . htmlspecialchars($frequency) . "{$state}</td><td>"
 			. (implode(', ', pfb_feed_use_links($gtype, $uses)) ?: pfb_text_html('feeds.unused')) . '</td><td class="text-nowrap"><a class="pfb-action fa-solid fa-pencil" href="'
 			. htmlspecialchars(pfb_feed_url($gtype, $feed['id'])) . "\" aria-label=\"{$edit}\" title=\"{$edit}\"><span class=\"sr-only\">"
