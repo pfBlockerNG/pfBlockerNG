@@ -475,6 +475,7 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 		// the editor and the receiver read one helper: the editor refuses the box of group A and of an Alias Deny group, which the receiver leaves out as it has no rule
 		$this->assertContains(pfb_text('group.error.invert.in'), pfb_group_rule_errors($group('A', 'Permit_Inbound', ['autoaddrnot_in' => 'on'])));
 		$this->assertSame(['in', 'out'], pfb_group_inverted_sides('Alias_Deny', ['autoaddrnot_in' => 'on', 'autoaddrnot_out' => 'on']));
+		$this->assertContains(pfb_text('group.error.invert.in'), pfb_group_rule_errors($group('I', 'Alias_Deny', ['autoaddrnot_in' => 'on'])));
 		foreach (['Disabled', 'Alias_Native', 'Exempt'] as $action) {
 			$this->assertSame([], pfb_group_inverted_sides($action, ['autoaddrnot_in' => 'on', 'autoaddrnot_out' => 'on']), $action);
 		}
