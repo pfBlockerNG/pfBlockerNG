@@ -490,9 +490,11 @@
 			"cron":		"EveryDay",
 			"feeds": [
 				{
+					"status":	"discontinued",
 					"feed":		"BBcan177",
 					"website":	"https://forum.netgate.com/user/bbcan177",
 					"url":		"https://gist.githubusercontent.com/BBcan177/bf29d47ea04391cb3eb0/raw",
+					"info":		"Discontinued at the request of its provider.",
 					"header":	"MS_1"
 				}
 			]
@@ -1478,9 +1480,11 @@
 			"cron":		"EveryDay",
 			"feeds": [
 				{
+					"status":	"discontinued",
 					"feed":		"BBcan177",
 					"website":	"https://forum.netgate.com/user/bbcan177",
 					"url":		"https://gist.githubusercontent.com/BBcan177/4a8bf37c131be4803cb2/raw",
+					"info":		"Discontinued at the request of its provider.",
 					"header":	"MS_2"
 				}
 			]
