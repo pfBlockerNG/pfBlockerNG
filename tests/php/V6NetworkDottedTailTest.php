@@ -77,7 +77,7 @@ final class V6NetworkDottedTailTest extends TestCase
 		// Seven groups, '1.2.3.0' read as the hex number 1230, and another network for the dotted one: the runner
 		// has pfSense's reading.
 		$this->assertSame(112, $payload['probe'], 'ip6_to_bin() must be pfSense\'s in the runner');
-		$this->assertNotSame('::102:300', $payload['network'], 'gen_subnetv6() must be pfSense\'s in the runner');
+		$this->assertSame('::1230', $payload['network'], 'gen_subnetv6() must be pfSense\'s in the runner');
 		$this->assertCount(count($calls), $payload['results']);
 		return $payload['results'];
 	}
