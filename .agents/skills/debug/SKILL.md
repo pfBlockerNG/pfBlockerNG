@@ -56,7 +56,7 @@ Rules:
   goes.
 - Fix follows test mandate: pin with test that **fails on broken code** (executed, output
   recorded) and passes after. Land per normal flow (worktree; PR per `.agents/policy/landing.md`
-  for code, direct `devel` for dev-only classes) — or hand confirmed diagnosis to delegated
+  for code, a PR without a review round for dev-only classes) — or hand confirmed diagnosis to delegated
   implementer if user only asked for investigation.
 
 ## Step 4 — Report

@@ -94,11 +94,9 @@ would have cleared it. Additive labels (`CI`, `dnsbl`, `security`, …) stay.
   open PR (GraphQL `closedByPullRequestsReferences` filtered to `state == OPEN` — merged PRs
   still appear even with `includeClosedPrs: false`; `linked:pr` search qualifier
   over-matches merged-but-open issues, pre-filter only). No issue write.
-- **PR `MERGED` by GitHub squash or indirect local fast-forward** — verify the landed
-  commit and issue auto-closure (`state_reason: completed`).
-- **Local fast-forward not inferred as `MERGED`** — post landed evidence, close the open
-  PR, close the issue `--reason completed`, and verify both terminal states. A PR closed
-  without either landing path drops its reference; assignee persists (back to claimed).
+- **PR `MERGED` by the merge queue** — verify the landed commit and issue auto-closure
+  (`state_reason: completed`). A PR closed without landing drops its reference; assignee
+  persists (back to claimed).
 - **Resolved without a PR** — `gh issue close <N> --reason completed`; dropped/can't-fix —
   remove assignee, close `--reason "not planned"` (or `duplicate`) + status comment
   explaining why.

@@ -1,6 +1,6 @@
 # PR landing — the contract
 
-Scope: PR review and signed-linear landing. Load when: landing a PR or applying findings.
+Scope: PR review and landing through the merge queue. Load when: landing a PR or applying findings.
 
 - **Owner:** repo owner. **Last-verified:** 2026-12-30.
 
@@ -10,19 +10,13 @@ See [`workflow.md`](workflow.md), [`waits.md`](waits.md), and [`review-bots.md`]
 
 - **Landing means terminal state.** The change is on `devel`, the non-draft PR passed
   review and CI, and the PR plus linked issue are closed correctly. Commit alone is not landing.
-- **Review before landing.** Neither landing path starts until review finishes cleanly.
+- **Review before landing.** No PR enters the merge queue until its review finishes cleanly.
 - **Land on green** (owner, 2026-12-30: "land on green and clean reviews, reviewed by at least
   CodeRabbit or Leveret"). CI green on the PR's own head, every finding fixed or answered, and
-  a finished review of the PR by CodeRabbit or Leveret. A moved `devel` holds nothing up,
-  except as in "Rebase only when needed".
-- **Two signed linear paths.** GitHub-hosted landing uses an explicit squash and produces
-  one GitHub-verified commit. Maintainer-local landing fast-forwards live `devel`
-  to the exact reviewed signed commits.
-- **GitHub merge methods.** Merge commits and server-side rebase merges stay disabled;
-  server-side rebase recreates signed PR commits as unsigned objects.
-- **Local fast-forward is not a bypass.** It requires the same PR, findings, exact-head
-  CI, and catch-all gates; every landed commit is locally signed and verified, the base
-  is rechecked immediately before push, and the update must be fast-forward.
+  a finished review of the PR by CodeRabbit or Leveret. A moved `devel` holds nothing up.
+- **One path: the merge queue** (owner, 2026-12-30), documentation included. The queue squashes
+  the PR onto `devel` and the PRs ahead of it, runs `All tests passed` on that result, and lands
+  it when green. Nobody pushes to `devel`; merge commits and server-side rebase merges stay disabled.
 - **Bot checks never gate.** Exclude their contexts; triage real findings on merit.
 - **One independent read-only adversarial review per change set, before its PR opens**
   (owner, 2026-11-17) — not per change or commit. One reviewer covers all four lenses:
@@ -42,9 +36,9 @@ See [`workflow.md`](workflow.md), [`waits.md`](waits.md), and [`review-bots.md`]
 ## Preflight
 
 - **Identify the PR:** given PR number, else current branch's open PR (number, head ref, base ref, state, draft flag, mergeability, URL). None → stop and ask. Resolve `OWNER/REPO` once.
-- **Scope check:** flow is for code-bearing PRs. Dev-only classes (documentation, ADR text, skills, agent config) land straight on `devel` with no PR — say so and stop.
+- **Dev-only classes** ([`git.md`](git.md): documentation, ADR text, skills, agent config) need a PR, a green `All tests passed` (it skips the code jobs), and nothing else of this file.
 - **Transport check (once):** confirm GitHub CLI present and authenticated. Absent → use client's GitHub MCP tools with wakeup-paced bounded checks ([`waits.md`](waits.md) §4 "Managed environments"); neither transport → stop and report.
-- **Refusal cases (re-checked immediately before landing):** never land a PR that is not OPEN, is draft (ask user to mark ready), or is CONFLICTING (beyond what "Rebase only when needed" allows). Mergeability UNKNOWN means GitHub still computing — re-read after few seconds.
+- **Refusal cases (re-checked immediately before landing):** never land a PR that is not OPEN, is draft (ask user to mark ready), or is CONFLICTING (rebase it first). Mergeability UNKNOWN means GitHub still computing — re-read after few seconds.
 
 ## Review step
 
@@ -162,12 +156,12 @@ Proceed to landing ONLY when review step finished cleanly:
 
 ## Merge step
 
-### Rebase only when needed
+### Rebase only on a conflict
 
-Base advances out of band (parallel agents). After `git fetch origin`, rebase before landing only when the
-PR conflicts, or when `devel` has since changed a file that the PR changes too. In bash (another base: its own ref):
-`git diff --no-renames --name-only HEAD...origin/devel | grep -Fxf <(git diff --no-renames --name-only origin/devel...HEAD)`.
-Otherwise go on with the CI wait. In dedicated worktree:
+The queue tests each PR on the current `devel`, so a moved base needs no rebase. Rebase when GitHub
+reports a conflict, also when the queue removed the PR for one. GitHub does not use the
+`merge=pfb-i18n` driver: two PRs that add interface texts at the same place conflict there, and the
+rebase on your machine solves it by itself. In dedicated worktree:
 
 - Rebase head branch onto **current** remote base tip.
 - Conflicts non-trivial or ambiguous → stop and hand back; never guess resolution just to land PR.
@@ -186,35 +180,26 @@ Poll until every **required** check complete, excluding only the advisory contex
 
 ### Land and clean up
 
-- Bind `reviewed_sha=$(git rev-parse HEAD)`. PR head fence:
-  `git fetch origin "pull/N/head"`; set `remote_pr_head="$(git rev-parse FETCH_HEAD)"` and
-  `local_head="$(git rev-parse HEAD)"`; run `test "$remote_pr_head" = "$reviewed_sha"` and
-  `test "$local_head" = "$reviewed_sha"`. Before either path run `git fetch origin`,
-  run the fence, repeat the check of "Rebase only when needed" (a hit: go back there), and re-run the catch-all
-  sweep here — its gate-time run predates the CI wait. Mismatch must stop and
-  restart affected review plus exact-head CI.
-- **GitHub-hosted path:** the usual one; `devel` may have moved. Run
-  `gh pr merge N --squash --match-head-commit "$reviewed_sha" --subject "<scope>: <summary>" --body "<body>"`.
-  Other methods stay disabled. PR's state must read `MERGED`.
-  Run `git fetch origin` after that verification and require the exact landed squash commit OID to be GitHub-signed.
-- **Maintainer-local path:** only while `git merge-base --is-ancestor origin/devel HEAD` succeeds; else use
-  the GitHub-hosted path. Immediately before push, run the PR head fence, verify every commit, then
-  `git push origin HEAD:devel` without force. After push, fetch `origin`, run the PR head fence again,
-  then run `git merge-base --is-ancestor "$reviewed_sha" origin/devel`. A non-descendant `origin/devel` stops for investigation; a descendant proves `reviewed_sha` landed.
-- **Post-push PR head fence mismatch:** After `reviewed_sha` is confirmed landed but the fetched PR head differs,
-  read the PR state; retain the remote head branch and worktree; stop.
-  - `MERGED` keeps terminal state and routes newer head commits to a new PR.
-  - `OPEN` stays open and restarts affected review plus exact-head CI for the current head.
-  - `CLOSED` reopens the PR and issue and restarts affected review plus exact-head CI for the current head.
-  No evidence, closure, or deletion for this mismatched reviewed head.
-- **Post-push PR head fence match:** post landed evidence and read the PR state.
-  If it is `MERGED`, verify the linked issue completed. If it is `OPEN`, close the PR and issue.
-  Any other state stops. Then verify both terminal states and retain the worktree.
+- Bind `reviewed_sha=$(git rev-parse HEAD)`. Run `git fetch origin "pull/N/head"`; `FETCH_HEAD` must
+  equal `reviewed_sha`, else restart the affected review plus exact-head CI. Re-run the catch-all
+  sweep here: its gate-time run predates the CI wait.
+- **Set the PR title to `<scope>: <summary> (#issue)`** and put `Fixes #N` in the PR body. The
+  queue makes the commit message from them and ignores `--subject` and `--body`.
+- **Add to the queue:** `gh pr merge N --squash --match-head-commit "$reviewed_sha"`. The command returns
+  before the PR lands. A PR whose checks still run enters the queue by itself once they pass.
+- **Wait for the state `MERGED`** as for any PR event ([`waits.md`](waits.md)). A PR that is `OPEN` and
+  no longer queued was removed: a check failed on the merged result, or it conflicts. Read the
+  `merge_group` run or rebase, fix, and queue it again. Take a PR out before you push to it.
+- **To take it out yourself:** "Remove from queue" on the PR page, or
+  `gh api graphql -f query='mutation{dequeuePullRequest(input:{id:"<PR node ID>"}){clientMutationId}}'`.
+- **Never pass `--admin`:** it lands past the queue. Only the owner does that, in an emergency.
+- After `MERGED`: fetch `origin`, require GitHub's signature on the landed commit, and compare the
+  PR's head with `reviewed_sha`. A newer head did not land: keep branch and worktree, and take the
+  newer commits to a new PR.
 - Delete with `git push --force-with-lease=refs/heads/<head>:<reviewed_sha> origin --delete <head>`.
-- **On lease failure:** retain the remote head branch and worktree; stop; do not clean up.
-  - `CLOSED` reopens the PR and issue and restarts review.
-  - `MERGED` keeps terminal state and routes newer head commits to a new PR.
-- Never pass `--delete-branch` to GitHub merge commands.
+  A branch that GitHub has already deleted is fine.
+  **On lease failure:** the head moved: keep branch and worktree, new commits go to a new PR.
+- Never pass `--delete-branch`: `gh` refuses it with a merge queue.
 - Only after leased deletion succeeds, From OUTSIDE the worktree prefer
   `wt remove --foreground --format=json --yes <head>`. Inspect and report its JSON `branch_outcome`;
   cleanup requires `deleted`. For any other branch-deletion outcome, retain the local branch
@@ -223,13 +208,12 @@ Poll until every **required** check complete, excluding only the advisory contex
 
 ## Post-merge
 
-- **Sync the work item's state.** Verify GitHub squash auto-closed `Fixes #N`; the local
-  path already closed both artifacts before cleanup. Clear legacy `WIP`/`Waiting PR`
+- **Sync the work item's state.** Verify the merge closed the issue. Clear legacy `WIP`/`Waiting PR`
   labels if present.
 - **Trigger sweep (mandatory):** task reached terminal state — kill every trigger class
   (background polls, scheduled check-ins, subscriptions), then sweep once for stale waits
   from earlier items (`waits.md`).
-- **Report:** PR, landing path, rebase needed or not, exact-head CI verdict, adversarial
+- **Report:** PR, rebase needed or not, exact-head CI verdict, adversarial
   review and bot reviews, landed commit/signature result, terminal issue state, and cleanup. Abort says
   why and what is needed to proceed.
 
