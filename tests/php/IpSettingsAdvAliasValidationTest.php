@@ -145,7 +145,7 @@ final class IpSettingsAdvAliasValidationTest extends TestCase
 		$result = $this->runSavePath(['aliasaddr_out' => 'GoodNet']);
 
 		// Then it is accepted and kept (the outbound address field renders as
-		// "Custom Source"; the value is preserved regardless of the label).
+		// "Custom Source Address"; the value is preserved regardless of the label).
 		$this->assertSame([], $result['errors']);
 		$this->assertSame('GoodNet', $result['post']['aliasaddr_out']);
 	}
@@ -172,6 +172,6 @@ final class IpSettingsAdvAliasValidationTest extends TestCase
 		$result = $this->runSavePath(['aliasaddr_in' => 'AnyValue']);
 
 		$this->assertCount(1, $result['errors']);
-		$this->assertStringContainsString('Must use an existing Alias', $result['errors'][0]);
+		$this->assertStringContainsString('pfSense has no alias with this name.', $result['errors'][0]);
 	}
 }

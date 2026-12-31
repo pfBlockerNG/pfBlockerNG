@@ -348,7 +348,7 @@ def test_a_policy_sets_a_zero_trust_mode(webui: WebUI, policies_vm: helpers.Smok
     _post(webui, POLICY, base | {"ztaExempt": "no_such_alias"}, "no_such_alias", "does not exist")
     page = _post(webui, POLICY, base | {"ztaMode": "enforce", "ztaExempt": "smoke1621"})
     row = row_containing(page, "<td>Evening")
-    assert "Zero Trust Mode: Enforce" in row and "Zero Trust Exempt Destinations: smoke1621" in row, row
+    assert "Zero Trust Mode: Reject" in row and "Zero Trust Exempt Destinations: smoke1621" in row, row
     policy = stored(vm)["policies"][0]
     assert (policy["ztaMode"], policy["ztaExempt"]) == ("enforce", "smoke1621")
     html = webui.get(f"{POLICY}&id={policy['id']}").text

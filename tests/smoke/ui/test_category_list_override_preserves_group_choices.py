@@ -176,7 +176,7 @@ def test_category_list_legacy_bulk_save_migrates_and_preserves_non_vip_choice(
                 "upgrade facade -> Default policy"
             )
             assert helpers.config_get(vm, GLOBAL_LOG_CFG) == "disabled_log", (
-                "the facade must persist Null Blocking (logging), which replaced the block page mechanism (#4053)"
+                "the facade must persist Null address (logging), which replaced the block page mechanism (#4053)"
             )
             assert helpers.config_get(vm, f"{DNSBL_GROUPS}/0/logging") == "default", (
                 "the facade-then-write ordering must land the submitted 'default' choice for the legacy row"

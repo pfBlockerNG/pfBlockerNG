@@ -40,9 +40,9 @@ final class PfbDnsRowLiveCheckTest extends TestCase
 	{
 		$check = pfb_dns_custom_row_check(['transport' => 'dot', 'host' => '9.9.9.9', 'address' => 'not an address']);
 
-		$this->assertSame(['IP Address "not an address" is not one IPv4 or IPv6 address.', 'Hostname "9.9.9.9" is not a DNS hostname.'],
+		$this->assertSame(['IP Address "not an address" is not one IPv4 or IPv6 address.', 'Hostname "9.9.9.9" is not valid. Enter a full DNS name without a port, for example dns.example.net. An IP address is not accepted.'],
 			$check['errors']);
-		$this->assertStringContainsString('Hostname &quot;9.9.9.9&quot; is not a DNS hostname.', $check['html']);
+		$this->assertStringContainsString('Hostname &quot;9.9.9.9&quot; is not valid. Enter a full DNS name without a port, for example dns.example.net. An IP address is not accepted.', $check['html']);
 		$this->assertSame([], $this->calls, 'Core was asked about a row the save refuses');
 	}
 
@@ -50,8 +50,8 @@ final class PfbDnsRowLiveCheckTest extends TestCase
 	 * Issue #6385: the reasons are plain text, which pfSense escapes on a refused save; the result shown in the row escapes them once,
 	 * also a value that already reads as an entity.
 	 */
-	#[TestWith(['dot', 'Hostname "a&amp;b" is not a DNS hostname.'])]
-	#[TestWith(['doh', 'Hostname "a&amp;b" is not a DNS hostname, optionally with :port.'])]
+	#[TestWith(['dot', 'Hostname "a&amp;b" is not valid. Enter a full DNS name without a port, for example dns.example.net. An IP address is not accepted.'])]
+	#[TestWith(['doh', 'Hostname "a&amp;b" is not valid. Enter a full DNS name, with a port if needed, for example dns.example.net or dns.example.net:8443. An IP address is not accepted.'])]
 	public function testARefusedRowShowsItsValuesEscapedOnce(string $transport, string $host): void
 	{
 		$check = pfb_dns_custom_row_check(['transport' => $transport, 'host' => 'a&amp;b', 'address' => '<1>']);

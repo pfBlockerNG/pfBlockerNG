@@ -7,7 +7,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Issue #4053: the WebServer/VIP blocking response is removed. Every stored VIP marker becomes Null Blocking (logging),
+ * Issue #4053: the WebServer/VIP blocking response is removed. Every stored VIP marker becomes Null address (logging),
  * on upgrade and in the resolver, and nothing renders or emits the VIP mechanism any more.
  */
 #[CoversFunction('pfb_dnsbl_vip_mechanism_migrate')]

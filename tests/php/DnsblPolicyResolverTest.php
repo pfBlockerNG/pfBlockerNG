@@ -170,7 +170,7 @@ final class DnsblPolicyResolverTest extends TestCase
 	/**
 	 * issue #3288 Constraints: a historical absent/empty/Enabled VIP marker on a group the migration never converted (or
 	 * a fixture/hand-edit bypassing it) reads as a concrete mechanism, NOT the inheritance token. Issue #4053 removed the
-	 * VIP response, so that mechanism is Null Blocking (logging).
+	 * VIP response, so that mechanism is Null address (logging).
 	 */
 	#[DataProvider('vipMarkerProvider')]
 	public function testGroupLoggingHistoricalVipMarkersReadAsNullBlockingNotDefault($stored): void
@@ -295,7 +295,7 @@ final class DnsblPolicyResolverTest extends TestCase
 
 	/**
 	 * A historical VIP-marker group (never migrated) under Default policy does NOT inherit: it reads as its own concrete
-	 * choice, which since issue #4053 is Null Blocking (logging).
+	 * choice, which since issue #4053 is Null address (logging).
 	 */
 	#[DataProvider('vipMarkerProvider')]
 	public function testDefaultPolicyUnmigratedVipMarkerResolvesToNullBlockingNotGlobal($stored): void
@@ -500,7 +500,7 @@ final class DnsblPolicyResolverTest extends TestCase
 	/**
 	 * The regression this closes: WITHOUT the legacy flag (legacy=FALSE, the
 	 * default -- what an already-migrated or never-legacy box always uses), that
-	 * SAME unmigrated group resolves to its own concrete mechanism (Null Blocking (logging) since issue #4053),
+	 * SAME unmigrated group resolves to its own concrete mechanism (Null address (logging) since issue #4053),
 	 * never seeing a later global mechanism change. This test documents that this
 	 * IS the pre-#3288-review behaviour for legacy=FALSE, so a future edit cannot
 	 * silently widen legacy=FALSE into also projecting -- the two call sites

@@ -283,7 +283,7 @@ func (s *supervisor) safe(ctx context.Context, c crashes) {
 	}
 }
 
-const enforceSuspended = " Until then, Zero Trust blocks nothing, also in its Enforce mode."
+const enforceSuspended = " Until then, Zero Trust rejects no connections, even in Reject mode."
 
 // suspendEnforce has pfB-ZTA reject nothing until the Outpost starts again (#5744), and reports whether pf did it.
 func (s *supervisor) suspendEnforce(announced bool) bool {
@@ -291,7 +291,7 @@ func (s *supervisor) suspendEnforce(announced bool) bool {
 	defer cancel()
 	err := pf.suspendEnforce(ctx, announced)
 	if err != nil {
-		s.logf("pfB-ZTA: Enforce could not be suspended: %v", err)
+		s.logf("pfB-ZTA: the mode Reject could not be suspended: %v", err)
 	}
 	return err == nil
 }

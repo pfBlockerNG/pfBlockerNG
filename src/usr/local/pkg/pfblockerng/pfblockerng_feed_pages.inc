@@ -1014,8 +1014,8 @@ function pfb_group_rule_errors(array $new): array {
 	$errors = pfb_adv_alias_field_errors($new);
 	$action = $new['action'];
 	$on = static fn(string $key): bool => pfb_dnsbl_toggle_enabled($new[$key] ?? '');
-	foreach (['in' => [pfb_text('group.error.protocol.in'), pfb_text('group.error.invert.in')],
-		'out' => [pfb_text('group.error.protocol.out'), pfb_text('group.error.invert.out')]] as $dir => [$protocol, $invert]) {
+	foreach (['in' => [pfb_text('rules.advanced.in.error.protocol'), pfb_text('group.error.invert.in')],
+		'out' => [pfb_text('rules.advanced.out.error.protocol'), pfb_text('group.error.invert.out')]] as $dir => [$protocol, $invert]) {
 		if (($on("autoports_{$dir}") || $on("autoaddr_{$dir}")) && in_array($new["autoproto_{$dir}"] ?? '', ['', 'any'], TRUE)) {
 			$errors[] = $protocol;
 		}

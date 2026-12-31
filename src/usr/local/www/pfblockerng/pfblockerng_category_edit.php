@@ -229,7 +229,7 @@ if ($gtype !== 'dnsbl') {
 		pfb_text('group.states.label'),
 		$pconfig['stateremoval'],
 		$choices['stateremoval']
-	))->setHelp(pfb_text_html('group.states.help'));
+	))->setHelp(pfb_text_html('common.default', ['value' => pfb_text('common.enabled')]) . '<br />' . pfb_text_html('group.states.help'));
 
 	$form->add($section);
 
@@ -241,9 +241,9 @@ if ($gtype !== 'dnsbl') {
 			'invert' => pfb_text('rules.advanced.in.invert.label'),
 			'invert_help' => pfb_text_html('rules.advanced.in.invert.help'),
 			'address' => pfb_text('rules.advanced.in.address.label'),
-			'address_help' => pfb_text_html('group.advanced.in.address.help.invert'),
+			'address_help' => pfb_text_html('rules.advanced.in.address.help.invert'),
 			'protocol_help' => pfb_text_html('group.advanced.in.protocol.help'),
-			'protocol_warning' => pfb_text_html('group.advanced.in.protocol.help.warning'),
+			'protocol_warning' => pfb_text_html('rules.advanced.in.protocol.help.warning'),
 		),
 		'out' => array(
 			'title' => pfb_text('rules.advanced.out.title'),
@@ -251,9 +251,9 @@ if ($gtype !== 'dnsbl') {
 			'invert' => pfb_text('rules.advanced.out.invert.label'),
 			'invert_help' => pfb_text_html('rules.advanced.out.invert.help'),
 			'address' => pfb_text('rules.advanced.out.address.label'),
-			'address_help' => pfb_text_html('group.advanced.out.address.help.invert'),
+			'address_help' => pfb_text_html('rules.advanced.out.address.help.invert'),
 			'protocol_help' => pfb_text_html('group.advanced.out.protocol.help'),
-			'protocol_warning' => pfb_text_html('group.advanced.out.protocol.help.warning'),
+			'protocol_warning' => pfb_text_html('rules.advanced.out.protocol.help.warning'),
 		),
 	) as $advmode => $texts) {
 
@@ -313,8 +313,8 @@ if ($gtype !== 'dnsbl') {
 			'text',
 			$pconfig['aliasaddr_' . $advmode]
 		))->sethelp('<a target="_blank" rel="noopener noreferrer" href="/firewall_aliases.php?tab=ip">' . pfb_text_html('rules.advanced.aliases') . '</a><br />'
-			. pfb_text_html('rules.advanced.address.help') . '<br />' . pfb_text_html('rules.advanced.address.help.name') . '<br />'
-			. $texts['address_help'] . '<br />' . pfb_text_html('group.advanced.address.help.type'))
+			. pfb_text_html('rules.advanced.address.help') . '<br />'
+			. $texts['address_help'])
 		  ->setWidth(8);
 		$section->add($group);
 
@@ -324,7 +324,7 @@ if ($gtype !== 'dnsbl') {
 			NULL,
 			$pconfig['autoproto_' . $advmode],
 			$choices['autoproto_' . $advmode]
-		))->setHelp(pfb_text_html('group.advanced.protocol.help.default') . '<br />' . $texts['protocol_help'] . '<br />'
+		))->setHelp(pfb_text_html('common.default', ['value' => pfb_text('rules.protocol.any')]) . '<br />' . $texts['protocol_help'] . '<br />'
 				. '<span class="text-danger">' . pfb_text_html('common.warning') . '</span> ' . $texts['protocol_warning']);
 		$section->add($group);
 

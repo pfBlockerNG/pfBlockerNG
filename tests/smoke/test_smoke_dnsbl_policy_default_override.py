@@ -311,7 +311,7 @@ def test_dnsbl_policy_install_preserves_legacy_mechanisms(
             h.config_get(smoke_vm, f"{h.CFG_DNSBL_SETTINGS}/global_log"),
             h.config_get(smoke_vm, f"{h.CFG_DNSBL_GROUPS}/0/logging"),
         )
-        # Issue #4053: the retired VIP mechanism ('enabled') lands on Null Blocking (logging).
+        # Issue #4053: the retired VIP mechanism ('enabled') lands on Null address (logging).
         assert actual == (expected_mode, "disabled_log", expected_group), (
             f"installer lost the legacy mechanism: expected {(expected_mode, 'disabled_log', expected_group)!r}, "
             f"got {actual!r}"

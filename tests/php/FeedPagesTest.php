@@ -622,8 +622,9 @@ final class FeedPagesTest extends TestCase
 	#[TestWith([['autoports_in' => 'on'], 'Protocol'])]
 	#[TestWith([['autoaddr_out' => 'on'], 'Protocol'])]
 	#[TestWith([['action' => 'Deny_Both', 'autoaddrnot_out' => 'on'], 'Invert Destination'])]
+	#[TestWith([['action' => 'Deny_Both', 'autoports_in' => 'on', 'autoproto_in' => 'any'], 'the Custom Protocol cannot be Any'])]
 	#[TestWith([['action' => 'Permit_Inbound'], 'security of your network'])]
-	#[TestWith([['aliasports_in' => 'nothing'], 'existing Alias'])]
+	#[TestWith([['aliasports_in' => 'nothing'], 'has no alias with this name'])]
 	#[TestWith([['entry-5' => 'feed|x'], 'cannot be added'])]
 	public function testAGroupThatIsRefusedChangesNothing(array $post, string $says): void
 	{
@@ -821,9 +822,9 @@ final class FeedPagesTest extends TestCase
 	#[TestWith(['Ports', NULL])]
 	#[TestWith(['', NULL])]
 	#[TestWith(['my_pfB_Ports', NULL])]
-	#[TestWith(['0', 'existing Alias'])]
-	#[TestWith(['Nets', 'Port-type'])]
-	#[TestWith(['pfB_Ports', 'pfB_ alias'])]
+	#[TestWith(['0', 'has no alias with this name'])]
+	#[TestWith(['Nets', 'name of a port alias.'])]
+	#[TestWith(['pfB_Ports', 'must not start with pfB_'])]
 	public function testAnAliasOfARule(string $alias, ?string $says): void
 	{
 		self::store([], ['A' => []]);
@@ -1339,8 +1340,8 @@ final class FeedPagesTest extends TestCase
 		self::store([self::own(), self::typed()], ['G' => []]);
 		self::store([], ['D' => []], 'dnsbl');
 		$feed = self::text(self::page('feed_edit', ['type' => 'ipv4', 'id' => self::OWN]));
-		$this->assertStringContainsString('Hold downloads the feed once and keeps it. It is only downloaded again when its download is lost, or with Force download on Update.', $feed);
-		$this->assertStringContainsString('Never skips the scheduled checks: the feed is only downloaded again when its download is lost, or with Force download on Update.', $feed);
+		$this->assertStringContainsString('Download once downloads the feed once and keeps the list. It is only downloaded again when its download is lost, or when Force download on Update is set to All feeds or All downloadable data.', $feed);
+		$this->assertStringContainsString('Never skips the scheduled checks. The feed is only downloaded again when its download is lost, or when Force download on Update is set to All feeds or All downloadable data.', $feed);
 		$filter = 'With Private and Reserved Address Filter on, the private and reserved addresses of a domain name are left out';
 		$this->assertStringNotContainsString($filter, $feed);
 		$this->assertStringContainsString($filter, self::text(self::page('feed_edit', ['type' => 'ipv6', 'new' => PFB_FEED_TYPED])));

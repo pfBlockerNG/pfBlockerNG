@@ -510,7 +510,7 @@ func TestTheUserIsToldThatTheFirewallRefusesTheRules(t *testing.T) {
 		fails(errors.New("syntax error"))
 		k.Protect(lan, false)
 		time.Sleep(time.Hour)
-		told("it keeps failing", "syntax error")
+		told("it keeps failing", "in Reject mode it may reject connections that should be allowed. The pfBlockerNG service keeps trying. The error: syntax error")
 		fails(nil)
 		time.Sleep(time.Minute + time.Second)
 		told("it works again", "")

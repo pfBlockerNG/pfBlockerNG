@@ -45,11 +45,45 @@ final class HelpTextHouseStyleTest extends TestCase
 		}
 	}
 
-	public function testTheAppSecHelpNamesTheStatusHaproxyAnswers(): void
+	public function testTheAppSecChoiceNamesTheStatusHaproxyAnswers(): void
 	{
-		$help = self::helpWith('pfblockerng_crowdsec.php', 'AppSec does not answer');
-		$this->assertStringContainsString('<code>403</code>', $help);
+		$this->assertStringContainsString('403', pfb_text('crowdsec.appsec_failure_action.deny'), 'the choice says it');
+		$this->assertStringContainsString("'deny' => pfb_text('crowdsec.appsec_failure_action.deny')", (string) file_get_contents(self::WWW . 'pfblockerng_crowdsec.php'), 'the page offers it');
 		$this->assertStringNotContainsString('503', implode("\n", self::helps('pfblockerng_crowdsec.php')));
+	}
+
+	/** #6581: the same field on three pages: which aliases it takes, and that it takes no address. */
+	#[TestWith(['pfblockerng_category_edit.php'])]
+	#[TestWith(['pfblockerng_dnsbl.php'])]
+	#[TestWith(['../../pkg/pfblockerng/pfblockerng_geoip_page.inc'])]
+	public function testTheCustomAddressHelpSaysWhatItTakes(string $page): void
+	{
+		$this->assertNotSame('', self::helpWith($page, 'Enter the name of a pfSense address alias. Do not enter an address directly.'));
+	}
+
+	/** #6581: the three pages have the same advanced rule fields, so each text about them is one key. */
+	#[TestWith(['pfblockerng_category_edit.php'])]
+	#[TestWith(['pfblockerng_dnsbl.php'])]
+	#[TestWith(['../../pkg/pfblockerng/pfblockerng_geoip_page.inc'])]
+	public function testTheThreePagesSayTheSameAboutPortAndProtocol(string $page): void
+	{
+		$source = (string) file_get_contents(self::WWW . $page);
+		foreach (['rules.advanced.port.help', 'rules.advanced.port.help.name', 'rules.advanced.in.protocol.help.warning', 'rules.advanced.out.protocol.help.warning'] as $key) {
+			$this->assertStringContainsString("pfb_text_html('{$key}')", $source);
+		}
+		$this->assertStringContainsString("pfb_text_html('common.default', ['value' => pfb_text('rules.protocol.any')])", $source);
+	}
+
+	#[TestWith(['pfblockerng_category_edit.php'])]
+	#[TestWith(['pfblockerng_dnsbl.php'])]
+	#[TestWith(['../../pkg/pfblockerng/pfblockerng_geoip_page.inc'])]
+	public function testTheThreePagesSayTheSameAboutInvert(string $page): void
+	{
+		$source = (string) file_get_contents(dirname(__DIR__, 2) . "/src/usr/local/www/pfblockerng/{$page}");
+		foreach (['in', 'out'] as $dir) {
+			$this->assertSame(["rules.advanced.{$dir}.address.help.invert"], array_values(array_unique(preg_match_all("~pfb_text_html\\('([a-z.]+\\.advanced\\.{$dir}\\.address\\.help\\.invert)'\\)~", $source, $keys) ? $keys[1] : [])));
+		}
+		$this->assertSame(2, substr_count($source, "pfb_text_html('rules.advanced.aliases')"), 'the port and the address field link to the aliases');
 	}
 
 	public function testTheSpoaHelpListsItsVariables(): void
@@ -103,6 +137,17 @@ final class HelpTextHouseStyleTest extends TestCase
 		$page = 'pfblockerng_dns_general.php';
 		$this->assertStringContainsString('Works only while <strong>pfB-DNS</strong> is enabled, with or without <strong>DNSBL</strong>', self::helpWith($page, 'Log the DNS replies'));
 		$this->assertStringNotContainsString('<strong>DNS Resolver</strong> answers', self::helpWith($page, 'discover this firewall'));
+	}
+
+	/** Issue #6581: the help said "Fall through" after the choice had another name. */
+	#[TestWith(['en'])]
+	#[TestWith(['fr'])]
+	#[TestWith(['pt_BR'])]
+	public function testTheNoAaaaHelpNamesTheChoicesAsTheListShowsThem(string $language): void
+	{
+		$texts = json_decode((string) file_get_contents(__DIR__ . "/../../src/usr/local/pkg/pfblockerng/i18n/{$language}.json"), TRUE);
+		$this->assertStringStartsWith("**{$texts['policy.feature.fallthrough']}**", $texts['policy.no_aaaa.help']);
+		$this->assertStringContainsString("**{$texts['common.off']}**", $texts['policy.no_aaaa.help']);
 	}
 
 	/** The help of $page that contains $needle. */

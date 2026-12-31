@@ -1927,8 +1927,8 @@ def test_dnsbl_adv_inbound_proto_any_guard(
     """Advanced inbound rules with protocol 'Any' abort the save; a real proto persists.
 
     Guard: IF ``autoports_in`` OR ``autoaddr_in`` is set AND ``autoproto_in`` is
-    empty or 'any' -> input_error ("Protocol setting cannot be set to 'Any' with
-    Advanced Inbound firewall rule settings.") -> the WHOLE save aborts -> config
+    empty or 'any' -> input_error ("Advanced Inbound Firewall Rule Settings: the Custom
+    Protocol cannot be Any while a custom port or a custom address is used.") -> the WHOLE save aborts -> config
     UNCHANGED. REQUIRES TWO FIELDS in the same POST:
 
     * PASS: ``autoports_in='on'`` + ``autoproto_in='tcp'`` -> save SUCCEEDS,

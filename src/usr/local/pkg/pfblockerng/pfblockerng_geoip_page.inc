@@ -388,7 +388,7 @@ foreach (array(
 		'text',
 		$pconfig['aliasaddr_' . $advmode]
 	))->setHelp('<a target="_blank" rel="noopener noreferrer" href="/firewall_aliases.php?tab=ip">' . pfb_text_html('rules.advanced.aliases') . '</a><br />'
-		. pfb_text_html('rules.advanced.address.help') . '<br />' . pfb_text_html('rules.advanced.address.help.name') . '<br />'
+		. pfb_text_html('rules.advanced.address.help') . '<br />'
 		. $texts['address_help']
 	)->setWidth(8);
 	$section->add($group);
@@ -399,7 +399,7 @@ foreach (array(
 		NULL,
 		$pconfig['autoproto_' . $advmode],
 		$options_autoproto_in
-	))->setHelp(pfb_text_html('rules.advanced.protocol.help.default') . '<br />' . $texts['protocol_help'] . '<br />
+	))->setHelp(pfb_text_html('common.default', ['value' => pfb_text('rules.protocol.any')]) . '<br />' . $texts['protocol_help'] . '<br />
 		<span class="text-danger">' . pfb_text_html('common.warning') . '</span> ' . $texts['protocol_warning']);
 	$section->add($group);
 

@@ -11,9 +11,9 @@ require_once __DIR__ . '/../../src/usr/local/pkg/pfblockerng/pfblockerng_stats.i
 require_once __DIR__ . '/support/CoreStatisticsStandIn.php';
 
 /**
- * #3773: DNSBL Block Stats "Top Blocked Group" must follow the shared time range. Its SQLite source (dnsbl.counter) is
+ * #3773: DNSBL Block Stats "Top Groups by Blocks" must follow the shared time range. Its SQLite source (dnsbl.counter) is
  * cumulative, so a bounded window counts the group column of the windowed dnsbl.log instead; All time keeps the counter.
- * "Top Group Count" (list sizes) is not time based and stays SQLite. The page's own collector region is evaluated against
+ * "Top Groups by Size" (list sizes) is not time based and stays SQLite. The page's own collector region is evaluated against
  * a real dnsbl.log and a real SQLite dnsbl table, which Core serves (GetDNSBLStats, issue #4449: support/CoreStatisticsStandIn.php).
  */
 final class DnsblGroupBlockedWindowTest extends TestCase

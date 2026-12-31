@@ -1289,7 +1289,7 @@ lighttpd log daemons and the read-only query channel they used (ADR-65). Every b
 NODATA.
 
 - **Upgrade.** The `issue4053-remove-vip-mechanism` migration turns every stored VIP marker (a global or group `enabled`,
-  an absent or empty group logging after #3288's fold, an explicit Blacklist `enabled` or `''`) into Null Blocking
+  an absent or empty group logging after #3288's fold, an explicit Blacklist `enabled` or `''`) into Null address
   (logging), `disabled_log`. The resolver reads a VIP marker the migration never saw (a restored old backup) the same way.
 - **Cleanup.** `pfb_dnsbl_webserver_retire()` runs on install and on every apply: it removes the exact pfB DNSBL NAT rows,
   the lighttpd conf, the certificate, the retired generation marker and the service, and `pfb_dnsbl_vip_retire()` deletes
@@ -2828,7 +2828,7 @@ The **Update page** (`www/pfblockerng/pfblockerng_update.php`) starts and views 
 forceDownload}` (`pfb_update_start()`, issue #5906). An Update already running is Core's `conflict`: the page says "An Update is running."
 and views it. With nothing forced, the Update is a plain detector-respecting one. **Force parse** parses every list again, a cached one
 without downloading it. **Force download** downloads unconditionally, whether a feed is due or not: **Scheduled feeds** leaves out a feed
-that has its list and its saved download and is on Hold or in a group whose Update Frequency is Never; **All feeds** takes those too (issue #5857), and **Force parse** parses them from their saved download; **All
+that has a saved download and is on **Download once** or has its Update Frequency on Never; **All feeds** takes those too (issue #5857), and **Force parse** parses them from their saved download; **All
 downloadable data** also takes the MaxMind, ASN, TOP1M and Blacklist data of the scope. A
 downloaded feed whose body is unchanged is not parsed again unless **Force parse** is on as well, it has a list script, or a setting that its parse reads changed. The log is polled, not streamed: the client calls
 `?ajax=update[&after=<cursor>]` once a second, which relays `GetUpdate` (`pfb_update_view_response()`); the cursor is Core's opaque

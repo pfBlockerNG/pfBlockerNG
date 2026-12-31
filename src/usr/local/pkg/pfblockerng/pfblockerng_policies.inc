@@ -483,7 +483,7 @@ function pfb_policy_save(array $post, string $coreDir = PFB_CORE_DIR): array {
 	$errors = array_merge($errors, $wrong);
 	$schedule = $post['schedule'] ?? '';
 	if ($schedule !== '' && $schedule !== ($stored['schedule'] ?? '') && !isset(((array) pfb_core_client_policy_schedules())[$schedule])) {
-		$errors[] = pfb_text('policy.schedule.error.missing', ['schedule' => $schedule]);
+		$errors[] = pfb_text('policy.missing.schedule', ['schedule' => $schedule]);
 	}
 	if ($errors !== []) {
 		return $errors;
@@ -644,6 +644,7 @@ function pfb_policy_features(): array {
 		}
 	}
 	$features['idnMode']['on'] = pfb_text('policy.idn_mode.all');
+	$features['tldWildcard']['fallthrough'] = pfb_text('policy.tld_wildcard.baseline');	// Core takes Baseline's, not the next policy's
 	return $features;
 }
 
