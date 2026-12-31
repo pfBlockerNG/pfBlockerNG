@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 /** Issue #6676 -- the actions of a row of the Feeds page are plain icons, with their words for a mouse and for a screen reader. */
@@ -35,6 +36,26 @@ final class FeedsPageActionsTest extends TestCase
 			$this->assertSame($action->getAttribute('title'), $action->getAttribute('aria-label'));
 			$this->assertSame(['pfb-action', 'fa-solid', $icon], explode(' ', $action->className), 'pfSense asks on a click on .fa-trash-can that is not .no-confirm');
 		}
+	}
+
+	/** One icon stands for the address: a link when the browser can open it, else a plain icon that names it. */
+	#[TestWith(['https://mine.example/l?a=1&b=2', '', 'a', 'pfb-action fa-solid fa-globe', 'Open https://mine.example/l?a=1&b=2'])]
+	#[TestWith(['https://mine.example/{token}', 'paid', 'i', 'pfb-action fa-solid fa-lock', 'Account needed: https://mine.example/{token}'])]
+	#[TestWith(['/var/db/pfblockerng/list.txt', '', 'i', 'pfb-action fa-solid fa-file-lines', '/var/db/pfblockerng/list.txt'])]
+	#[TestWith(['file:///var/db/list.txt', '', 'i', 'pfb-action fa-solid fa-file-lines', 'file:///var/db/list.txt'])]
+	#[TestWith(['rsync://mirror.example/lists/l', '', 'i', 'pfb-action fa-solid fa-server', 'rsync://mirror.example/lists/l'])]
+	#[TestWith(['mirror.example::lists/l', '', 'i', 'pfb-action fa-solid fa-server', 'mirror.example::lists/l'])]
+	public function testTheAddressIsAnIconThatNamesIt(string $url, string $credential, string $tag, string $class, string $words): void
+	{
+		config_set_path('installedpackages/' . PFB_FEEDS_SECTIONS['ipv4'] . '/config',
+			[['id' => '11111111-1111-4111-8111-111111111111', 'name' => 'Mine', 'url' => $url, 'credential' => $credential, 'format' => 'auto', 'state' => 'Enabled', 'cron' => 'EveryDay']]);
+		$cell = Dom\HTMLDocument::createFromString('<!DOCTYPE html><table>' . pfb_feeds_rows_html('ipv4') . '</table>', LIBXML_NOERROR)->querySelector('td.pfb-address');
+		$this->assertSame(1, $cell->childElementCount);
+		$icon = $cell->firstElementChild;
+		$this->assertSame([$tag, $class, $words, $words], [strtolower($icon->tagName), $icon->className, $icon->getAttribute('title'), $icon->getAttribute('aria-label')]);
+		$this->assertSame($tag === 'a' ? [$url, '_blank', 'noopener noreferrer', NULL] : [NULL, NULL, NULL, 'img'],
+			array_map($icon->getAttribute(...), ['href', 'target', 'rel', 'role']));
+		$this->assertSame([$url], array_map(static fn($text): string => $text->textContent, iterator_to_array($cell->querySelectorAll('.sr-only'))), 'the address takes no room in the table');
 	}
 
 	public function testAPredefinedFeedIsAddedWithAnIconToo(): void
