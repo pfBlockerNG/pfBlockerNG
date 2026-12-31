@@ -20590,7 +20590,7 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 				if (!is_array($group) || !pfb_group_action_valid($group['action'] ?? NULL, $gtype) || $group['action'] === 'Disabled') {
 					continue;
 				}
-				// issue #6595: a receive stores a policy without the editor's check, so the permits that check would refuse are said here
+				// issue #6595: a receive stores a policy without the editor's check, so the permits that check would refuse are listed here
 				if (pfb_permit_inbound_errors($group['action'], $group) !== array()) {
 					$open[] = ($gtype === 'ipv6' ? 'IPv6' : 'IPv4') . ' group ' . ($group['aliasname'] ?? '');
 				}

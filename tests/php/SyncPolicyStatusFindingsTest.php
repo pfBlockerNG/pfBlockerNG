@@ -323,16 +323,17 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 		$this->groupWith($entry, 'Permit_Inbound');
 		$this->assertSame(['IPv4 group G'], $this->gather()['open_permits'], 'no protocol, no port, no destination');
 
-		config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS['ipv6'] . '/config', [['aliasname' => 'H', 'action' => 'Permit_Both'], ['aliasname' => 'I', 'action' => 'Permit_Inbound', 'autoproto_in' => ['tcp']]]);
-		$this->assertSame(['IPv4 group G', 'IPv6 group H', 'IPv6 group I'], $this->gather()['open_permits'], 'also a group without a feed, and one whose protocol is no text');
+		config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS['ipv6'] . '/config', [['aliasname' => 'H', 'action' => 'Permit_Both'], ['aliasname' => 'I', 'action' => 'Permit_Inbound', 'autoproto_in' => ['tcp']],
+			['aliasname' => 'J', 'action' => 'Permit_Inbound', 'autoproto_in' => 'tcp']]);
+		$this->assertSame(['IPv4 group G', 'IPv6 group H', 'IPv6 group I', 'IPv6 group J'], $this->gather()['open_permits'], 'also a group without a feed, one whose protocol is no text, and one with a protocol alone');
 
 		$ported = ['aliasname' => 'G', 'action' => 'Permit_Inbound', 'autoproto_in' => 'tcp', 'autoports_in' => 'on', 'aliasports_in' => 'Ports', 'item' => [$entry + ['state' => 'Enabled']]];
 		config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS['ipv4'] . '/config', [$ported]);
 		config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS['ipv6'] . '/config', [['action' => 'Deny_Inbound'] + $ported]);
 		$this->assertSame([], $this->gather()['open_permits'], 'a permit with a port and a Deny are none');
 
-		config_set_path('installedpackages/pfblockerngeurope/config/0', ['action' => 'Permit_Both', 'countries4' => 'DE']);
-		config_set_path('installedpackages/pfblockerngasia/config/0', ['action' => 'Permit_Inbound', 'countries4' => 'JP'] + array_diff_key($ported, ['item' => 0, 'aliasname' => 0]));
+		config_set_path('installedpackages/pfblockerngeurope/config/0', ['action' => 'Permit_Inbound', 'countries4' => 'DE']);
+		config_set_path('installedpackages/pfblockerngasia/config/0', ['action' => 'Permit_Both', 'countries4' => 'JP'] + array_diff_key($ported, ['item' => 0, 'aliasname' => 0]));
 		$this->assertSame(['GeoIP Europe'], $this->gather()['open_permits'], 'a continent with a port is none');
 
 		$GLOBALS['pfb']['enable'] = PfbToggle::Off;
