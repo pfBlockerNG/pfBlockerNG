@@ -455,6 +455,8 @@ events.push(function() {
 			focus: function(event) { event.preventDefault(); }	// or the arrow keys put the entry's ID in the field
 		}).on('focus', function() {
 			$(this).autocomplete('search');
+		}).on('input', function() {	// or Enter could add an entry that was found for an older text
+			$(this).autocomplete('close');
 		}).autocomplete('instance');
 		menu._resizeMenu = function() { this.menu.element.outerWidth(this.element.outerWidth()); };	// or a long line makes it wider than a phone
 		menu._renderItem = function(list, item) {
