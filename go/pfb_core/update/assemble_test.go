@@ -399,26 +399,10 @@ func (fx *loopFixture) reply(t *testing.T) {
 	touch(t, filepath.Join(fx.adapterDir, "reply"), string(b))
 }
 
-// loop is fx's loop. A clock, stage or extrasRun that a test sets later holds for it too.
+// loop is fx's loop, with the clock, stage, extrasRun and lookup that fx has now.
 func (fx *loopFixture) loop() *Loop {
 	return &Loop{
-		now: func() time.Time {
-			if fx.clock != nil {
-				return fx.clock()
-			}
-			return time.Now()
-		},
-		stage: func(name string) {
-			if fx.stage != nil {
-				fx.stage(name)
-			}
-		},
-		extrasRun: func(f *feedfetch.Fetcher, ctx context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
-			if fx.extrasRun != nil {
-				return fx.extrasRun(f, ctx, v)
-			}
-			return f.RunExtras(ctx, v)
-		},
+		now: fx.clock, stage: fx.stage, extrasRun: fx.extrasRun,
 		lookup:      fx.lookup,
 		SettingsCmd: fx.adapter, ResourceDir: fx.store, DBDir: fx.db,
 		GeoIPDir: fx.geoip, LogDir: fx.logs, ShareDir: fx.share, ASNTable: filepath.Join(fx.root, "pfblockerng_asn.txt"),
@@ -770,6 +754,9 @@ func TestTheApplyGetsTheTokenOfTheUpdatersSnapshot(t *testing.T) {
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)
 	}
+	if fx.token != "tok-B" {
+		t.Fatal("no change was marked while the loop ran")
+	}
 	if got := fx.request(t)["pendingToken"]; got != "tok-A" {
 		t.Errorf("pendingToken = %v, want tok-A of the snapshot", got)
 	}
@@ -917,8 +904,8 @@ func TestAnApplyThatRefusesFailsTheUpdate(t *testing.T) {
 	if _, ran := readHook(t, fx, "post"); ran {
 		t.Error("the post hook ran after a refused apply")
 	}
-	if slices.Contains(*seen, "settle") {
-		t.Errorf("boundaries %q: the settle ran after a refused apply", *seen)
+	if !slices.Contains(*seen, "apply") || slices.Contains(*seen, "settle") {
+		t.Errorf("boundaries %q, want the apply and no settle after its refusal", *seen)
 	}
 }
 
@@ -926,9 +913,9 @@ func TestAnApplyThatRefusesFailsTheUpdate(t *testing.T) {
 func TestALoopWithoutAResourceFolderFailsBeforeAnyStageRuns(t *testing.T) {
 	t.Parallel()
 	fx := newLoopFixture(t)
+	seen := fx.recordBoundaries()
 	loop := fx.loop()
 	loop.ResourceDir = ""
-	seen := fx.recordBoundaries()
 	_, err := fx.runLoop(t, loop, manual())
 	if err == nil || !strings.Contains(err.Error(), "resource") {
 		t.Fatalf("run = %v, want a failure naming the resource folder", err)

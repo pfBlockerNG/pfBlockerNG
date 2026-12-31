@@ -147,7 +147,6 @@ func TestARestoredBackupGetsItsCountryData(t *testing.T) {
 	}
 	fx.settings["extras"] = map[string]any{}
 	fx.useIPinfo(t, "tok")
-	fx.extrasAnswer()
 	runs := liteAnswers(t, fx, "93.184.220.0/24,DE,AS64500\n")
 	must(t, fx, manual(), 1000, false)
 	if got := europeSet(t, fx); got != "93.184.220.0/24" || *runs != 1 {
@@ -219,7 +218,6 @@ func TestReputationIsBuiltAgainForAnotherProvider(t *testing.T) {
 	t.Parallel()
 	fx := newLoopFixture(t) // no list of a country, which would have the sets built again anyway
 	fx.settings["extras"] = map[string]any{"maxmindAccount": "1", "maxmindKey": "key", "maxmindLocale": "en"}
-	fx.extrasAnswer()
 	touch(t, filepath.Join(fx.src, "A.txt"), "93.184.221.1\n93.184.221.2\n93.184.221.3\n")
 	fx.settings["policy/ip"] = map[string]any{"dedup": true, "dMax": true, "dMaxLimit": int64(2), "countryBlacklistAction": "block",
 		"countryWhitelist": []any{map[string]any{"code": "US"}}}

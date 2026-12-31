@@ -121,10 +121,10 @@ func TestTheRetryCapsDayIsTheSchedulersLocalDay(t *testing.T) {
 	if err := os.Remove(filepath.Join(fx.src, "A.txt")); err != nil {
 		t.Fatal(err)
 	}
-	loop := fx.loop()
-	loop.Zoneinfo = "/usr/share/zoneinfo/Pacific/Kiritimati"
 	now := time.Date(2026, 11, 23, 5, 0, 0, 0, time.UTC) // 19:00 on 23 November in Kiritimati
 	fx.clock = func() time.Time { return now }
+	loop := fx.loop()
+	loop.Zoneinfo = "/usr/share/zoneinfo/Pacific/Kiritimati"
 	owed := func() bool {
 		t.Helper()
 		u := fx.updater(t, Request{Trigger: "retry"})

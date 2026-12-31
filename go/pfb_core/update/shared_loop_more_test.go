@@ -106,14 +106,13 @@ func (fx *loopFixture) cut(t *testing.T, req Request, at string) {
 	t.Helper()
 	u, killed := fx.updater(t, req), errors.New("killed")
 	defer func() {
-		fx.stage = nil
 		u.lock.Close()
 		os.Remove(fx.log.Name() + ".result")
 		if got := recover(); got != killed {
 			t.Fatalf("the Update was not cut off at %s: %v", at, got)
 		}
 	}()
-	fx.stage = func(name string) {
+	u.loop.stage = func(name string) {
 		if name == at {
 			u.recorded = false // a killed process does not reach finish, which would save the state
 			panic(killed)
@@ -766,7 +765,7 @@ func TestTheNamesOfAllDueSourcesAreLookedUpTogether(t *testing.T) {
 		if wait {
 			select {
 			case <-together:
-			case <-time.After(2 * time.Second):
+			case <-time.After(stuck):
 				t.Errorf("%s waits for the others, which are not looked up", host)
 			}
 		}

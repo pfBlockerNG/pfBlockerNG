@@ -46,9 +46,9 @@ func TestAStoreThatCannotBeWrittenFailsTheUpdateBeforeAnyStagePublishes(t *testi
 		t.Run(tc.name, func(t *testing.T) {
 			store := tc.store(t)
 			fx := loopAnswering(t, plainReply)
+			seen := fx.recordBoundaries()
 			u := fx.updater(t, Request{Trigger: "manual"})
 			u.loop.ResourceDir = store
-			seen := fx.recordBoundaries()
 			err := u.run()
 			if !tc.fails {
 				if err != nil || !slices.Equal(*seen, wantBoundaries) {

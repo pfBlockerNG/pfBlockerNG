@@ -22,7 +22,7 @@ func holeRow(address, table string, expires time.Time) string {
 	return `{"address":"` + address + `","table":"` + table + `","expires":` + strconv.FormatInt(expires.Unix(), 10) + `}`
 }
 
-// pinLoopNow makes the loop's clock read now.
+// pinNow makes the clock of the loops that fx makes from now on read now.
 func (fx *loopFixture) pinNow(now time.Time) {
 	fx.clock = func() time.Time { return now }
 }
