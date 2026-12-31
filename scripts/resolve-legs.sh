@@ -366,8 +366,15 @@ _rl_pull() {
     mkdir -p "$_p_outdir"
     # ${_p_ref%@*} strips any existing @digest suffix before pinning the new
     # one -- same semantics as the inline steps this replaces.
+    # The registry breaks off a download now and then, and oras then gives up.
+    _p_try=1
     # shellcheck disable=SC2086  # intentional: unquoted default-empty flag var
-    ( cd "$_p_outdir" && oras pull ${PFB_ORAS_FLAGS:-} "${_p_ref%@*}@${_p_digest}" )
+    until ( cd "$_p_outdir" && oras pull ${PFB_ORAS_FLAGS:-} "${_p_ref%@*}@${_p_digest}" ); do
+        printf 'resolve-legs pull: try %s of 3 failed\n' "$_p_try" >&2
+        [ "$_p_try" -lt 3 ] || return 1
+        sleep $((_p_try * 10))
+        _p_try=$((_p_try + 1))
+    done
     ls -l "$_p_outdir" >&2
 }
 
