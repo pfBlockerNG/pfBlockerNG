@@ -413,12 +413,15 @@ def test_enter_in_the_panel_does_not_save(browser_page: Page, webui: WebUI) -> N
     page.locator("#aliasname").fill("smknotsaved")
     for kind, field in (("feed", "#pfb_add_feed"), ("new", "#pfb_new_name")):
         _add_panel(page, kind)
+        if kind == "new":
+            page.locator("#pfb_new_text").fill("smk-not-saved.example")
         page.locator(field).fill("no such entry")
         page.locator(field).press("Enter")
         page.wait_for_load_state("networkidle", timeout=JS_TIMEOUT_MS)
         expect(page.locator("#aliasname")).to_have_value("smknotsaved")
     # in the form of a new list, it adds: here a list that cannot be one
     expect(page.locator("#pfb_new_errors")).to_contain_text("Name can only have letters")
+    expect(page.locator("#pfb_new_name")).to_be_focused()
 
 
 @pytest.mark.parametrize(
