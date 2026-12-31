@@ -14,7 +14,8 @@ and the live firewall rules:
 A row of Reports links to the form with the values of the row: a DNSBL row, and an IP row of a connection that came in,
 which is then simulated in that direction. The link fills in the form and asks nothing.
 
-In a browser, "Copy report" puts the report on the clipboard. The words themselves are PfbSimulatorTest's.
+In a browser, "Copy report" puts the report on the clipboard, each row of the page has a label, and the result can be
+read in the light and the dark theme (issue #6705). The words themselves are PfbSimulatorTest's.
 """
 
 from __future__ import annotations
@@ -45,6 +46,33 @@ REPORTS = "/pfblockerng/pfblockerng_alerts.php"
 OTHER_CLIENT = "192.168.1.20"
 FREE_IP, BLOCKED_IP = "198.51.100.77", "198.51.100.88"
 IP_ALIAS = "pfB_smoke4301_v4"
+
+
+DARK_THEME = """() => new Promise(done => {
+    const link = [...document.querySelectorAll('link[rel=stylesheet]')].find(l => /\\/css\\/pfSense/.test(l.href));
+    link.addEventListener('load', () => setTimeout(done, 800));
+    link.href = '/css/pfSense-dark.css';
+})"""
+# The contrast ratio of WCAG between the text of an element and what is painted behind it
+CONTRAST = """element => {
+    const parse = color => {
+        const [r, g, b, a = 1] = color.match(/[\\d.]+/g).map(Number);
+        return [r, g, b, a];
+    };
+    const over = (top, below) => [0, 1, 2].map(i => top[i] * top[3] + below[i] * (1 - top[3])).concat(1);
+    const layers = [];
+    for (let e = element; e; e = e.parentElement) {
+        layers.push(parse(getComputedStyle(e).backgroundColor));
+    }
+    const back = layers.reduceRight((below, top) => over(top, below), [255, 255, 255, 1]);
+    const light = color => {
+        const linear = c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+        const [r, g, b] = color.slice(0, 3).map(c => linear(c / 255));
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05;
+    };
+    const [a, b] = [light(over(parse(getComputedStyle(element).color), back)), light(back)];
+    return Math.max(a, b) / Math.min(a, b);
+}"""
 
 
 class Names(NamedTuple):
@@ -349,3 +377,33 @@ def test_form_controls_toggle_irrelevant_fields_and_clear_resets_result(
     page.locator("#sim_target").wait_for(timeout=JS_TIMEOUT_MS)
     assert page.locator("#pfb-sim-result").count() == 0
     assert page.locator("#sim_target").input_value() == ""
+
+
+@pytest.mark.ui_browser
+def test_each_row_has_a_label_and_the_result_can_be_read_in_both_themes(
+    browser_page: Page, webui: WebUI, screenshot_dir: Path, names: Names
+) -> None:
+    page = browser_page
+    labels = "rows => rows.map(row => row.querySelector('label').innerText.trim())"
+    _open(page, webui, f"{PAGE}?sim_target={names.denied}")
+    assert page.locator("#pfb-sim-linked").is_visible()
+    found = page.locator(".form-group").evaluate_all(labels)
+    assert len(found) == 10 and all(found), found
+
+    page.get_by_label("Client", exact=True).fill(CLIENT_LAN_IP)
+    page.get_by_role("button", name="Simulate").click()
+    page.locator("#pfb-sim-result").wait_for(timeout=JS_TIMEOUT_MS * 6)
+    solution = page.locator("#pfb-sim-solutions > li").first.inner_text()
+    assert "Open DNSBL Groups." in solution, solution
+    size = "element => parseFloat(getComputedStyle(element).fontSize)"
+    panel, heading, phase = (
+        page.locator(f"#pfb-sim-result {part}").first.evaluate(size) for part in (".panel-title", "h3", "h4")
+    )
+    assert panel > heading > phase, (panel, heading, phase)
+    for theme in ("light", "dark"):
+        if theme == "dark":
+            page.evaluate(DARK_THEME)
+        _shot(page, screenshot_dir, f"traffic_simulator_result_{theme}")
+        for part, least in (("#sim_clear i", 3), ("#pfb-sim-report", 4.5), (".pfb-sim-tuple", 4.5)):
+            contrast = page.locator(part).evaluate(CONTRAST)
+            assert contrast >= least, (theme, part, contrast)

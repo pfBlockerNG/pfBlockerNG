@@ -911,7 +911,7 @@ final class PfbSimulatorTest extends TestCase
 			[['layer' => $layer, 'code' => $code, 'params' => $params, 'guardrails' => [['code' => 'later_permit_no_effect', 'policies' => ['group-policy.dnsbl.baseline']]]]]), [self::firewall(2)]);
 		$this->assertSame($link, $sim['solutions'][0]['url']);
 		$html = pfb_simulator_html($sim);
-		$this->assertStringContainsString('href="' . htmlspecialchars($link) . '"', $html);
+		$this->assertStringContainsString('Open <a href="' . htmlspecialchars($link) . '">' . htmlspecialchars($sim['solutions'][0]['page']) . '</a>.', $html);
 		$this->assertStringContainsString('Baseline', $sim['solutions'][0]['guardrails'][0]);
 		$this->assertStringContainsString(htmlspecialchars($sim['solutions'][0]['guardrails'][0]), $html);
 	}
