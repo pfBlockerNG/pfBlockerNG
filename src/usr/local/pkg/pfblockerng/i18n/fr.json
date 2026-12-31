@@ -3131,7 +3131,7 @@
 	"sync.receiver.title": "Récepteur : dernière réception de politique",
 	"sync.refused.block_logging": "la valeur reçue pour la journalisation des noms bloqués n'est pas valide",
 	"sync.refused.received_value": "la valeur reçue à l'emplacement {path} n'est pas valide",
-	"sync.refused.scope": "l'émetteur utilise une autre portée de synchronisation",
+	"sync.refused.scope": "l'émetteur utilise une portée de synchronisation que ce pare-feu ne connaît pas",
 	"sync.refused.stored_value": "la valeur enregistrée sur ce pare-feu à l'emplacement {path} n'est pas valide",
 	"sync.save": "Enregistrer les paramètres de synchronisation XMLRPC",
 	"sync.scope.all": "Tous les paramètres (ancien)",

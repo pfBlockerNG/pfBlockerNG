@@ -7,7 +7,7 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * Issue #6405: background jobs store sentences for the two panels of the Sync page in English, which the log and the notice keep. The page
- * shows them in the language of the interface. It knows them by the sentence, so a file of an older version is told in the language too.
+ * shows them in the language of the interface. It knows them by the sentence, so the files keep their format.
  */
 #[CoversFunction('pfb_sync_stored_text')]
 #[CoversFunction('pfb_sync_receiver_panel')]
@@ -53,10 +53,17 @@ final class SyncStoredTextsTest extends TestCase
 		$this->assertCount(10, $stored);
 		foreach (self::STORED as $file => $sentences) {
 			$source = (string) file_get_contents(dirname(__DIR__, 2) . "/src/usr/local/pkg/pfblockerng/{$file}");
+			$source = (string) preg_replace('/^function pfb_sync_stored_text\(.*?^}/ms', '', $source);	// it has each sentence itself
 			foreach ($sentences as $sentence) {
 				$this->assertStringContainsString(str_replace('in pfblockerngblacklist', 'in ', $sentence), $source, $file);
 				$stored[] = $sentence;
 			}
+		}
+		try {
+			pfb_sync_former_checked('pfblockerngblacklist', 'damaged');
+			$this->fail('a damaged value is refused');
+		} catch (InvalidArgumentException $refusal) {
+			$this->assertSame('pfb_sync_incoming_now: invalid incoming value in pfblockerngblacklist', $refusal->getMessage());
 		}
 		foreach (['fr', 'pt_BR'] as $language) {
 			config_set_path('system/language', $language);
