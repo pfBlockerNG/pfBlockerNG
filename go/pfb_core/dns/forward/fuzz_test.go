@@ -70,7 +70,7 @@ func requirePadded(t *testing.T, in, out []byte, block int) {
 	}
 }
 
-// What refuse lets through goes to a server with the client's question and flags, and with none of its EDNS options (RFC 6891 6.1.1);
+// What refuse lets through goes to a server with the client's question and flags, and with an OPT record of pfB-DNS (RFC 6891 6.1.1);
 // what it refuses gets an error under the query's id.
 func FuzzForwardQuery(f *testing.F) {
 	h := dnsmessage.Header{ID: 7, RecursionDesired: true}
@@ -94,18 +94,20 @@ func FuzzForwardQuery(f *testing.F) {
 			t.Fatalf("hopEDNS changed the client's query %x to %x", orig, query)
 		}
 		n := questionEnd(query)
-		if len(hop) < n || !bytes.Equal(hop[:n], query[:n]) {
+		if len(hop) < n || !bytes.Equal(hop[:10], query[:10]) || !bytes.Equal(hop[12:n], query[12:n]) {
 			t.Fatalf("%x reaches a server as %x, with another header or question", query, hop)
 		}
 		q, errQ := dnswire.Parse(query)
 		m, err := dnswire.Parse(hop)
-		if errQ != nil || err != nil || len(m.Additional) != len(q.Additional) || len(m.Additional) > 1 {
+		if errQ != nil || err != nil || len(m.Additional) != 1 {
 			t.Fatalf("%x reaches a server as %x (%v, %v)", query, hop, errQ, err)
 		}
-		if len(m.Additional) == 1 {
-			if o := m.Additional[0]; o.Rtype != dnswire.TYPE_OPT || o.Rclass != dnswire.EDNS_UDP_SIZE || o.TTL != q.Additional[0].TTL || len(o.Rdata) != 0 {
-				t.Fatalf("%x reaches a server with the OPT record %+v", query, o)
-			}
+		do := uint32(0)
+		if len(q.Additional) == 1 {
+			do = q.Additional[0].TTL & 0x8000
+		}
+		if o := m.Additional[0]; o.Rtype != dnswire.TYPE_OPT || o.Rclass != dnswire.EDNS_UDP_SIZE || o.TTL != do || len(o.Rdata) != 0 {
+			t.Fatalf("%x reaches a server with the OPT record %+v", query, o)
 		}
 		if _, again := Refuse(hop); again {
 			t.Fatalf("%x is not refused, but what a server sees of it is: %x", query, hop)
@@ -155,7 +157,10 @@ func FuzzForwardReply(f *testing.F) {
 		if !matches(query, reply) {
 			return
 		}
-		bare := unpadded(query, bytes.Clone(reply))
+		bare := unpadded(bytes.Clone(reply))
+		if binary.BigEndian.Uint16(query[10:]) == 0 {
+			bare = forClient(query, bytes.Clone(reply))
+		}
 		if len(bare) > len(reply) || !matches(query, bare) {
 			t.Fatalf("without its padding, the reply %x to %x is %x", reply, query, bare)
 		}

@@ -24,8 +24,8 @@ which the decider panics, where a client gets SERVFAIL; both write the same line
 One snapshot serves the whole trace, also when an Update ends meanwhile.
 
 A trace writes no log row, counter, IDN alert or slow-regex warning, opens no pinhole, and stores nothing in the decision cache, the reply
-cache, the servers' health or the neighbour table's memory. A reply that is in the reply cache is used, as it is for a client that sends no
-EDNS: the cache keeps the replies to clients with EDNS apart.
+cache, the servers' health or the neighbour table's memory. A reply that is in the reply cache is used, as it is for a client that does not
+set the DO bit: the cache keeps the replies to clients that do apart.
 
 **The upstream queries are real.** Unbound and the DNS servers see them, Unbound with the client's address, and Unbound may cache the answers.
 Unbound logs and rate-limits such a query as that client's. A trace has connections of its own, so on a slow link the handshake can cost it an

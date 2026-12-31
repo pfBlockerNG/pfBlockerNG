@@ -435,7 +435,7 @@ DNS server inside the network that pfB-DNS forwards to is not asked for these na
 op; Unbound comes back as config.xml has it when pfB-DNS stops or is turned off. The
 forwarder (`go/pfb_core/dns/forward`) speaks UDP/TCP, DoT, DoH (HTTP/3, then HTTP/2) and DoQ, keeps per-route health with failover,
 resolves a server's host name over plain DNS (bootstrap), and asks the fallback servers over the System transport too.
-Its reply cache is `github.com/maypok86/otter/v2`, bounded by Cache size and by `min(least TTL of the reply's records, Maximum cache time)`, and by the MINIMUM of an SOA in its authority section, keyed by the question, the route and the query's RD, AD, CD, DO and EDNS; replies from
+Its reply cache is `github.com/maypok86/otter/v2`, bounded by Cache size and by `min(least TTL of the reply's records, Maximum cache time)`, and by the MINIMUM of an SOA in its authority section, keyed by the question, the route and the query's RD, AD, CD and DO; replies from
 Unbound are not cached, and Clear cache on DNS > Status calls `ClearDNSCache`. In both modes pfB-DNS answers local names itself
 (`go/pfb_core/dns/local`): host overrides, static DHCP mappings, Kea leases (through Kea's control socket when its `lease_cmds` hook is
 loaded, else its lease CSV, read from every file Kea itself loads so that Kea's lease file cleanup drops no valid lease, #4538), the firewall's own name and their PTRs; domain overrides become forwarding routes to their own servers.*

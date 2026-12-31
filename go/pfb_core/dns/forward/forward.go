@@ -1,6 +1,7 @@
 package forward
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/binary"
@@ -266,7 +267,7 @@ func probeQuery() []byte {
 	return wire
 }
 
-// ask answers wire on rt: from the cache, else from its servers (and cached), without the client's EDNS options. A query that only
+// ask answers wire on rt: from the cache, else from its servers (and cached), with an OPT record of its own to each side. A query that only
 // Unbound may be sent is refused, and a name that no server may see gets its own answer, unless a domain override has it.
 func (r *Router) ask(ctx context.Context, rt *route, wire []byte) []byte {
 	if reply, refused := Refuse(wire); refused {
@@ -280,6 +281,7 @@ func (r *Router) ask(ctx context.Context, rt *route, wire []byte) []byte {
 			return reply
 		}
 	}
+	query := wire
 	wire = hopEDNS(wire)
 	key, keyed := keyOf(wire, rt.id)
 	if keyed && r.cache != nil {
@@ -288,14 +290,14 @@ func (r *Router) ask(ctx context.Context, rt *route, wire []byte) []byte {
 			if r.hop != nil {
 				r.hop.Route, r.hop.Cached = rt.id, true
 			}
-			return hit
+			return forClient(query, hit)
 		}
 	}
 	reply := rt.exchange(ctx, wire)
 	if reply != nil && keyed && r.cache != nil {
 		r.cache.put(key, reply)
 	}
-	return reply
+	return forClient(query, reply)
 }
 
 // Refuse is whether a server other than Unbound must not see the query, and the error reply to it: DNSBL did not decide it
@@ -346,17 +348,25 @@ func optionsWhole(q *dnswire.Message) bool {
 	return true
 }
 
-// hopEDNS is wire as a server may see it: with pfB-DNS's own UDP size and without the client's EDNS options, because both are between
-// the client and pfB-DNS (RFC 6891 1 and 6.1.1). By the client's size a server would send replies that arrive in fragments, or cut
-// (#6544). From its options a server would learn its subnet (RFC 7871), and send its cookie (RFC 7873) back in a reply that the cache
-// gives to every client.
+// hopEDNS is wire as a server may see it: with an OPT record of pfB-DNS in place of the client's, if any, because EDNS is between two
+// neighbours (RFC 6891 1 and 6.1.1). By the client's size a server would send replies that arrive in fragments, or cut (#6544), and
+// without a record none over 512 bytes. From the client's options a server would learn its subnet (RFC 7871), and send its cookie
+// (RFC 7873) back in a reply that the cache gives to every client. Of its flags only DO goes on: the cache keeps replies apart by it.
 func hopEDNS(wire []byte) []byte {
-	if binary.BigEndian.Uint16(wire[10:12]) == 0 {
-		return wire
+	n, do := questionEnd(wire), byte(0)
+	if binary.BigEndian.Uint16(wire[10:12]) != 0 { // Refuse() lets no record but the OPT through
+		do = wire[skipName(wire, n)+6] & doBit
 	}
-	opt := skipName(wire, questionEnd(wire))
-	out := binary.BigEndian.AppendUint16(wire[:opt+2:opt+2], dnswire.EDNS_UDP_SIZE)
-	return append(append(out, wire[opt+4:opt+8]...), 0, 0) // Refuse() lets no record but the OPT through
+	bare := append([]byte(nil), wire[:n]...)
+	binary.BigEndian.PutUint16(bare[10:], 0)
+	return addOPT(bare, do)
+}
+
+// knowsNoEDNS is whether reply is what a server that does not know EDNS says to a query with an OPT record (RFC 6891 7).
+func knowsNoEDNS(reply []byte) bool {
+	rcode := reply[3] & 0x0f
+	o, _ := findOPT(reply)
+	return (rcode == dnswire.RCODE_FORMERR || rcode == byte(dnsmessage.RCodeNotImplemented)) && o.start == 0
 }
 
 // questionName is wire's question name, ASCII lower case, without the trailing dot; "" when there is none.
@@ -480,7 +490,9 @@ func (u *upstream) exchange(ctx context.Context, wire []byte) []byte {
 }
 
 // ask asks the server over t, at each of addrs in turn: over an encrypted t with a padded query, so that its length does not tell
-// which name it asks for (#6303).
+// which name it asks for (#6303). A plain server that does not know EDNS is asked again without the OPT record; an encrypted one is not,
+// because the padding is in it.
+// shortcut: nothing is remembered of such a server, so each query to it goes twice, until one is found in use
 func (u *upstream) ask(ctx context.Context, t Transport, addrs []netip.Addr, wire []byte) ([]byte, error) {
 	err := errors.New("no address: the bootstrap servers did not resolve the server's name")
 	sent := wire
@@ -495,7 +507,11 @@ func (u *upstream) ask(ctx context.Context, t Transport, addrs []netip.Addr, wir
 		var reply []byte
 		reply, err = c.exchange(ctx, sent)
 		if err == nil && t.Encrypted() {
-			reply = unpadded(wire, reply)
+			reply = unpadded(reply)
+		}
+		// over TCP an error without the question does not match the query
+		if !t.Encrypted() && (err == nil && knowsNoEDNS(reply) || errors.Is(err, errMismatch)) {
+			reply, err = c.exchange(ctx, withoutOPT(bytes.Clone(wire)))
 		}
 		if err == nil || ctx.Err() != nil {
 			return reply, err

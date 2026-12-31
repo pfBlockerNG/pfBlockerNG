@@ -8,7 +8,7 @@ import (
 )
 
 // Scenario (#6544, RFC 6891 section 1, RFC 9715 R5): EDNS is between two neighbours. Whatever a client says it can receive, a server is
-// told what pfB-DNS can receive; DO stays the client's. A client without EDNS has none added.
+// told what pfB-DNS can receive; DO stays the client's. For a client without EDNS a server is told the same (#6551).
 func TestAServerIsToldTheUDPSizeOfPfbDNSNotOfTheClient(t *testing.T) {
 	type edns struct {
 		size uint16
@@ -28,12 +28,12 @@ func TestAServerIsToldTheUDPSizeOfPfbDNSNotOfTheClient(t *testing.T) {
 	for _, client := range []*edns{nil, {100, false}, {512, true}, {1232, false}, {4096, true}, {65535, false}} {
 		m := dnsmessage.Message{Header: dnsmessage.Header{ID: 0x4298, RecursionDesired: true},
 			Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName("a.example."), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}}}
-		var want *edns
+		want := &edns{1232, false}
 		if client != nil {
 			opt := dnsmessage.Resource{Body: &dnsmessage.OPTResource{Options: []dnsmessage.Option{{Code: 10, Data: make([]byte, 8)}}}}
 			_ = opt.Header.SetEDNS0(int(client.size), dnsmessage.RCodeSuccess, client.do)
 			m.Additionals = []dnsmessage.Resource{opt}
-			want = &edns{1232, client.do}
+			want.do = client.do
 		}
 		wire, err := m.Pack()
 		if err != nil {

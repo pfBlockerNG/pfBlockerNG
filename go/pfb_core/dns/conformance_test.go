@@ -156,13 +156,14 @@ type conformShape struct {
 	rd, cd, ad, do bool
 	size           uint16 // of the OPT record; 0: none
 	options        []dnsmessage.Option
+	asBefore       bool // a server is asked the same for it as for a shape above, so its answer is in the cache (#6551)
 }
 
 var conformShapes = []conformShape{
 	{name: "no EDNS", rd: true},
 	{name: "no EDNS, no RD"},
 	{name: "no EDNS, AD", rd: true, ad: true},
-	{name: "EDNS with 100 bytes", rd: true, size: 100}, // below 512 counts as 512 (RFC 6891 6.2.3)
+	{name: "EDNS with 100 bytes", rd: true, size: 100, asBefore: true}, // below 512 counts as 512 (RFC 6891 6.2.3)
 	{name: "EDNS with 4096 bytes, DO", rd: true, do: true, size: 4096},
 	{name: "EDNS with 900 bytes, CD, options", rd: true, cd: true, size: 900,
 		options: []dnsmessage.Option{{Code: ednsCookie, Data: []byte("12345678")}, {Code: 8, Data: []byte{0, 1, 24, 0, 198, 51, 100}}}},
@@ -238,7 +239,7 @@ func TestEveryReplyKeepsTheRulesOnEveryPathAndTransport(t *testing.T) {
 					r.asked()
 					wire := r.ask[transport](p.source, query)
 					want := 0
-					if p.upstream && (i == 0 || p.rcode == dnsmessage.RCodeServerFailure) {
+					if p.upstream && (i == 0 && !s.asBefore || p.rcode == dnsmessage.RCodeServerFailure) {
 						want = 1
 					}
 					if n := len(r.asked()); n != want {
@@ -349,7 +350,7 @@ func TestAQueryThatIsRefusedIsRefusedForEveryName(t *testing.T) {
 }
 
 // Scenario (#4401): what a server sees of a client's query, whatever transport the client uses: an id of its own (RFC 5452 9.2), pfB-DNS's
-// UDP size (RFC 6891 6.2.3), no option of the client (RFC 7871, RFC 7873), and RD, CD, AD and DO as the client set them. A client whose bits differ is not
+// OPT record with its UDP size, also for a client without one (RFC 6891 6.2.3, #6551), no option of the client (RFC 7871, RFC 7873), and RD, CD, AD and DO as the client set them. A client whose bits differ is not
 // answered by the cached reply of another.
 func TestAServerSeesTheQueryAndNotTheClient(t *testing.T) {
 	r := newConformRig(t)
@@ -361,6 +362,12 @@ func TestAServerSeesTheQueryAndNotTheClient(t *testing.T) {
 			r.asked()
 			r.ask[transport](clientAllowed, query)
 			seen := r.asked()
+			if s.asBefore {
+				if len(seen) != 0 {
+					t.Errorf("%s, %s: the server was asked %d times, want an answer from the cache", transport, s.name, len(seen))
+				}
+				continue
+			}
 			if len(seen) != 1 {
 				t.Errorf("%s, %s: the server was asked %d times, want once", transport, s.name, len(seen))
 				continue
@@ -368,9 +375,7 @@ func TestAServerSeesTheQueryAndNotTheClient(t *testing.T) {
 			ids[binary.BigEndian.Uint16(seen[0])] = true
 			want := s
 			want.options = nil
-			if want.size != 0 {
-				want.size = 1232
-			}
+			want.size = 1232
 			if w := want.query(t, 0, name, dnsmessage.TypeA); !bytes.Equal(seen[0][2:], w[2:]) {
 				t.Errorf("%s, %s: the server saw %x, want %x after the id", transport, s.name, seen[0], w)
 			}
