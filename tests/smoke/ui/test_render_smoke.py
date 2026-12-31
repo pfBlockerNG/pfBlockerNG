@@ -2258,6 +2258,21 @@ def test_feeds_dnsbl_tab_drops_the_decommissioned_antisocial_feed(
     assert "AntiSocial_UK_BD" not in resp.text, "DNSBL Feeds tab still offers the decommissioned AntiSocial_UK_BD feed"
 
 
+@pytest.mark.parametrize(
+    ("gtype", "header", "sibling"), [("ipv4", "MS_1", "TheGreatWall_DoH_IP"), ("dnsbl", "MS_2", "Abuse_ThreatFox")]
+)
+def test_feeds_tab_does_not_offer_the_feeds_of_bbcan177(
+    webui: WebUI, php_error_log_guard: PhpErrorLogGuard, gtype: str, header: str, sibling: str
+) -> None:
+    """Their provider asked to discontinue MS_1 and MS_2 (#4232). Each was the only feed of its group."""
+    path = f"/pfblockerng/pfblockerng_feeds.php?type={gtype}"
+    resp = webui.get(path)
+    result = evaluate_render(path, resp.status_code, resp.text, ("Pre-defined Feeds",))
+    assert result.ok, f"Feeds render oracle failed: {result.detail}"
+    assert sibling in resp.text, "the predefined feeds did not render"
+    assert re.search(rf"\b{header}\b", resp.text) is None, f"the Feeds tab still offers {header}"
+
+
 def test_dnsbl_cache_flush_option_renders(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:
     """DNSBL page exposes the default-off full-cache trade-off without PHP diagnostics."""
     path = "/pfblockerng/pfblockerng_dnsbl.php"
