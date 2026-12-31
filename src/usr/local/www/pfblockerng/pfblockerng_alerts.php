@@ -1205,7 +1205,7 @@ if (isset($_POST) && !empty($_POST)) {
 					: pfb_text('reports.whitelist.not_found', ['entry' => $entry]);
 				break;
 			case 'delete_exclusion':
-				$type = 'TLD Exclusion';
+				$type = 'TLD Exclusion list';
 				$savemsg = pfb_text('reports.exclusion.deleted', ['domain' => $entry]);
 				if (isset($clists['tld_wildcard_exclusion']['data'][$entry])) {
 					unset($clists['tld_wildcard_exclusion']['data'][$entry]);
@@ -1281,7 +1281,7 @@ if (isset($_POST) && !empty($_POST)) {
 
 		if ($pfb_found && !$config_flushed) {
 			if (pfb_dns_config_write_failed(write_config("pfBlockerNG: Deleted [ {$entry} ] from the {$type}", FALSE))) {
-				$savemsg = ($type === 'TLD Exclusion' ? pfb_text('reports.exclusion.not_deleted', ['entry' => $entry])
+				$savemsg = ($type === 'TLD Exclusion list' ? pfb_text('reports.exclusion.not_deleted', ['entry' => $entry])
 				    : pfb_text('reports.whitelist.not_deleted', ['entry' => $entry])) . ' ' . pfb_text('reports.error.not_saved');
 			} elseif ($dnsbl_py_changes) {
 				// Issue #4706: a DNSBL settings change, applied by the next Update as its page's save would be

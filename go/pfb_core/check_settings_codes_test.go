@@ -76,7 +76,7 @@ func TestCheckSettingsAnswersACodeWithEachRefusal(t *testing.T) {
 		{"", source(`"url":"https://a.example/l"`), "feeds/dnsbl.groups[0].entries[0].action", "no_aaaa_source", "",
 			"only a Custom List of domains or TLDs can have the action No AAAA"},
 		{"{}", source(`"typed":true,"text":"||a.example^"`), "feeds/dnsbl.feeds[0].text", "no_aaaa_line", `{"line":1,"value":"||a.example^"}`,
-			`line 1 is not one domain, which is all that a source with the action No AAAA takes: "||a.example^"`},
+			`line 1 is not one domain, which is all that a Custom List with the action No AAAA takes: "||a.example^"`},
 		{"", `{"dns":{"groupPolicyBypassList":[{"cidr":"x"}]}}`, "dns.groupPolicyBypassList[0].cidr", "invalid_address_or_cidr", "",
 			"must be an IP address or a CIDR"},
 		{"", `{"ingest":{"feedHostAllowlist":[{"cidr":"x"}]}}`, "ingest.feedHostAllowlist[0].cidr", "invalid_address_or_cidr", "",

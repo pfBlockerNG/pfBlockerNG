@@ -66,7 +66,7 @@ final class InterfaceLiteralsTest extends TestCase
 			'] to DNSBL TLD Exclusion list.' => 'configuration history',
 			'Exempt groups' => 'configuration history',
 			'DNSBL Whitelist' => 'configuration history',
-			'TLD Exclusion' => 'configuration history',
+			'TLD Exclusion list' => 'configuration history',
 			'the Public Suffix List cannot be read' => 'log',
 			'it is a whole public suffix' => 'log',
 			'# CNAME for (' => 'stored in the list',

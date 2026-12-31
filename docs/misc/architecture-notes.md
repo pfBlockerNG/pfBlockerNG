@@ -2960,7 +2960,7 @@ of its source and what the group does with it.
 | Regex List | `User_Regex_Blacklist` | Regular expressions | Deny, off while Regex Blocking was off |
 
 `pfb_user_list_convert()` runs at an upgrade, for a restored backup and for a sync from an older node. It takes the list out of the settings, so a second run
-finds nothing. A line that the former list did not use becomes a comment, since the page of a source refuses it. An empty list makes nothing, and its settings
+finds nothing. A line that the former list did not use becomes a comment, since the page of a Custom List refuses it. An empty list makes nothing, and its settings
 go too. A name that is taken stays with its owner. A list that replaces one of these groups turns the group on again. An old log row keeps the group `DNSBL_TLD` or `DNSBL_Regex`.
 
 On the Alerts page, "+" for a domain adds to `User_DNSBL_Whitelist`, and a block from a DNS Reply row to `User_DNSBL_Blacklist`. `pfb_own_list_add()`

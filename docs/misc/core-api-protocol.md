@@ -745,7 +745,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `missing_schedule` | `schedule` (string) | `there is no Schedule "{schedule}"` |
 | `name_required` | | `is required` |
 | `name_taken` | | `is used already` |
-| `no_aaaa_line` | `line` (number), `value` (string) | `line {line} is not one domain, which is all that a source with the action No AAAA takes: "{value}"` |
+| `no_aaaa_line` | `line` (number), `value` (string) | `line {line} is not one domain, which is all that a Custom List with the action No AAAA takes: "{value}"` |
 | `no_aaaa_source` | | `only a Custom List of domains or TLDs can have the action No AAAA` |
 | `no_dnsbl_build` | | `Core holds no DNSBL build to unlock a domain in; run an Update first` |
 | `not_a_boolean` | | `must be true or false` |
@@ -1237,7 +1237,7 @@ the only projection of the IDN mode.
 
   *An empty list makes no source. The order of the lines and all comments stay; a leading dot in the whitelist stays and covers every name under the
   domain. A line that the list did not use becomes a comment, as a save would refuse it. Where a name is taken, the converted source or group gets a number
-  behind its name. `regexCap` of `dns` stays and holds for the patterns of a Custom List. No Group Policy turns these patterns off. A log row names the group and the source (`DNSBL_User_TLD_Blacklist`, `DNSBL_User_Regex_Blacklist`) where it had `DNSBL_TLD` and `DNSBL_Regex`.*
+  behind its name. `regexCap` of `dns` stays and holds for the patterns of a Custom List. No Group Policy turns these patterns off. A log row names the group and the list (`DNSBL_User_TLD_Blacklist`, `DNSBL_User_Regex_Blacklist`) where it had `DNSBL_TLD` and `DNSBL_Regex`.*
 - **TOP1M count.** Plain digits whose value is 1 to 1000000 are the count; anything else (`-1`, `abc`, `1e1`, `5abc`, `+5`,
   `1000001`, an array, `0`, empty) is 1000. Today's PHP keeps `-1`, `abc`, `1e1`, `1000001` as typed, and an array.
 - **Derived fields.** `blockResponse`, `logBlocks` and `groups` are answered by every read and validated for type, and a write
