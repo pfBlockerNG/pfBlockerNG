@@ -396,9 +396,9 @@ func (m *pfbUnbound) openDnsblStatsDb(wanted bool) {
 	if wanted && !m.sqlite3DnsblCon.Load() && !m.retired.Load() {
 		if m.validateDbWithRecovery(dbDnsbl) {
 			m.sqlite3DnsblCon.Store(true)
-			m.dnsblDbFailure.clear()
+			m.dnsblDbFailure.Store(nil)
 		} else {
-			m.dbOpenFailed(&m.dnsblDbFailure, "Failed to open pfb_py_dnsbl.sqlite database after recovery attempt")
+			m.dbOpenFailed(&m.dnsblDbFailure, DNSBLStatsFile)
 		}
 	}
 }

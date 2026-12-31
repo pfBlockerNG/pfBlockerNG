@@ -200,13 +200,13 @@ func (f *Frontend) Reload(unlocks []dnsbl.Unlock) error {
 	defer o.mu.Unlock()
 	runtime.GC() // the last load's garbage goes before this one holds a second generation beside the one served
 	load := m.loadBase
-	if o.base.dnsblUnbuilt != "" {
+	if o.base.dnsblUnbuilt != nil {
 		load = m.openBase // there is no base to keep (issue #4986)
 	}
 	err := load(o)
 	o.unlocks = unlocks
 	swapped := m.swap(o, true)
-	m.snapshotServed.Store(err == nil && swapped && o.base.stale == "")
+	m.snapshotServed.Store(err == nil && swapped && o.base.stale == nil)
 	if !swapped {
 		return errors.New("the decider is closing")
 	}
@@ -241,17 +241,17 @@ func (f *Frontend) SetSettings(dns, policy map[string]any) error {
 	defer o.mu.Unlock()
 	set, tables, err := m.settingsFromProjections(dns, policy, m.statsDir)
 	if err != nil {
-		m.settingsFailure.set("Failed to read the DNSBL settings: " + err.Error())
+		m.settingsFailure.Store(settingsUnread.With(err.Error()))
 		return fmt.Errorf("the DNSBL settings: %w", err)
 	}
-	m.settingsFailure.clear()
+	m.settingsFailure.Store(nil)
 	m.applyOptOuts(set)
 	if !m.sqlite3ResolverCon.Load() {
 		if m.validateDbWithRecovery(dbResolver) {
 			m.sqlite3ResolverCon.Store(true)
-			m.resolverDbFailure.clear()
+			m.resolverDbFailure.Store(nil)
 		} else {
-			m.dbOpenFailed(&m.resolverDbFailure, "Failed to open pfb_py_resolver.sqlite database")
+			m.dbOpenFailed(&m.resolverDbFailure, ResolverStatsFile)
 		}
 	}
 	set.pythonMaxmind = m.maxmindFor(set.pythonReply)

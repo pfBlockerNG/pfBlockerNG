@@ -112,7 +112,10 @@ func (f *Frontend) Trace(wire []byte, clientIP string, fwd func(wire []byte) []b
 			snap = snap.lasting()
 		}
 		silent.module.snapshot.Store(snap)
-		t.Generation, t.Clients, t.Unbuilt, t.BlockingOff = snap.gen, snap.clients, snap.dnsblUnbuilt, snap.settings.dnsblDisabled
+		t.Generation, t.Clients, t.BlockingOff = snap.gen, snap.clients, snap.settings.dnsblDisabled
+		if snap.dnsblUnbuilt != nil {
+			t.Unbuilt = snap.dnsblUnbuilt.Message
+		}
 	}
 	t.Reply = silent.Resolve(wire, clientIP, fwd, "TCP", "", "")
 	return t

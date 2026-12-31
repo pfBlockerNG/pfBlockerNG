@@ -138,28 +138,28 @@ func (m *pfbUnbound) openBase(o *overlay) error {
 	}
 	before, perr := loadCounted(o.path + previousSuffix)
 	if perr == nil {
-		before.stale = "The previous DNSBL snapshot is served until the next Update: " + err.Error()
+		before.stale = snapshotPrevious.With(err.Error())
 		o.base = before
-		o.logf("%s", before.stale)
+		o.logf("%s", before.stale.Message)
 		return nil
 	}
 	// no file at all is a box before its first Update, which needs DNS and never blocked anything
 	if o.base.refuse = o.base.refuse || !errors.Is(err, fs.ErrNotExist) || !errors.Is(perr, fs.ErrNotExist); !o.base.refuse {
-		o.base.dnsblUnbuilt = "No DNSBL snapshot -- DNSBL not loaded: " + err.Error()
+		o.base.dnsblUnbuilt = snapshotMissing.With(err.Error())
 		return err
 	}
-	o.base.dnsblUnbuilt = "No DNSBL snapshot -- " + refused + err.Error() + "; the previous one: " + perr.Error()
-	o.logf("%s", o.base.dnsblUnbuilt)
+	o.base.dnsblUnbuilt = snapshotUnusable.With(err.Error(), perr.Error())
+	o.logf("%s", o.base.dnsblUnbuilt.Message)
 	return err
 }
 
-// refused starts the reason of a base that has clients refused (snapshot.refuse).
-const refused = "clients get SERVFAIL until the next Update: "
-
 // problem is why s is not what the last Update built, while clients notice; "" when it is, or before the first Update.
 func (s *snapshot) problem() string {
-	if s.refuse {
-		return s.dnsblUnbuilt
+	switch {
+	case s.refuse:
+		return s.dnsblUnbuilt.Message
+	case s.stale != nil:
+		return s.stale.Message
 	}
-	return s.stale
+	return ""
 }

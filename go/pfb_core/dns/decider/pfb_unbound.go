@@ -205,9 +205,10 @@ func warnIfLegacyControlEnabled(enabled bool) {
 }
 
 // dbOpenFailed logs that a stats database could not be opened and keeps the message as why its part is lost.
-func (m *pfbUnbound) dbOpenFailed(loss *lossReason, message string) {
-	pyStderr("[pfBlockerNG]: " + message + "\n")
-	loss.set(message)
+func (m *pfbUnbound) dbOpenFailed(loss *lossReason, file string) {
+	why := statisticsUnopened.With(file)
+	pyStderr("[pfBlockerNG]: " + why.Message + "\n")
+	loss.Store(why)
 }
 
 // The names of the DNSBL and the Resolver databases the decider writes in its statistics folder (#4449).
@@ -263,10 +264,10 @@ func initModuleWith(opts Options, settings func(m *pfbUnbound) (*pfbSettings, *s
 	o.base.safeSearchDB = nil // no SafeSearch table until a snapshot brings one
 	set, tables, err := settings(m)
 	if err != nil {
-		failure := "Failed to read the DNSBL settings: " + err.Error()
-		pyStderr("[pfBlockerNG]: " + failure)
-		m.settingsFailure.set(failure)
-		o.base.refuse, o.base.dnsblUnbuilt = true, "No DNSBL settings from Core -- "+refused+err.Error()
+		failure := settingsUnread.With(err.Error())
+		pyStderr("[pfBlockerNG]: " + failure.Message)
+		m.settingsFailure.Store(failure)
+		o.base.refuse, o.base.dnsblUnbuilt = true, settingsMissing.With(err.Error())
 		set = pfb
 	} else {
 		o.tables = tables
@@ -280,9 +281,9 @@ func initModuleWith(opts Options, settings func(m *pfbUnbound) (*pfbSettings, *s
 	o.base.recordSettings(&defaults)
 	if pfb.pythonEnable {
 		lerr := m.openBase(o)
-		m.snapshotServed.Store(lerr == nil && o.base.stale == "")
+		m.snapshotServed.Store(lerr == nil && o.base.stale == nil)
 		if lerr != nil {
-			logInfo("[pfBlockerNG]: " + o.base.dnsblUnbuilt)
+			logInfo("[pfBlockerNG]: " + o.base.dnsblUnbuilt.Message)
 		}
 		if o.base.hasRules() {
 			pfb.pythonBlacklist = true
@@ -293,14 +294,14 @@ func initModuleWith(opts Options, settings func(m *pfbUnbound) (*pfbSettings, *s
 		if m.validateDbWithRecovery(dbResolver) {
 			m.sqlite3ResolverCon.Store(true)
 		} else {
-			m.dbOpenFailed(&m.resolverDbFailure, "Failed to open pfb_py_resolver.sqlite database")
+			m.dbOpenFailed(&m.resolverDbFailure, ResolverStatsFile)
 		}
 		// Enable DNSBL statistics (issue #860).
 		if m.dnsblStatsWanted(pfb) {
 			if m.validateDbWithRecovery(dbDnsbl) {
 				m.sqlite3DnsblCon.Store(true)
 			} else {
-				m.dbOpenFailed(&m.dnsblDbFailure, "Failed to open pfb_py_dnsbl.sqlite database")
+				m.dbOpenFailed(&m.dnsblDbFailure, DNSBLStatsFile)
 			}
 		}
 		// Open MaxMind db reader for DNS Reply GeoIP logging.

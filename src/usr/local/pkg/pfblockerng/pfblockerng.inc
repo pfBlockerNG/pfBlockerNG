@@ -258,6 +258,11 @@ function pfb_core_reason_text(array $fault): string {
 		'catalog_not_waiting'    => pfb_text('core.reason.catalog_not_waiting', ['version' => $param('version')]),
 		'core_busy'              => pfb_text('core.reason.core_busy'),
 		'dnsbl_group_in_use'     => pfb_text('core.reason.dnsbl_group_in_use', ['policy' => $param('policy'), 'group' => $param('group')]),
+		'dnsbl_settings_missing' => pfb_text('core.reason.dnsbl_settings_missing', ['detail' => $param('detail')]),
+		'dnsbl_settings_unread'  => pfb_text('core.reason.dnsbl_settings_unread', ['detail' => $param('detail')]),
+		'dnsbl_snapshot_missing' => pfb_text('core.reason.dnsbl_snapshot_missing'),
+		'dnsbl_snapshot_previous' => pfb_text('core.reason.dnsbl_snapshot_previous', ['detail' => $param('detail')]),
+		'dnsbl_snapshot_unusable' => pfb_text('core.reason.dnsbl_snapshot_unusable', ['detail' => $param('detail'), 'previous' => $param('previous')]),
 		'doh_server_required'    => pfb_text('core.reason.doh_server_required'),
 		'duplicate_key'          => pfb_text('core.reason.duplicate_key'),
 		'empty_user_group'       => pfb_text('core.reason.empty_user_group'),
@@ -284,7 +289,9 @@ function pfb_core_reason_text(array $fault): string {
 		'not_with_a_credential_set' => pfb_text('feed.tls.credential_set'),
 		'pattern_mismatch'       => pfb_text('core.reason.pattern_mismatch'),
 		'policy_decides_nothing' => pfb_text('core.reason.policy_decides_nothing'),
+		'statistics_unopened'    => pfb_text('core.reason.statistics_unopened', ['database' => $param('database')]),
 		'tld_allow_tld_required' => pfb_text('core.reason.tld_allow_tld_required'),
+		'tls_certificate_unusable' => pfb_text('core.reason.tls_certificate_unusable', ['detail' => $param('detail')]),
 		'top_list_tld_required'  => pfb_text('core.reason.top_list_tld_required'),
 		'unknown_asn'            => pfb_text('core.reason.unknown_asn', ['asn' => $param('asn')]),
 		'unknown_category'       => pfb_text('group.error.category', ['category' => $param('category')]),
@@ -8440,7 +8447,8 @@ function pfb_dns_proxy_applied_status(): ?array {
 			    strlen($row->reason) > 300 || preg_match('/\p{C}/u', $row->reason) !== 0) {
 				return NULL;
 			}
-			$degraded[$row->part] = ['part' => $row->part, 'reason' => $row->reason];
+			$degraded[$row->part] = ['part' => $row->part, 'reason' => $row->reason]
+			    + (isset($row->reasonCode) ? ['reasonCode' => $row->reasonCode, 'reasonParams' => (array) ($row->reasonParams ?? [])] : []);	// issue #6462
 		}
 	}
 	$data->degraded = array_values($degraded);
@@ -8548,24 +8556,24 @@ function pfb_dns_proxy_applied_listeners(?array $status): ?array {
 /**
  * What a degraded row of the applied status says is lost and why: the one sentence the status panel, the widget and the startup notice share.
  *
- * @param array{part:string,reason:string} $row
+ * @param array{part:string,reason:string,reasonCode?:string,reasonParams?:array<string,mixed>} $row
  */
 function pfb_dns_proxy_degraded_text(array $row): string {
-	$filtered = $row['part'] === 'dnsbl' && pfb_dns_proxy_dnsbl_filtered($row['reason']);
-	return match ($filtered ? 'dnsbl_filtered' : $row['part']) {
-		'dnsbl_filtered'  => pfb_text('dns.degraded.dnsbl_filtered', ['reason' => $row['reason']]),
-		'dnsbl'           => pfb_text('dns.degraded.dnsbl', ['reason' => $row['reason']]),
-		'dnsbl_settings'  => pfb_text('dns.degraded.dnsbl_settings', ['reason' => $row['reason']]),
-		'dns_name'        => pfb_text('dns.degraded.dns_name', ['reason' => $row['reason']]),
-		'ddr'             => pfb_text('dns.degraded.ddr', ['reason' => $row['reason']]),
-		'tls_certificate' => pfb_text('dns.degraded.tls_certificate', ['reason' => $row['reason']]),
-		'statistics'      => pfb_text('dns.degraded.statistics', ['reason' => $row['reason']]),
+	$why = pfb_core_why_text($row, $row['reason']);
+	return match (pfb_dns_proxy_dnsbl_filtered($row) ? 'dnsbl_filtered' : $row['part']) {
+		'dnsbl_filtered'  => pfb_text('dns.degraded.dnsbl_filtered', ['reason' => $why]),
+		'dnsbl'           => pfb_text('dns.degraded.dnsbl', ['reason' => $why]),
+		'dnsbl_settings'  => pfb_text('dns.degraded.dnsbl_settings', ['reason' => $why]),
+		'dns_name'        => pfb_text('dns.degraded.dns_name', ['reason' => $why]),
+		'ddr'             => pfb_text('dns.degraded.ddr', ['reason' => $why]),
+		'tls_certificate' => pfb_text('dns.degraded.tls_certificate', ['reason' => $why]),
+		'statistics'      => pfb_text('dns.degraded.statistics', ['reason' => $why]),
 	};
 }
 
-/** A degraded DNSBL that answers no client unfiltered (issue #4986): the previous snapshot is served, or clients get SERVFAIL, as the decider's $reason says. */
-function pfb_dns_proxy_dnsbl_filtered(string $reason): bool {
-	return str_starts_with($reason, 'The previous DNSBL snapshot is served ') || str_contains($reason, ' -- clients get SERVFAIL ');
+/** Whether $row is a degraded DNSBL that answers no client unfiltered (issue #4986): the previous snapshot is served, or clients get SERVFAIL. */
+function pfb_dns_proxy_dnsbl_filtered(array $row): bool {
+	return in_array($row['reasonCode'] ?? NULL, ['dnsbl_settings_missing', 'dnsbl_snapshot_previous', 'dnsbl_snapshot_unusable'], TRUE);
 }
 
 /** Unbound runs: its pidfile names a live process (issue #4352: who holds its ports is never looked at). What the gateway forwards to P needs. */
@@ -14519,7 +14527,7 @@ function pfb_dns_status_service(?array $applied, bool $ready): string {
  *
  * `serving` is whether the gateway is ready: a switch that is on while it is not shows as a warning, not green.
  *
- * @return array{service:string,mode:string,transports:?array<string,array<string,mixed>>,active:bool,dnsbl:bool,serving?:bool,name:?string,cache:?array{entries:int,max:int},ddr?:array,degraded?:list<array{part:string,reason:string}>}
+ * @return array{service:string,mode:string,transports:?array<string,array<string,mixed>>,active:bool,dnsbl:bool,serving?:bool,name:?string,cache:?array{entries:int,max:int},ddr?:array,degraded?:list<array{part:string,reason:string,reasonCode?:string,reasonParams?:array<string,mixed>}>}
  */
 function pfb_dns_status(): array {
 	global $pfb;
@@ -14545,12 +14553,13 @@ function pfb_dns_status(): array {
 	}
 
 	$degraded = $applied['degraded'] ?? [];
-	$reasons = array_column($degraded, 'reason', 'part');
+	$lost = array_column($degraded, NULL, 'part');
+	$why = static fn (array $row): string => pfb_core_why_text($row, $row['reason']);
 	if ($dnsbl) {
 		$mode = match (TRUE) {
-			!isset($reasons['dnsbl'])                       => pfb_text('dns.status.mode.dnsbl'),
-			pfb_dns_proxy_dnsbl_filtered($reasons['dnsbl']) => pfb_text('dns.status.mode.dnsbl_filtered', ['reason' => $reasons['dnsbl']]),
-			default => pfb_text('dns.status.mode.dnsbl_degraded', ['problem' => pfb_dns_proxy_degraded_text(['part' => 'dnsbl', 'reason' => $reasons['dnsbl']])]),
+			!isset($lost['dnsbl'])                       => pfb_text('dns.status.mode.dnsbl'),
+			pfb_dns_proxy_dnsbl_filtered($lost['dnsbl']) => pfb_text('dns.status.mode.dnsbl_filtered', ['reason' => $why($lost['dnsbl'])]),
+			default => pfb_text('dns.status.mode.dnsbl_degraded', ['problem' => pfb_dns_proxy_degraded_text($lost['dnsbl'])]),
 		};
 	} else {
 		$mode = pfb_text('dns.status.mode.no_dnsbl');
@@ -14560,7 +14569,7 @@ function pfb_dns_status(): array {
 	}
 
 	$listeners = pfb_dns_proxy_applied_listeners($applied);
-	$certificate = isset($reasons['tls_certificate']) ? pfb_text('dns.status.no_certificate', ['reason' => $reasons['tls_certificate']]) : NULL;
+	$certificate = isset($lost['tls_certificate']) ? pfb_text('dns.status.no_certificate', ['reason' => $why($lost['tls_certificate'])]) : NULL;
 	$labels = pfb_dns_proxy_address_interfaces();
 	$entry = static fn (string $at, string $state, string $reason = ''): array => ['address' => $at, 'state' => $state, 'reason' => $reason];
 	// Core derives the listeners from its settings (issue #4303): only its applied state says what they are, so without it none is claimed
@@ -14733,7 +14742,7 @@ function pfb_dns_ddr_status_panel(array $status): string {
  * it alone; a refusal also shows its reason. Every value is escaped here, once. $cache_action sits in the Cache row after the count:
  * DNS > Status's Clear cache form (issue #4410).
  *
- * @param array{service:string,mode:string,transports:?array<string,array<string,mixed>>,active?:bool,dnsbl?:bool,serving?:bool,name?:?string,cache?:?array{entries:int,max:int},ddr?:array,degraded?:list<array{part:string,reason:string}>} $status
+ * @param array{service:string,mode:string,transports:?array<string,array<string,mixed>>,active?:bool,dnsbl?:bool,serving?:bool,name?:?string,cache?:?array{entries:int,max:int},ddr?:array,degraded?:list<array{part:string,reason:string,reasonCode?:string,reasonParams?:array<string,mixed>}>} $status
  */
 function pfb_dns_status_panel(array $status, string $cache_action = ''): string {
 	$section = static fn (string $id, string $title, string $body): string => "<div class=\"panel panel-default\" id=\"{$id}\"><div class=\"panel-heading\">"
@@ -14961,7 +14970,7 @@ function pfb_dns_upstream_state_panel(): string {
  * disabled (nothing is served). A status that claims no transport is yellow for every transport whose
  * toggle is on (plain DNS always is). A title is one line of plain text with no `||`, which the widget's AJAX payload cannot carry.
  *
- * @param array{service:string,mode:string,transports:?array<string,array<string,mixed>>,degraded?:list<array{part:string,reason:string}>} $status
+ * @param array{service:string,mode:string,transports:?array<string,array<string,mixed>>,degraded?:list<array{part:string,reason:string,reasonCode?:string,reasonParams?:array<string,mixed>}>} $status
  * @return list<array{anchor:string,label:string,icon:string,title:string}>
  */
 function pfb_dns_widget_status(array $status): array {

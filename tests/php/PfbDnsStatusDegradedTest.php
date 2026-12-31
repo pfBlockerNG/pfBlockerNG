@@ -253,7 +253,7 @@ final class PfbDnsStatusDegradedTest extends TestCase
 	{
 		return [
 			'dnsbl' => ['dnsbl', 'DNSBL is not blocking: boot timeout'],
-			'dnsbl_settings' => ['dnsbl_settings', 'DNSBL settings are only partly read: boot timeout'],
+			'dnsbl_settings' => ['dnsbl_settings', 'The DNSBL settings are not applied: boot timeout'],
 			'dns_name' => ['dns_name', 'DNS Name answers are not served: boot timeout'],
 			'ddr' => ['ddr', 'DDR is off: boot timeout'],
 			'tls_certificate' => ['tls_certificate', 'DoT, DoH and DoQ are not served: no usable certificate: boot timeout'],
@@ -342,23 +342,66 @@ final class PfbDnsStatusDegradedTest extends TestCase
 	/** @return array<string, array{string}> why the DNSBL served is not what the last Update built, while clients are not answered unfiltered */
 	public static function filteredReasons(): array
 	{
-		return [
-			'the previous snapshot' => ['The previous DNSBL snapshot is served until the next Update: truncated'],
-			'none that loads'       => ['No DNSBL snapshot -- clients get SERVFAIL until the next Update: truncated'],
-			'no settings'           => ['No DNSBL settings from Core -- clients get SERVFAIL until the next Update: no text field'],
-		];
+		return ['the previous snapshot' => ['dnsbl_snapshot_previous'], 'none that loads' => ['dnsbl_snapshot_unusable'], 'no settings' => ['dnsbl_settings_missing']];
 	}
 
 	/** issue #4986: neither the row nor the mode says that clients are answered unfiltered when they are not. */
 	#[DataProvider('filteredReasons')]
-	public function testADnsblThatIsNotServedAsBuiltIsNotSaidToForwardEveryQuery(string $reason): void
+	public function testADnsblThatIsNotServedAsBuiltIsNotSaidToForwardEveryQuery(string $code): void
 	{
 		$this->box();
-		$this->degrade([['part' => 'dnsbl', 'reason' => $reason]]);
+		$this->degrade([self::coded('dnsbl', $code)]);
+		$reason = pfb_core_reason_text(['code' => $code, 'params' => self::DETAILS]);
 
 		$status = pfb_dns_status();
 		$this->assertSame("On, with DNSBL: {$reason}", $status['mode']);
 		$this->assertSame("DNSBL: {$reason}", $this->panel($status)->evaluate("string(//tr[@id='pfb-dns-status-degraded-dnsbl']/td)"));
+	}
+
+	private const DETAILS = ['detail' => 'truncated', 'previous' => 'digest mismatch', 'database' => 'stats.sqlite'];
+
+	/** A row as Core sends it (issue #6462): the code of the reason stands beside Core's words. */
+	private static function coded(string $part, string $code): array
+	{
+		return ['part' => $part, 'reason' => 'as Core says it', 'reasonCode' => $code, 'reasonParams' => self::DETAILS];
+	}
+
+	/** @return array<string, array{string, string, string}> each code of a part, and the text it stands in */
+	public static function codes(): array
+	{
+		return [
+			'no lists yet'      => ['dnsbl', 'dnsbl_snapshot_missing', 'dns.degraded.dnsbl'],
+			'the previous ones' => ['dnsbl', 'dnsbl_snapshot_previous', 'dns.degraded.dnsbl_filtered'],
+			'none that loads'   => ['dnsbl', 'dnsbl_snapshot_unusable', 'dns.degraded.dnsbl_filtered'],
+			'no settings'       => ['dnsbl', 'dnsbl_settings_missing', 'dns.degraded.dnsbl_filtered'],
+			'settings'          => ['dnsbl_settings', 'dnsbl_settings_unread', 'dns.degraded.dnsbl_settings'],
+			'statistics'        => ['statistics', 'statistics_unopened', 'dns.degraded.statistics'],
+			'certificate'       => ['tls_certificate', 'tls_certificate_unusable', 'dns.degraded.tls_certificate'],
+		];
+	}
+
+	/** issue #6462: the panel, the mode, the rows of a transport and the widget say why in the language of the interface, not in Core's words. */
+	#[DataProvider('codes')]
+	public function testAReasonWithACodeIsToldInTheLanguageOfTheInterface(string $part, string $code, string $key): void
+	{
+		$this->box(self::ALL_ON);
+		$this->gatewayServes([...self::PLAIN, ...self::DOT]);
+		$this->degrade([self::coded($part, $code)]);
+		foreach (['', 'fr', 'pt_BR'] as $language) {
+			config_set_path('system/language', $language);
+			$status = pfb_dns_status();
+			$why = pfb_core_reason_text(['code' => $code, 'params' => self::DETAILS]);
+			$this->assertNotSame('', $why);
+			$this->assertSame(match ($key) {
+				'dns.degraded.dnsbl'           => pfb_text('dns.degraded.dnsbl', ['reason' => $why]),
+				'dns.degraded.dnsbl_filtered'  => pfb_text('dns.degraded.dnsbl_filtered', ['reason' => $why]),
+				'dns.degraded.dnsbl_settings'  => pfb_text('dns.degraded.dnsbl_settings', ['reason' => $why]),
+				'dns.degraded.statistics'      => pfb_text('dns.degraded.statistics', ['reason' => $why]),
+				'dns.degraded.tls_certificate' => pfb_text('dns.degraded.tls_certificate', ['reason' => $why]),
+			}, $this->panel($status)->evaluate("string(//tr[@id='pfb-dns-status-degraded-{$part}']/td)"));
+			$shown = pfb_dns_status_panel($status) . $status['mode'] . json_encode(pfb_dns_widget_status($status), JSON_UNESCAPED_UNICODE);
+			$this->assertStringNotContainsString('as Core says it', $shown);
+		}
 	}
 
 	public function testNoUsableCertificateMakesEveryListeningEncryptedRowNotServedAndPlainDnsStaysListening(): void

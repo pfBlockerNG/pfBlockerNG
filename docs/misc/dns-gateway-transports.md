@@ -62,7 +62,8 @@ changes nothing and logs `TLS certificate not replaced: <reason>; keeping the pr
     Records carry `priority`, `target`, `alpn`, `port`, `hint` and `path`, converted from the same designation builder
     that answers DNS queries, including its certificate and actual-listener checks.
   - `degraded` (issue #3848): always present, `[]` when nothing is lost (a gateway older than the field sends none). A row is
-    `part` and `reason` (one line, no control characters, at most 300 bytes). The parts, in the order the rows come, each at
+    `part` and `reason` (one line, no control characters, at most 300 bytes), with `reasonCode` and `reasonParams`, whose texts keep the same limits, when the
+    reason has a code (issue #6462, [core-api-protocol.md](core-api-protocol.md#the-code-of-a-reason)). The parts, in the order the rows come, each at
     most once:
     - `dnsbl`: the DNSBL is not the one the last Update built. No snapshot was written yet, so every query is forwarded
       (`No DNSBL snapshot -- DNSBL not loaded: …`); the current one does not load and the one before it is served

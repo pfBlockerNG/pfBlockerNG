@@ -118,6 +118,14 @@ final class PfbDnsAppliedStatusDegradedTest extends TestCase
 		$this->assertSame([['part' => 'ddr', 'reason' => 'no usable name']], $status['degraded'] ?? NULL);
 	}
 
+	/** issue #6462: the code of the reason and its values, for the text of the interface. */
+	public function testARowKeepsTheCodeOfItsReason(): void
+	{
+		$row = ['part' => 'statistics', 'reason' => 'why', 'reasonCode' => 'statistics_unopened', 'reasonParams' => ['database' => 'a.sqlite']];
+
+		$this->assertSame([$row], $this->readWith([$row])['degraded'] ?? NULL);
+	}
+
 	public function testAReasonOfExactly300BytesIsKept(): void
 	{
 		$reason = str_repeat('é', 150);

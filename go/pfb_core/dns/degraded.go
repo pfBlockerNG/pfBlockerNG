@@ -1,10 +1,12 @@
 package dns
 
 import (
-	"cmp"
+	"maps"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/reason"
 )
 
 // issue #3848: pfB-DNS never fails to start. What the gateway can serve without, it serves without, and the applied status (GetDNSStatus)
@@ -22,6 +24,7 @@ const degradedReasonNone = "no reason given"
 type statusDegraded struct {
 	Part   string `json:"part"`
 	Reason string `json:"reason"`
+	reason.Why
 }
 
 // nameAndDDR builds the DNS name's answerer and DDR from the flags. What they cannot make is served without, logged, and
@@ -62,25 +65,25 @@ func nameAndDDR(cfg config, secure *tlsListeners, logf func(format string, args 
 // degraded is what the gateway serves without now: its own start-time losses, the decider's and the certificate store's, each
 // part once (the first to name it wins: the gateway's dnsbl is the first boot's error), in degradedParts' order.
 func (c *statusView) degraded() []statusDegraded {
-	reasons := map[string]string{}
-	lose := func(part, reason string) {
-		if _, listed := reasons[part]; !listed {
-			reasons[part] = reason
+	lost := map[string]statusDegraded{}
+	lose := func(part, why string, code reason.Why) {
+		if _, listed := lost[part]; !listed {
+			lost[part] = statusDegraded{part, degradedReason(why), degradedCode(code)}
 		}
 	}
-	for part, reason := range c.lost {
-		lose(part, reason)
+	for part, why := range c.lost {
+		lose(part, why, reason.Why{}) // a flag that does not go with another, which only a client's mistake can cause
 	}
 	for _, p := range c.frontend.Degraded() {
-		lose(p.Part, p.Reason)
+		lose(p.Part, p.Reason, p.Why)
 	}
 	if c.certs != nil && c.certs.cert.Load() == nil {
-		lose("tls_certificate", cmp.Or(c.certs.missing, noCertificate))
+		lose("tls_certificate", c.certs.missing.Message, c.certs.missing.Why())
 	}
 	rows := []statusDegraded{}
 	for _, part := range degradedParts {
-		if reason, listed := reasons[part]; listed {
-			rows = append(rows, statusDegraded{part, degradedReason(reason)})
+		if row, listed := lost[part]; listed {
+			rows = append(rows, row)
 		}
 	}
 	return rows
@@ -107,4 +110,16 @@ func degradedReason(reason string) string {
 		return degradedReasonNone
 	}
 	return reason
+}
+
+// degradedCode is why with each text among its values as degradedReason carries a reason: they are parts of it.
+func degradedCode(why reason.Why) reason.Why {
+	values := maps.Clone(why.ReasonParams) // the decider's own, which every status reads
+	for name, value := range values {
+		if text, ok := value.(string); ok {
+			values[name] = degradedReason(text)
+		}
+	}
+	why.ReasonParams = values
+	return why
 }
