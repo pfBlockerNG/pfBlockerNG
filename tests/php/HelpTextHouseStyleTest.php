@@ -139,6 +139,17 @@ final class HelpTextHouseStyleTest extends TestCase
 		$this->assertStringNotContainsString('<strong>DNS Resolver</strong> answers', self::helpWith($page, 'discover this firewall'));
 	}
 
+	/** Issue #6581: the help said "Fall through" after the choice had another name. */
+	#[TestWith(['en'])]
+	#[TestWith(['fr'])]
+	#[TestWith(['pt_BR'])]
+	public function testTheNoAaaaHelpNamesTheChoicesAsTheListShowsThem(string $language): void
+	{
+		$texts = json_decode((string) file_get_contents(__DIR__ . "/../../src/usr/local/pkg/pfblockerng/i18n/{$language}.json"), TRUE);
+		$this->assertStringStartsWith("**{$texts['policy.feature.fallthrough']}**", $texts['policy.no_aaaa.help']);
+		$this->assertStringContainsString("**{$texts['common.off']}**", $texts['policy.no_aaaa.help']);
+	}
+
 	/** The help of $page that contains $needle. */
 	private static function helpWith(string $page, string $needle): string
 	{

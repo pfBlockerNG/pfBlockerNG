@@ -2224,7 +2224,7 @@
 	"policy.name.label": "Name",
 	"policy.networks.help": "One IP address or network per line, for example `192.168.20.0/24`.",
 	"policy.networks.label": "Addresses and Networks",
-	"policy.no_aaaa.help": "**Fall through**: the Custom Sources with the action **No AAAA** in the DNSBL groups of later policies and of Baseline count too. **Off**: those do not count.",
+	"policy.no_aaaa.help": "**Next policy decides**: the Custom Sources with the action **No AAAA** in the DNSBL groups of later policies and of Baseline count too. **Off**: those do not count.",
 	"policy.no_aaaa.label": "No AAAA",
 	"policy.none": "None",
 	"policy.order.baseline": "**Baseline** is always last and applies to every client. It has the DNSBL groups selected in it, and what the **DNSBL**, **DNSBL Category** and **DNSBL SafeSearch** pages say. A new DNSBL group is selected in it.",

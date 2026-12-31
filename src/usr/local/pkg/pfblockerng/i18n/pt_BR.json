@@ -2224,7 +2224,7 @@
 	"policy.name.label": "Nome",
 	"policy.networks.help": "Um endereço IP ou rede por linha, por exemplo `192.168.20.0/24`.",
 	"policy.networks.label": "Endereços e redes",
-	"policy.no_aaaa.help": "**Próxima política**: as fontes personalizadas com a ação **Sem AAAA** nos grupos DNSBL das políticas seguintes e da política base também se aplicam. **Desativado**: elas são ignoradas.",
+	"policy.no_aaaa.help": "**A próxima política decide**: as fontes personalizadas com a ação **Sem AAAA** nos grupos DNSBL das políticas seguintes e da política base também se aplicam. **Desativado**: elas são ignoradas.",
 	"policy.no_aaaa.label": "Sem AAAA",
 	"policy.none": "Nenhum",
 	"policy.order.baseline": "A **Política base** é sempre a última e se aplica a todos os clientes. Ela usa os grupos DNSBL selecionados e as configurações das páginas **DNSBL**, **Categorias DNSBL** e **SafeSearch DNSBL**. Todo novo grupo DNSBL é selecionado por padrão.",
