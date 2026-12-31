@@ -92,7 +92,7 @@ final class CoreReasonTextTest extends TestCase
 	#[TestWith([['code' => 'of_a_newer_core', 'message' => 'as Core says it'], 'as Core says it'])]
 	#[TestWith([['message' => 'must be a list'], 'must be a list'])]
 	#[TestWith([[], ''])]
-	#[TestWith([['code' => 'unknown_asn', 'message' => 'm', 'params' => ['asn' => 'AS64500']], "Le numéro d'AS AS64500 n'existe pas dans les données ASN."])]
+	#[TestWith([['code' => 'unknown_asn', 'message' => 'm', 'params' => ['asn' => 'AS64500']], "AS64500 est absent des données ASN."])]
 	#[TestWith([['code' => 'dnsbl_group_in_use', 'message' => 'm', 'params' => ['policy' => 'Soir', 'group' => 'Ads']], 'La politique de groupe Soir nécessite que le groupe DNSBL Ads existe et soit activé.'])]
 	public function testARefusalInFrench(array $fault, string $text): void
 	{

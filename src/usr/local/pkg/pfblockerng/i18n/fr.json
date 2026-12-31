@@ -87,7 +87,7 @@
 	"core.reason.policy_decides_nothing": "Cette politique n'a aucun effet. Sélectionnez un groupe DNSBL, réglez une fonction comme SafeSearch ou choisissez Tout contourner.",
 	"core.reason.tld_allow_tld_required": "L'option TLD autorisés nécessite au moins un TLD.",
 	"core.reason.top_list_tld_required": "TOP1M nécessite au moins un TLD.",
-	"core.reason.unknown_asn": "Le numéro d'AS {asn} n'existe pas dans les données ASN.",
+	"core.reason.unknown_asn": "{asn} est absent des données ASN.",
 	"core.reason.unknown_dnsbl_group": "il n'existe aucun groupe DNSBL nommé {group}",
 	"core.reason.unknown_user": "désigne un utilisateur qui n'existe pas",
 	"core.reason.unknown_user_group": "désigne un groupe d'utilisateurs qui n'existe pas",

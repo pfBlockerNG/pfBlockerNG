@@ -332,7 +332,7 @@ final class FeedPagesTest extends TestCase
 		$fault = static fn(string $code, array $params): array => ['field' => 'changes.feeds/ipv4.feeds[0].name', 'message' => 'm', 'code' => $code, 'params' => $params];
 		$this->answers['ValidateSettings'] = ['status' => 400, 'body' => ['error' => ['code' => 'invalid_argument', 'message' => 'x', 'fieldErrors' => [
 			$fault('unknown_asn', ['asn' => 'AS64500']), $fault('unknown_country', ['country' => 'XX'])]]], 'error' => NULL];
-		$this->assertSame(["New: Le numéro d'AS AS64500 n'existe pas dans les données ASN.", "New: Pays absent des données GeoIP\u{a0}: XX."],
+		$this->assertSame(["New: AS64500 est absent des données ASN.", "New: Pays absent des données GeoIP\u{a0}: XX."],
 			pfb_feed_save(self::post(['new' => 'typed', 'text' => '192.0.2.1']), 'ipv4')['errors']);
 	}
 
@@ -484,11 +484,12 @@ final class FeedPagesTest extends TestCase
 		$this->answers['ValidateSettings'] = ['status' => 400, 'body' => ['error' => ['code' => 'invalid_argument', 'message' => 'x', 'fieldErrors' => [
 			$fault('typed_line', ['line' => 2, 'value' => 'a/b']), $fault('typed_other_family', ['line' => 3, 'value' => '2001:db8::1']), $fault('typed_as_number', ['line' => 4, 'value' => 'AS1']),
 			$fault('typed_exempt_size', ['line' => 5, 'min' => 8, 'max' => 32, 'value' => '10.0.0.0/7']),
-			$fault('unknown_country', ['country' => 'XX'], 'changes.feeds/ipv4.groups[0].entries[0].ref'), $fault('other', [], 'changes')]]], 'error' => NULL];
+			$fault('unknown_country', ['country' => 'XX'], 'changes.feeds/ipv4.groups[0].entries[0].ref'), $fault('unknown_asn', ['asn' => 'AS9'], 'changes.feeds/ipv4.groups[0].entries[1].ref'),
+			$fault('unknown_category', ['category' => 'ut1/none'], 'changes.feeds/ipv4.groups[0].entries[2].ref'), $fault('other', [], 'changes')]]], 'error' => NULL];
 		$post = self::post(['new' => 'typed', 'text' => "1.1.1.1\na/b"]);
 		$this->assertSame(['New: line 2: a/b is no address, network, range or domain name.', 'New: line 3: 2001:db8::1 is of the other IP version.',
 			'New: line 4: AS1 is an AS number. Add it to a group instead.', 'New: line 5: 10.0.0.0/7 is outside the size that a group with the action Exempt takes: /8 to /32.',
-			'A: The GeoIP data has no country XX.', 'm'], pfb_feed_save($post, 'ipv4')['errors']);
+			'A: The GeoIP data has no country XX.', 'A: AS9 is not in the ASN data.', 'A: The category ut1/none does not exist.', 'm'], pfb_feed_save($post, 'ipv4')['errors']);
 		$this->assertSame($before, $GLOBALS['config']);
 		[$method, $params] = $this->calls[array_key_last($this->calls)];
 		$this->assertSame(['ValidateSettings', ['feeds/ipv4'], ['Mine', 'New'], ['A']],

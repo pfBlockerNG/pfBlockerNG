@@ -87,7 +87,7 @@
 	"core.reason.policy_decides_nothing": "This policy has no effect. Select a DNSBL group, set a feature such as SafeSearch, or select Bypass All.",
 	"core.reason.tld_allow_tld_required": "TLD Allow needs at least one TLD.",
 	"core.reason.top_list_tld_required": "TOP1M needs at least one TLD.",
-	"core.reason.unknown_asn": "There is no AS number {asn} in the ASN data.",
+	"core.reason.unknown_asn": "{asn} is not in the ASN data.",
 	"core.reason.unknown_dnsbl_group": "there is no DNSBL group {group}",
 	"core.reason.unknown_user": "names a User that does not exist",
 	"core.reason.unknown_user_group": "names a User Group that does not exist",

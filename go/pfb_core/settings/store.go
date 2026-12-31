@@ -584,11 +584,14 @@ func (s *Store) Refuse(refuse Refusal) {
 }
 
 func (s *Store) refused(projection string, before, values map[string]any) []FieldError {
-	errs := s.newEntries(before, values)
-	if s.refuse != nil {
-		errs = append(errs, s.refuse(projection, before, values)...)
+	return append(under(projection+".", s.newEntries(before, values)), s.refusedByHost(projection, before, values)...)
+}
+
+func (s *Store) refusedByHost(projection string, before, values map[string]any) []FieldError {
+	if s.refuse == nil {
+		return nil
 	}
-	return under(projection+".", errs)
+	return under(projection+".", s.refuse(projection, before, values))
 }
 
 // DataCheck says of a country's code, an AS number or a "<provider>/<category>", by the kind of its entry in a group, whether the data that
@@ -596,7 +599,7 @@ func (s *Store) refused(projection string, before, values map[string]any) []Fiel
 type DataCheck func(kind, ref string) (named, loaded bool)
 
 // UseData has every later save and dry run take a new entry of a group, of a kind that Core's own data makes, only when that data names it
-// (issues #6119, #6124). An entry that the settings have already stays valid when it leaves the data. Without data only a country is
+// (issues #6119, #6124); a dry run before the first read of the settings takes any (issue #6638). An entry that the settings have already stays valid when it leaves the data. Without data only a country is
 // refused: a category can be chosen before its provider's first download. check must not call the store.
 func (s *Store) UseData(check DataCheck) {
 	s.wmu.Lock()
@@ -919,7 +922,10 @@ func (s *Store) Validate(changes map[string]map[string]json.RawMessage) error {
 		errs = append(errs, refused...)
 		errs = append(errs, perr...)
 		if len(change) > 0 && perr == nil {
-			errs = append(errs, s.refused(p.ID, v, v)...)
+			if s.initialized { // else which entry is new cannot be told
+				errs = append(errs, under(p.ID+".", s.newEntries(base, v))...)
+			}
+			errs = append(errs, s.refusedByHost(p.ID, v, v)...)
 		}
 	}
 	errs = append(errs, unknownProjections(s, changes)...)
