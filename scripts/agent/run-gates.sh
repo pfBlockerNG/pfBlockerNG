@@ -150,6 +150,11 @@ gates_for() {
 	if printf '%s\n' "$suite_files" | LC_ALL=C grep -Eq '^(go/|scripts/agent/private-net\.sh$)'; then
 		out="${out}cd go && gofmt_out=\$(gofmt -l .) && test -z \"\$gofmt_out\" && go vet ./... && GORACE=atexit_sleep_ms=0 go test -exec \"'\$PWD/../scripts/agent/private-net.sh'\" -race -count=1 -timeout 20m ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -o /dev/null ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=arm64 go build -o /dev/null ./... && sh ../scripts/govulncheck-scan.sh${nl}"
 	fi
+	# The tests of webui/ read the language files and compare its text function with the one in pfblockerng_extra.inc.
+	# InterfaceTextsTest reads the calls in webui/src.
+	if printf '%s\n' "$suite_files" | LC_ALL=C grep -Eq '^(webui/|src/usr/local/pkg/pfblockerng/(i18n/|pfblockerng_extra\.inc$))'; then
+		out="${out}npm --prefix webui ci --no-audit --no-fund && npm --prefix webui run check && npm --prefix webui test && npm --prefix webui run build && vendor/bin/phpunit tests/php/InterfaceTextsTest.php${nl}"
+	fi
 	# issue #3425: ShellSpec's repository-wide guards scan more than *.sh (truncate_survival:
 	# every file under src/ scripts/ tests/; parity_guard: workflow YAML; agent_config_parity:
 	# agent configs), so select it for every path CI's shell-tests job runs for (all but

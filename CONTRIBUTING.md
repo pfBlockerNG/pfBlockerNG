@@ -46,7 +46,7 @@ the same versions. What the image pins today:
 | ShellCheck | v0.11.0 | shell lint |
 | shellspec | 0.28.1 | the shell suite (run under `dash`) |
 | actionlint | 1.7.12 | workflow lint |
-| Node | 24.19.0 | markdownlint, the widget and webassets JS tests |
+| Node | 24.19.0 | markdownlint, the widget and webassets JS tests, the new front end (`webui/`) |
 | Go | 1.27.5 | the pfB-DNS gateway build and the Go gate (with govulncheck v1.11.0) |
 
 macOS (Homebrew):

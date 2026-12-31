@@ -1144,6 +1144,52 @@ jobs:
           git fetch --no-tags origin "$BASE:refs/remotes/origin/$BASE"
           python3 scripts/check_comment_narration.py --diff "origin/$BASE"
 
+  webui:
+    name: New front end (type check, lint, tests, build)
+    runs-on: ubuntu-latest
+    needs: ci-image
+    container:
+      image: ${{ needs.ci-image.outputs.ci }}
+      options: --init
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Cache the npm downloads
+        uses: actions/cache@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ hashFiles('webui/package-lock.json') }}
+          restore-keys: npm-
+
+      - name: Install the packages of the lock file
+        run: npm --prefix webui ci --no-audit --no-fund
+
+      - name: Type check and lint
+        run: npm --prefix webui run check
+
+      - name: Run the front end tests
+        run: |
+          npm --prefix webui test -- --reporter=default --reporter=junit --outputFile.junit=/tmp/webui-junit.xml
+          python3 scripts/check_skip_allowlist.py --suite webui --allowlist tests/skip-allowlist.txt tests/fixtures/skip-allowlist-canary.xml && :; canary_status=$?; [ "$canary_status" -eq 1 ] || { echo "red canary failed: an unlisted skip did not fail the gate (checker exit $canary_status, expected 1)"; exit 1; }
+          python3 scripts/check_skip_allowlist.py --suite webui --allowlist tests/skip-allowlist.txt /tmp/webui-junit.xml
+
+      - name: Build
+        # Fails on a package whose license cannot be shipped under Apache-2.0.
+        run: npm --prefix webui run build
+
+      - name: Keep the built files
+        uses: actions/upload-artifact@v7
+        with:
+          name: webui
+          path: webui/dist
+          if-no-files-found: error
+          retention-days: 7
+
   # Single stable job name for branch-protection required-status-checks.
   # Must use if: always() so it runs (and fails) even when 'test' fails.
   all-tests-passed:
@@ -1155,7 +1201,7 @@ jobs:
     # The ADR-14 UI suite (`ui-suite`) IS folded in: it is skipped (== pass) on an
     # unlabeled PR / push, and only a `ui-tests`-labeled PR whose UI suite FAILS
     # blocks here — that is how the opt-in label gates a merge.
-    needs: [read-matrix, test, test-typing, ruff, shellcheck, actionlint, go-quality, shell-tests, php-syntax, php-static-analysis, php-codesniffer, php-unit, markdownlint, widget-js-tests, webassets-vendor, ui-suite, coverage-pairing, comment-narration]
+    needs: [read-matrix, test, test-typing, ruff, shellcheck, actionlint, go-quality, shell-tests, php-syntax, php-static-analysis, php-codesniffer, php-unit, markdownlint, widget-js-tests, webassets-vendor, webui, ui-suite, coverage-pairing, comment-narration]
     runs-on: ubuntu-latest
     steps:
       - name: Check matrix results
@@ -1218,6 +1264,10 @@ jobs:
           fi
           if [ "${{ needs.webassets-vendor.result }}" != "success" ]; then
             echo "Webassets vendor drift guard (CodeMirror 6 + Lezer) failed or was cancelled."
+            exit 1
+          fi
+          if [ "${{ needs.webui.result }}" != "success" ]; then
+            echo "New front end (type check, lint, tests, build) failed or was cancelled."
             exit 1
           fi
           # ADR-14 UI suite (label-gated): 'skipped' (unlabeled PR / push) is a

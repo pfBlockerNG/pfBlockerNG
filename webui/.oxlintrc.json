@@ -1,0 +1,11 @@
+{
+    "plugins": ["typescript", "unicorn", "oxc", "react", "jsx-a11y", "vitest"],
+    "categories": { "correctness": "error", "suspicious": "error" },
+    "rules": {
+        "react/react-in-jsx-scope": "off",
+        "react/no-danger": "error",
+        "react/jsx-no-target-blank": "error",
+        "typescript/no-explicit-any": "error"
+    },
+    "ignorePatterns": ["dist"]
+}

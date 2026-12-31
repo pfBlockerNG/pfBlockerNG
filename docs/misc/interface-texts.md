@@ -40,6 +40,11 @@ A script of the page gets its texts with `<?=json_encode(pfb_text('key'), JSON_H
 A text is looked up in the language of the pfSense interface (`pt_BR`), then in its base language (`pt`), then in English. A key without a
 text is shown itself.
 
+The new front end in `webui/` reads the same files with the same rules. `pfbText(key, values)` returns a string, and
+`pfbTextNodes(key, values)` returns what React shows; there, a value may be an element, such as a link. `webui/test/parity.test.ts` runs
+the PHP and the TypeScript functions on the same texts and compares the results. The checks for its calls are in
+`webui/test/textFaults.ts`.
+
 ## Add a text
 
 1. Add the key to `en.json`. The file is flat and sorted by key. Name the setting and the purpose, not the place on the page:
@@ -53,7 +58,7 @@ text is shown itself.
 6. When a page has all its texts in `en.json`, add it to `CONVERTED` in `tests/php/InterfaceTextsTest.php`. The test then refuses the usual
    texts written in that page. It does not see the functions the page calls.
 
-`tests/php/InterfaceTextsTest.php` refuses a key without an English text, a key that no code uses, a call without a value its text takes,
+`tests/php/InterfaceTextsTest.php` refuses a key without an English text, a key that neither PHP nor `webui/` uses, a call without a value its text takes,
 an unsorted `en.json`, and in any language file a key that stands twice, the usual HTML tags and entities, and markup that does not end.
 
 ## Merge two branches

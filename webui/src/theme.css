@@ -1,0 +1,37 @@
+/* Targets of at least 44 px below the breakpoint `md` of theme.ts, where a finger may be used. Add each other control that a page uses. */
+@media (max-width: 56.24em) {
+	.mantine-Button-root,
+	.mantine-ActionIcon-root,
+	.mantine-CloseButton-root:not(.mantine-Pill-remove),
+	.mantine-Input-input,
+	.mantine-NavLink-root,
+	.mantine-Tabs-tab {
+		min-height: 44px;
+	}
+
+	.mantine-ActionIcon-root,
+	.mantine-CloseButton-root:not(.mantine-Pill-remove) {
+		min-width: 44px;
+	}
+
+	.mantine-Checkbox-label,
+	.mantine-Radio-label,
+	.mantine-Switch-label {
+		padding-block: 12px;
+	}
+
+	.mantine-Checkbox-body,
+	.mantine-Radio-body,
+	.mantine-Switch-body {
+		align-items: center;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*,
+	::before,
+	::after {
+		animation: none !important;
+		transition: none !important;
+	}
+}
