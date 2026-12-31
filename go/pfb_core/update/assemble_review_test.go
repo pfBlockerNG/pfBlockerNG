@@ -180,6 +180,9 @@ func TestThePreHookFiresOnlyWhenAPassRuns(t *testing.T) {
 	t.Run("no Outpost link", func(t *testing.T) { // Core has no hook folder of its own (#4452), nor takes its working directory for one
 		fx := newLoopFixture(t)
 		fx.link = &process.Link{}
+		for _, when := range []string{"pre", "post"} { // a script of the folder itself: Core runs no link out of a hook folder
+			script(t, filepath.Join(fx.hooks, "hook_"+when+"_rec.sh"), "echo '{}' > '"+filepath.Join(fx.hookDir, when+".json")+"'")
+		}
 		t.Chdir(fx.hooks)
 		if _, err := fx.run(t, manual()); err != nil {
 			t.Fatal(err)

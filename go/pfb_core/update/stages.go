@@ -981,7 +981,7 @@ func (u *updater) applyStage() error {
 	}
 	defer result.Close()
 	var st workerState
-	if err := runNative(u.loop.link, u.program, u.lock, result, in, u.log, &st); err != nil {
+	if err := runNative(u.program, u.lock, result, in, u.log, &st); err != nil {
 		return err
 	}
 	status := -1

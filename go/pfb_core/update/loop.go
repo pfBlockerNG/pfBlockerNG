@@ -213,7 +213,7 @@ func (u *updater) snapshot() error {
 	var backend settings.Backend = settings.NewFileBackend(u.stateDir)
 	switch {
 	case u.loop.SettingsCmd != "":
-		backend = &settings.AdapterBackend{Path: u.loop.SettingsCmd, ReadTimeout: u.readTimeout, Link: u.loop.link}
+		backend = &settings.AdapterBackend{Path: u.loop.SettingsCmd, ReadTimeout: u.readTimeout}
 	case u.loop.SettingsFile != "":
 		backend = &settings.PlatformFile{Path: u.loop.SettingsFile}
 	}
