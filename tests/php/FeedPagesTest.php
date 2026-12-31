@@ -554,6 +554,8 @@ final class FeedPagesTest extends TestCase
 		$this->assertSame([['value' => 'feed|' . self::KEYED, 'name' => 'The Keyed list', 'kind' => 'Predefined feed, added with this group', 'tag' => 'Predefined', 'notes' => ['short name: <code>Keyed</code>', 'Account needed']]], $found('feed', 'keyed'));
 		self::store([self::own(['id' => self::KEYED, 'name' => 'Keyed', 'url' => 'https://keyed.example/{token}'])]);
 		$this->assertSame('Account needed', $found('feed', 'keyed')[0]['notes'][2] ?? '', 'a stored one says so too, as long as it has no credential set');
+		self::store([self::own(['catalog_feed' => self::KEYED, 'url' => 'https://keyed.example/{token}', 'credential' => 'paid'])]);
+		$this->assertContains('Account needed', $found('feed', 'mine')[0]['notes'], 'and so does an own version of it');
 		self::store([self::own(), self::typed()]);
 		$this->assertSame([], $found('feed', 'typed'), 'a Custom List has a choice of its own');
 		self::store([self::own(['id' => self::ASK, 'name' => 'Ask', 'url' => 'https://ask.example/?k=SECRET'])]);
@@ -723,6 +725,9 @@ final class FeedPagesTest extends TestCase
 	{
 		$this->assertSame('192.0.2.1 # a <b>| 0.0.0.0/0', base64_decode(substr(pfb_group_prefill('ipv4', 'addgroup', "Whitelist|192.0.2.1|a <b>|\r\n0.0.0.0/0", [])[2][0]['value'], 12)));
 		$this->assertSame(' 4.3.2.1', base64_decode(substr(pfb_group_prefill('ipv4', 'addgroup', "Whitelist|\u{202E}4.3.2.1", [])[2][0]['value'], 12)), 'the row would show it as 1.2.3.4');
+		$this->assertSame('192.0.2.1 # caf?', base64_decode(substr(pfb_group_prefill('ipv4', 'addgroup', "Whitelist|192.0.2.1|caf\xE9", [])[2][0]['value'], 12)), 'a bad byte does not take the address with it');
+		self::store([self::typed(), self::own()], [], 'dnsbl');
+		$this->assertSame([[FALSE], [TRUE]], array_map(static fn(string $kind): array => array_map(static fn(array $i): bool => isset($i['action']), array_slice(pfb_group_entry_search('dnsbl', $kind, ''), 0, 1)), ['list', 'feed']), 'a Custom List takes the action of the group');
 		$this->assertSame('', pfb_group_entry_name(['value' => 'new|domains|MQ==', 'name' => ''] + PFB_ENTRY_ROW, []), 'a name that the user cleared stays empty');
 		$this->assertStringStartsWith('The Ask list: ', pfb_group_entries([['value' => 'feed|' . self::ASK] + PFB_ENTRY_ROW], 'ipv4', [], [], ['pre' => [], 'post' => []])[2][0], 'an error names the feed as the table does');
 	}

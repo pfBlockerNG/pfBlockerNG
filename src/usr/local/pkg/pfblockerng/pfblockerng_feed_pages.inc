@@ -472,7 +472,7 @@ function pfb_group_entry_kinds(string $gtype): array {
  *
  * Each has the entry's `value`, `<kind>|<ref>`, the `name` it gets, and the `kind` that its row shows. A country or an AS number has `ref`, which
  * one it is. `title`, the `notes` (HTML) that stand in brackets after it, and a short `tag` in place of `kind` are for the search alone, and `warning` says why the entry does nothing. A feed has the
- * `action` that it starts with in a DNSBL group, and a stored one `noaaaa`, whether it can have the action No AAAA.
+ * `action` that it starts with in a DNSBL group (a Custom List takes that of the group's entries), and a stored one `noaaaa`, whether it can have the action No AAAA.
  *
  * @return list<array{value: string, name: string, kind: string, ref?: string, title?: string, notes?: list<string>, tag?: string, warning?: string, action?: string, noaaaa?: bool}>
  */
@@ -494,13 +494,14 @@ function pfb_group_entry_search(string $gtype, string $kind, string $term): arra
 				}
 				$stored[$feed['id']] = TRUE;
 				$typed = isset($feed['text']);
+				$offer = $offers[$feed['id']] ?? $offers[$feed['catalog_feed'] ?? ''] ?? [];
 				$url = pfb_feed_shown_url($feed, $catalog);
 				$shown = pfb_feed_shown_name($feed, $catalog);
 				if ($typed === ($kind === 'list') && !isset($discontinued[$feed['id']]) && $has($feed['name'], $shown, $url)) {
 					$found[] = ['value' => "feed|{$feed['id']}", 'name' => $shown, 'kind' => $typed ? pfb_text('feeds.kind.typed') : pfb_text('group.kind.feed')]
 						+ ($typed ? [] : ['notes' => [...(isset($catalog[$feed['id']]) ? $short($feed['name'], $shown) : []), ...($url === '' ? [] : [pfb_text_html('group.add.note.address', ['address' => $url])]),
-							...(($offers[$feed['id']]['register'] ?? '') !== '' && pfb_feed_use_errors(pfb_feed_now($feed, $catalog)) !== [] ? [pfb_text_html('feeds.account')] : [])]])
-						+ ['action' => (($offers[$feed['id']] ?? $offers[$feed['catalog_feed'] ?? ''] ?? [])['permit'] ?? FALSE) ? 'Permit' : 'Deny', 'noaaaa' => pfb_feed_takes_no_aaaa($feed)];
+							...(($offer['register'] ?? '') !== '' && pfb_feed_use_errors(pfb_feed_now($feed, $catalog)) !== [] ? [pfb_text_html('feeds.account')] : [])]])
+						+ ($typed ? [] : ['action' => ($offer['permit'] ?? FALSE) ? 'Permit' : 'Deny']) + ['noaaaa' => pfb_feed_takes_no_aaaa($feed)];
 				}
 			}
 			foreach ($kind === 'feed' ? array_diff_key($offers, $stored) : [] as $id => $feed) {
@@ -751,7 +752,7 @@ function pfb_group_names(array $groups): array {
 function pfb_group_prefill(string $gtype, string $action, string $what, array $groups, string $category = '', ?string $into = NULL): ?array {
 	$names = pfb_group_names($groups);
 	if ($action === 'addgroup' && str_starts_with($what, 'Whitelist|')) {
-		[, $address, $note] = array_pad(explode('|', (string) preg_replace('/\p{C}+/u', ' ', $what), 3), 3, '');	// one line, and nothing that the user does not see, whatever the link says
+		[, $address, $note] = array_pad(explode('|', (string) preg_replace('/\p{C}+/u', ' ', mb_convert_encoding($what, 'UTF-8', 'UTF-8')), 3), 3, '');	// one line, and nothing that the user does not see, whatever the link says
 		return [count($groups), ['aliasname' => pfb_feed_free_name('Whitelist', $names), 'description' => 'pfBlockerNG Whitelist', 'action' => 'Permit_Outbound'],
 			[['value' => 'new|domains|' . base64_encode($note === '' ? $address : "{$address} # {$note}"), 'name' => pfb_feed_free_name('Whitelist_custom', array_column(pfb_shared_feeds_stored("feeds/{$gtype}", 0), 'name'))] + PFB_ENTRY_ROW]];
 	}

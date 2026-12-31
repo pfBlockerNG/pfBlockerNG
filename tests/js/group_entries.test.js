@@ -95,13 +95,16 @@ test('a found feed starts with its action, where the table has one (#6558)', () 
 	assert.equal(context.pfb_group_entry_add(page(), { value: 'feed|a', name: 'A', kind: 'Feed', action: 'Permit' }).entry.value, 'feed|a', 'the table of an IP group has no actions');
 });
 
-test('a new Custom List starts with the action that all entries of the group have (#6571)', () => {
-	const start = (noaaaa, ...actions) => {
+test('a Custom List starts with the action that all entries of the group have (#6571)', () => {
+	const start = (noaaaa, ...actions) => startOf('new|domains|MQ==', noaaaa, ...actions);
+	const startOf = (value, noaaaa, ...actions) => {
 		const document = pageOf(true, ...actions.map((action, n) => row(n, `feed|${n}`, false, true)));
 		actions.forEach((action, n) => { document.rows[n].action.value = action; });
-		return context.pfb_group_entry_add(document, { value: 'new|domains|MQ==', name: 'Lab', kind: 'New Custom List', noaaaa }).action.value;
+		return context.pfb_group_entry_add(document, { value, name: 'Lab', kind: 'Custom List', noaaaa }).action.value;
 	};
 	assert.equal(start(true, 'Permit', 'Permit'), 'Permit', 'a group that only allows must not block');
+	assert.equal(startOf('feed|lab', true, 'Permit'), 'Permit', 'a stored one too');
+	assert.equal(startOf('category|ut1/adult', false, 'Permit'), 'Deny', 'a category is there to block');
 	assert.equal(start(true, 'Permit', 'Deny'), 'Deny');
 	assert.equal(start(true), 'Deny');
 	assert.deepEqual([start(true, 'NoAAAA'), start(false, 'NoAAAA')], ['NoAAAA', 'Deny'], 'not one that it cannot have');
