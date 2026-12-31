@@ -185,7 +185,7 @@ final class CoreSettingsIngestParityTest extends TestCase
 		$this->assertSame(array_values(array_unique($ids)), $ids, 'a case id appears once');
 		foreach (['defaults', 'reserved-filter-on', 'reserved-filter-off', 'cidr-disabled', 'cidr-v4-lowest', 'cidr-v4-highest-v6-highest', 'cidr-out-of-range', 'cidr-garbage',
 			'dnsbl-ip-disabled', 'dnsbl-ip-deny-inbound', 'parse-mode-strict', 'parse-mode-ports', 'parse-mode-lenient', 'parse-mode-legacy-on', 'parse-mode-legacy-off', 'parse-mode-absent', 'filter-on', 'filter-off', 'filter-absent',
-			'allowlist-valid', 'allowlist-invalid-dropped', 'allowlist-base64-garbage', 'allowlist-spaces-and-blank-lines', 'allowlist-ipv6-zone',
+			'allowlist-valid', 'allowlist-invalid-dropped', 'allowlist-base64-garbage', 'allowlist-spaces-and-blank-lines', 'allowlist-comments', 'allowlist-ipv6-zone',
 			'proxy-none', 'proxy-host-and-port', 'proxy-host-port-user-and-password', 'proxy-user-without-password', 'proxy-url-with-userinfo', 'proxy-url-with-crlf',
 			'proxy-url-with-https-scheme', 'proxy-url-with-socks5-scheme', 'proxy-url-with-socks4-scheme', 'proxy-port-negative', 'proxy-port-beyond-65535',
 			'proxy-ipv6-host', 'proxy-port-zero-is-empty', 'proxy-port-leading-digits',
