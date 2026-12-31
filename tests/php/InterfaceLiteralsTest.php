@@ -189,8 +189,9 @@ final class InterfaceLiteralsTest extends TestCase
 	/** Issue #6665: an attribute of a parameter does not make the function reach into the next one that uses the language files. */
 	public function testAFunctionWithAnAttributeOfAParameterEndsAtItsOwnEnd(): void
 	{
-		$shared = "<?php\nfunction a(#[\\SensitiveParameter] \$x) { return 'The list is empty.'; }\nfunction b() { return pfb_text('x.y'); }\n";
-		$this->assertSame([], InterfaceLiterals::inPhp($shared, FALSE));
+		$shared = "<?php\nfunction a(#[\\SensitiveParameter] \$x) { return 'The list is empty.'; }\nfunction b() { return pfb_text('x.y'); }\n"
+			. "function c(#[\\SensitiveParameter] \$x) { \$y = pfb_text('x.y'); return 'Not Found'; }\n";
+		$this->assertSame([[4, 'Not Found']], InterfaceLiterals::inPhp($shared, FALSE), 'and it does not end before its own end');
 	}
 
 	public function testASentenceInAScriptIsFound(): void

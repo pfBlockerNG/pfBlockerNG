@@ -20513,14 +20513,14 @@ function pfblockerng_sync_dnsblip_mismatch(string $scope, mixed $synconchanges, 
  * peer's web worker then waits for it for days, and each attempt holds one more. Here the peer gets $seconds, and the client $seconds * 1000.
  *
  * @param array<array-key, mixed> $xml
- * @return array{mixed, string} the reply and '', or NULL and the error of the last attempt
+ * @return array{mixed, string} the reply and '', or NULL and the error of the last attempt (of no attempt, when the client refuses the address)
  */
 function pfb_sync_xmlrpc_request(mixed $syncip, mixed $port, mixed $username, #[\SensitiveParameter] mixed $password, mixed $scheme, string $method, array $xml, int $seconds): array {
 	if ((string) $scheme === '') {
 		$scheme = $port == '443' || config_get_path('system/webgui/protocol') == 'https' ? 'https' : 'http';
 	}
 	$logurl = "{$scheme}://{$syncip}:{$port}/xmlrpc.php";	// the caller has put an IPv6 literal in brackets
-	// Issue #6665: pfSense's is_port() takes a service name and '000443', which PHP's parse_url() refuses. The client's exception then has the
+	// Issue #6665: pfSense's is_port() takes ports that PHP's parse_url() refuses, such as '000443' and 'https'. The client's exception then has the
 	// whole URL in its message, password included: the text here has none, and the send goes on with the next target.
 	$client = NULL;
 	$error  = '';
