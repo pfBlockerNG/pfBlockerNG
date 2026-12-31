@@ -5,7 +5,7 @@ name: Release line live tests
 # from the default branch, so this file lives on devel:
 #
 # - Sunday: always.
-# - The other days: only when the newest image was pushed after the last scheduled run began. That is how a new
+# - The other days: only when no run on devel has tested the newest image yet, by its digest. That is how a new
 #   pfSense build is tested without a wait for Sunday, whichever way the image was refreshed.
 #
 # A failure of a line opens one issue that names the branch and the pfSense version, and the line's next pass closes
@@ -66,18 +66,30 @@ jobs:
           SMOKE_GHCR_TOKEN: ${{ secrets.SMOKE_GHCR_USER != '' && secrets.SMOKE_GHCR_TOKEN != '' && secrets.SMOKE_GHCR_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          printf '%s' "$SMOKE_GHCR_TOKEN" | docker login ghcr.io --username "$SMOKE_GHCR_USER" --password-stdin
+          # The SHA-256 of the raw manifest is the digest of the image.
+          DIGEST="$(docker buildx imagetools inspect --raw "$IMAGE" | sha256sum | cut -d' ' -f1)"
+          MARKER="release-lines-tested-${DIGEST}"
           DUE=true
           if [ "$CRON" = "0 10 * * 1-6" ]; then
-            printf '%s' "$SMOKE_GHCR_TOKEN" | docker login ghcr.io --username "$SMOKE_GHCR_USER" --password-stdin
-            PUSHED="$(docker buildx imagetools inspect --raw "$IMAGE" \
-              | jq -er '.annotations["org.opencontainers.image.created"] | fromdate')"
-            LAST="$(gh run list --repo "$REPO" --workflow release-line-smoke.yml --event schedule --limit 5 \
-              --json databaseId,createdAt \
-              | jq -r --argjson me "$RUN_ID" '[.[] | select(.databaseId < $me) | .createdAt | fromdate] | max // 0')"
-            [ "$PUSHED" -gt "$LAST" ] || DUE=false
-            echo "${IMAGE} pushed at ${PUSHED}, last scheduled run at ${LAST}"
+            # A marker of this run does not count: a new attempt of the run has to test again.
+            TESTED="$(gh api "repos/${REPO}/actions/artifacts?name=${MARKER}" \
+              --jq "[.artifacts[] | select(.workflow_run.id != ${RUN_ID})] | length")"
+            [ "$TESTED" -eq 0 ] || DUE=false
           fi
-          echo "due=${DUE}" | tee -a "$GITHUB_OUTPUT"
+          echo "${IMAGE}@sha256:${DIGEST}" | tee marker.txt
+          printf 'due=%s\nmarker=%s\n' "$DUE" "$MARKER" | tee -a "$GITHUB_OUTPUT"
+
+      # Written when the tests start, not when they pass: a failure has its issue, and must not repeat both suites
+      # every day until Sunday. The retention only has to outlast a week, as each Sunday writes a new marker.
+      - name: Mark the image as tested
+        if: steps.due.outputs.due == 'true' && github.ref == 'refs/heads/devel'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.due.outputs.marker }}
+          path: marker.txt
+          retention-days: 30
+          overwrite: true
 
   release-4-0:
     # The branch has its own copy of both workflows, so its suites run with its own harness and package.
@@ -88,7 +100,6 @@ jobs:
     timeout-minutes: 300
     permissions:
       actions: write
-      checks: read
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
@@ -106,12 +117,14 @@ jobs:
           FAILED=0
           for RUN in $RUNS; do
             echo "https://github.com/${REPO}/actions/runs/${RUN}" | tee -a "$GITHUB_STEP_SUMMARY"
-            # A run can be named before GitHub's read API knows it (#5127, #6720).
-            for _ in $(seq 1 30); do
-              gh run view "$RUN" --repo "$REPO" --json status >/dev/null 2>&1 && break
-              sleep 5
+            # Not `gh run watch`: one failed API call ends it. This also waits out a run that GitHub's read API does
+            # not know yet (#5127, #6720). The job's time limit bounds the wait.
+            until [ "$(gh run view "$RUN" --repo "$REPO" --json status --jq .status)" = completed ]; do
+              sleep 60
             done
-            gh run watch "$RUN" --repo "$REPO" --exit-status --interval 60 || FAILED=1
+            CONCLUSION="$(gh run view "$RUN" --repo "$REPO" --json conclusion --jq .conclusion)"
+            echo "run ${RUN}: ${CONCLUSION}"
+            [ "$CONCLUSION" = success ] || FAILED=1
           done
           exit "$FAILED"
 
@@ -142,14 +155,11 @@ jobs:
 
       - name: Build the package
         env:
-          ROW: ${{ needs.prepare.outputs.row }}
+          ABI: FreeBSD:${{ fromJson(needs.prepare.outputs.row).freebsd_major }}:amd64
+          PHP: ${{ fromJson(needs.prepare.outputs.row).php_version }}
+          PY_FLAVOR: ${{ fromJson(needs.prepare.outputs.row).py_flavor }}
         run: |
-          set -euo pipefail
-          sh scripts/build-leg.sh --channel stable \
-            --abi "FreeBSD:$(jq -r '.freebsd_major' <<<"$ROW"):amd64" \
-            --php "$(jq -r '.php_version' <<<"$ROW")" \
-            --py-flavor "$(jq -r '.py_flavor' <<<"$ROW")" \
-            --out-dir "$PWD/out"
+          sh scripts/build-leg.sh --channel stable --abi "$ABI" --php "$PHP" --py-flavor "$PY_FLAVOR" --out-dir "$PWD/out"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -178,10 +188,11 @@ jobs:
       py_flavor: ${{ fromJson(needs.prepare.outputs.row).py_flavor }}
 
   report:
-    # A failed prepare leaves `due` empty and the lines skipped: neither was tested, so both are reported.
+    # A failed prepare leaves `due` empty and the lines skipped: neither was tested, so both are reported. A run
+    # started by hand on another branch says nothing about devel's schedule, so it touches no issue.
     name: Open, update or close the issue of ${{ matrix.line }}
     needs: [prepare, release-4-0, ci-image, build-3-3, release-3-3]
-    if: ${{ !cancelled() && needs.prepare.outputs.due != 'false' }}
+    if: ${{ !cancelled() && needs.prepare.outputs.due != 'false' && github.ref == 'refs/heads/devel' }}
     runs-on: ubuntu-latest
     permissions:
       issues: write
