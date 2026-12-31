@@ -20561,13 +20561,13 @@ function pfb_sync_xmlrpc_request(mixed $syncip, mixed $port, mixed $username, mi
 		$error  = '';
 		$resp   = NULL;
 		$denied = FALSE;
-		$uri   = $_SERVER['REQUEST_URI'] ?? NULL;
+		$uri    = $_SERVER['REQUEST_URI'] ?? NULL;
 		unset($_SERVER['REQUEST_URI']);	// as pfSense's client does around its call
 		try {
 			$resp = $client->$method($xml, $seconds);
 		} catch (XML_RPC2_FaultException $e) {
 			$error  = "Exception calling XMLRPC method {$method} #{$e->getFaultCode()} : {$e->getFaultString()}";
-			$denied = str_starts_with((string) $e->getFaultString(), 'Authentication failed');
+			$denied = str_starts_with($e->getFaultString(), 'Authentication failed');
 		} catch (XML_RPC2_CurlException $e) {
 			$error = $e->getPrevious() !== NULL ? "CurlException calling XMLRPC method {$method} #{$e->getPrevious()->getMessage()}"
 				: "A communications error occurred while attempting to call XMLRPC method {$method}: "
