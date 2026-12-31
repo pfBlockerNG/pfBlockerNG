@@ -157,12 +157,6 @@ def test_the_page_says_why_a_client_does_not_reach_a_target(
     page = _simulate(webui, f"https://{names.denied}/x", CLIENT_LAN_IP)
     report = _report(page)
     assert no_address in report and f"Kids blocks the domain: {names.denied}" in report
-    advice = f"Add {names.denied} to a Custom Source of the type Domains on Permit, in a DNSBL group that is selected"
-    assert f"{advice} in Kids." in report
-    solutions = page[page.index('id="pfb-sim-solutions"') :]
-    link = re.search(r'href="(/pfblockerng/pfblockerng_category\.php\?type=dnsbl)"', solutions)
-    assert link, solutions[:1500]
-    assert "smoke4301kids" in webui.get(link[1]).text, "the link does not open the DNSBL groups"
     answer = helpers.dns_probe_client(client_vm, names.denied)
     assert helpers.is_null_ip(answer), f"civm got {answer!r}, and the page says that Kids is blocked"
 
@@ -181,7 +175,7 @@ def test_the_page_says_why_a_client_does_not_reach_a_target(
 
     # An IPv4-only name has no IPv6 address, which is no block
     report = _report(_simulate(webui, names.denied, OTHER_CLIENT, qtype="AAAA"))
-    assert "DNS gives the client no IPv6 address for the target. Simulate again with Query Type A for IPv4." in report
+    assert "DNS gives the client no IPv6 address for the target." in report
 
     # The firewall's own address: the connection starts there, and comes in on no interface
     report = _report(_simulate(webui, FREE_IP, PFSENSE_LAN_IP))
@@ -393,8 +387,8 @@ def test_each_row_has_a_label_and_the_result_can_be_read_in_both_themes(
     page.get_by_label("Client", exact=True).fill(CLIENT_LAN_IP)
     page.get_by_role("button", name="Simulate").click()
     page.locator("#pfb-sim-result").wait_for(timeout=JS_TIMEOUT_MS * 6)
-    solution = page.locator("#pfb-sim-solutions > li").first.inner_text()
-    assert "Open DNSBL Groups." in solution, solution
+    # The result says what happens and why, and gives no advice
+    assert page.locator("#pfb-sim-result h3").all_inner_texts() == ["Steps"]
     size = "element => parseFloat(getComputedStyle(element).fontSize)"
     panel, heading, phase = (
         page.locator(f"#pfb-sim-result {part}").first.evaluate(size) for part in (".panel-title", "h3", "h4")

@@ -3,7 +3,6 @@ package eventlog
 import (
 	"cmp"
 	"net/netip"
-	"slices"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 )
@@ -14,9 +13,6 @@ type Holder struct {
 	Feed, Entry string
 	GeoIP       bool
 	Mark        string // Typed or Resolved for a Custom Source, "" for any other list
-	// Made: Entry is none of the list's own, but of a /24 that Reputation blocks. Own is the list's own entry for the address, "" for none.
-	Made bool
-	Own  string
 }
 
 // Reputed is the network that Reputation blocks as a whole and that holds an address, and the feed that lists the address itself with its
@@ -45,8 +41,7 @@ func (l *Log) Holders(class, alias string, addr netip.Addr) (holders []Holder, r
 			continue
 		}
 		if class == "deny" {
-			made, own := x.reputedIn(p, addr)
-			h.Made, h.Own, reputed = made != Reputed{}, own, cmp.Or(reputed, made)
+			reputed = cmp.Or(reputed, x.reputedIn(p, addr))
 		}
 		if h.Feed == p.alias && ofContinent(p.alias) {
 			h.GeoIP = true
@@ -59,9 +54,8 @@ func (l *Log) Holders(class, alias string, addr netip.Addr) (holders []Holder, r
 	return holders, reputed, !x.partial.Load()
 }
 
-// reputedIn is the network of Reputation by which the list p has addr, and the entry for addr that p had when it was read; the zero one when p
-// has addr by an entry of its own, or not at all.
-func (x *index) reputedIn(p published, addr netip.Addr) (made Reputed, own string) {
+// reputedIn is the network of Reputation by which the list p has addr; the zero one when p has addr by an entry of its own, or not at all.
+func (x *index) reputedIn(p published, addr netip.Addr) Reputed {
 	net := netip.PrefixFrom(addr, 24).Masked()
 	for _, r := range x.reputation[net] {
 		name := p.table.names[p.list]
@@ -72,10 +66,7 @@ func (x *index) reputedIn(p published, addr netip.Addr) (made Reputed, own strin
 		if feed == "" {
 			feed, entry = reputationFeed, net.String()
 		}
-		if list := slices.Index(r.read.names, name); list >= 0 {
-			_, own = r.read.find(addr, []uint32{uint32(list)})
-		}
-		return Reputed{net.String(), feed, entry}, own
+		return Reputed{net.String(), feed, entry}
 	}
-	return Reputed{}, ""
+	return Reputed{}
 }

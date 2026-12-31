@@ -41,7 +41,6 @@ final class PfbSimulatorUiImprovementsTest extends TestCase
 				'transport' => 'UDP', 'resolveUpstream' => TRUE],
 			'segments' => [...$segments, ['id' => 'firewall', 'status' => 'unknown', 'code' => 'platform']],
 			'diagnosis' => $diagnosis,
-			'solutions' => [],
 		];
 	}
 

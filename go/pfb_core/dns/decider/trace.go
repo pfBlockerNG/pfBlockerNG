@@ -2,7 +2,6 @@ package decider
 
 import (
 	"cmp"
-	"maps"
 	"net/netip"
 	"slices"
 )
@@ -97,9 +96,9 @@ var featureNames = []struct {
 	{FeatureTLDAllow, "tldAllow"}, {FeatureIDN, "idnMode"}, {FeatureCNAME, "cnameValidation"}, {FeatureTop1m, "top1m"}}
 
 // Trace is Resolve, on the snapshot served now, for a client whose policies are what policiesOf says, and "" for no client, which gets
-// Baseline's alone. With lasting, nothing temporary counts (snapshot.lasting). The reply is that of a TCP client, whole. fwd is asked
+// Baseline's alone. The reply is that of a TCP client, whole. fwd is asked
 // what Resolve would ask Unbound; without a reply of it the trace ends as a query does.
-func (f *Frontend) Trace(wire []byte, clientIP string, fwd func(wire []byte) []byte, policiesOf func(clients []byte, client netip.Addr) []string, lasting bool) Trace {
+func (f *Frontend) Trace(wire []byte, clientIP string, fwd func(wire []byte) []byte, policiesOf func(clients []byte, client netip.Addr) []string) Trace {
 	silent := newFrontend(nil)
 	silent.silent = true
 	t := Trace{NoModule: f.module == nil, Refused: f.refuses(clientIP, "TCP")}
@@ -108,9 +107,6 @@ func (f *Frontend) Trace(wire []byte, clientIP string, fwd func(wire []byte) []b
 			rcodeDB: m.rcodeDB, held: &Held{}, policiesOf: policiesOf, trace: &t}
 		silent.module.retired.Store(true) // it writes no row and runs no control command
 		snap := m.snapshot.Load()
-		if lasting {
-			snap = snap.lasting()
-		}
 		silent.module.snapshot.Store(snap)
 		t.Generation, t.Clients, t.BlockingOff = snap.gen, snap.clients, snap.settings.dnsblDisabled
 		if snap.dnsblUnbuilt != nil {
@@ -242,27 +238,6 @@ func nameTrace(q *layerQuery, d *dnsblDecision) NameTrace {
 		t.Lock = d.lock
 	}
 	return t
-}
-
-// lasting is s without anything temporary: the unlocks, the locks, and what DNSBL Control's commands changed.
-func (s *snapshot) lasting() *snapshot {
-	out := *s
-	out.whiteDB, out.lockDB = s.ownWhiteDB, nil
-	out.gpListDB = s.gpConfigured
-	set := *s.settings
-	if set.dnsblDisabled {
-		set.blocking(true)
-	}
-	out.settings = &set
-	out.layers = maps.Clone(s.layers)
-	for id, l := range out.layers {
-		if l != nil {
-			layer := *l
-			layer.whiteDB, layer.lockDB = l.ownWhiteDB, nil
-			out.layers[id] = &layer
-		}
-	}
-	return &out
 }
 
 // has is the features that s has on.

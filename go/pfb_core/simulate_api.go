@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"maps"
 	"net/netip"
 	"regexp"
 	"slices"
@@ -51,22 +50,10 @@ type finding struct {
 	Params map[string]string `json:"params,omitempty"`
 }
 
-// solution is one change, and what it does not do.
-type solution struct {
-	finding
-	Guardrails []guardrail `json:"guardrails"`
-}
-
-type guardrail struct {
-	Code     string   `json:"code"`
-	Policies []string `json:"policies,omitempty"`
-}
-
 type simulation struct {
 	Input     simulatedInput `json:"input"`
 	Segments  []dns.Segment  `json:"segments"`
 	Diagnosis []finding      `json:"diagnosis"`
-	Solutions []solution     `json:"solutions"`
 }
 
 // simulator is SimulateTraffic (#4300): why a client does not reach a target, as far as Core decides it. It changes nothing.
@@ -125,7 +112,6 @@ func (l *lister) simulator() method {
 			Transport: p.Transport, Listener: listener, ResolveUpstream: &resolveUpstream}}
 
 		var trace *dns.Trace
-		lockBlocks := false // a temporary lock alone blocks the name
 		addrs, known := []netip.Addr{address}, true
 		if address.IsValid() {
 			out.Input.Kind, out.Input.Target = "address", address.String()
@@ -138,17 +124,6 @@ func (l *lister) simulator() method {
 			t, err := l.traced(ctx, traces, at, q)
 			if err != nil {
 				return nil, err
-			}
-			if _, a := answered(t); a.Action == "block" {
-				if by, _ := decidedBy(t, a); by.Lock != "" { // whether it stands once the lock ends
-					q.IgnoreTemporary = true
-					later, err := l.traced(ctx, traces, at, q)
-					if err != nil {
-						return nil, err
-					}
-					_, a = answered(later)
-					lockBlocks = a.Action != "block"
-				}
 			}
 			trace, out.Segments = &t, t.Segments
 			addrs, known = targetsOf(t)
@@ -164,7 +139,7 @@ func (l *lister) simulator() method {
 		}
 		ip, judged := ipSegment(listed, known, p.Direction)
 		out.Segments = append(out.Segments, ip, dns.Segment{ID: segmentFirewall, Status: dns.Unknown, Code: "platform"})
-		out.Diagnosis, out.Solutions = diagnose(trace, lockBlocks, out.Input, ip, judged)
+		out.Diagnosis = diagnose(trace, out.Input, ip, judged)
 		return out, nil
 	}}
 }
@@ -345,192 +320,74 @@ func judge(a listedAddress, direction string) (dns.StepStatus, string) {
 	return dns.Pass, "no_match"
 }
 
-// diagnose is why the target is not reached, by layer, and what to change. trace is nil for a target that is an address.
-func diagnose(trace *dns.Trace, lockBlocks bool, in simulatedInput, ip dns.Segment, judged []simulatedAddress) (found []finding, solutions []solution) {
-	solutions = []solution{}
-	ipBlocks := ip.Status == dns.Blocked || ip.Status == dns.Alert
-	dnsBlocks := false
+// diagnose is why the target is not reached, by layer. trace is nil for a target that is an address.
+func diagnose(trace *dns.Trace, in simulatedInput, ip dns.Segment, judged []simulatedAddress) (found []finding) {
 	if trace != nil {
-		f, change := diagnoseDNS(*trace, lockBlocks, in)
-		if f.Code != "" {
+		if f := diagnoseDNS(*trace); f.Code != "" {
 			found = append(found, f)
 		}
-		if w := trace.Withheld; w != nil && w.Known && len(w.Addresses) == 0 && (in.Qtype == "A" || in.Qtype == "AAAA") { // no change brings an address
-			change = nil
+		if w := trace.Withheld; w != nil && w.Known && len(w.Addresses) == 0 && (in.Qtype == "A" || in.Qtype == "AAAA") {
 			found = append(found, finding{Layer: "dns", Code: "no_record"})
 		}
-		if dnsBlocks = change != nil; dnsBlocks {
-			if ipBlocks {
-				change.Guardrails = append(change.Guardrails, guardrail{Code: "ip_block_stays"})
-			}
-			solutions = append(solutions, *change)
-		}
 	}
-	switch {
-	case ipBlocks:
+	switch ip.Status {
+	case dns.Blocked, dns.Alert:
 		found = append(found, finding{Layer: "ip", Code: ip.Code})
-		for _, s := range ipSolutions(judged, in.Direction) {
-			if dnsBlocks {
-				s.Guardrails = append(s.Guardrails, guardrail{Code: "dns_block_stays"})
-			}
-			solutions = append(solutions, s)
-		}
 		if i := slices.IndexFunc(judged, func(a simulatedAddress) bool { return a.Status == dns.Unknown }); i >= 0 {
 			found = append(found, finding{Layer: "ip", Code: judged[i].Code}) // beside those that are blocked
 		}
-	case ip.Status == dns.Unknown:
+	case dns.Unknown:
 		found = append(found, finding{Layer: "ip", Code: ip.Code})
 	}
 	if len(found) == 0 {
 		found = []finding{{Code: "none"}}
 	}
-	return found, solutions
+	return found
 }
 
-// diagnoseDNS is why t ends without the target's addresses, and what to change; a finding without a code when it does not.
-func diagnoseDNS(t dns.Trace, lockBlocks bool, in simulatedInput) (finding, *solution) {
+// diagnoseDNS is why t ends without the target's addresses; a finding without a code when it does not.
+func diagnoseDNS(t dns.Trace) finding {
 	last, a := answered(t)
 	f := finding{Layer: "dns", Code: last.Code}
-	change := func(code string, params map[string]string) *solution {
-		return &solution{finding{"dns", code, params}, []guardrail{}}
-	}
 	switch {
 	case last.Status == dns.Unknown:
 		f.Params = last.Params
-		return f, nil
+		return f
 	case last.Status == dns.Failed:
 		f.Code, f.Params = "resolution_failed", map[string]string{"rcode": a.Rcode}
-		return f, nil
+		return f
 	case last.Status == dns.Blocked && a.Action == "": // the Resolver ACL
-		return f, change("allow_client", map[string]string{"client": in.Client.String()})
+		return f
 	case t.Withheld == nil:
 		if f.Code == "nxdomain" || f.Code == "nodata" {
 			f.Code, f.Params = "no_record", map[string]string{"rcode": a.Rcode}
-			return f, nil
+			return f
 		}
-		return finding{}, nil
+		return finding{}
 	}
 
 	f.Code, f.Params = "blocked", map[string]string{"policy": a.Policy, "rule": a.Rule}
-	by, name := decidedBy(t, a)
-	turnOff := func(feature string) *solution {
-		return change("turn_off", map[string]string{"policy": a.Policy, "feature": feature})
-	}
-	if name != t.Name {
+	if name := blockedTarget(t, a.Policy); name != "" {
 		f.Code, f.Params["name"] = "cname_blocked", name
 	}
-	domain := t.Name
-	if !strings.Contains(domain, ".") { // the settings take a single label with a leading dot alone
-		domain = "." + domain
-	}
-	var s *solution
-	switch {
-	case a.Action == "noaaaa":
+	switch a.Action {
+	case "noaaaa":
 		f.Code = "no_aaaa"
-		s = change("remove_no_aaaa_entry", map[string]string{"policy": a.Policy, "entry": a.Rule})
-	case a.Action == "safesearch":
+	case "safesearch":
 		f.Code = "safesearch"
-		s = turnOff(by.Feature)
-	case lockBlocks:
-		return f, change("end_lock", map[string]string{"domain": by.Lock})
-	default: // allowing the name asked covers its CNAME targets
-		if s = change("allow_domain", map[string]string{"policy": a.Policy, "domain": domain}); by.Lock != "" {
-			s.Guardrails = append(s.Guardrails, guardrail{Code: "lock_stays"})
-		}
 	}
-	s.Guardrails = append(s.Guardrails, policyGuardrails(t, a.Policy, a.Action != "block" || by.Strength == decider.StrengthUser)...)
-	return f, s
+	return f
 }
 
-// decidedBy is the layer that hides the addresses by answer a, with what it says of a name, and that name: t's own, or a CNAME target.
-func decidedBy(t dns.Trace, a dns.Answer) (by decider.LayerTrace, name string) {
+// blockedTarget is the CNAME target of t that policy blocks, "" when it is none that is blocked.
+func blockedTarget(t dns.Trace, policy string) string {
 	for _, s := range t.Segments {
-		switch d := s.Details.(type) {
-		case []decider.LayerTrace:
-			if i := slices.IndexFunc(d, func(l decider.LayerTrace) bool { return l.Action != "" }); i >= 0 {
-				by = d[i]
-			}
-		case []decider.AliasTrace:
-			if s.Status == dns.Blocked && len(d) > 0 {
-				last := d[len(d)-1].Name // the last target judged is the one that is blocked
-				if i := slices.IndexFunc(d, func(o decider.AliasTrace) bool { return o.Name == last && o.Blocked && o.Policy == a.Policy }); i >= 0 {
-					return decider.LayerTrace{NameTrace: d[i].NameTrace}, last
-				}
+		if d, ok := s.Details.([]decider.AliasTrace); ok && s.Status == dns.Blocked && len(d) > 0 {
+			last := d[len(d)-1].Name // the last target judged is the one that is blocked
+			if slices.ContainsFunc(d, func(o decider.AliasTrace) bool { return o.Name == last && o.Blocked && o.Policy == policy }) {
+				return last
 			}
 		}
 	}
-	return by, t.Name
-}
-
-// policyGuardrails is where a change has no effect for t's client: a policy that does not apply to it, and, where
-// policy is final, one that comes after it: only what the user blocks, and what hides the addresses otherwise, stands against a later Permit.
-func policyGuardrails(t dns.Trace, policy string, final bool) (out []guardrail) {
-	for _, s := range t.Segments {
-		who, ok := s.Details.(dns.TracedClient)
-		if !ok {
-			continue
-		}
-		if len(who.Skipped) > 0 {
-			g := guardrail{Code: "other_policies_no_effect"}
-			for _, p := range who.Skipped {
-				g.Policies = append(g.Policies, p.Policy)
-			}
-			out = append(out, g)
-		}
-		if i := slices.Index(who.Policies, policy); final && i >= 0 && i+1 < len(who.Policies) {
-			out = append(out, guardrail{"later_permit_no_effect", who.Policies[i+1:]})
-		}
-	}
-	return out
-}
-
-// ipSolutions is what to change for each blocked address, once each.
-func ipSolutions(judged []simulatedAddress, direction string) (out []solution) {
-	add := func(code string, params map[string]string, rails ...guardrail) {
-		s := solution{finding{"ip", code, params}, append([]guardrail{}, rails...)}
-		if !slices.ContainsFunc(out, func(o solution) bool { return o.Code == code && maps.Equal(o.Params, params) }) {
-			out = append(out, s)
-		}
-	}
-	for _, a := range judged {
-		if a.Status != dns.Blocked {
-			continue
-		}
-		for _, s := range a.Sets {
-			if s.State != update.SetHeld || !blocks(s, direction) {
-				continue
-			}
-			if s.Class == crowdSecClass {
-				add("end_crowdsec_decision", map[string]string{"address": a.Address, "table": s.Table, "entry": s.Entry})
-				continue
-			}
-			if len(s.Feeds) == 0 || slices.Contains(a.Unknown, "feeds") {
-				continue // the change depends on the lists. In none: they are newer than the set, and dropped it
-			}
-			permit, exempt := false, false
-			for _, f := range s.Feeds {
-				switch f.Kind {
-				case update.KindCustom:
-					if f.made { // nobody typed the /24, or what an Exempt group left of it, and one opens those
-						if exempt = true; f.own == "" {
-							continue
-						}
-						f.Entry = f.own
-					}
-					add("remove_custom_entry", map[string]string{"address": a.Address, "table": s.Table, "feed": f.Feed, "entry": f.Entry})
-				case update.KindGeoIP: // a country's networks: an Exempt group opens those of a group's own row, and none of a continent's set
-					permit = true
-				default:
-					exempt = true
-				}
-			}
-			switch {
-			case permit || exempt && s.Class != "deny": // an inverted Deny rule has a native set, which no Exempt group opens
-				add("permit_address", map[string]string{"address": a.Address}, guardrail{Code: "rule_order"})
-			case exempt:
-				add("exempt_address", map[string]string{"address": a.Address})
-			}
-		}
-	}
-	return out
+	return ""
 }

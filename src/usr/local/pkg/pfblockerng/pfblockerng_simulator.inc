@@ -244,8 +244,7 @@ function pfb_simulator_behind(string $client): string {
  * @return array{error: string}|array{input: list<string>, meta: array{tuple: string, final_tuple: string, items: list<array{label: string, value: string}>},
  *   status: string, verdict: string, findings: list<string>, omit_findings: bool,
  *   steps: list<array{phase: string, id: string, title: string, status: string, text: string, details: list<string>,
- *     groups?: list<array{heading: string, items: list<string>}>, ordered?: bool, mono?: bool}>,
- *   solutions: list<array{text: string, url: string, page: string, guardrails: list<string>}>}
+ *     groups?: list<array{heading: string, items: list<string>}>, ordered?: bool, mono?: bool}>}
  */
 function pfb_simulate(array $params, array $traffic, callable $call, callable $rules): array {
 	$reply = $call('SimulateTraffic', $params, NULL, 30);
@@ -320,7 +319,6 @@ function pfb_simulate(array $params, array $traffic, callable $call, callable $r
 		'findings' => $findings,
 		'omit_findings' => $status === 'pass' && $onlyNone && !$unstopped,
 		'steps' => [...$steps, ...$firewall],
-		'solutions' => $unstopped ? [] : array_map('pfb_simulator_solution', $answer['solutions']),
 	];
 }
 
@@ -956,69 +954,6 @@ function pfb_simulator_finding(array $finding): string {
 	});
 }
 
-/** One of Core's solutions, with the page that makes the change. */
-function pfb_simulator_solution(array $solution): array {
-	$params = $solution['params'] ?? [];
-	$feature = (string) ($params['feature'] ?? '');
-	$featureLabel = pfb_policy_labels()[$feature] ?? $feature;
-	$policyId = (string) ($params['policy'] ?? '');
-	$policy = in_array($policyId, ['', 'group-policy.dnsbl.baseline'], TRUE) ? '' : $policyId;
-	$policyName = pfb_simulator_policy($policyId);
-	$domain = (string) ($params['domain'] ?? '');
-	$entry = (string) ($params['entry'] ?? '');
-	$client = (string) ($params['client'] ?? '');
-	$address = (string) ($params['address'] ?? '');
-	$table = (string) ($params['table'] ?? '');
-	$code = (string) ($solution['code'] ?? '');
-
-	$text = match ($code) {
-		'allow_domain'          => match (TRUE) {
-			!pfb_policy_layers() => pfb_text('diagnostics.simulator.solution.allow_domain.no_layers', ['domain' => $domain]),	// also for a policy that is deleted: the Update that applies this ends it
-			$policy === ''       => pfb_text('diagnostics.simulator.solution.allow_domain.baseline', ['domain' => $domain]),
-			default              => pfb_text('diagnostics.simulator.solution.allow_domain', ['domain' => $domain, 'policy' => $policyName]),
-		},
-		'end_lock'              => pfb_text('diagnostics.simulator.solution.end_lock', ['domain' => $domain]),
-		'turn_off'              => pfb_text('diagnostics.simulator.solution.turn_off', ['feature' => $featureLabel, 'policy' => $policyName]),
-		'allow_client'          => pfb_text('diagnostics.simulator.solution.allow_client', ['client' => $client]),
-		'exempt_address'        => pfb_text('diagnostics.simulator.solution.exempt_address', ['address' => $address]),
-		'remove_custom_entry'   => pfb_text('diagnostics.simulator.solution.remove_custom_entry', ['entry' => $entry, 'table' => $table]),
-		'remove_no_aaaa_entry'  => pfb_text('diagnostics.simulator.solution.remove_no_aaaa_entry', ['entry' => $entry]),
-		'permit_address'        => pfb_text('diagnostics.simulator.solution.permit_address', ['address' => $address]),
-		'end_crowdsec_decision' => pfb_text('diagnostics.simulator.solution.end_crowdsec_decision', ['entry' => $entry]),
-		default                 => pfb_text('diagnostics.simulator.unknown_code', ['code' => $code]),
-	};
-
-	$family = 'type=' . (is_ipaddrv6($address) ? 'ipv6' : 'ipv4');
-	[$url, $page] = match (TRUE) {
-		$code === 'end_lock' => ['/pfblockerng/pfblockerng_alerts.php', pfb_text('diagnostics.simulator.page.reports')],
-		$code === 'allow_client' => ['/services_unbound_acls.php', pfb_text('diagnostics.simulator.page.unbound_acls')],
-		$code === 'end_crowdsec_decision' => ['/pfblockerng/pfblockerng_crowdsec_status.php?lookup=' . rawurlencode($address), pfb_text('diagnostics.simulator.page.crowdsec_status')],
-		$solution['layer'] === 'ip' => ["/pfblockerng/pfblockerng_category.php?{$family}", $family === 'type=ipv6'
-			? pfb_text('diagnostics.simulator.page.ipv6_groups')
-			: pfb_text('diagnostics.simulator.page.ipv4_groups')],
-		in_array($code, ['allow_domain', 'remove_no_aaaa_entry'], TRUE) => ['/pfblockerng/pfblockerng_category.php?type=dnsbl', pfb_text('diagnostics.simulator.page.dnsbl_groups')],
-		$policy !== '' => [PFB_GROUP_POLICIES_PAGE . '?act=policy&id=' . rawurlencode($policy), pfb_text('diagnostics.simulator.page.group_policy')],
-		in_array($feature, ['safeSearch', 'safeSearchYoutube'], TRUE) => ['/pfblockerng/pfblockerng_safesearch.php', pfb_text('diagnostics.simulator.page.safesearch')],
-		default => ['/pfblockerng/pfblockerng_dnsbl.php', pfb_text('diagnostics.simulator.page.dnsbl')],
-	};
-
-	$guardrails = array_map(static function (array $g): string {
-		$gCode = (string) ($g['code'] ?? '');
-		$policies = implode(', ', array_map('pfb_simulator_policy', $g['policies'] ?? []));
-		return match ($gCode) {
-			'ip_block_stays'           => pfb_text('diagnostics.simulator.guardrail.ip_block_stays'),
-			'dns_block_stays'          => pfb_text('diagnostics.simulator.guardrail.dns_block_stays'),
-			'later_permit_no_effect'   => pfb_text('diagnostics.simulator.guardrail.later_permit_no_effect', ['policies' => $policies]),
-			'other_policies_no_effect' => pfb_text('diagnostics.simulator.guardrail.other_policies_no_effect', ['policies' => $policies]),
-			'lock_stays'               => pfb_text('diagnostics.simulator.guardrail.lock_stays'),
-			'rule_order'               => pfb_text('diagnostics.simulator.guardrail.rule_order'),
-			default                    => pfb_text('diagnostics.simulator.unknown_code', ['code' => $gCode]),
-		};
-	}, $solution['guardrails']);
-
-	return ['text' => $text, 'url' => $url, 'page' => $page, 'guardrails' => $guardrails];
-}
-
 /** The simulation as plain text, to copy. */
 function pfb_simulator_report(array $sim): string {
 	$findings = !empty($sim['omit_findings']) ? [] : array_map(static fn (string $f): string => "- {$f}", $sim['findings']);
@@ -1028,15 +963,6 @@ function pfb_simulator_report(array $sim): string {
 		$lines[] = ($i + 1) . ". {$step['title']} [{$word}]: {$step['text']}";
 		foreach ($step['details'] as $detail) {
 			$lines[] = "   - {$detail}";
-		}
-	}
-	if ($sim['solutions'] !== []) {
-		array_push($lines, '', pfb_text('diagnostics.simulator.report.solutions'));
-		foreach ($sim['solutions'] as $solution) {
-			$lines[] = "- {$solution['text']}";
-			foreach ($solution['guardrails'] as $guardrail) {
-				$lines[] = "  ! {$guardrail}";
-			}
 		}
 	}
 	return implode("\n", $lines) . "\n";
@@ -1095,12 +1021,6 @@ function pfb_simulator_html(array $sim): string {
 		    . '<ol class="pfb-sim-steps">' . $itemsHtml . "</ol></section>\n";
 	}
 
-	$solutions = '';
-	foreach ($sim['solutions'] as $solution) {
-		$solutions .= '<li>' . $h($solution['text']) . ' ' . pfb_text_html('diagnostics.simulator.solution.open', [], ['link' => '<a href="' . $h($solution['url']) . '">' . $h($solution['page']) . '</a>'])
-		    . ($solution['guardrails'] === [] ? '' : $list($solution['guardrails'])) . "</li>\n";
-	}
-
 	$meta = $sim['meta'];
 	$metaItems = '';
 	foreach ($meta['items'] as $item) {
@@ -1116,7 +1036,6 @@ function pfb_simulator_html(array $sim): string {
 	    . "<div class=\"panel-body\" style=\"padding: 12px;\">{$tupleHtml}\n"
 	    . "<dl class=\"pfb-sim-meta\">{$metaItems}</dl>\n"
 	    . "<div class=\"alert alert-{$class}\" id=\"pfb-sim-verdict\"><strong>" . $h($sim['verdict']) . "</strong>{$findingsHtml}</div>\n"
-	    . ($solutions === '' ? '' : '<h3>' . $h(pfb_text('diagnostics.simulator.result.solutions')) . "</h3><ul id=\"pfb-sim-solutions\">{$solutions}</ul>\n")
 	    . '<h3>' . $h(pfb_text('diagnostics.simulator.result.steps')) . "</h3><div id=\"pfb-sim-steps\">{$phasesHtml}</div>\n"
 	    . '<label for="pfb-sim-report">' . $h(pfb_text('diagnostics.simulator.result.report')) . '</label>'
 	    . '<textarea id="pfb-sim-report" class="form-control" rows="5" readonly="readonly">' . $h(pfb_simulator_report($sim)) . "</textarea>\n"
