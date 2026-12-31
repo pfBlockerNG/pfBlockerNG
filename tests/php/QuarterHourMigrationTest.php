@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -172,6 +173,25 @@ PHP;
 		$this->assertCount(2, $writes);
 		pfb_run_migrations();
 		$this->assertSame($writes, $GLOBALS['pfb_test_write_config_calls']);
+	}
+
+	/**
+	 * Issue #6620: the installer takes the mode of General, runs the migration, then the registry pass. The time that the migration drew
+	 * for a new installation reaches config.xml, and an existing one keeps its own.
+	 *
+	 * @param array<string, string> $general the General section before the installation
+	 * @param list<string> $time the hour and the minute after it
+	 */
+	#[TestWith([[], ['1', '45']], 'new installation')]
+	#[TestWith([['settings_family' => '4.1'], ['1', '45']], 'new installation with the mark of the installer')]
+	#[TestWith([['enable_cb' => 'on', 'pfb_schedule_hour' => '5', 'pfb_schedule_minute' => '30'], ['5', '30']], 'existing time')]
+	#[TestWith([['enable_cb' => 'on', 'pfb_schedule_hour' => '0', 'pfb_schedule_minute' => '0'], ['0', '0']], 'existing time at midnight')]
+	public function testTheInstallerKeepsTheScheduleTime(array $general, array $time): void
+	{
+		$modes = pfb_registry_section_modes([self::GEN => $general]);
+		$migrated = pfb_schedule_migrate([self::GEN => $general], static fn(): int => 7) ?? [self::GEN => $general];
+		$stored = pfb_registry_pass($migrated, NULL, $modes)[self::GEN];
+		$this->assertSame($time, [$stored['pfb_schedule_hour'], $stored['pfb_schedule_minute']]);
 	}
 
 	public function testUpgradeMigrationMapsIntervalAndValidLegacyTime(): void
