@@ -28,29 +28,8 @@
  * limitations under the License.
  */
 
-if ($_SERVER['REMOTE_ADDR'] == '127.0.0.1' && $_REQUEST && $_REQUEST['pfb']) {
-	if (strpos($_REQUEST['pfb'], ' ') !== FALSE) {
-		$query = basename(htmlspecialchars(trim(strstr($_REQUEST['pfb'], ' ', TRUE))));
-	} else {
-		$query = basename(htmlspecialchars($_REQUEST['pfb']));
-	}
-
-	if (!preg_match("/\W/", $query)) {
-		foreach (array("{$query}.txt", "{$query}_v4.txt", "{$query}_v6.txt") as $file) {
-			$file = "/var/db/aliastables/{$file}";
-			if (file_exists($file)) {
-				if (@filesize($file) > 0) {
-					$return = @file_get_contents($file);
-					print $return;
-				}
-				break;
-			}
-		}
-	}
-	return;
-}
-
 // CLI-only verb dispatcher served from the docroot; only the CLI SAPI fills the $argv global (issue #3469).
+// pfSense also asks for this page, at each refresh of an alias (pfb_outpost_expected_aliases()): on an empty reply it keeps the file it has.
 if (PHP_SAPI !== 'cli') {
 	exit;
 }

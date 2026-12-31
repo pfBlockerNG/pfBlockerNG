@@ -66,6 +66,7 @@ smoke deps; without them they skip cleanly.
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Iterator
 
 import pytest
@@ -347,6 +348,48 @@ def test_aggregate_teardown_on_deselect(deployed_vm: SmokeVM) -> None:
     assert deployed_vm.ssh("test", "-f", mirror).returncode != 0, (
         f"mirror {mirror} still present after deselect — teardown left an orphan file"
     )
+
+
+# --------------------------------------------------------------------------- #
+# 6b) pfSense's own refresh of an alias
+# --------------------------------------------------------------------------- #
+
+
+def test_a_refresh_by_pfsense_keeps_an_alias_that_nobody_can_read(deployed_vm: SmokeVM) -> None:
+    """pfSense's refresh of an alias keeps its file and table, and the page it asks gives no table away (#6645).
+
+    Given an alias with an address in its table and its file,
+    When its URL is read from the firewall itself, and rc.update_urltables refreshes it by force,
+    Then the page answers 200 with an empty body, and the file and the table are as before.
+    """
+    vm = deployed_vm
+    fed_ip = "198.51.100.17"
+    spec = h.IpCase(
+        aliasname="aliasrefresh",
+        feed_url=h.write_local_feed(vm, "alias_refresh.txt", f"{fed_ip}\n"),
+        header="aliasrefresh",
+        action="Deny_Both",
+    )
+    h.inject(vm, spec)
+    h.reload(vm, "update")
+    h.apply_filter_sync(vm)
+    mirror = f"/var/db/aliastables/{spec.alias}.txt"
+    before = vm.ssh("/bin/cat", mirror).stdout
+    assert fed_ip in before
+    assert h.member_present(h.pfctl_table_members(vm, spec.alias), fed_ip)
+
+    config = h.php_eval(vm, "echo implode(' ', array_column(config_get_path('aliases/alias', []), 'url'));").stdout
+    url = re.search(rf"https?://127\.0\.0\.1\S*\?pfb={spec.alias}(?=\s)", config + "\n")
+    assert url, config
+    page = vm.ssh("/usr/local/bin/curl", "-sk", "-w", "[%{http_code}]", url[0])
+    assert page.stdout == "[200]", page.stdout
+
+    refresh = vm.ssh(
+        "/usr/local/bin/php", "-q", "/etc/rc.update_urltables", "now", "forceupdate", spec.alias, timeout=120.0
+    )
+    assert refresh.returncode == 0, refresh.stderr
+    assert vm.ssh("/bin/cat", mirror).stdout == before
+    assert h.member_present(h.pfctl_table_members(vm, spec.alias), fed_ip)
 
 
 # --------------------------------------------------------------------------- #

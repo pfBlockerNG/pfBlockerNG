@@ -9,14 +9,13 @@ use PHPUnit\Framework\TestCase;
  * issue #3469 -- pfblockerng.php is the root-privileged CLI verb dispatcher, yet it
  * sits under the webConfigurator docroot with no auth gate. Its verbs read the bare
  * $argv global, which PHP fills on the CLI SAPI alone; a non-CLI request must exit
- * before any include, pfb_global() or verb. The localhost ?pfb= alias-table branch
- * precedes that guard and keeps serving over HTTP.
+ * before any include, pfb_global() or verb.
  *
  * Every case runs the real file in a subprocess (php-cgi is the non-CLI SAPI). The
  * tripwire util.inc -- the file's first require_once -- stands in for "the request got
  * past the guard": it prints TRIPWIRE and exits 99, so reaching the includes is
- * observable and harmless. The alias case runs a copy of the file whose hardcoded
- * /var/db/aliastables/ prefix points at a sandbox; no other byte differs.
+ * observable and harmless. The alias case runs a copy of the file in which any
+ * /var/db/aliastables/ prefix points at a sandbox.
  */
 final class PfblockerngSapiGuardTest extends TestCase
 {
@@ -89,26 +88,27 @@ final class PfblockerngSapiGuardTest extends TestCase
 	}
 
 	/**
-	 * Given a request under the CGI SAPI from loopback (the URL-table alias fetch) for
-	 *   an alias whose table file exists,
-	 * When the localhost ?pfb= branch runs ahead of the guard,
-	 * Then the table content is the whole response -- the guard did not swallow it and
-	 *   nothing past it ran.
+	 * Given an alias whose table file exists,
+	 * When a request without a login asks for it with ?pfb= from loopback, where the clients of a proxy on the firewall come from too,
+	 * Then the response is 200 with an empty body (issue #6645): pfSense, which asks at each refresh of the alias, keeps the file it has.
 	 */
-	public function testNonCliLoopbackAliasRequestStillServesTheAliasTable(): void
+	#[DataProvider('loopbackClients')]
+	public function testNoRequestReadsAnAliasTable(string $remote): void
 	{
-		$source = file_get_contents($this->script);
-		$this->assertNotFalse($source);
-		$sandboxed = str_replace('/var/db/aliastables/', "{$this->dir}/aliastables/", $source, $count);
-		$this->assertSame(1, $count, 'the alias-table directory literal in pfblockerng.php changed: '
-			. 'update the sandbox mapping of this test');
 		$copy = "{$this->dir}/pfblockerng.php";
-		file_put_contents($copy, $sandboxed);
+		file_put_contents($copy, str_replace('/var/db/aliastables/', "{$this->dir}/aliastables/", (string) file_get_contents($this->script)));
 
-		$run = $this->runCgi($copy, '127.0.0.1', 'pfb=' . self::ALIAS);
+		$run = $this->runCgi($copy, $remote, 'pfb=' . self::ALIAS);
 
-		$this->assertSame(self::ALIAS_CONTENT, $run['stdout'], "stderr:\n{$run['stderr']}");
+		$this->assertSame('', $run['stdout'], "stderr:\n{$run['stderr']}");
+		$this->assertStringNotContainsString('Status:', $run['headers'], 'any status but 200 makes pfSense log a failed download');
 		$this->assertSame(0, $run['status'], "alias request must exit 0, got {$run['status']}:\n{$run['stderr']}");
+	}
+
+	/** @return array<string, array{string}> */
+	public static function loopbackClients(): array
+	{
+		return ['IPv4' => ['127.0.0.1'], 'IPv6' => ['::1']];
 	}
 
 	/**
@@ -124,7 +124,7 @@ final class PfblockerngSapiGuardTest extends TestCase
 		$this->assertSame(self::TRIPWIRE_EXIT, $run['status'], "stderr:\n{$run['stderr']}");
 	}
 
-	/** @return array{status: int, stdout: string, stderr: string} stdout is the CGI response body */
+	/** @return array{status: int, stdout: string, stderr: string, headers: string} stdout is the CGI response body */
 	private function runCgi(string $script, string $remote, string $query): array
 	{
 		$run = $this->spawn($this->php_cgi, ['-d', 'cgi.force_redirect=0'], [
@@ -135,7 +135,7 @@ final class PfblockerngSapiGuardTest extends TestCase
 		]);
 		$response = explode("\r\n\r\n", $run['stdout'], 2);
 		$this->assertCount(2, $response, "php-cgi sent no CGI header block:\n{$run['stdout']}\n{$run['stderr']}");
-		$run['stdout'] = $response[1];
+		[$run['headers'], $run['stdout']] = $response;
 
 		return $run;
 	}
