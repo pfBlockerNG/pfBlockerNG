@@ -45,6 +45,7 @@ func startFeedCheck(t *testing.T, ingest string) *harness {
 type feedCheck struct {
 	Allowed bool   `json:"allowed"`
 	Reason  string `json:"reason"`
+	because
 }
 
 func checkFeed(t *testing.T, h *harness, url string, rsync bool) feedCheck {
@@ -188,7 +189,7 @@ func TestCheckFeedURLAnswersBeforeThePageGivesUpWhateverDNSDoes(t *testing.T) {
 	if _, err := (&net.Resolver{PreferGo: true}).LookupNetIP(t.Context(), "ip", "localhost"); err != nil {
 		t.Fatal(err)
 	}
-	const refused = `{"allowed":false,"reason":"feed host did not resolve"}`
+	const refused = `{"allowed":false,"reason":"feed host did not resolve","reasonCode":"feed_host_unresolved"}`
 	for _, c := range []struct {
 		name  string
 		delay time.Duration // of each answer

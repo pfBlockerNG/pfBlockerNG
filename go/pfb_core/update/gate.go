@@ -25,8 +25,11 @@ const (
 // (PFB_CORE_PAGE_TIMEOUT, 5 s), so the page never reports a failure for an Update Core then starts.
 const holdWait = 3 * time.Second
 
-// heldError refuses an Update during a Hold older than holdWait. Callers handle it as ErrRunning; only the reason differs.
+// heldError refuses an Update during a Hold older than holdWait, and a Hold during another. Callers handle it as ErrRunning; only the reason differs.
 type heldError struct{}
+
+// ErrHeld is that refusal.
+var ErrHeld error = heldError{}
 
 func (heldError) Error() string {
 	return "Core is still finishing a change of its own, such as the end of a temporary unlock"
@@ -155,8 +158,9 @@ func New(logPath string, run RunFunc, done func(Request, Result, error)) *Gate {
 }
 
 // Hold runs fn under the admission an Update takes (issue #4264): what fn writes, the resource store an Update writes too,
-// has one writer at a time. While an Update runs, or waits for the Hold before this one, it returns ErrRunning at once, after Stop ErrStopped, and when the lease
-// cannot be taken that error, without running fn; otherwise it returns fn's error, and an Update may start once it returns.
+// has one writer at a time. It returns at once, without running fn: ErrHeld during another Hold, ErrRunning while an Update runs
+// or is the next one after a Hold that ended, ErrStopped after Stop, and the lease's error when that cannot be taken. Otherwise it
+// returns fn's error, and an Update may start once it returns.
 // A finished Update that awaits recovery does not stop it: recovery writes no resource.
 func (g *Gate) Hold(fn func() error) error {
 	g.mu.Lock()
@@ -165,7 +169,10 @@ func (g *Gate) Hold(fn func() error) error {
 		return ErrStopped
 	}
 	if g.waiting > 0 || !g.admit.TryLock() {
-		g.mu.Unlock()
+		defer g.mu.Unlock()
+		if g.holding {
+			return ErrHeld
+		}
 		return ErrRunning
 	}
 	// The lease is taken and given back under mu, as Start takes it: a View sees the lock and the Hold together.
@@ -203,7 +210,7 @@ func (g *Gate) Start(req Request, commit func() (map[string]int64, error)) error
 	for g.holding && !g.stopped {
 		left := holdWait - time.Since(g.heldAt)
 		if left <= 0 {
-			return heldError{}
+			return ErrHeld
 		}
 		wake := time.AfterFunc(left, func() { g.mu.Lock(); g.unheld.Broadcast(); g.mu.Unlock() }) // under mu: Start waits by then
 		g.waiting++

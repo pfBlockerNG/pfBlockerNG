@@ -257,17 +257,17 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
 | `FirewallEvents` | `requestId`, `lost`, `events`: at least one | `{}`: Core took what pfBlockerNG's firewall rules logged ([FirewallEvents](#firewallevents)); `unavailable` in a Core started without `--firewall-events` |
 | `SimulateFirewall` | a `fwsim.Packet` | a `fwsim.Result`: what pf would do with a new connection ([SimulateFirewall](#simulatefirewall)); the pfSense Outpost's own, read-only |
 | `CrowdSecStatus` | none | `{"running": bool, "status": {...} \| null}`: the CrowdSec bouncer's status, `null` while none runs |
-| `StartUpdate` | `requestId`, `trigger`: `manual` (`scope`, `forceParse`, `forceDownload`), `apply` or `retry`; optional `lifecycle`, `pkgOp` | `{}` once the Update is admitted; `conflict` while one runs, or while Core is still finishing work of its own |
+| `StartUpdate` | `requestId`, `trigger`: `manual` (`scope`, `forceParse`, `forceDownload`), `apply` or `retry`; optional `lifecycle`, `pkgOp` | `{}` once the Update is admitted; `conflict` while one runs (`reasonCode` `update_running`), or while Core is still finishing work of its own (`core_busy`) |
 | `GetUpdate` | `after` (optional cursor, a decimal string; default: the start) | `{"running", "update", "log", "next"}`: the current or last Update and a chunk of its log; `next` is a string; `pendingApply` too while a settings file's change waits for an apply |
 | `GetSchedule` | none | `{"scheduled", "feeds", "extras", "lastSuccessfulCheck"}`: when the feeds and the Extras were last checked or run and are next due, and each item's last successful check |
 | `GetUpdateFailures` | none | `{"failures": [{"resource", "stage", "code", "params", "message", "since", "feed", "group", "provider"}]}`: what Updates left failed, such as feeds that do not download, and country data that is old ([GetUpdateFailures](#getupdatefailures)) |
 | `ResetFeedFailures` | `requestId` | `{}`: every feed's failed-download count for the day is reset ([ResetFeedFailures](#resetfeedfailures)); `unavailable` when the Updater's state cannot be read or written |
-| `SetTemporaryUnlocks` | `requestId`, `unlocks`: `[{"domain", "type", "expires", "lock"}]`, at most 4096 | `{}`: `dnsbl/manifest` republished with them as its `unlock` and `lock` rows ([SetTemporaryUnlocks](#settemporaryunlocks)); `conflict` while an Update runs, or for a non-empty set with no manifest; `unavailable` without `--resource-dir` |
+| `SetTemporaryUnlocks` | `requestId`, `unlocks`: `[{"domain", "type", "expires", "lock"}]`, at most 4096 | `{}`: `dnsbl/manifest` republished with them as its `unlock` and `lock` rows ([SetTemporaryUnlocks](#settemporaryunlocks)); `conflict` while an Update runs (`reasonCode` `update_running`), while Core is still finishing work of its own (`core_busy`), or for a non-empty set with no manifest (`no_dnsbl_build`); `unavailable` without `--resource-dir` |
 | `GetTemporaryUnlocks` | none | `{"unlocks": [{"domain", "type", "expires", "lock"}]}` (`lock` only on a lock): the manifest's unexpired `unlock` and `lock` rows, `[]` without a manifest; `unavailable` without `--resource-dir` |
 | `SetTemporaryIPUnlocks` | `requestId`, `unlocks`: `[{"address", "table", "expires"}]`, at most 4096; `exempt` (optional): `[address]` | `{}` once Core holds them, `{"queued": true}` while an Update runs, the Outpost is busy or cannot be reached, or its jobs outlast 3 s ([SetTemporaryIPUnlocks](#settemporaryipunlocks)); `conflict` for a new unlock of an address neither the table's set nor a Deny set holds, or for a new or longer one of an address `table` holds through GeoIP or a Custom Source, and nothing changes; `conflict` also, with the rest carried out, for a longer one that Core ends meanwhile; `unavailable` when the Outpost could not punch or restore an address, or without `--resource-dir` |
 | `GetTemporaryIPUnlocks` | none | `{"unlocks": [{"address", "table", "expires"}], "queued", "denyTables": [table]}` (`queued` only while a Set waits): the unexpired temporary IP unlocks and the Deny tables each of them covers; `unavailable` without `--resource-dir` |
 | `GetUpstreamState` | none | `{"serving", "unbound", "fallbackActive", "routes": [{"route", "servers": [{"server", "addresses", "transport", "up", "downUntil", "lastError", "lastErrorAt"}]}]}`: pfB-DNS's upstreams as its forwarder holds them (`go/pfb_core/dns/forward`); `serving` `false`, `routes` `null`, while pfB-DNS serves nothing. No `fallback` route with `unboundFallback` off |
-| `CheckUpstreamServers` | `row` (optional): `{"transport", "host", "address"}` | `{"servers": [{"server", "host", "addresses": [{"address", "works", "transport", "rcode", "reason"}], "reason"}]}`: each server asked the root's NS as the forwarder asks it, within 8 s; without `row` the servers DNS > Status checks (issue #4410), with it that one server; a `row` that cannot be checked is `invalid_argument` (`row.<field>`), platform data that cannot be read is `internal` |
+| `CheckUpstreamServers` | `row` (optional): `{"transport", "host", "address"}` | `{"servers": [{"server", "host", "addresses": [{"address", "works", "transport", "rcode", "reason"}], "reason", "reasonCode", "reasonParams"}]}`: each server asked the root's NS as the forwarder asks it, within 8 s; without `row` the servers DNS > Status checks (issue #4410), with it that one server; a server that no address was found for has a `reason` with its [`reasonCode`](#the-code-of-a-reason), the `reason` of an address is that of the network or the server and has none; a `row` that cannot be checked is `invalid_argument` (`row.<field>`, with a [code](#codes-of-the-settings-checks)), platform data that cannot be read is `internal` |
 | `GetSPOAStatus` | none | `{"enabled", "listen", "generation", "loadedAt", "entriesV4", "entriesV6", "aliases", "lookups", "blocked", "errors", "byAlias", "byFeed"}`: the SPOA listener's lists and counters (`go/pfb_core/spoa.go`); `enabled` is whether it answers from pfBlockerNG's lists, the counters cover CrowdSec's answers too. `listen` is the address or the socket's path it listens on, `""` for none. Without `--jobs-fd`, `listenError` says why Core does not listen although SPOA is on ([the SPOA socket](#the-spoa-socket)); it is left out otherwise |
 | `ReloadSPOA` | `requestId` | what `GetSPOAStatus` answers, after the SPOA lists were read again from the database folder; with the lists off nothing is read. When a list cannot be read, the lists served stay, `generation` with them, and Core logs why |
 | `GetResources` | `resources` (optional; none: nothing is read): resource id to cursor | `{"resources": {id: item}}`: per resource unchanged, a delta from the cursor, or the full body, described without its members; read-only |
@@ -286,8 +286,8 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
 | `SaveListScript` | `requestId`, `name`, `content`, `create` (optional, default false) | `{}`: the admin's script `name` holds `content` (a shell or Python script executable, a Starlark one only read), written whole; `invalid_argument` for a [reserved name](#list-scripts), and with `create` true `conflict` for a name the admin already has, which keeps its content |
 | `DeleteListScript` | `requestId`, `name` | `{}`: the admin's script is gone; `not_found` for none, `conflict` for a built-in |
 | `GetFeedCatalog` | `locale` (optional, such as `pt_BR`) | `{"version", "catalog", "categories", "texts": {key: text}, "waiting"}`: [the feeds bundle](#the-feeds-bundle) Core uses: its version, its catalog, the categories of its feeds (not there for a release without them), and every text that both name, in `locale` or else in its base language or English. The texts are plain text and the links come from a file, so a page escapes both. `waiting`, only when there is one, is the version of a newer bundle that waits for `AcceptFeedCatalog`. `unavailable` without a valid bundle. Read-only (issue #5692) |
-| `AcceptFeedCatalog` | `requestId`, `version` | `{"version"}`: Core uses the feeds bundle `version`, which waited. One already in use is accepted too; any other is a `conflict`. When its list scripts cannot be written, the call fails and it waits on (issue #5692) |
-| `CheckFeedURL` | `url`, `rsync` (optional boolean: the feed's format is rsync) | `{"allowed": bool, "reason"}`: whether a feed download would accept `url`, by the download's own gate (`feedfetch.Policy.Check`) over the `ingest` and `schedule` projections' feed-host policy; `reason`, only on a refusal, says why. Literal hosts are vetted as written, names are resolved by Core, for at most 4 seconds. Read-only; only in a Core started with `--update-loop` (issue #4510) |
+| `AcceptFeedCatalog` | `requestId`, `version` | `{"version"}`: Core uses the feeds bundle `version`, which waited. One already in use is accepted too; any other is a `conflict` (`reasonCode` `catalog_not_waiting`). When its list scripts cannot be written, the call fails and it waits on (issue #5692) |
+| `CheckFeedURL` | `url`, `rsync` (optional boolean: the feed's format is rsync) | `{"allowed": bool, "reason", "reasonCode", "reasonParams"}`: whether a feed download would accept `url`, by the download's own gate (`feedfetch.Policy.Check`) over the `ingest` and `schedule` projections' feed-host policy; `reason`, only on a refusal, says why, and [`reasonCode`](#the-code-of-a-reason) is its code. Literal hosts are vetted as written, names are resolved by Core, for at most 4 seconds. Read-only; only in a Core started with `--update-loop` (issue #4510) |
 
 `GetVersion` is also the health check: a `200` with `status` `serving` means Core takes requests. `version` (issue #4978) is the
 version of the package Core ships in, with `v` before it, linked in when the package is built; a build without one answers
@@ -660,7 +660,7 @@ pfb-core --check-settings [--current-settings PATH] [--list-scripts PATH] < docu
 A client that shows its own text (issue #5120) looks it up by `code` and fills in `params`. `message` stays for people, for logs and
 for a client that does not know a code. The codes come with every field error of `--check-settings`, with its faults
 (`faultCodes`), and with the field errors that `GetSettings`, `InitializeSettings`, `SaveSettings` and `ValidateSettings` answer
-for what they name, for a setting. A conflict has no field error and no code. A request whose parameters are malformed (an
+for what they name, for a setting. The table also lists the values of `reasonCode` ([The code of a reason](#the-code-of-a-reason)). A conflict of the settings has no field error and no code. A request whose parameters are malformed (an
 unknown, mistyped or missing one) is a client's mistake, not a setting's: its field errors have no `code`.
 
 - A code stands for one sentence, and what varies in it is a param. The wording of `message` may change; a sentence that comes
@@ -685,8 +685,12 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `baseline_id` | | `is the ID of Baseline` |
 | `basic_field_name` | | `a Basic credential names a credential field` |
 | `below_minimum` | `min` (number) | `must be at least {min}` |
+| `bootstrap_timeout` | `host` (string) | `the check timed out before the bootstrap servers resolved {host}` |
+| `bootstrap_unresolved` | `host` (string) | `the bootstrap servers did not resolve {host}` |
 | `bypass_all_alone` | | `Bypass All permits every domain: the policy can hold nothing else that decides` |
+| `catalog_not_waiting` | `version` (string) | `the feeds catalog {version} does not wait to be accepted` |
 | `continents_incomplete` | `count` (number) | `must hold each of the {count} continents once` |
+| `core_busy` | | `Core is still finishing a change of its own, such as the end of a temporary unlock` |
 | `credential_field_in_host` | | `a credential field can stand only after the URL's host` |
 | `credential_fields_missing` | `set` (string), `fields` (list of strings) | `the credential set "{set}" has no usable value for {fields}` |
 | `credential_set_and_own` | | `a feed has a credential set or credentials of its own, not both` |
@@ -700,6 +704,18 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `duplicate_key` | | `repeats an earlier item's` |
 | `empty_user_group` | | `names a User Group without members` |
 | `entry_reference` | `kind` (string) | `does not name a {kind}` |
+| `feed_ftp_login` | | `feed ftp credentials contain a control character` |
+| `feed_ftp_no_file` | | `feed ftp URL names no file` |
+| `feed_ftp_path` | | `feed ftp path contains a control character` |
+| `feed_ftp_type` | | `feed ftp URL has a type suffix` |
+| `feed_host_bracketed` | | `feed host is a bracketed IPv6 literal` |
+| `feed_host_internal` | | `feed host resolves to a non-permitted address` |
+| `feed_host_invalid` | | `feed host is not a valid IDN name` |
+| `feed_host_ip_form` | | `feed host is a non-canonical IP literal` |
+| `feed_host_percent_encoded` | | `feed host is percent-encoded` |
+| `feed_host_unresolved` | | `feed host did not resolve` |
+| `feed_rsync_url` | | `feed rsync URL holds a login, ?, # or an IPv6 address` |
+| `feed_source_unsupported` | | `not a feed source Core can download` |
 | `hook_credential_sets` | | `only a Starlark (.star) hook has credential sets` |
 | `hook_script_name` | | `must be named for the row's fire point: hook_<when>_` |
 | `identifier_taken` | `user` (string) | `belongs to the User "{user}" already` |
@@ -715,6 +731,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `invalid_proxy_url` | | `must use http, https, socks5 or socks5h with a port from 1 to 65535 and no credentials, path or query` |
 | `left_out_empty` | `projection` (string), `field` (string), `value` (string) | `{projection}: the {field} "{value}" is left out: nothing is left of it once the characters that are no letter, digit or underscore are removed` |
 | `left_out_taken` | `projection` (string), `field` (string), `value` (string), `becomes` (string) | `{projection}: the {field} "{value}" is left out: it becomes "{becomes}", which another one holds` |
+| `local_feed_unreadable` | | `not a regular file directly in a folder a local feed may sit in` |
 | `local_path` | | `a local file is a file:// url` |
 | `lookup_frequency` | | `the text has a domain name, whose addresses change: it needs a frequency from hourly to weekly` |
 | `missing_alias` | `alias` (string) | `there is no Host or Network alias "{alias}"` |
@@ -723,6 +740,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `name_taken` | | `is used already` |
 | `no_aaaa_line` | `line` (number), `value` (string) | `line {line} is not one domain, which is all that a source with the action No AAAA takes: "{value}"` |
 | `no_aaaa_source` | | `only a Custom Source of domains or TLDs can have the action No AAAA` |
+| `no_dnsbl_build` | | `Core holds no DNSBL build to unlock a domain in; run an Update first` |
 | `not_a_boolean` | | `must be true or false` |
 | `not_a_box_address` | | `must be an address of the box: not unspecified, link-local or IPv4-mapped` |
 | `not_a_list` | | `must be a list` |
@@ -748,6 +766,9 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `reserved_group_name` | `name` (string) | `"{name}" is reserved: pfBlockerNG builds the alias pfB_{name}_v4/_v6 itself` |
 | `reserved_header` | `header` (string) | `the header {header} is set by the download itself` |
 | `reserved_value` | `value` (string) | `"{value}" is reserved` |
+| `server_address` | | `must be one IPv4 or IPv6 address` |
+| `server_host` | | `must be a DNS hostname, with Encrypted (Auto) or (DoH) optionally with :port` |
+| `server_transport` | | `must be normal, auto, doq, doh or dot` |
 | `tld_allow_tld_required` | | `TLD Allow needs at least one TLD` |
 | `top_list_tld_required` | | `TOP1M needs at least one TLD` |
 | `typed_as_number` | `line` (number), `value` (string) | `line {line} is an AS number, which is an entry of its own in a group: "{value}"` |
@@ -768,6 +789,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `unknown_user` | | `names no User` |
 | `unknown_user_group` | | `names no User Group` |
 | `unsupported_type` | `type` (string) | `field type "{type}" is not supported` |
+| `update_running` | | `an Update is running` |
 | `url_required` | | `required unless the feed is disabled` |
 | `user_groups_required` | | `needs at least one User Group` |
 | `variant_of_itself` | | `names the feed itself: only a variant has it` |
@@ -1632,7 +1654,7 @@ in use are run, whatever the scope; with scope `ip` TOP1M is then only asked whe
 
 The reply is `{}` once the Update is admitted, not when it ends: read it with `GetUpdate`. A value the table does not allow
 (`scheduled` is not one) is `invalid_argument` with one field error per fault (`trigger`, `scope`, `forceParse`, `forceDownload`) and nothing
-starts. `conflict` means an Update is running, or that Core is still finishing work of its own (issue #6328): the message says which. `unavailable` means Core is stopping or runs no scheduler. A `retry` plans like
+starts. `conflict` means an Update is running, or that Core is still finishing work of its own (issue #6328): `reasonCode` says which (`update_running`, `core_busy`). `unavailable` means Core is stopping or runs no scheduler. A `retry` plans like
 a quarter-hour run, so one whose model cannot be built from the settings (not initialized, or a value the schedule refuses)
 starts nothing and is `unavailable` too, with the reason, as `GetSchedule` is; a `scheduled` one is logged and skipped. An
 `apply` plans nothing and needs no model.
@@ -3343,6 +3365,7 @@ Every error is the same envelope, with the HTTP status its code maps to:
 ```
 
 `fieldErrors` is present only when a named parameter is at fault. `message` is for people; a client decides on `code`.
+
 The field error of a setting also has a `code` of its own, and `params` when that code has any ([Codes of the settings checks](#codes-of-the-settings-checks)).
 
 A refusal's `message` never quotes an id that is not a resource id (longer than 128 bytes, or of another shape). A
@@ -3359,6 +3382,14 @@ validated.
 | `payload_too_large` | 413 | Body over the limit |
 | `internal` | 500 | The method failed unexpectedly or ran past its deadline (logged); also any code a method returns that is not in this table |
 | `unavailable` | 503 | A repeat of a `requestId` whose first request still ran when the repeat's own deadline passed; the settings backend failed; Core runs no scheduler (no `--update-cmd`) or no resource store (no `--resource-dir`), or is stopping; the schedule cannot be computed ([Update and schedule](#update-and-schedule)); a DNSBL Control command while pfB-DNS serves without the DNSBL module; a DNS statistics database that cannot be read or cleared; a list `ClearFeedData` could not remove; `GetDNSStatus` while no Core runs (the Outpost's answer) |
+
+### The code of a reason
+
+`code` is one of the classes above. A refusal that a person can cause and mend says why with `reasonCode` too, and with the values of that text in `reasonParams`
+(issue #6462), so that a client can show a text of its own. `AcceptFeedCatalog`, `SetTemporaryUnlocks` and `StartUpdate` do: `{"error": {"code": "conflict", "message": "an Update is running", "reasonCode": "update_running"}}`. An answer whose result
+holds a `reason`, such as `CheckFeedURL`'s, has the two beside it. Both are left out when Core has no code for the reason: an error of the network, of the
+operating system or of a program has none, and neither has a malformed call. The codes and their params are in the table of the
+[codes of the settings checks](#codes-of-the-settings-checks). The `message` may add to the text of the code what to do about it.
 
 ## requestId and replay
 

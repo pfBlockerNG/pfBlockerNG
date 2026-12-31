@@ -177,6 +177,7 @@ func wantError(t *testing.T, got reply, status int, code string, fields ...strin
 				Message string `json:"message"`
 				coded
 			} `json:"fieldErrors"`
+			because
 		} `json:"error"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(got.body))

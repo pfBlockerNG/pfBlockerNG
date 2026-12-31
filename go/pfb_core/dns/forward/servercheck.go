@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/reason"
 )
 
 // ServerCheck is whether one server works, per address it was asked at, as DNS > Status shows it (#4410).
@@ -16,7 +18,14 @@ type ServerCheck struct {
 	Host      string         `json:"host,omitempty"`
 	Addresses []AddressCheck `json:"addresses"`        // the address given, or each the bootstrap resolved for the host
 	Reason    string         `json:"reason,omitempty"` // why no address was asked
+	reason.Why
 }
+
+// Why no address was asked.
+var (
+	bootstrapUnresolved = reason.New("bootstrap_unresolved", "the bootstrap servers did not resolve %s", "host")
+	bootstrapTimeout    = reason.New("bootstrap_timeout", "the check timed out before the bootstrap servers resolved %s", "host")
+)
 
 // AddressCheck is one address's answer: over which transport, its RCODE when not NOERROR, or why none answered (a line per
 // transport). An answer works when NOERROR or NXDOMAIN; any other RCODE is why it does not.
@@ -51,10 +60,12 @@ func (u *upstream) check(ctx context.Context) ServerCheck {
 	c := ServerCheck{Server: u.s.String(), Host: u.s.Host, Addresses: []AddressCheck{}}
 	addrs := u.addresses(ctx)
 	if len(addrs) == 0 {
-		c.Reason = "the bootstrap servers did not resolve " + u.s.Host
+		why := bootstrapUnresolved
 		if dl, ok := ctx.Deadline(); ctx.Err() != nil || ok && !time.Now().Before(dl) { // a read deadline at ctx's runs out first
-			c.Reason = "the check timed out before the bootstrap servers resolved " + u.s.Host
+			why = bootstrapTimeout
 		}
+		r := why.With(u.s.Host)
+		c.Reason, c.Why = r.Message, r.Why()
 		return c
 	}
 	order := u.s.Transport.order()

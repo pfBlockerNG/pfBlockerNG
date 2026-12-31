@@ -515,7 +515,7 @@ def test_an_address_that_core_refuses_is_not_saved(webui: WebUI, smoke_vm: helpe
     """Core's reason is shown for an address inside the network, and nothing is stored (issue #4510)."""
     vm = smoke_vm
     before = _stored(vm, CFG_FEEDS["dnsbl"])
-    reason = "feed host resolves to a non-permitted address"
+    reason = "the host has a private or internal address"
     _save_feed(webui, "dnsbl", name="smkrefused", url="http://10.255.0.1/list.txt", expect_rejection=reason)
     assert _stored(vm, CFG_FEEDS["dnsbl"]) == before
 

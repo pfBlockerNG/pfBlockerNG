@@ -4,8 +4,10 @@ import (
 	"context"
 	"net"
 	"net/netip"
+	"strings"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/reason"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
 )
@@ -44,11 +46,39 @@ func feedCheckMethods(st *settings.Store, loop *update.Loop) map[string]method {
 			policy.Resolve = func(_ context.Context, host string) ([]netip.Addr, error) {
 				return net.DefaultResolver.LookupNetIP(lookups, "ip", host)
 			}
-			reason := policy.Check(ctx, p.URL, p.Rsync)
+			refused := policy.Check(ctx, p.URL, p.Rsync)
 			return struct {
 				Allowed bool   `json:"allowed"`
 				Reason  string `json:"reason,omitempty"`
-			}{reason == "", reason}, nil
+				reason.Why
+			}{refused == "", refused, feedRefusal(refused)}, nil
 		}},
 	}
+}
+
+// feedRefusals are the reasons of the download's gate for a feed's source, each with its code.
+var feedRefusals = []reason.Kind{
+	reason.New("feed_source_unsupported", "not a feed source Core can download"),
+	reason.New("feed_host_bracketed", "feed host is a bracketed IPv6 literal"),
+	reason.New("feed_host_invalid", "feed host is not a valid IDN name"),
+	reason.New("feed_host_percent_encoded", "feed host is percent-encoded"),
+	reason.New("feed_host_ip_form", "feed host is a non-canonical IP literal"),
+	reason.New("feed_host_unresolved", "feed host did not resolve"),
+	reason.New("feed_host_internal", "feed host resolves to a non-permitted address"),
+	reason.New("feed_rsync_url", "feed rsync URL holds a login, ?, # or an IPv6 address"),
+	reason.New("feed_ftp_type", "feed ftp URL has a type suffix"),
+	reason.New("feed_ftp_path", "feed ftp path contains a control character"),
+	reason.New("feed_ftp_login", "feed ftp credentials contain a control character"),
+	reason.New("feed_ftp_no_file", "feed ftp URL names no file"),
+	reason.New("local_feed_unreadable", "not a regular file directly in a folder a local feed may sit in"), // pfSense's Outpost's, after the path
+}
+
+// feedRefusal is the code for refused, the gate's English; nothing for an accepted source, or for a job of the Outpost that failed.
+func feedRefusal(refused string) reason.Why {
+	for _, kind := range feedRefusals {
+		if why := kind.With(); strings.HasSuffix(refused, why.Message) {
+			return why.Why()
+		}
+	}
+	return reason.Why{}
 }

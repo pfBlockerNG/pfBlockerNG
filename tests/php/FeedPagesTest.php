@@ -336,6 +336,13 @@ final class FeedPagesTest extends TestCase
 			pfb_feed_save(self::post(['new' => 'typed', 'text' => '192.0.2.1']), 'ipv4')['errors']);
 	}
 
+	/** A fault that is no object, which only a broken Core sends, is no PHP error. */
+	public function testAFaultOfABrokenCoreIsNoError(): void
+	{
+		$this->answers['ValidateSettings'] = ['status' => 400, 'body' => ['error' => ['code' => 'invalid_argument', 'message' => 'x', 'fieldErrors' => ['broken']]], 'error' => NULL];
+		$this->assertCount(1, pfb_feed_save(self::post(['new' => 'typed', 'text' => '192.0.2.1']), 'ipv4')['errors']);
+	}
+
 	/** What the form says of the source of a catalog feed is not the user's to change. */
 	public function testACatalogFeedKeepsTheCatalogsSource(): void
 	{

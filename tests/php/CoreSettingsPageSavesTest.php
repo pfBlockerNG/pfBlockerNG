@@ -456,7 +456,7 @@ final class CoreSettingsPageSavesTest extends TestCase
 	public function testADnsGeneralSaveOfThePfbDnsSwitchDuringAnUpdateRendersWhyItWaits(): void
 	{
 		$script = self::accepting();
-		$script['StartUpdate'] = [409, ['error' => ['code' => 'conflict', 'message' => 'an Update is running']]];
+		$script['StartUpdate'] = [409, ['error' => ['code' => 'conflict', 'message' => 'an Update is running', 'reasonCode' => 'update_running']]];
 		$socket = $this->core($script);
 
 		$result = $this->save('DnsSaveWorker', 'plain', ['core' => ['socket' => $socket]]);
@@ -796,7 +796,7 @@ final class CoreSettingsPageSavesTest extends TestCase
 	public function testAGeneralSaveDuringAnUpdateRendersWhyItWaits(): void
 	{
 		$script = self::accepting();
-		$script['StartUpdate'] = [409, ['error' => ['code' => 'conflict', 'message' => 'an Update is running']]];
+		$script['StartUpdate'] = [409, ['error' => ['code' => 'conflict', 'message' => 'an Update is running', 'reasonCode' => 'update_running']]];
 		$socket = $this->core($script);
 
 		$result = $this->save('GeneralSaveWorker', 'plain', ['core' => ['socket' => $socket], 'stored' => self::APPLY_READ_STORED,

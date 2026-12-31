@@ -207,11 +207,14 @@ function pfb_lint_response(array $server, array $post, callable $allowed, callab
  * @param array{status: int, body: ?array, error: ?string, say?: Closure(): string} $answer pfb_core_call()'s answer
  */
 function pfb_update_core_failure(array $answer): ?string {
+	if (is_array($answer['body']['error'] ?? NULL)) {
+		unset($answer['body']['error']['reasonCode']);	// a log, and the CLI that reads the class off the line, keep Core's own words
+	}
 	return pfb_text_english(static fn(): ?string => pfb_core_failure_text($answer));
 }
 
 /**
- * pfb_update_core_failure() in the language of the UI, for a page. What Core itself says stays as it is.
+ * pfb_update_core_failure() in the language of the UI, for a page. What Core says without a code for its reason stays as it is.
  *
  * @param array{status: int, body: ?array, error: ?string, say?: Closure(): string} $answer pfb_core_call()'s answer
  */
@@ -225,7 +228,17 @@ function pfb_core_failure_text(array $answer): ?string {
 	$error = (array) ($answer['body']['error'] ?? []);
 	$code = is_scalar($error['code'] ?? NULL) ? (string) $error['code'] : '';
 	$message = is_scalar($error['message'] ?? NULL) ? (string) $error['message'] : '';
-	return $code === '' && $message === '' ? pfb_text('core.error.status', ['status' => (string) $answer['status']]) : trim("{$code}: {$message}", ': ');
+	return $code === '' && $message === '' ? pfb_text('core.error.status', ['status' => (string) $answer['status']]) : pfb_core_why_text($error, trim("{$code}: {$message}", ': '));
+}
+
+/**
+ * Why Core refused, in the language of the UI, for a page: the text for the `reasonCode` of $told, an answer of Core or its error
+ * (docs/misc/core-api-protocol.md, "The code of a reason"), or $words when it has none that a page knows.
+ *
+ * @param array<mixed> $told
+ */
+function pfb_core_why_text(array $told, string $words): string {
+	return pfb_core_reason_text(['code' => $told['reasonCode'] ?? '', 'params' => $told['reasonParams'] ?? [], 'message' => $words]);
 }
 
 /**
@@ -239,18 +252,35 @@ function pfb_core_reason_text(array $fault): string {
 	$param = static fn(string $name): string => is_scalar($fault['params'][$name] ?? NULL) ? (string) $fault['params'][$name] : '';
 	return match ($fault['code'] ?? '') {
 		'already_listed'         => pfb_text('core.reason.already_listed'),
+		'bootstrap_timeout'      => pfb_text('core.reason.bootstrap_timeout', ['host' => $param('host')]),
+		'bootstrap_unresolved'   => pfb_text('core.reason.bootstrap_unresolved', ['host' => $param('host')]),
 		'bypass_all_alone'       => pfb_text('core.reason.bypass_all_alone'),
+		'catalog_not_waiting'    => pfb_text('core.reason.catalog_not_waiting', ['version' => $param('version')]),
+		'core_busy'              => pfb_text('core.reason.core_busy'),
 		'dnsbl_group_in_use'     => pfb_text('core.reason.dnsbl_group_in_use', ['policy' => $param('policy'), 'group' => $param('group')]),
 		'doh_server_required'    => pfb_text('core.reason.doh_server_required'),
 		'duplicate_key'          => pfb_text('core.reason.duplicate_key'),
 		'empty_user_group'       => pfb_text('core.reason.empty_user_group'),
+		'feed_ftp_no_file'       => pfb_text('core.reason.feed_ftp_no_file'),
+		'feed_ftp_path'          => pfb_text('core.reason.feed_ftp_path'),
+		'feed_ftp_type'          => pfb_text('core.reason.feed_ftp_type'),
+		'feed_host_bracketed'    => pfb_text('core.reason.feed_host_bracketed'),
+		'feed_host_internal'     => pfb_text('core.reason.feed_host_internal'),
+		'feed_host_invalid'      => pfb_text('core.reason.feed_host_invalid'),
+		'feed_host_ip_form'      => pfb_text('core.reason.feed_host_ip_form'),
+		'feed_host_percent_encoded' => pfb_text('core.reason.feed_host_percent_encoded'),
+		'feed_host_unresolved'   => pfb_text('core.reason.feed_host_unresolved'),
+		'feed_rsync_url'         => pfb_text('core.reason.feed_rsync_url'),
+		'feed_source_unsupported' => pfb_text('core.reason.feed_source_unsupported'),
 		'identifier_taken'       => pfb_text('core.reason.identifier_taken', ['user' => $param('user')]),
 		'identifiers_required'   => pfb_text('core.reason.identifiers_required'),
 		'invalid_identifier'     => pfb_text('core.reason.invalid_identifier'),
 		'invalid_network'        => pfb_text('core.reason.invalid_network'),
+		'local_feed_unreadable'  => pfb_text('core.reason.local_feed_unreadable'),
 		'name_taken'             => pfb_text('core.reason.name_taken'),
 		'no_aaaa_source'         => pfb_text('group.error.no_aaaa_source'),
 		'no_country_data'        => pfb_text('group.error.no_country_data', ['country' => $param('country')]),
+		'no_dnsbl_build'         => pfb_text('core.reason.no_dnsbl_build'),
 		'not_with_a_credential_set' => pfb_text('feed.tls.credential_set'),
 		'pattern_mismatch'       => pfb_text('core.reason.pattern_mismatch'),
 		'policy_decides_nothing' => pfb_text('core.reason.policy_decides_nothing'),
@@ -262,6 +292,7 @@ function pfb_core_reason_text(array $fault): string {
 		'unknown_dnsbl_group'    => pfb_text('core.reason.unknown_dnsbl_group', ['group' => $param('group')]),
 		'unknown_user'           => pfb_text('core.reason.unknown_user'),
 		'unknown_user_group'     => pfb_text('core.reason.unknown_user_group'),
+		'update_running'         => pfb_text('core.reason.update_running'),
 		'user_groups_required'   => pfb_text('core.reason.user_groups_required'),
 		default                  => is_scalar($fault['message'] ?? NULL) ? (string) $fault['message'] : '',
 	};
@@ -347,15 +378,22 @@ enum PfbForceDownload: string
 	}
 }
 
-// Core's refusal of an Update while another runs. It also refuses one (`conflict`) while it finishes work of its own, and says so (issue #6328).
-const PFB_UPDATE_RUNNING = 'conflict: an Update is running';
 // issue #6595: the start of the finding for an inbound permit the editor would refuse; the panel marks these lines, as the rule is in effect
 const PFB_SYNC_OPEN_PERMIT = 'Inbound permit is open and in effect (no protocol, or no port and no destination; fix it on the sender): ';
 
 /**
+ * Whether Core refused an Update because one runs. It also refuses one while it finishes work of its own, with another code (issue #6328).
+ *
+ * @param array{status: int, body: ?array, error: ?string} $answer pfb_core_call()'s answer
+ */
+function pfb_update_refused_running(array $answer): bool {
+	return ($answer['body']['error']['reasonCode'] ?? NULL) === 'update_running';
+}
+
+/**
  * Run Now and the Wizard reload (issue #3941): ask Core for a `manual` Update of $scope, with a forced parse and a forced download
  * (issue #5906), and say what came of
- * it. An Update already running is PFB_UPDATE_RUNNING; the page then views the one that runs. $scope and $download are allow-listed
+ * it. An Update that runs already is said so; the page then views the one that runs. $scope and $download are allow-listed
  * here, before the call: an unknown value falls back to `both` / `none`, so what the page was sent never reaches Core. The call is
  * bounded by PFB_CORE_PAGE_TIMEOUT.
  *
@@ -370,7 +408,7 @@ function pfb_update_start(string $scope, bool $parse, string $download, callable
 	if ($failure === NULL) {
 		return pfb_text('update.started', ['scope' => $scope, 'parse' => $parse ? 'yes' : 'no', 'download' => $download]);
 	}
-	if ($failure === PFB_UPDATE_RUNNING) {
+	if (pfb_update_refused_running($answer)) {
 		return pfb_text('update.running');
 	}
 	return pfb_text('update.not_started', ['reason' => $failure]);
@@ -392,7 +430,7 @@ function pfb_apply_update_start(callable $call): ?string {
 	if ($failure === NULL) {
 		return NULL;
 	}
-	if ($failure === PFB_UPDATE_RUNNING) {
+	if (pfb_update_refused_running($answer)) {
 		return pfb_text('update.apply.running');
 	}
 	return pfb_text('update.apply.not_started', ['reason' => $failure]);
@@ -6615,7 +6653,7 @@ function pfb_feed_url_core_refusal(string $source, string $format): ?string {
 	if (!is_bool($allowed)) {
 		return pfb_text('feed.error.address.unchecked');
 	}
-	return $allowed ? NULL : pfb_text('feed.error.address.not_allowed', ['reason' => (string) ($reply['body']['reason'] ?? '')]);
+	return $allowed ? NULL : pfb_core_why_text($reply['body'], pfb_text('feed.error.address.not_allowed', ['reason' => (string) ($reply['body']['reason'] ?? '')]));
 }
 
 /** Core's url and credentials as the Groups editor stores the source: what pfb_core_feed_url_read() reads back (issue #3937). */
@@ -14845,7 +14883,7 @@ function pfb_dns_server_check_table(array $servers): string {
 		}
 		if (($s['addresses'] ?? []) === []) {	// a host the bootstrap did not resolve will not work
 			$rows .= '<tr><td>' . $h($host) . '</td><td>—</td><td>' . $h(pfb_dns_transport_label((string) strstr((string) ($s['server'] ?? ''), '://', TRUE)))
-			    . "</td><td>{$fails}</td><td>" . $reason($s['reason'] ?? '') . '</td></tr>';
+			    . "</td><td>{$fails}</td><td>" . $reason(pfb_core_why_text($s, (string) ($s['reason'] ?? ''))) . '</td></tr>';
 		}
 	}
 	return '<div class="table-responsive pfb-dns-check"><table class="table table-striped table-hover table-condensed"><caption class="sr-only">'

@@ -99,10 +99,12 @@ func unlockMethods(store *resources.Store, temp *ledger) map[string]method {
 				return err
 			})
 			switch {
+			case errors.Is(err, update.ErrHeld):
+				return nil, newError(codeConflict, err.Error()).because(coreBusy)
 			case errors.Is(err, update.ErrRunning):
-				return nil, newError(codeConflict, "an Update is running; ask again after it")
+				return nil, newError(codeConflict, "an Update is running; ask again after it").because(updateRunning)
 			case errors.Is(err, errNoDNSBLBuild):
-				return nil, newError(codeConflict, "Core holds no DNSBL build to unlock a domain in; run an Update first")
+				return nil, newError(codeConflict, "Core holds no DNSBL build to unlock a domain in; run an Update first").because(noDNSBLBuild)
 			case err != nil:
 				return nil, newError(codeUnavailable, err.Error())
 			}

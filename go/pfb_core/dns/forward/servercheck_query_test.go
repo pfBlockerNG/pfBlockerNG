@@ -3,6 +3,7 @@ package forward
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"net/netip"
 	"strings"
 	"testing"
@@ -121,6 +122,10 @@ func TestTheCheckAsksAVerifiedQueryAndSaysPerAddressWhetherItWorks(t *testing.T)
 		c := checkOne(t, Server{Transport: DoT, Host: "dns.test"}, []netip.AddrPort{boot.addr}, trusted)
 		if len(c.Addresses) != 0 || c.Reason == "" {
 			t.Errorf("%+v; want not checked, with why", c)
+		}
+		// issue #6462: with a code for a program that shows its own text
+		if got, _ := json.Marshal(c); !strings.Contains(string(got), `"reason":"the bootstrap servers did not resolve dns.test","reasonCode":"bootstrap_unresolved","reasonParams":{"host":"dns.test"}`) {
+			t.Errorf("%s; want the reason's code and its host", got)
 		}
 	})
 }

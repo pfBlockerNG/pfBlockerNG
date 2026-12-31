@@ -284,7 +284,7 @@ function pfb_feeds_faults(string $gtype, array $feeds, array $groups, array $mor
 			'typed_exempt_size'  => pfb_text('feed.error.line_exempt_size', ['line' => $param('line'), 'value' => $param('value'), 'min' => $param('min'), 'max' => $param('max')]),
 			'typed_as_number'    => pfb_text('feed.error.line_asn', ['line' => $param('line'), 'value' => $param('value')]),
 			'no_aaaa_line'       => pfb_text('feed.error.line_no_aaaa', ['line' => $param('line'), 'value' => $param('value')]),
-			default              => pfb_core_reason_text($fault),
+			default              => pfb_core_reason_text((array) $fault),
 		};
 	}
 	return $texts ?: [(string) ($error['message'] ?? '')];
