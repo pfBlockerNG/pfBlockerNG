@@ -16410,7 +16410,7 @@ function pfb_ip_in_cidr($ip, $cidr) {
 }
 
 
-/** @return list<string> the addresses and CIDRs in the Block Private-Address Exceptions box, without its comments; what is neither is left out */
+/** @return list<string> the addresses and CIDRs in the Allowed Private Hosts box, without its comments; what is neither is left out */
 function pfb_feed_internal_allowlist(): array {
 	$entries = preg_split('/[\s,]+/', implode(' ', pfb_text_area_decode(PfbConfig::read('gen/pfb_feed_internal_allowlist'), TRUE, FALSE)));
 	return array_values(array_filter($entries, static fn(string $entry): bool => is_ipaddr($entry) || is_subnet($entry)));
