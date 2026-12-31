@@ -6,8 +6,9 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
-	"io/fs"
 	"sync/atomic"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/reason"
 )
 
 // What DoT, DoH and DoQ serve is one certificate chain and its private key. With the Outpost, it reads the PEM file pfBlockerNG
@@ -19,13 +20,14 @@ import (
 
 const defaultDoTPort = 853
 
-const noCertificate = "no TLS certificate is loaded"
+var certificateUnusable = reason.New("tls_certificate_unusable",
+	"TLS certificate not loaded: %s; DoT, DoH and DoQ handshakes fail until a usable one is handed over", "detail")
 
 // certStore is the certificate the transports serve.
 type certStore struct {
 	logf    func(format string, args ...any)
 	cert    atomic.Pointer[tls.Certificate] // nil until an Up hands a usable one
-	missing string                          // why the start had none (the status's reason while cert is nil)
+	missing *reason.Reason                  // why the start had none (the status's reason while cert is nil)
 	last    []byte                          // the PEM the latest Up handed, usable or not; only the Gateway's goroutine uses it
 }
 
@@ -41,8 +43,8 @@ func newCertStore(pem []byte, why string, logf func(format string, args ...any))
 		s.cert.Store(cert)
 		return s
 	}
-	s.missing = fmt.Sprintf("TLS certificate not loaded: %s; DoT, DoH and DoQ handshakes fail until a usable one is handed over", why)
-	logf("%s", s.missing)
+	s.missing = certificateUnusable.With(why)
+	logf("%s", s.missing.Message)
 	return s
 }
 
@@ -72,21 +74,12 @@ func (s *certStore) renew(pem []byte) {
 	s.logf("TLS certificate replaced")
 }
 
-// reason is the cause of a file error without the operation and the path, which the caller names.
-func reason(err error) error {
-	var pe *fs.PathError
-	if errors.As(err, &pe) {
-		return pe.Err
-	}
-	return err
-}
-
 // getCertificate is tls.Config.GetCertificate.
 func (s *certStore) getCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 	if cert := s.cert.Load(); cert != nil {
 		return cert, nil
 	}
-	return nil, errors.New(noCertificate)
+	return nil, errors.New("no TLS certificate is loaded")
 }
 
 // dot is the TLS 1.2+ configuration of DoT.

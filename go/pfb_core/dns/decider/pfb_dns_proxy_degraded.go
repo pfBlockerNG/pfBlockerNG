@@ -5,10 +5,31 @@ package decider
 import (
 	"cmp"
 	"sync/atomic"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/reason"
 )
 
 // DegradedPart is one part of the decider's work that it serves without, and why.
-type DegradedPart struct{ Part, Reason string }
+type DegradedPart struct {
+	Part, Reason string
+	reason.Why
+}
+
+func degradedPart(part string, why *reason.Reason) DegradedPart {
+	return DegradedPart{part, why.Message, why.Why()}
+}
+
+// Why a part is lost (issue #6462).
+var (
+	snapshotMissing  = reason.New("dnsbl_snapshot_missing", "No DNSBL snapshot -- DNSBL not loaded: %s", "detail")
+	snapshotPrevious = reason.New("dnsbl_snapshot_previous", "The previous DNSBL snapshot is served until the next Update: %s", "detail")
+	snapshotUnusable = reason.New("dnsbl_snapshot_unusable",
+		"No DNSBL snapshot -- clients get SERVFAIL until the next Update: %s; the previous one: %s", "detail", "previous")
+	settingsMissing = reason.New("dnsbl_settings_missing",
+		"No DNSBL settings from Core -- clients get SERVFAIL until the next Update: %s", "detail")
+	settingsUnread     = reason.New("dnsbl_settings_unread", "Failed to read the DNSBL settings: %s", "detail")
+	statisticsUnopened = reason.New("statistics_unopened", "Failed to open %s database", "database")
+)
 
 const (
 	partDNSBL         = "dnsbl"          // no DNSBL build: nothing is blocked
@@ -16,18 +37,8 @@ const (
 	partStatistics    = "statistics"     // a stats database could not be opened
 )
 
-// lossReason is why one part of the module does not work: empty while it does. The databases open again after init, so it is atomic.
-type lossReason struct{ why atomic.Pointer[string] }
-
-func (f *lossReason) set(reason string) { f.why.Store(&reason) }
-func (f *lossReason) clear()            { f.why.Store(nil) }
-
-func (f *lossReason) reason() string {
-	if why := f.why.Load(); why != nil {
-		return *why
-	}
-	return ""
-}
+// lossReason is why one part of the module does not work: nil while it does. The databases open again after init, so it is atomic.
+type lossReason = atomic.Pointer[reason.Reason]
 
 // Degraded lists what the decider serves without now, in the order dnsbl, dnsbl_settings, statistics. dnsbl is while
 // the live snapshot has no DNSBL build; a reload that fails after a good build leaves the last good snapshot, so it is not
@@ -35,16 +46,16 @@ func (f *lossReason) reason() string {
 func (f *Frontend) Degraded() []DegradedPart {
 	var parts []DegradedPart
 	if m := f.module; m != nil {
-		if snap := m.snapshot.Load(); snap != nil && snap.dnsblUnbuilt != "" {
-			parts = append(parts, DegradedPart{partDNSBL, snap.dnsblUnbuilt})
-		} else if snap != nil && snap.stale != "" {
-			parts = append(parts, DegradedPart{partDNSBL, snap.stale})
+		if snap := m.snapshot.Load(); snap != nil && snap.dnsblUnbuilt != nil {
+			parts = append(parts, degradedPart(partDNSBL, snap.dnsblUnbuilt))
+		} else if snap != nil && snap.stale != nil {
+			parts = append(parts, degradedPart(partDNSBL, snap.stale))
 		}
-		if why := m.settingsFailure.reason(); why != "" {
-			parts = append(parts, DegradedPart{partDNSBLSettings, why})
+		if why := m.settingsFailure.Load(); why != nil {
+			parts = append(parts, degradedPart(partDNSBLSettings, why))
 		}
-		if why := cmp.Or(m.resolverDbFailure.reason(), m.dnsblDbFailure.reason()); why != "" {
-			parts = append(parts, DegradedPart{partStatistics, why})
+		if why := cmp.Or(m.resolverDbFailure.Load(), m.dnsblDbFailure.Load()); why != nil {
+			parts = append(parts, degradedPart(partStatistics, why))
 		}
 	}
 	return parts

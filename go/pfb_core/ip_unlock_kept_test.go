@@ -70,6 +70,8 @@ func TestAnIPUnlockFromATableWhoseCustomListHoldsTheAddressIsRefused(t *testing.
 			var refused *apiError
 			if !errors.As(err, &refused) || refused.Code != codeConflict || !strings.Contains(refused.Message, "Custom Source") || !strings.Contains(refused.Message, c.table) {
 				t.Errorf("the unlock = %v, want %d naming the Custom Source and %s", err, http.StatusConflict, c.table)
+			} else if refused.ReasonCode != "ip_unlock_kept" || refused.ReasonParams["address"] != "192.0.2.1" || refused.ReasonParams["table"] != c.table { // issue #6462
+				t.Errorf("the unlock = %v with %+v, want ip_unlock_kept with the address and %s", err, refused.Why, c.table)
 			}
 			if got, held := tables.did(), storedHoles(t, store); len(got) != 0 || len(held) != 0 {
 				t.Errorf("the Outpost ran %q and Core holds %v, want nothing changed", got, held)
@@ -246,6 +248,12 @@ func TestAnIPUnlockThatWouldOpenNothingIsRefused(t *testing.T) {
 	_, err := h.set(ipUnlockRequest{Unlocks: []update.IPHole{hole("192.0.2.1", "pfB_Clean_v4", now.Add(time.Hour))}})
 	if !errors.Is(err, errIPNotBlocked) || len(tables.did()) != 0 || len(storedHoles(t, store)) != 0 {
 		t.Errorf("set = %v, the Outpost ran %q, want it refused with nothing changed", err, tables.did())
+	}
+	_, err = ipUnlockMethods(h)["SetTemporaryIPUnlocks"].call(t.Context(), []byte(`{"unlocks":[{"address":"192.0.2.1","table":"pfB_Clean_v4","expires":`+
+		strconv.FormatInt(now.Add(time.Hour).Unix(), 10)+`}]}`))
+	var refused *apiError
+	if !errors.As(err, &refused) || refused.Code != codeConflict || refused.ReasonCode != "ip_unlock_not_blocked" || refused.ReasonParams["address"] != "192.0.2.1" { // issue #6462
+		t.Errorf("the unlock = %+v, want conflict with the reasonCode ip_unlock_not_blocked and the address", err)
 	}
 }
 

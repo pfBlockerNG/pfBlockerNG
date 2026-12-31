@@ -225,7 +225,7 @@ func TestAnUnlockItsCustomListBlocksCannotBeExtended(t *testing.T) {
 		t.Fatal(err)
 	}
 	keepIn(t, store, "ip-set/Abuse/ipv4", "deny") // Spam and the aggregate still list it through a feed alone
-	if err := set(end.Add(time.Minute)); !errors.Is(err, errIPKept) {
+	if err := set(end.Add(time.Minute)); !errors.As(err, new(ipKeptError)) {
 		t.Errorf("a later end = %v, want it refused for the Custom Source", err)
 	}
 	if got := storedHoles(t, store); !slices.Equal(got, append(fromTables(end, "pfB_Abuse_v4"), other)) {
@@ -401,12 +401,15 @@ func TestASetSentWhileTheCheckEndsAnUnlockDoesNotBringItBack(t *testing.T) {
 // when a Set comes before the worker saw that the Update ended. between runs once req is kept.
 func setWithTheCheck(t *testing.T, h *ipHoles, store *resources.Store, req ipUnlockRequest, between func()) error {
 	t.Helper()
+	return askWithTheCheck(t, h, store, func() error { _, err := h.set(req); return err }, between)
+}
+
+// askWithTheCheck is setWithTheCheck for a Set that ask sends.
+func askWithTheCheck(t *testing.T, h *ipHoles, store *resources.Store, ask func() error, between func()) error {
+	t.Helper()
 	h.answerWait = watchdog
 	answer := make(chan error, 1)
-	go func() {
-		_, err := h.set(req)
-		answer <- err
-	}()
+	go func() { answer <- ask() }()
 	waitFor(t, func() bool { _, queued, _ := h.get(); return queued })
 	between()
 	h.built.Store(true) // before the worker runs, which start does not promise
@@ -425,11 +428,45 @@ func TestASetThatExtendsAnUnlockTheUpdateEndedIsAnsweredConflict(t *testing.T) {
 	h := newIPHoles(store, filepath.Join(t.TempDir(), "ip-unlocks.pending"), t.Logf)
 	h.job = (&fakeTables{}).job
 	err := setWithTheCheck(t, h, store, ipUnlockRequest{Unlocks: fromTables(now.Add(2*time.Hour), "pfB_Abuse_v4")}, func() { lapse(t, store) })
-	if !errors.Is(err, errIPKept) {
+	if !errors.As(err, new(ipKeptError)) {
 		t.Errorf("set = %v, want it refused for the Custom Source", err)
 	}
 	if got := storedHoles(t, store); len(got) != 0 {
 		t.Errorf("Core holds %v, want nothing", got)
+	}
+}
+
+// Scenario (issue #6462): a Set that fails for the Custom Source alone says so with a code. With another failure beside it, it has
+// none, so that a page shows Core's message, which names both.
+func TestASetThatFailsForMoreThanTheCustomSourceHasNoCode(t *testing.T) {
+	now := time.Unix(time.Now().Unix(), 0)
+	useWallClock(t, now)
+	exp := strconv.FormatInt(now.Add(2*time.Hour).Unix(), 10)
+	longer := `{"address":"192.0.2.1","table":"pfB_Abuse_v4","expires":` + exp + `}`
+	for _, c := range []struct{ name, unlocks, code, failure string }{
+		{"the Custom Source alone", longer, "ip_unlock_kept", ""},
+		{"a failed punch too", longer + `,{"address":"198.51.100.7","table":"pfB_Clean_v4","expires":` + exp + `}`, "", "pfctl failed"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			store := tablesStore(t)
+			if err := update.SetIPHoles(store, fromTables(now.Add(time.Hour), "pfB_Abuse_v4")); err != nil {
+				t.Fatal(err)
+			}
+			h := newIPHoles(store, filepath.Join(t.TempDir(), "ip-unlocks.pending"), t.Logf)
+			h.job = (&fakeTables{fail: errors.New("pfctl failed"), failOn: "punch"}).job
+			err := askWithTheCheck(t, h, store, func() error {
+				_, err := ipUnlockMethods(h)["SetTemporaryIPUnlocks"].call(t.Context(), []byte(`{"unlocks":[`+c.unlocks+`]}`))
+				return err
+			}, func() { lapse(t, store) })
+			var refused *apiError
+			if !errors.As(err, &refused) || refused.Code != codeConflict || refused.ReasonCode != c.code ||
+				!strings.Contains(refused.Message, "Custom Source") || !strings.Contains(refused.Message, c.failure) {
+				t.Errorf("the Set = %+v, want conflict with the reasonCode %q and a message with the Custom Source and %q", refused, c.code, c.failure)
+			}
+			if c.code != "" && (refused.ReasonParams["address"] != "192.0.2.1" || refused.ReasonParams["table"] != "pfB_Abuse_v4") {
+				t.Errorf("the Set's code has %v, want the address and the table of the unlock", refused.ReasonParams)
+			}
+		})
 	}
 }
 

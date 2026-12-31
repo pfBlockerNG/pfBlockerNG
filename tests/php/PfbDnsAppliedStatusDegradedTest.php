@@ -7,9 +7,9 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * issue #3848 -- the gateway's applied status carries `degraded`: what pfB-DNS started without, as a list of {part, reason}. The reader
+ * issue #3848 -- the gateway's applied status carries `degraded`: what pfB-DNS started without, as a list of {part, reason}, with the code of the reason if it has one (issue #6462). The reader
  * (pfb_dns_proxy_applied_status()) takes an absent field as no degraded part (a gateway older than the field), keeps each row as its
- * part and its one-line reason in the order given, and fails closed -- the whole status is unavailable -- on anything the contract
+ * part, its one-line reason and its code in the order given, and fails closed -- the whole status is unavailable -- on anything the contract
  * does not allow: not a list, a row that is not {part, reason}, a part outside the closed set, a part twice, or a reason that is
  * empty, longer than 300 bytes or carries a control character.
  */
@@ -116,6 +116,14 @@ final class PfbDnsAppliedStatusDegradedTest extends TestCase
 		$status = $this->readWith([['part' => 'ddr', 'reason' => 'no usable name', 'extra' => 'dropped']]);
 
 		$this->assertSame([['part' => 'ddr', 'reason' => 'no usable name']], $status['degraded'] ?? NULL);
+	}
+
+	/** issue #6462: the code of the reason and its values, for the text of the interface. */
+	public function testARowKeepsTheCodeOfItsReason(): void
+	{
+		$row = ['part' => 'statistics', 'reason' => 'why', 'reasonCode' => 'statistics_unopened', 'reasonParams' => ['database' => 'a.sqlite']];
+
+		$this->assertSame([$row], $this->readWith([$row])['degraded'] ?? NULL);
 	}
 
 	public function testAReasonOfExactly300BytesIsKept(): void

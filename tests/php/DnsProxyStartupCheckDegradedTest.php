@@ -171,7 +171,7 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 	public static function degradedParts(): array
 	{
 		return [
-			'dnsbl_settings' => ['dnsbl_settings', 'DNSBL settings are only partly read: boot timeout.'],
+			'dnsbl_settings' => ['dnsbl_settings', 'The DNSBL settings are not applied: boot timeout.'],
 			'dns_name' => ['dns_name', 'DNS Name answers are not served: boot timeout.'],
 			'ddr' => ['ddr', 'DDR is off: boot timeout.'],
 			'tls_certificate' => ['tls_certificate', 'DoT, DoH and DoQ are not served: no usable certificate: boot timeout.'],

@@ -78,7 +78,7 @@ func TestEachReasonOfTheFeedURLGateHasACode(t *testing.T) {
 	for _, kind := range feedRefusals {
 		coded[kind.With().Message] = true
 	}
-	found, gate := 0, `"(feed (?:host|ftp|rsync) [^"]*)"`
+	gate := `"(feed (?:host|ftp|rsync) [^"]*)"`
 	for name, reasons := range map[string]string{
 		"feedfetch/vet.go": gate, "feedfetch/ftp.go": gate, "feedfetch/rsync_unix.go": gate,
 		"../internal/localfeed/localfeed.go": `"%s is (not a regular file [^"]*)"`,
@@ -87,15 +87,15 @@ func TestEachReasonOfTheFeedURLGateHasACode(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, m := range regexp.MustCompile(reasons).FindAllStringSubmatch(string(src), -1) {
-			found++
+		found := regexp.MustCompile(reasons).FindAllStringSubmatch(string(src), -1)
+		if len(found) == 0 {
+			t.Errorf("%s has no reason that this test knows, so it reads the wrong words", name)
+		}
+		for _, m := range found {
 			if !coded[m[1]] {
 				t.Errorf("%s: CheckFeedURL has no code for %q", name, m[1])
 			}
 		}
-	}
-	if found < 10 {
-		t.Errorf("found %d reasons, so this test reads the wrong words", found)
 	}
 }
 

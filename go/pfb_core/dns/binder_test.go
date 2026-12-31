@@ -2,7 +2,6 @@ package dns
 
 import (
 	"context"
-	"fmt"
 	"net"
 	"net/netip"
 	"os"
@@ -105,7 +104,7 @@ func (b cfgBinder) Up(context.Context) (Handed, error) {
 	if slices.ContainsFunc(h.Sockets, func(s Socket) bool { return s.Kind == "dot" || s.Kind == "doh" || s.Kind == "doq" }) {
 		var err error
 		if h.Cert, err = os.ReadFile(b.pem); err != nil {
-			h.Cert, h.CertErr = nil, fmt.Sprintf("%s: cannot read: %v", b.pem, reason(err))
+			h.Cert, h.CertErr = nil, err.Error()
 		}
 	}
 	return h, nil
