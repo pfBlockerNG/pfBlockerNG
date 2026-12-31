@@ -2,6 +2,7 @@
 
 * Bypass All asks before it clears what the policy decides by; a refusal keeps all of it.
 * The sections that Bypass All makes useless are hidden, and come back when it is cleared.
+* The actions of a row are icons in the same places as in the other rows, and Delete asks first (issue #6680).
 """
 
 from __future__ import annotations
@@ -91,3 +92,78 @@ def test_bypass_all_asks_before_it_clears_the_rest(
     action, text = page.locator("#pfb_r0 [name^=action-]").bounding_box(), marker.bounding_box()
     assert action and text and text["y"] >= action["y"] + action["height"], f"{text} is not below the list {action}"
     _shot(page, screenshot_dir, "dnsbl_group_not_in_use")
+
+
+def test_the_actions_of_the_rows_line_up(
+    browser_page: Page, webui: WebUI, policies_vm: helpers.SmokeVM, screenshot_dir: Path
+) -> None:
+    for name, address in (("Alice", "192.0.2.7"), ("Bob & Carol", "192.0.2.8")):
+        _post(webui, f"{GROUPS}?act=user", {"name": name, "identifiers": address})
+    for name in ("Kids", "Grown-ups"):
+        _post(webui, f"{GROUPS}?act=group", {"name": name, "users[]": ["Alice"]})
+    group = stored(policies_vm)["userGroups"][0]["id"]
+    for name in ("Homework", "Evening", "Weekend"):
+        _post(webui, POLICY, {"name": name, "userGroups[]": [group], "safeSearch": "on"})
+
+    page = browser_page
+    tables = ((POLICIES, "policies", 4), (GROUPS, "users", 2), (GROUPS, "usergroups", 2))
+    for screen, size in (("desktop", {"width": 1280, "height": 900}), ("phone", {"width": 390, "height": 844})):
+        page.set_viewport_size(size)
+        for path, table, _ in tables:
+            _open(page, webui, path)
+            page.locator(f"#{table} tbody tr").last.locator("td").last.scroll_into_view_if_needed()
+            _shot(page, screenshot_dir, f"row_actions_{table}_{screen}")
+    for size in ({"width": 1280, "height": 900}, {"width": 390, "height": 844}):
+        page.set_viewport_size(size)
+        for path, table, count in tables:
+            _open(page, webui, path)
+            for action, rows in (("Edit", count), ("Delete", count - (table == "policies"))):
+                icons = page.locator(f'#{table} td:last-child [title^="{action} "]').all()
+                boxes = [icon.bounding_box() for icon in icons]
+                assert len(boxes) == rows and all(boxes), (table, action, boxes)
+                assert len({(box["x"], box["width"]) for box in boxes if box}) == 1, (table, action, boxes)
+            # a solid icon in another weight is an empty box
+            drawn = page.locator(f"#{table} td:last-child .fa-solid")
+            assert set(drawn.evaluate_all("icons => icons.map(i => getComputedStyle(i).fontWeight)")) == {"900"}
+            # each icon is level with the first line of its row's text
+            for row in page.locator(f"#{table} tbody tr").all():
+                off = row.evaluate(
+                    """row => {
+                        const text = document.createRange();
+                        text.selectNodeContents(row.cells[0]);
+                        const line = text.getClientRects()[0];
+                        const icon = row.querySelector('td:last-child .fa-solid').getBoundingClientRect();
+                        return Math.abs((line.top + line.bottom) / 2 - (icon.top + icon.bottom) / 2);
+                    }"""
+                )
+                assert off <= 2, (table, off)
+            drawn.first.hover()
+            assert drawn.first.evaluate("icon => getComputedStyle(icon).textDecorationLine") == "none"
+            cells = page.locator(f"#{table} tbody td:last-child").all_inner_texts()
+            assert not "".join(cells).strip(), cells
+
+    _open(page, webui, POLICIES)
+    gaps = page.locator("#policies td:last-child span[aria-hidden]")
+    cursors = gaps.evaluate_all("gaps => gaps.map(gap => getComputedStyle(gap).cursor)")
+    assert len(cursors) == 5 and "pointer" not in cursors, cursors
+
+    asked: list[str] = []
+
+    def answer(dialog: Dialog) -> None:
+        asked.append(dialog.message)
+        if len(asked) == 1:
+            dialog.dismiss()
+        else:
+            dialog.accept()
+
+    page.on("dialog", answer)
+    _open(page, webui, GROUPS)
+    page.get_by_role("button", name="Delete Bob & Carol").click()
+    assert asked == ["Are you sure you wish to delete bob & carol?"]
+    assert len(stored(policies_vm)["users"]) == 2
+    page.get_by_role("button", name="Delete Bob & Carol").click()
+    expect(page.locator("#users")).not_to_contain_text("Bob & Carol")
+    assert [user["name"] for user in stored(policies_vm)["users"]] == ["Alice"] and len(asked) == 2, asked
+    _open(page, webui, POLICIES)
+    page.get_by_role("button", name="Move Weekend up").click()
+    expect(page.locator("#policies tbody tr").nth(1)).to_contain_text("Weekend")

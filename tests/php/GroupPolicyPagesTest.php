@@ -37,6 +37,7 @@ require_once __DIR__ . '/PageStatementLoader.php';
 #[CoversFunction('pfb_policy_alias_sizes')]
 #[CoversFunction('pfb_policy_missing')]
 #[CoversFunction('pfb_policy_row_buttons')]
+#[CoversFunction('pfb_policy_row_icon')]
 #[CoversFunction('pfb_policy_done_url')]
 final class GroupPolicyPagesTest extends TestCase
 {
@@ -773,12 +774,45 @@ final class GroupPolicyPagesTest extends TestCase
 			. '<li>The DNSBL group &quot;Ads&quot; does not exist or is disabled.</li></ul></div>', $this->listed());
 	}
 
+	/** Issue #6680: a row's actions are icons without words, each with its tooltip and accessible name; one that a row lacks leaves a gap. */
+	public function testARowsActionsAreIconsInTheSamePlaces(): void
+	{
+		$this->dnsblGroups(['Ads' => 'unbound']);
+		$this->group('Kids');
+		$this->policy('First');
+		$this->policy('Second');
+		$page = new DOMDocument();
+		$page->loadHTML('<?xml encoding="UTF-8">' . $this->listed(), LIBXML_NOERROR);
+		$rows = [];
+		foreach ((new DOMXPath($page))->query('//table[@id="policies"]/tbody/tr/td[last()]') as $cell) {
+			$this->assertSame('', trim($cell->textContent));
+			$row = [];
+			foreach ((new DOMXPath($page))->query('.//a|.//button|.//span', $cell) as $action) {
+				$this->assertSame($action->getAttribute('title'), $action->getAttribute('aria-label'));
+				$this->assertSame($action->nodeName === 'span' ? 'true' : '', $action->getAttribute('aria-hidden'));
+				$row[] = $action->getAttribute('title');
+			}
+			$rows[] = $row;
+		}
+		$this->assertSame([
+			['', 'Move First down', 'Edit First', 'Delete First'],
+			['Move Second up', '', 'Edit Second', 'Delete Second'],
+			['', '', 'Edit Baseline', ''],
+		], $rows);
+	}
+
 	public function testANameInARowsButtonsOrInTheAnswerCannotBreakOut(): void
 	{
 		$buttons = pfb_policy_row_buttons('/p.php', 'user', 'users', 'A&B "<i>', 'A&B "<i>');
 		$this->assertStringContainsString('href="/p.php?act=user&amp;id=A%26B+%22%3Ci%3E"', $buttons);
 		$this->assertStringContainsString('value="A&amp;B &quot;&lt;i&gt;"', $buttons);
 		$this->assertStringNotContainsString('<i>', $buttons);
+		$this->dnsblGroups(['Ads' => 'unbound']);
+		$this->group('Kids');
+		$this->assertSame([], $this->policy('A&B'));
+		$this->assertSame([], $this->policy('C&D'));
+		$this->assertStringContainsString('title="Move A&amp;B down"', $this->listed());
+		$this->assertStringContainsString('title="Move C&amp;D up"', $this->listed());
 		$this->assertSame('/p.php?savemsg=A%26B+was+saved.+It+applies+with+the+next+Update.', pfb_policy_done_url('/p.php', 'A&B was saved.'));
 	}
 }

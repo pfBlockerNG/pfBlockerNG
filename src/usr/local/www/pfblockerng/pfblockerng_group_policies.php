@@ -113,11 +113,8 @@ if ($act === '') {
 <?php
 	foreach ($clients['policies'] as $i => $policy) {
 		$missing = pfb_policy_missing($policy, $clients, $alias_names, $dnsbl_groups);
-		$moves = '';
-		foreach (array('up' => array($i > 0, pfb_text_html('policy.move.up.aria', ['name' => $policy['name']])), 'down' => array($i < $last, pfb_text_html('policy.move.down.aria', ['name' => $policy['name']]))) as $way => [$possible, $label]) {
-			$moves .= "<button type=\"submit\" name=\"move\" value=\"{$way}\" class=\"btn btn-xs btn-default\"" . ($possible ? '' : ' disabled') . ' aria-label="'
-				. $label . "\"><i class=\"fa-solid fa-arrow-{$way}\" aria-hidden=\"true\"></i></button> ";
-		}
+		$moves = pfb_policy_row_icon('fa-arrow-up', $i > 0 ? pfb_text_html('policy.move.up.aria', ['name' => $policy['name']]) : '', 'name="move" value="up"')
+			. pfb_policy_row_icon('fa-arrow-down', $i < $last ? pfb_text_html('policy.move.down.aria', ['name' => $policy['name']]) : '', 'name="move" value="down"');
 ?>
 				<tr>
 					<td><?=$i + 1?></td>
@@ -139,7 +136,7 @@ if ($act === '') {
 					<td><?=pfb_text_html('policy.baseline.clients')?></td>
 					<td><?=pfb_text_html('policy.schedule.always')?></td>
 					<td><?=pfb_text_html('policy.summary', ['setting' => pfb_text('policy.dnsbl_groups.label'), 'value' => ($used = array_filter($baseline['used'], static fn(string $g): bool => $dnsbl_groups[$g])) === array() ? pfb_text('policy.none') : implode(', ', $used)])?><br /><?=pfb_text_html('policy.baseline.decides_by.settings')?></td>
-					<td><a class="btn btn-xs btn-info" href="<?=PFB_GROUP_POLICIES_PAGE?>?act=baseline" aria-label="<?=pfb_text_html('policy.baseline.edit.aria')?>"><i class="fa-solid fa-pencil icon-embed-btn" aria-hidden="true"></i><?=pfb_text_html('common.edit')?></a></td>
+					<td class="text-nowrap"><?=pfb_policy_row_icon() . pfb_policy_row_icon() . pfb_policy_row_icon('fa-pencil', pfb_text_html('policy.baseline.edit.aria'), 'href="' . PFB_GROUP_POLICIES_PAGE . '?act=baseline"') . pfb_policy_row_icon()?></td>
 				</tr>
 <?php
 	} elseif (pfb_policy_clients_fault() === NULL) {
