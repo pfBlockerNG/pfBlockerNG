@@ -85,9 +85,11 @@ def alerts_row(files: dict[str, list[str]], *, entry: str, feed: str, mode: str 
         ("2001:db8::1", "2001:db8::1:2"),
         ("2001:db8::", "2001:db8::1"),
         ("2001:db8::1", "2001:db8::1f/128"),
+        ("3.0.113.4", "203.0.113.4"),
+        ("1.2.3.4", "1.213.4"),
     ],
 )
-def test_a_longer_address_is_not_the_entry(ip: str, longer: str) -> None:
+def test_a_row_that_only_contains_the_address_is_not_the_entry(ip: str, longer: str) -> None:
     assert lookup(ip, [longer]) == UNKNOWN
     assert lookup(ip, [ip], [longer]) == ["List_1", ip]
 
@@ -97,6 +99,7 @@ def test_a_longer_address_is_not_the_entry(ip: str, longer: str) -> None:
     [
         ("203.0.113.4", "203.0.113.40", "203.0.113.0/24"),
         ("203.0.113.4", "203.0.113.40", "203.0.113.4/32"),
+        ("203.0.113.4", "203.0.113.40", "203.0.113.0/0"),
         ("203.0.113.0", "203.0.113.0.1", "203.0.113.0/24"),
         ("2001:db8::1", "2001:db8::1f", "2001:db8::/32"),
         ("2001:db8::1", "2001:db8::1f", "2001:db8::1/128"),
@@ -113,7 +116,7 @@ def test_an_entry_is_found_whatever_ends_it(ip: str, after: str) -> None:
     assert lookup(ip, [ip + after]) == ["List_1", (ip + after).rstrip()]
 
 
-@pytest.mark.parametrize("row", ["203.0.113.40 <b>x</b>", "203.0.113.0/", "203.0.113.0/33", "203.0.113.0/-1"])
+@pytest.mark.parametrize("row", ["203.0.113.40 <b>x</b>", "203.0.113.0/", "203.0.113.0/33", "203.0.113.0/-1", "203.0.113.0/2x"])
 def test_a_malformed_ipv4_row_is_passed_over(row: str) -> None:
     assert lookup(HOST, [row]) == UNKNOWN
     assert lookup(HOST, [row], ["203.0.113.0/24"]) == ["List_2", "203.0.113.0/24"]
@@ -140,7 +143,7 @@ def test_html_in_an_entry_is_shown_as_text(after: str, mode: str) -> None:
     hostile = et_row(HOST + after)
 
     assert HOST + after in hostile.text
-    assert HOST + after in hostile.titles or "</b>" in after  # "/b>" is no mask, so that row has no icon
+    assert HOST + after in hostile.titles
     # A plain address differs only by the unlock icon: a row that is no address has none.
     plain = [element for element in et_row(HOST).elements if element != ("i", ["class", "id", "title"])]
     assert [element for element in hostile.elements if element != ("i", ["class", "id", "title"])] == plain
@@ -159,6 +162,19 @@ def test_an_entry_the_log_already_escaped_is_not_escaped_twice() -> None:
     page = alerts_row({"denydir/Feed_v4": [HOST]}, entry=HOST + " &lt;b&gt;", feed="Feed_v4")
 
     assert HOST + " <b>" in page.text
+
+
+def test_html_in_the_row_of_the_only_alias_is_shown_as_text() -> None:
+    # grep does not name the only file it searches, so the alias name is then read from the row itself.
+    files = {
+        "etdir/ET_Cnc": [HOST + " <u>"],
+        "etdir/ET_Bot": [],
+        f"aliasdir/{ALIAS}": [HOST + " <u> /<img src=x onerror=alert(6759)>.txt:"],
+    }
+    page = alerts_row(files, entry="203.0.113.9", feed="ET_v4:ET_Bot")
+
+    assert "<img src=x onerror=alert(6759)>" in page.text
+    assert not {"img", "u"} & {tag for tag, _ in page.elements}
 
 
 def test_an_entry_cannot_name_the_table_to_unlock() -> None:

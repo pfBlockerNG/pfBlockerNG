@@ -4211,8 +4211,7 @@ function find_reported_header($ip, $pfbfolder, $geoip=FALSE) {
 				$validate = FALSE;
 				if ($v4_type) {
 					list($addr, $mask) = explode('/', $line[1]);
-					$mask = (int) $mask;
-					if ($mask > 0 && $mask <= 32) {
+					if (ctype_digit($mask) && $mask <= 32) {
 						$mask = (0xffffffff << (32 - $mask)) & 0xffffffff;
 						$validate = ((ip2long($ip) & $mask) == (ip2long($addr) & $mask));
 					}

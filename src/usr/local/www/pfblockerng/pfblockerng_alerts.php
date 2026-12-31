@@ -2875,7 +2875,7 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 	$feed_new	= htmlspecialchars($feed_new);
 	$eval_new	= htmlspecialchars($eval_new);
 	$alias_new	= htmlspecialchars($alias_new);
-	$fields[14]	= htmlspecialchars($fields[14], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', FALSE);
+	$fields[14]	= htmlspecialchars($fields[14], double_encode: FALSE);
 
 	$mask_suppression	= FALSE;
 	$mask_unlock		= FALSE;
