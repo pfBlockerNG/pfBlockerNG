@@ -6130,7 +6130,7 @@ function pfb_schedule_dispatch_begin(float $timeout_s = 0.1, ?bool &$contended =
 	}
 	$state_dir = (string) ($pfb['schedule_state_dir'] ?? '/usr/local/etc');
 	$lockpath = $state_dir . '/pfb_schedule_dispatch.lock';
-	$lock = @fopen($lockpath, 'c');
+	$lock = @fopen($lockpath, 'ce');	// 'e': as in pfb_feed_pass_acquire()
 	if (!is_resource($lock)) {
 		logger(LOG_ERR, localize_text('Scheduler dispatcher lock open failed [ %s ]; feed pass aborted.', $lockpath),
 			LOG_PREFIX_PKG_PFBLOCKERNG);
