@@ -47,10 +47,15 @@ $pfb_sim_interfaces = get_configured_interface_with_descr() + (ipsec_enabled() ?
 if (isset($_POST['simulate'])) {
 	[$pfb_sim_params, $pfb_sim_traffic, $input_errors] = pfb_simulator_input($_POST, 'pfb_simulator_behind', $pfb_sim_interfaces);
 	if (!$input_errors) {
-		$pfb_sim_result = pfb_simulate($pfb_sim_params, $pfb_sim_traffic, 'pfb_core_call', static function (): array {
-			exec('/sbin/pfctl -vvsr 2>/dev/null', $rules);
-			return pfb_simulator_rules($rules);
-		});
+		$pfb_sim_pf = static function (): array {
+			static $lines = NULL;
+			if ($lines === NULL) {
+				exec('/sbin/pfctl -vvsr 2>/dev/null', $lines);
+			}
+			return $lines;
+		};
+		$pfb_sim_result = pfb_simulate($pfb_sim_params, $pfb_sim_traffic, 'pfb_core_call',
+		    static fn (): array => pfb_simulator_rules($pfb_sim_pf()), static fn (): array => pfb_simulator_trackers($pfb_sim_pf()));
 		if (isset($pfb_sim_result['error'])) {
 			$input_errors[] = pfb_text('diagnostics.simulator.error.run', ['reason' => $pfb_sim_result['error']]);
 			$pfb_sim_result = array();
@@ -203,6 +208,50 @@ if ($pfb_sim_linked) {
 	font-size: 15px;
 	font-weight: 600;
 	margin: 14px 0 8px;
+}
+.pfb-sim-how {
+	display: block;
+	margin-top: 4px;
+	padding: 4px 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font-size: 13px;
+	text-align: left;
+	text-decoration: underline;
+}
+.pfb-sim-change {	/* on its own in the middle, where the browser cannot place it at the link */
+	height: fit-content;
+	margin: auto;
+	max-height: calc(100dvh - 20px);
+	max-width: min(60ch, 100vw - 40px);
+	overflow: auto;
+	overflow-wrap: anywhere;
+	padding: 12px 14px;
+	width: fit-content;
+}
+@supports (position-area: bottom) {
+	.pfb-sim-change {
+		inset: auto;
+		margin: 4px 0;
+		max-height: calc(100% - 8px);
+		position-area: bottom span-right;
+		position-try: flip-block;
+	}
+}
+.pfb-sim-change ul {
+	margin: 6px 0 0;
+	padding-left: 1.2em;
+}
+.pfb-sim-change li {
+	margin-bottom: 6px;
+}
+.pfb-sim-change p {
+	margin: 6px 0 0;
+}
+.pfb-sim-change a {
+	color: inherit;
+	text-decoration: underline;
 }
 /* pfSense paints a button's icon white, also on the white button of its light theme */
 #sim_clear .icon-embed-btn {

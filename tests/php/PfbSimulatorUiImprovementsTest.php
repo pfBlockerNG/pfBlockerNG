@@ -68,7 +68,7 @@ final class PfbSimulatorUiImprovementsTest extends TestCase
 		return pfb_simulate($params, $traffic, static function (string $method) use ($core, &$firewall): array {
 			$body = $method === 'SimulateTraffic' ? $core : array_shift($firewall);
 			return ['status' => 200, 'body' => $body, 'error' => NULL];
-		}, static fn (): array => ['85' => 'Allow LAN']);
+		}, static fn (): array => ['85' => 'Allow LAN'], static fn (): array => []);
 	}
 
 	public function testInputSummaryIsStructuredMetadataAndOmitsQueryTypeForAddressTargets(): void

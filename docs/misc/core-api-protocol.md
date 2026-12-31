@@ -280,7 +280,7 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
 | `CheckListed` | `rows`: `[{"action" (block, permit or match), "list", "feed", "entry", "address"}]`, as rows of the block, permit and match logs name them | `{"rows": [{"listed", "feed", "entry", "alias", "reputation", "custom"}]}`, in the order asked: `listed`, with `feed`, `entry` and `alias` empty, when that entry is still in that feed's published list; otherwise the feed that holds the address now and its entry, `""` when none does, the feeds of the group of `list` first, as [the event log](#the-event-log) looks for it. A row of an ET IQRisk category (`feed` holds a `:`) is compared with the categories alone. `alias` is the alias the last Update of scope `ip` or `both` (for DNSBLIP's list, also `dnsbl`) published that list in: its group's; for a country's, the continent that holds the entry; for a category, that of a feed the row names. Of two, it is `list` itself. It is `""` for a listed row, for no feed, and for a list published in no alias. `reputation` is the /24 that Reputation blocks as a whole and that holds the address now, also of a listed row, else `""` (issue #5134); for the rule of a GeoIP continent, on which Reputation never acts, it is `""` (issue #6049). Then `entry` of a row that is not listed is the feed's own entry, as the last Update read it, or `feed` is the fixed word `Reputation` and `entry` the /24 when no feed of the group has the address itself. `custom`, `false` without a /24, is whether the group's Custom List, as published, holds the address: no unlock opens that list, and an Exempt group only one with a domain name ([Exempt groups](#exempt-groups)). It follows the published lists, so until the host has applied them the firewall may still hold the address in another table. Read-only; `unavailable` in a Core without the event log (issue #4725) |
 | `GeoLookup` | `address` | `{"country", "asn"}`: the ISO code the GeoIP database holds for the address, and the record of the ASN database as one text (`ASN:  AS64500 \| domain:  example.com \| name:  Example Inc. \|`); `""` for what they do not hold, and for a database that is not there. Read-only; only in a Core with `--db-dir` (issue #4724) |
 | `LookupListed` | `addresses`, `domains` (at least one, at most 1024 together); `client`, `time` (optional, for the domains) | `{"addresses": [{"address", "sets", "country", "asn", "unknown"}], "domains": [{"domain", "result", "generation"}], "client"}`: every set that holds each address, with its feeds, and what the DNSBL and the client's policies say of each domain ([LookupListed](#lookuplisted)). Nothing is resolved. Read-only (issue #4300) |
-| `SimulateTraffic` | `target`; `client`, `direction`, `time`, `qtype`, `transport`, `listener`, `resolveUpstream` (optional) | `{"input", "segments", "diagnosis"}`: why a client does not reach a URL, a domain or an address, as far as Core decides it ([SimulateTraffic](#simulatetraffic)). Read-only (issue #4300) |
+| `SimulateTraffic` | `target`; `client`, `direction`, `time`, `qtype`, `transport`, `listener`, `resolveUpstream` (optional) | `{"input", "segments", "diagnosis", "changes"}`: why a client does not reach a URL, a domain or an address, as far as Core decides it, and which changes of the settings turn that around ([SimulateTraffic](#simulatetraffic)). Read-only (issue #4300) |
 | `ListListScripts` | none | `{"scripts": [{"name", "builtin"}]}`: the list scripts Core keeps, the built-ins (`builtin` true) first, then the admin's, each sorted by name; an admin script a built-in shadows is not listed. Read-only (issue #4454) |
 | `ReadListScript` | `name` | `{"name", "builtin", "content"}`: the script a feed's bare `name` finds; `not_found` for none. Read-only |
 | `SaveListScript` | `requestId`, `name`, `content`, `create` (optional, default false) | `{}`: the admin's script `name` holds `content` (a shell or Python script executable, a Starlark one only read), written whole; `invalid_argument` for a [reserved name](#list-scripts), and with `create` true `conflict` for a name the admin already has, which keeps its content |
@@ -2284,7 +2284,7 @@ A Core started with `--dns-only` answers too. It runs no event log and no bounce
 ### SimulateTraffic
 
 Read-only. Issue #4300: why can a client not reach this? The answer has the steps that the traffic takes and the layers that block it, as codes
-with their arguments. It gives no advice and changes nothing, and Core evaluates no firewall rule: that step is the platform's.
+with their arguments, and the changes of the settings that turn the result around. It changes nothing, and Core evaluates no firewall rule: that step is the platform's.
 
 | Parameter | Meaning |
 |---|---|
@@ -2303,7 +2303,9 @@ Input that is no traffic is `invalid_argument`, naming the field. An address ski
  "segments": [..., {"id": "answer", "status": "blocked", "code": "blocked", "details": {...}},
    {"id": "ip_lists", "status": "blocked", "code": "blocked", "details": [{"address": "192.0.2.9", "status": "blocked", "code": "blocked", "sets": [...]}]},
    {"id": "firewall", "status": "unknown", "code": "platform"}],
- "diagnosis": [{"layer": "dns", "code": "blocked", "params": {"policy": "p.kids", "rule": "both.example"}}, {"layer": "ip", "code": "blocked"}]}
+ "diagnosis": [{"layer": "dns", "code": "blocked", "params": {"policy": "p.kids", "rule": "both.example"}}, {"layer": "ip", "code": "blocked"}],
+ "changes": [{"layer": "dns", "code": "add_entry", "action": "permit", "list": "<ID>", "group": "Kids_Ads", "entry": "both.example", "policies": ["p.kids"]},
+   {"layer": "ip", "code": "add_entry", "action": "exempt", "list": "<ID>", "group": "Free", "entry": "192.0.2.9"}]}
 ```
 
 **Segments.** Those of [the DNS trace](dns-trace.md) for a domain, then:
@@ -2331,6 +2333,21 @@ firewall's own rules, the route and the server.
 |---|---|
 | `dns` | `blocked`, `cname_blocked` (a CNAME target, `name`), `no_aaaa` (No AAAA) and `safesearch` (SafeSearch hides the name or its IPv6), each with `policy` and `rule`; `refused` and `no_reply`: the Resolver ACL; `resolution_failed` and `no_record`, with `rcode`; `no_record` as a second finding, without it: the name has no address of the type asked; `unknown` (`because`: the segments) |
 | `ip` | `blocked`, `some_blocked`, `firewall_decides`, `unknown`, `not_resolved`. Beside `some_blocked` there is a second finding when an address is not known |
+
+**Changes.** What turns the result around (issue #6739): what lets a blocked target through, or blocks one that nothing blocks. Of the same layer each works alone, and the one that affects the fewest clients comes
+first. When DNS and an IP list both block the target, it needs one of each layer, and `diagnosis` names both layers also when one of them has no change here. The list is empty where Core is not certain that a change works:
+the outcome is not known, or a temporary lock or unlock, a bypass, No AAAA, the Resolver ACL, CrowdSec or a list of countries that is no entry of a group decides it. It is empty for `ingress` too. The settings of the last save count, and
+a change applies with the next Update. The platform adds the changes of its own firewall rules.
+
+| Field | Meaning |
+|---|---|
+| `layer` | `dns` or `ip`, as in `diagnosis` |
+| `code` | `add_entry`: add `entry` to a Custom List. `remove_entry`: take `entry` out of one. `turn_off`: turn `feature` off |
+| `action` | of the Custom List for `add_entry`: `permit` or `deny` of a DNSBL group, `exempt` for a group with the action `Exempt`, or `deny` for one that denies what goes out |
+| `list`, `group` | the ID of the Custom List and the name of its group, as the settings have them. Without `list`, `group` has none that fits; without `group` too, no group fits |
+| `policy`, `feature` | of `turn_off`: the ID of the policy to turn it off in, or none for the setting of all clients; and the setting, as the `layers` step names it |
+| `entry` | the domain or the address to add, or the line to remove |
+| `policies` | the IDs of the Group Policies whose clients the change affects; none means every client |
 
 `generation` in the `answer` step and in each set that an Update made names the lists that were used; each set counts its own, and CrowdSec's sets and what an Exempt group keeps out have none. At most four simulations ask pfB-DNS at once, and one at a time reads the sets, in turn with `LookupListed`: another waits.
 A Core started with `--dns-only` answers too, with CrowdSec's set unknown.
