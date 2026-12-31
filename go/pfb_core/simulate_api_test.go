@@ -162,6 +162,7 @@ type simulatedReply struct {
 	}
 	Segments  []dns.Segment
 	Diagnosis []simulatedFinding
+	Changes   []change
 }
 
 func simulate(l *lister, t *testing.T, params string) (reply simulatedReply) {
