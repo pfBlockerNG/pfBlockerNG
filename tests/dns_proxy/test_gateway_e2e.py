@@ -545,8 +545,9 @@ def test_a_block_through_a_cname_holds_when_unbound_answers_from_its_cache(
         mark = unbound.tail.mark()
         assert _answers(_udp(gateway.server, name, ALLOWED_CLIENT)) == [(name, dnswire.TYPE_A, NULL4)]
         unbound.tail.wait_for(f"{ALLOWED_CLIENT} {name} A IN", since=mark)  # Unbound was asked, each time
-    asked = [dnswire.parse(wire).questions[0].name.lower() for wire in unbound.authoritative.unbound.queries]
-    assert asked.count(name) == 1  # and resolved it once
+        # From now on only the cache leads to the block. The upstream's queries say less: Unbound repeats one that
+        # is not answered within some 50 ms, which a busy machine is enough for (issue #6631).
+        unbound.zone[(name, dnswire.TYPE_A)] = [f"{name} 300 IN A 192.0.2.77"]
 
 
 # issue #5932

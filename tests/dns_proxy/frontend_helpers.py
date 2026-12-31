@@ -92,7 +92,7 @@ def _upstream_reply(query: dnswire.Message, verdict: UpstreamVerdict) -> bytes:
 
 
 class FakeUnbound:
-    """Stands in for Unbound behind the proxy: answers from a table, records every query it is sent.
+    """Stands in for Unbound behind the proxy: answers from a table.
 
     A name in `verdicts` (lower case, trailing dot) is answered with that raw reply instead of the table's, which is how
     a test makes the upstream behind a REAL Unbound say NXRA, an Extended DNS Error, a null address and so on.
@@ -101,10 +101,8 @@ class FakeUnbound:
     def __init__(self, zone: dict[tuple[str, int], list[str]]) -> None:
         self.zone = zone
         self.verdicts: dict[str, UpstreamVerdict] = {}
-        self.queries: list[bytes] = []
 
     def answer(self, wire: bytes) -> bytes:
-        self.queries.append(wire)
         query = dnswire.parse(wire)
         question = query.questions[0]
         verdict = self.verdicts.get(question.name.lower())
