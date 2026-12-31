@@ -382,8 +382,8 @@ func TestWorkerDeathKeepsExclusionUntilTheNativeProgramExits(t *testing.T) {
 	}
 }
 
-// awaitUnlocked waits until the operation lock is free and returns it held: a program's "finished" marker (#4040) or a close does
-// not free it, as each program that a parallel test starts holds a copy until its exec. A test that cannot wait, with
+// awaitUnlocked waits until the operation lock is free and returns it held: a program writes its "finished" marker (#4040) before it
+// ends, and after a close each program that a parallel test starts holds a copy until its exec. A test that cannot wait, with
 // operationLock or after a killed worker (Recover, Admit), runs beside no other test.
 func awaitUnlocked(t *testing.T, logPath string) *os.File {
 	t.Helper()
