@@ -686,7 +686,7 @@ jobs:
 
       # A failed scheduled run opens a tracking issue (nightly-failure-alert.yml), so the job fails when
       # an image may be behind. That alert ignores dispatched runs such as image-refresh.yml, so this
-      # step reports those since the previous daily run.
+      # step reports those of the last 36 hours: scheduled runs start late, and gaps of 32 hours happened.
       - name: Fail when an image may be behind
         if: "!cancelled() && steps.probe_gate.outputs.probe_disabled != 'true'"
         env:
@@ -704,7 +704,6 @@ jobs:
             [ -f "$PLAN" ] || continue
             jq -e 'all(.actions[]; .type != "error")' "$PLAN" > /dev/null || BAD=1   # annotated by the dispatch step
           done
-          # 36 hours: scheduled runs start late, and gaps of 32 hours happened.
           FAILED=$(gh run list --repo "$REPO" --workflow image-refresh.yml --branch "$REF" \
             --created ">=$(date -u -d '36 hours ago' +%Y-%m-%dT%H:%M:%SZ)" --limit 100 --json url,conclusion \
             --jq '[.[] | select(.conclusion != "" and .conclusion != "success") | .url] | join(" ")')

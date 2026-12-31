@@ -561,7 +561,7 @@ jobs:
           SMOKE_PY_FLAVOR: ${{ matrix.py_flavor }}
         run: |
           set -eu
-          [ -s box-facts.env ] || { echo "nothing was published, so there is no new image to boot"; exit 0; }
+          [ -s box-facts.env ] || { echo "no box facts, so nothing was published or it cannot be told; not booting an image"; exit 0; }
           # Run-body export, not an env: map value (issue #2231).
           export SMOKE_SSH_KEY="$GITHUB_WORKSPACE/smoke_key"
           LOCAL_DATA_NAME="${{ inputs.sanity_local_data_name }}"

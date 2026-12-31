@@ -151,7 +151,7 @@
 #   --force          overwrite the target tag if it already exists
 #   --if-newer       like --force, but exit 0 without publishing when the target tag
 #                    already records the pfSense build that is on offer, and fail
-#                    when the box finds no upgrade
+#                    when the box finds neither an upgrade nor a package update
 #
 # Auth: as in image-publish.sh (local oras login, or SMOKE_GHCR_USER/SMOKE_GHCR_TOKEN).
 
