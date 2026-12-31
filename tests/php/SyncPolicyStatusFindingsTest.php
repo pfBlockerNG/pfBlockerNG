@@ -44,6 +44,7 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 		file_put_contents($this->dir . '/plainprov_global_usage', "# fixture\nTITLE: Plain Provider\nXML: plainprov\nNAME:\tads\n");
 
 		$GLOBALS['config']                = [];
+		$this->interfaces('wan', 'lan');
 		$GLOBALS['pfb_test_file_notices'] = [];
 		$GLOBALS['pfb_test_logger_calls'] = [];
 		$GLOBALS['pfb']['enable']         = PfbToggle::On;
@@ -83,6 +84,13 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 	}
 
 	/** @return array<string,mixed> */
+	/** The interfaces of the auto rules on this node (IP tab), which are not synced. */
+	private function interfaces(string $inbound, string $outbound): void
+	{
+		config_set_path('installedpackages/pfblockerngipsettings/config/0/inbound_interface', $inbound);
+		config_set_path('installedpackages/pfblockerngipsettings/config/0/outbound_interface', $outbound);
+	}
+
 	private function gather(): array
 	{
 		return pfb_sync_effective_facts($this->usageGlob());
@@ -135,6 +143,9 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 				'Inbound permit is open and in effect (no protocol, or no port and no destination; fix it on the sender): IPv4 group G',
 				'Inverted list is in effect (Invert Source is on: the inbound Match rule matches every address not in the group; fix it on the sender): IPv4 group G',
 				'ASN: IPinfo token missing']],
+			'no interface'   => [['rules_unwritten' => ['inbound', 'outbound']], [
+				'No firewall rule was written: no interface is selected under Inbound Firewall Rules on the IP tab of this node',
+				'No firewall rule was written: no interface is selected under Outbound Firewall Rules on the IP tab of this node']],
 			'nothing'        => [[], []],
 			'all falsy'      => [['maxmind_missing' => [], 'asn_token_missing' => '', 'top1m_token_missing' => FALSE, 'reserved_headers' => [], 'blacklist_missing' => []], []],
 		];
@@ -323,6 +334,67 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 		$this->groupWith(self::COUNTRY);
 		$GLOBALS['pfb']['enable'] = PfbToggle::Off;
 		$this->assertSame([], $this->gather()['maxmind_missing'], 'pfBlockerNG disabled');
+	}
+
+	/**
+	 * Issue #6657: the interfaces of the auto rules belong to each node. When the stored policy has a rule for a side and no interface is
+	 * selected for it, the Update writes no rule at all and still ends as applied. The receiver says that, and says of no rule that it is in effect.
+	 */
+	public function testAPolicyWhoseRulesTheUpdateDoesNotWriteIsAFact(): void
+	{
+		$on = ['item' => [['kind' => 'feed', 'feed' => 'f1', 'state' => 'Enabled']]];
+		config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS['ipv4'] . '/config', [
+			['aliasname' => 'A', 'action' => 'Permit_Inbound'] + $on,
+			['aliasname' => 'B', 'action' => 'Deny_Inbound', 'autoaddrnot_in' => 'on'] + $on,
+			['aliasname' => 'C', 'action' => 'Alias_Deny'] + $on,
+			['aliasname' => 'D', 'action' => 'Match_Outbound', 'item' => [['kind' => 'feed', 'feed' => 'f1', 'state' => 'Disabled']]],
+		]);
+		$facts = $this->gather();
+		$this->assertSame([], $facts['rules_unwritten'], 'before-state: an interface is selected for the one side that has a rule');
+		$this->assertSame(['IPv4 group A'], $facts['open_permits']);
+		$this->assertCount(1, $facts['inverted_lists']);
+
+		$this->interfaces('', 'lan');
+		$facts = $this->gather();
+		$this->assertSame(['inbound'], $facts['rules_unwritten']);
+		$this->assertSame([[], []], [$facts['open_permits'], $facts['inverted_lists']], 'no rule was written, so none is in effect');
+
+		$this->interfaces('wan', '');
+		$this->assertSame([], $this->gather()['rules_unwritten'], 'no entry that is on has an outbound rule');
+
+		config_set_path('installedpackages/pfblockerngeurope/config/0', ['action' => 'Deny_Both', 'countries4' => 'DE']);
+		$facts = $this->gather();
+		$this->assertSame(['outbound'], $facts['rules_unwritten'], 'a continent with a country has a rule on both sides');
+		$this->assertSame([[], []], [$facts['open_permits'], $facts['inverted_lists']], 'the Update writes no rule at all, the inbound ones included');
+
+		$this->interfaces('', '');
+		$this->assertSame(['inbound', 'outbound'], $this->gather()['rules_unwritten']);
+
+		$GLOBALS['pfb']['enable'] = PfbToggle::Off;
+		$this->assertSame([], $this->gather()['rules_unwritten'], 'a disabled package writes no rule anyway');
+	}
+
+	/**
+	 * Issue #6657 with #3382: with "Firewall's own traffic" on, an outbound rule has a twin on the Inbound interfaces (not one with a
+	 * Custom Source), so the Update writes no rule when no Inbound interface is selected, although no group has an inbound action.
+	 */
+	public function testAnOutboundRuleForTheFirewallsOwnTrafficNeedsAnInboundInterface(): void
+	{
+		$on = ['item' => [['kind' => 'feed', 'feed' => 'f1', 'state' => 'Enabled']]];
+		$groups = 'installedpackages/' . PFB_GROUPS_SECTIONS['ipv4'] . '/config';
+		config_set_path($groups, [['aliasname' => 'A', 'action' => 'Deny_Outbound'] + $on]);
+		$this->interfaces('', 'lan');
+		$this->assertSame([], $this->gather()['rules_unwritten'], 'before-state: the setting is off');
+
+		PfbConfig::write('ip/fw_self_outbound', PfbToggle::On);
+		$this->assertSame(['inbound'], $this->gather()['rules_unwritten']);
+
+		config_set_path($groups, [['aliasname' => 'A', 'action' => 'Deny_Outbound', 'autoaddr_out' => 'on', 'aliasaddr_out' => 'Clients'] + $on]);
+		$this->assertSame([], $this->gather()['rules_unwritten'], 'a rule with a Custom Source has no twin');
+
+		config_set_path($groups, []);
+		config_set_path('installedpackages/pfblockerngeurope/config/0', ['action' => 'Match_Outbound', 'countries6' => 'DE']);
+		$this->assertSame(['inbound'], $this->gather()['rules_unwritten']);
 	}
 
 	/** Issue #6646: the group editor refuses Invert Source and Invert Destination with a rule action; a receive stores them, so the receiver names them. */

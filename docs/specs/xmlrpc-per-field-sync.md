@@ -471,6 +471,9 @@ node's own classification.
    made on the sender (issue #6595).
    The same holds for each IP group whose list is inverted (Invert Source, Invert Destination) with
    an action that writes a rule on that side, which the group editor refuses (issue #6646).
+   The interfaces of the auto rules belong to each node. When the stored policy has a rule for a side
+   and no interface is selected for it, the Update writes no rule at all: the list says so with a line
+   of its own, and the two lines about a rule in effect are left out (issue #6657).
 5. **Copied `pfB_*` objects.** pfSense keeps copying `filter`, `nat`, and `aliases`, and
    pfBlockerNG neither flags its objects `nosync` nor re-inserts them. Each apply records a digest
    of the pfB-managed aliases, filter rules, and NAT rules it leaves in config
