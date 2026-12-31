@@ -3126,7 +3126,6 @@
 	"sync.finding.category_login": "The username or password for {provider} is missing",
 	"sync.finding.changed_locally": "Policy changed locally since the last accepted receive",
 	"sync.finding.geoip_token": "The {provider} token for GeoIP is missing",
-	"sync.finding.inverted_list": "The {family} group {group} has {box} enabled. Its {action} rule applies to every address that is not in the group. The rule is active on this firewall. Fix the group on the sender.",
 	"sync.finding.maxmind_account": "The MaxMind Account ID is missing",
 	"sync.finding.maxmind_key": "The MaxMind License Key is missing",
 	"sync.finding.open_permit.continent": "GeoIP {continent} has an inbound permit without a protocol, or with neither a valid port nor a valid destination. The rule is active on this firewall. Fix this setting on the sender.",

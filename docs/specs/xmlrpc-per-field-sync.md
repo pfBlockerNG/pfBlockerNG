@@ -469,8 +469,6 @@ node's own classification.
    stored inbound permit the editor's check would refuse (`pfb_permit_inbound_errors()`) and which
    gets a rule: a receive stores the policy without that check, nothing is refused, and the fix is
    made on the sender (issue #6595).
-   The same holds for each IP group whose list is inverted (Invert Source, Invert Destination) with
-   an action that writes a rule on that side, which the group editor refuses (issue #6646).
 5. **Copied `pfB_*` objects.** pfSense keeps copying `filter`, `nat`, and `aliases`, and
    pfBlockerNG neither flags its objects `nosync` nor re-inserts them. Each apply records a digest
    of the pfB-managed aliases, filter rules, and NAT rules it leaves in config

@@ -205,19 +205,14 @@ final class SyncPolicyStatusPanelTest extends TestCase
 		return ['accepted_digest' => str_repeat('c', 64)] + self::receive();
 	}
 
-	/** Issues #6595 and #6646: an open inbound permit or an inverted list is in effect on this node, so its line has the page's warning mark; a missing token has none. */
-	public function testALineAboutARuleInEffectHasTheWarningMark(): void
+	/** Issue #6595: an open inbound permit is in effect on this node, so its line has the page's warning mark; a missing token has none. */
+	public function testAnOpenInboundPermitHasTheWarningMark(): void
 	{
 		$permit = pfb_sync_effective_findings(['open_permits' => ['IPv4 group <G>']])[0];
 		$cell   = $this->cell($this->receiverPanel(self::accepting(), NULL, self::findings($permit, 'MaxMind: license key missing')), 'findings');
 		$mark   = '<span class="text-danger">' . pfb_text_html('common.warning') . '</span> ';
 		$this->assertStringContainsString("<li>{$mark}The IPv4 group &lt;G&gt; has an inbound permit without a protocol, ", $cell);
 		$this->assertStringContainsString('<li>' . pfb_sync_stored_text('MaxMind: license key missing') . '</li>', $cell);
-		$this->assertSame(1, substr_count($cell, 'text-danger'));
-
-		$inverted = pfb_sync_effective_findings(['inverted_lists' => [['Invert Source', 'inbound Permit', 'IPv4 group G']]])[0];	// issue #6646
-		$cell     = $this->cell($this->receiverPanel(self::accepting(), NULL, self::findings($inverted, 'MaxMind: license key missing')), 'findings');
-		$this->assertStringContainsString("<li>{$mark}The IPv4 group G has Invert Source enabled. Its Permit Inbound rule applies to every address that is not in the group. ", $cell);
 		$this->assertSame(1, substr_count($cell, 'text-danger'));
 	}
 

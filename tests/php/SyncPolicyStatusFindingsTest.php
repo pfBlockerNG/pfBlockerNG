@@ -128,13 +128,6 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 			'reserved'       => [['reserved_headers' => ['pfB_Top (pfblockerngfeedsv4)']], ['Header skipped as reserved: pfB_Top (pfblockerngfeedsv4)']],
 			'blacklist'      => [['blacklist_missing' => ['regprov']], ['Blacklist regprov: username or password missing']],
 			'open permit'    => [['open_permits' => ['IPv4 group G', 'GeoIP Europe']], ['Inbound permit is open and in effect (no protocol, or no port and no destination; fix it on the sender): GeoIP Europe', 'Inbound permit is open and in effect (no protocol, or no port and no destination; fix it on the sender): IPv4 group G']],
-			'inverted list'  => [['inverted_lists' => [['Invert Source', 'inbound Permit', 'IPv4 group G'], ['Invert Destination', 'outbound Deny', 'IPv4 group G']]], [
-				'Inverted list is in effect (Invert Destination is on: the outbound Deny rule matches every address not in the group; fix it on the sender): IPv4 group G',
-				'Inverted list is in effect (Invert Source is on: the inbound Permit rule matches every address not in the group; fix it on the sender): IPv4 group G']],
-			'warnings first' => [['inverted_lists' => [['Invert Source', 'inbound Match', 'IPv4 group G']], 'asn_token_missing' => 'IPinfo', 'open_permits' => ['IPv4 group G']], [
-				'Inbound permit is open and in effect (no protocol, or no port and no destination; fix it on the sender): IPv4 group G',
-				'Inverted list is in effect (Invert Source is on: the inbound Match rule matches every address not in the group; fix it on the sender): IPv4 group G',
-				'ASN: IPinfo token missing']],
 			'nothing'        => [[], []],
 			'all falsy'      => [['maxmind_missing' => [], 'asn_token_missing' => '', 'top1m_token_missing' => FALSE, 'reserved_headers' => [], 'blacklist_missing' => []], []],
 		];
@@ -323,37 +316,6 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 		$this->groupWith(self::COUNTRY);
 		$GLOBALS['pfb']['enable'] = PfbToggle::Off;
 		$this->assertSame([], $this->gather()['maxmind_missing'], 'pfBlockerNG disabled');
-	}
-
-	/** Issue #6646: the group editor refuses Invert Source and Invert Destination with a rule action; a receive stores them, so the receiver names them. */
-	public function testAStoredGroupWithAnInvertedListIsAFact(): void
-	{
-		$on    = ['item' => [['kind' => 'feed', 'feed' => 'f1', 'state' => 'Enabled']]];
-		$group = static fn(string $name, string $action, array $more): array => ['aliasname' => $name, 'action' => $action] + $more + $on;
-		config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS['ipv4'] . '/config', [
-			$group('A', 'Permit_Inbound', ['autoaddrnot_in' => 'on', 'autoproto_in' => 'tcp', 'autoports_in' => 'on', 'aliasports_in' => 'Ports']),
-			$group('B', 'Deny_Both', ['autoaddrnot_in' => 'on', 'autoaddrnot_out' => 'on']),
-			$group('C', 'Alias_Native', ['autoaddrnot_in' => 'on']),
-			$group('D', 'Deny_Inbound', ['autoaddrnot_in' => '']),
-			$group('J', 'Deny_Inbound', ['autoaddrnot_in' => 'On', 'autoaddrnot_out' => 'on']),	// the box as an older version stored it
-			$group('H', 'Deny_Outbound', ['autoaddrnot_in' => 'on']),
-			$group('I', 'Alias_Deny', ['autoaddrnot_in' => 'on', 'autoaddrnot_out' => 'on']),
-			['aliasname' => 'E', 'action' => 'Deny_Inbound', 'autoaddrnot_in' => 'on', 'item' => [['kind' => 'feed', 'feed' => 'f1', 'state' => 'Disabled']]],
-		]);
-		config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS['ipv6'] . '/config', [$group('F', 'Match_Outbound', ['autoaddrnot_out' => 'on'])]);
-
-		$facts = $this->gather();
-		$this->assertSame([['Invert Source', 'inbound Permit', 'IPv4 group A'], ['Invert Source', 'inbound Deny', 'IPv4 group B'], ['Invert Destination', 'outbound Deny', 'IPv4 group B'],
-			['Invert Source', 'inbound Deny', 'IPv4 group J'], ['Invert Destination', 'outbound Match', 'IPv6 group F']], $facts['inverted_lists'],
-			'not Alias Native, not a box that is off, not a group without an entry that is on, not a side or an action that gets no rule');
-		$this->assertSame([], $facts['open_permits'], 'the permit has a protocol and a port');
-
-		// the editor and the receiver read one helper: the editor refuses the box of group A and of an Alias Deny group, which the receiver leaves out as it has no rule
-		$this->assertContains(pfb_text('group.error.invert.in'), pfb_group_rule_errors($group('A', 'Permit_Inbound', ['autoaddrnot_in' => 'on'])));
-		$this->assertSame(['in', 'out'], pfb_group_inverted_sides('Alias_Deny', ['autoaddrnot_in' => 'on', 'autoaddrnot_out' => 'on']));
-		foreach (['Disabled', 'Alias_Native', 'Exempt'] as $action) {
-			$this->assertSame([], pfb_group_inverted_sides($action, ['autoaddrnot_in' => 'on', 'autoaddrnot_out' => 'on']), $action);
-		}
 	}
 
 	/** Issue #6595: a received policy is stored without the editor's check, so the receiver says which inbound permits that check would refuse. */
