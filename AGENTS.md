@@ -83,7 +83,7 @@ refused, the next Update or Sync corrects it)? The answer goes before the verdic
 - No Python ON appliance: package run none (#4322). Use PHP, pfb-core, or POSIX sh,
   strict ash/dash. A user's `.py` hook runs through its own `#!` interpreter.
 - Every user-visible text is a key with an English text in `i18n/en.json`, never a literal in PHP or JS
-  (CI refuses it); other languages are optional in a PR (`docs/misc/interface-texts.md`).
+  (CI refuses most of them); other languages are optional in a PR (`docs/misc/interface-texts.md`).
 - Every registered config field go through `PfbConfig` — never direct `config_*_path`.
 - No orphaned waits: harness-tracked work get no timer; every untracked wait has hard
   cap + deadline and die with its task.

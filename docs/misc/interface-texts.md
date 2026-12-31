@@ -51,10 +51,11 @@ pfb_text_html('ip.attribution.asn', [], ['link' => '<a href="https://ipinfo.io">
 Logs stay in English. When a log line or a notice shares a text with a page, wrap it in `pfb_text_english(callable $say)`: every text
 that `$say` reads is then the English one.
 
-A script of the page gets its texts with `<?=json_encode(pfb_text('key'), JSON_HEX_TAG | JSON_HEX_AMP)?>`.
+A script of the page gets its texts with `<?=json_encode(pfb_text('key'), JSON_HEX_TAG | JSON_HEX_AMP)?>`. A script in its own `.js` file reads
+them from an attribute or a variable that the page writes.
 
-A text is looked up in the language of the pfSense interface (`pt_BR`), then in its base language (`pt`), then in English. A key without a
-text is shown itself.
+A text is looked up in the language of the pfSense interface (`pt_BR`), then in its base language (`pt`), then in English. A key without an
+English text is shown itself, which the tests do not let happen.
 
 ## Add a text
 
@@ -75,16 +76,16 @@ an unsorted `en.json`, and in any language file a key that stands twice, the usu
 
 ## What the check for texts in the code sees
 
-It reads every PHP, JavaScript and HTML file below `src/`, except the libraries of others, so a new file is checked from its first commit.
+It reads every PHP, JavaScript and HTML file below `src/`, except third-party libraries, so a new file is checked from its first commit.
 It refuses:
 
-- in every file, also single words: text between HTML tags, the attributes `title`, `placeholder`, `label` and `aria-label`, titles,
-  labels, choices and help of the form classes, message boxes, input errors, page titles, and `gettext()`,
+- in every file, also a single word: text between HTML tags, the attributes `title`, `placeholder`, `label` and `aria-label`, titles,
+  labels, choices, buttons and help of the form classes, message boxes, `$input_errors`, `$savemsg`, page titles, and `gettext()`,
 - in the pages, and in each function of a shared file that calls `pfb_text()` or `pfb_text_html()`: also a sentence anywhere else, which
   is two words of which the first has a capital, or three words,
 - in scripts: a sentence.
 
-An exception stands in the test, by file and text:
+Exceptions are listed in the test, by file and text. One counts for its text in the whole file:
 
 - `NOT_CONVERTED` holds the texts that a person sees and that have no key yet, each with its issue. Do not add to it to get a pull request
   through: give the text a key.
@@ -92,28 +93,40 @@ An exception stands in the test, by file and text:
 
 The test refuses an exception that is no longer needed.
 
-It does **not** see everything. When each text of the language files was put back into the code, one at a time, the check found four of
-five, and nearly all that it missed were single words. A reviewer has to look for:
+It does **not** see everything. When each text of the language files was put back into the code, one at a time, the check found about
+four of five; most of the others were single words.
+A reviewer has to look for:
 
-- a single word that a script writes or that a function returns, such as `'Save'`: the same words are also stored values,
-- a sentence in a function of a shared file that uses no text of the language files yet,
+- a single word, or two in lower case, that a script writes, that a function returns or that a list holds, such as `'Save'`: the same words
+  are also stored values,
+- a short sentence that values split, such as `Every {hours} hours`,
+- a sentence in a shared file outside the functions that use texts of the language files,
 - a reason of Core without a code: it stays in English (above),
 - a sentence that a background job stores for the Sync page: `tests/php/SyncStoredTextsTest.php` covers the known ones (above),
 - the texts of the feeds catalog, which its own repository checks,
-- texts in XML files: the menu entry and the service of pfSense's package file, which are names.
+- texts in XML files: the menu entry and the service of pfSense's package file, which are names, and the
+  description in pfSense's Package Manager.
 
-Logs, notices, the configuration history and the output of commands stay in English on purpose.
+Logs, notices, the configuration history and the output of commands and of the installation stay in English on purpose.
 
 ## Texts without a translation
 
-The workflow [`missing-translations.yml`](../../.github/workflows/missing-translations.yml) runs every Monday and can be started by hand. For
+The workflow [`missing-translations.yml`](../../.github/workflows/missing-translations.yml) runs every Monday and can be started manually. For
 each language file it compares the keys with `en.json`. While some have no translation it keeps one open issue for the language, with the
 label `translation` and the list of the keys and their English texts, and it closes the issue when the file has them all. It opens no pull
-request. To see the list at once:
+request.
+
+## Translate what is missing
+
+1. Take the keys and their English texts from the issue of your language, or list them at once with the command below.
+2. Add them to the language file in the same folder and order as in `en.json`. Steps 2 to 8 of [Add a language](#add-a-language) say how to write
+   a text.
+3. Run `vendor/bin/phpunit tests/php/InterfaceTextsTest.php` if you can, and open a pull request against `devel`. Its checks run the same test.
+   A part of the list is welcome too.
 
 ```sh
 cd src/usr/local/pkg/pfblockerng/i18n
-jq -r --slurpfile own fr.json 'to_entries[] | select(($own[0][.key] // "") == "") | "\(.key): \(.value)"' en.json
+jq -r --slurpfile own fr.json 'to_entries[] | select(.key != "general.translation.help" and ($own[0][.key] // "") == "") | "\(.key): \(.value)"' en.json
 ```
 
 ## Merge two branches

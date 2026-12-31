@@ -43,6 +43,7 @@ jobs:
 
       - name: Open, update or close the issue of each language
         run: |
+          # pipefail: a lookup that fails must stop the job, or it opens the same issue again (issue #960).
           set -euo pipefail
           DIR=src/usr/local/pkg/pfblockerng/i18n
           LIMIT=200
@@ -50,9 +51,10 @@ jobs:
           for FILE in "$DIR"/*.json; do
             LANGUAGE=$(basename "$FILE" .json)
             [ "$LANGUAGE" != en ] || continue
-            # The page treats an empty text like one that is not there.
+            # The page treats an empty text like one that is not there. general.translation.help says that no native speaker has read
+            # the texts: a file that one has read does not have it.
             MISSING=$(jq -r --slurpfile own "$FILE" \
-              'to_entries[] | select(($own[0][.key] // "") == "") | "\(.key): \(.value)"' "$DIR/en.json")
+              'to_entries[] | select(.key != "general.translation.help" and ($own[0][.key] // "") == "") | "\(.key): \(.value)"' "$DIR/en.json")
             COUNT=$(printf '%s' "$MISSING" | grep -c '' || true)
 
             TITLE="[translations] ${LANGUAGE}: texts without a translation"
@@ -81,7 +83,7 @@ jobs:
               printf '```\n\n'
               [ "$COUNT" -le "$LIMIT" ] || printf 'The list shows the first %s.\n\n' "$LIMIT"
               # shellcheck disable=SC2016
-              printf 'How to translate: [`docs/misc/interface-texts.md`](https://github.com/%s/blob/devel/docs/misc/interface-texts.md) and the glossary beside it.\n\n' "$REPO"
+              printf 'How to translate: [Translate what is missing](https://github.com/%s/blob/devel/docs/misc/interface-texts.md#translate-what-is-missing).\n\n' "$REPO"
               printf '_The missing-translations workflow keeps this list current once a week, and closes this issue when nothing is missing._\n'
             } > "$BODY"
 

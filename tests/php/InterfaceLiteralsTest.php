@@ -71,6 +71,7 @@ final class InterfaceLiteralsTest extends TestCase
 			'# CNAME for (' => 'stored in the list',
 		],
 		'usr/local/www/pfblockerng/pfblockerng_category.php' => ['DNSBL Groups' => 'configuration history'],
+		'usr/local/www/pfblockerng/pfblockerng_dns_general.php' => ['fw.example.lan' => 'example of a value'],
 		'usr/local/www/pfblockerng/pfblockerng_stats.js' => ['xMidYMid meet' => 'value of an attribute'],
 	];
 
@@ -112,7 +113,10 @@ final class InterfaceLiteralsTest extends TestCase
 		return [
 			'an input error' => ['$input_errors[] = "The port {$port} is taken.";', ['The port', 'is taken.']],
 			'an input error after a bracket in a text' => ['$x = "[{$y}]"; if ($x) { $input_errors[] = "[{$port}] taken"; }', ['] taken']],
+			'an input error with a value' => ['$input_errors[] = sprintf(\'The port %s is taken.\', $port);', ['The port %s is taken.']],
+			'an input error for a field' => ['$input_errors[$names[0]] = \'Taken\'; $input_errors += [\'Missing\'];', ['Taken', 'Missing']],
 			'an error of one word' => ['$input_errors[] = "Taken";', ['Taken']],
+			'more of a saved message' => ['$savemsg .= \'saved\';', ['saved']],
 			'a saved message' => ['$savemsg = "saved";', ['saved']],
 			'a page title' => ['$pgtitle = [gettext(\'Firewall\'), \'pfBlockerNG\', \'Reports\'];', ['Reports']],
 			'a message box' => ['print_info_box(\'saved\', \'success\');', ['saved']],
@@ -120,12 +124,21 @@ final class InterfaceLiteralsTest extends TestCase
 			'a label' => ['$form->add(new Form_Checkbox(\'enable\', \'Enable\', $help, $on, \'on\'));', ['Enable']],
 			'a label with a condition' => ['$form->add(new Form_Input("x", $new ? "Name" : pfb_text("x.name"), "text"));', ['Name']],
 			'an attribute' => ['$button->setAttribute(\'title\', \'Add a target\')->setAttribute(\'autocomplete\', \'new password\');', ['Add a target']],
-			'choices' => ['$form->add(new Form_Select(\'x\', [\'on\' => \'Enabled\'], $value));', ['Enabled']],
+			'choices' => ['$form->add(new Form_Select(\'x\', pfb_text(\'x.y\'), $value, [\'on\' => \'Enabled\']));', ['Enabled']],
+			'a text beside a checkbox' => ['$form->add(new Form_Checkbox(\'x\', pfb_text(\'x.y\'), \'Confirm\', $on, \'on\'));', ['Confirm']],
+			'a button of a form' => ['$form = new Form(\'Save\');', ['Save']],
+			'a group' => ['$group = new Form_Group(\'Ports\');', ['Ports']],
+			'a placeholder in a list' => ['$form->add(new Form_Input(\'x\', pfb_text(\'x.y\'), \'text\', \'\', [\'placeholder\' => \'port\']));', ['port']],
 			'help' => ['$input->setHelp(\'default: 5\');', ['default: 5']],
 			'help in two parts' => ['$input->setHelp(\'in\' . \' seconds\');', ['in seconds']],
 			'gettext' => ['return gettext("up to date");', ['up to date']],
 			'text after a tag' => ['return "<td>{$n}</td><td>lists</td>";', ['lists']],
 			'a title of an icon' => ['return \'<i class="fa fa-lock" title="locked"></i>\';', ['locked']],
+			'an attribute in single quotes' => ['return "<i class=\'fa\' title=\'locked\'></i>";', ['locked']],
+			'an attribute beside a value' => ['return "<td {$x} title=\\"locked\\">{$y}</td>";', ['locked']],
+			'an attribute of a field' => ['return \'<input type="text" aria-label="search">\';', ['search']],
+			'text before a closing tag' => ['return \'<p>\' . $n . \' lists</p>\';', ['lists']],
+			'text with line breaks' => ['return "<p>\\n\\n\\n</p>";', []],
 			'markup outside of PHP' => ["function show() { ?>\n<p>two <?=\$n?> words</p>\n<?php }", ['two words']],
 			'a script' => ["?>\n<script>\nconst answer = '';\nalert('No answer from the server');\n</script>\n<?php", ['No answer from the server']],
 			'a script in a string' => ['print "<script>alert(\'could not be saved\');</script>";', ['could not be saved']],
@@ -162,8 +175,8 @@ final class InterfaceLiteralsTest extends TestCase
 
 	public function testASentenceInAScriptIsFound(): void
 	{
-		$source = "// The list is empty.\nconst rows = document.querySelectorAll('#rows tr td');\nstatus.textContent = 'Please wait';\n/* it is\n * empty */\nshow(`the \${name} was not saved`);\nthrow new Error('The list is empty.');\n";
-		$this->assertSame([[3, 'Please wait'], [6, 'the ${name} was not saved']], InterfaceLiterals::inScript($source));
+		$source = "// The list is empty.\nconst rows = document.querySelectorAll('#rows tr td');\nstatus.textContent = 'Please wait';\n/* it is\n * empty */\nshow(`the \${name} was not saved`);\nbox.innerHTML = `\n\t<p>The list is empty.</p>\n`;\nfetch(url, {headers: {Accept: '*/*'}}).catch(() => showError('No answer came')); /* The end */\nthrow new Error('The list is empty.');\n";
+		$this->assertSame([[3, 'Please wait'], [6, 'the ${name} was not saved'], [7, 'The list is empty.'], [10, 'No answer came']], InterfaceLiterals::inScript($source));
 	}
 
 	/** The line is that of the text, so that the message of a failed run leads to it. */

@@ -16,6 +16,9 @@ TEXTS = Path("src/usr/local/pkg/pfblockerng/i18n")
 TITLE = "[translations] {}: texts without a translation"
 GH = """#!/bin/sh
 case "$*" in
+  "issue list "*) [ -n "$GH_OPEN" ] || exit 1 ;;
+esac
+case "$*" in
   "issue list "*) printf '%s\\n' "$GH_OPEN" ;;
   "issue edit "*|"issue close "*) printf '%s %s\\n' "$2" "$3" >> "$GH_LOG" ;;
   "issue create "*) printf 'create %s\\n' "$6" >> "$GH_LOG" ;;
@@ -28,8 +31,8 @@ done
 """
 
 
-def _run(tmp_path: Path, files: dict[str, dict[str, str]], opened: list[str]) -> tuple[list[str], str]:
-    """What the job does, with the open issues numbered from 1, and the last text it wrote."""
+def _run(tmp_path: Path, files: dict[str, dict[str, str]], opened: list[str] | None) -> tuple[list[str], str]:
+    """What the job does, with the open issues numbered from 1 (None: unknown), and the last text it wrote."""
     steps = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["report"]["steps"]
     script = next(
         step["run"] for step in steps if step.get("name") == "Open, update or close the issue of each language"
@@ -46,7 +49,10 @@ def _run(tmp_path: Path, files: dict[str, dict[str, str]], opened: list[str]) ->
         "REPO": "owner/repo",
         "GH_LOG": str(log),
         "GH_BODY": str(body),
-        "GH_OPEN": json.dumps([{"number": i, "title": title, "state": "OPEN"} for i, title in enumerate(opened, 1)]),
+        "GH_OPEN": ""
+        if opened is None
+        else json.dumps([{"number": i, "title": title, "state": "OPEN"} for i, title in enumerate(opened, 1)]),
+        "TMPDIR": str(tmp_path),
     }
     subprocess.run(["bash", "-c", script], cwd=tmp_path / "repo", env=env, check=True, capture_output=True, text=True)
     read = [path.read_text(encoding="utf-8") if path.exists() else "" for path in (log, body)]
@@ -80,6 +86,18 @@ def test_the_issue_lists_the_texts_and_how_many_there_are(tmp_path: Path) -> Non
     assert "```text\nb: Two: `<port>` @all\nc: Three\n```\n" in body, "an empty text is shown in English too"
     assert "**2**" in body
     assert "a: One" not in body
+
+
+def test_the_notice_of_an_unread_translation_is_not_missed(tmp_path: Path) -> None:
+    """A native speaker who has read a file takes this key out of it: interface-texts.md, "Add a language"."""
+    files = {"en": {"general.translation.help": "No native speaker has read these texts."}, "fr": {}}
+    assert _run(tmp_path, files, [TITLE.format("fr")])[0] == ["close 1"]
+
+
+def test_an_unknown_state_of_the_issues_opens_none(tmp_path: Path) -> None:
+    with pytest.raises(subprocess.CalledProcessError):
+        _run(tmp_path, {"en": {"a": "One"}, "fr": {}}, None)
+    assert not (tmp_path / "gh.log").exists()
 
 
 def test_a_long_list_is_cut_and_says_so(tmp_path: Path) -> None:
