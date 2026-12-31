@@ -4112,13 +4112,16 @@ def restore_config_command(snapshot_path: str) -> str:
     Before pfSense 26.10 dropping the serialized cache is enough: the next process parses the file again. 26.10 keeps
     one live configuration for all processes, and only a read past the cache by a process that holds its own copy
     replaces it with the file (issue #5148).
+
+    The rename puts the file there whole: pfSense puts its last backup back when it reads half a file (issue #6337).
     """
     live = (
         'require_once("config.inc"); if (function_exists("config_provider_force_local")) '
         "{ config_provider_force_local(TRUE); exit(config_read_file(FALSE, FALSE) ? 0 : 1); }"
     )
     return (
-        f"cp -p {shlex.quote(snapshot_path)} /conf/config.xml && rm -f /tmp/config.cache && "
+        f"cp -p {shlex.quote(snapshot_path)} /conf/config.xml.tmp && mv /conf/config.xml.tmp /conf/config.xml && "
+        "rm -f /tmp/config.cache && "
         f"{PHP_BIN} -r {shlex.quote(live)}"
     )
 
