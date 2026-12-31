@@ -324,8 +324,8 @@ final class PfbSimulatorTest extends TestCase
 		$one = self::lists(['198.51.100.7' => ['pass', 'no_match']]);
 		return [
 			'a client that is routed to the loopback' => [['sim_interface' => ''], $one, 'Firewall', 'unknown', 'client\'s interface was not found', 'lo0'],
-			'no client' => [['sim_client' => ''], $one, 'Firewall', 'unknown', 'client'],
-			'another family' => [['sim_client' => '2001:db8::8'], $one, 'Firewall: 198.51.100.7', 'unknown', 'IPv4'],
+			'no client' => [['sim_client' => ''], $one, 'Firewall', 'unknown', 'No client address was given'],
+			'another family' => [['sim_client' => '2001:db8::8'], $one, 'Firewall: 198.51.100.7', 'unknown', 'The client\'s IPv4 address is needed and was not given.'],
 			'no address known' => [[], self::lists([], 'unknown', 'not_resolved'), 'Firewall', 'unknown', 'unknown'],
 			'a type without addresses' => [[], self::lists([], 'skipped', 'no_address'), 'Firewall', 'skipped', 'No address'],
 		];
@@ -389,7 +389,7 @@ final class PfbSimulatorTest extends TestCase
 		$this->assertSame('ingress', $this->asked[0][1]['direction']);
 		$this->assertCount(2, $this->asked);
 		$this->assertSame([['Addr' => '203.0.113.50'], ['Addr' => '192.0.2.8', 'Port' => ['First' => 22, 'Last' => 22]]], [$this->asked[1][1]['Src'], $this->asked[1][1]['Dst']]);
-		$this->assertSame('blocked', $this->step($sim, 'Firewall: 192.0.2.8')['status']);
+		$this->assertSame('blocked', $this->step($sim, 'Firewall')['status']);
 		$this->assertContains('Direction: Incoming', $sim['input']);
 	}
 
@@ -766,6 +766,41 @@ final class PfbSimulatorTest extends TestCase
 		$this->assertSame([[['Policy' => 'p.kids', 'Group' => 'G', 'Feed' => 'F', 'Entry' => '.example']]], $tables(['match' => ['entry' => '.example', 'group' => 'G', 'feed' => 'F']]));
 	}
 
+	/** The header names an address that is the target, so the firewall's step does not: not in its title, and not as the entry that holds it. */
+	public function testTheFirewallNamesNoAddressThatTheHeaderShows(): void
+	{
+		$firewall = fn (string $entry): array => self::firewall(2, ['Sets' => [['Set' => '<pfB_Abuse_v4>', 'Addr' => '198.51.100.7', 'Is' => 2, 'Entry' => $entry, 'Why' => '']]]);
+		$core = self::answer([self::lists(['198.51.100.7' => ['blocked', 'blocked']], 'blocked', 'blocked')], [['layer' => 'ip', 'code' => 'blocked']]);
+		$core['input'] = ['kind' => 'address', 'target' => '198.51.100.7'] + $core['input'];
+		$row = ['Where' => 'In on igb1', 'Result' => 'Blocked', 'Rule' => 'Block <b>the</b> list', 'List' => 'pfB_Abuse_v4'];
+		$rows = fn (string $entry): array => $this->step($this->simulate($core, [$firewall($entry)], ['sim_target' => '198.51.100.7']), 'Firewall')['tables'];
+		$this->assertSame([[$row]], $rows('198.51.100.7'));
+		$this->assertSame([[$row + ['Entry' => '198.51.100.0/25']]], $rows('198.51.100.0/25'));
+	}
+
+	/** What the lookup came to is said by the step's line, so a server's result is there only when it is another. */
+	public function testTheResultOfALookupIsSaidOnce(): void
+	{
+		$tables = fn (string $status, string $code, array $server): array => $this->step($this->simulate(self::answer([['id' => 'resolution', 'status' => $status, 'code' => $code,
+			'details' => ['rcode' => $server['rcode'] ?? '', 'exchanges' => [['name' => 'ads.example', 'route' => 'forward', 'servers' => [['server' => '192.0.2.53'] + $server]]]]],
+			self::lists([], 'unknown', 'not_resolved')])), 'Name resolution')['tables'];
+		$said = [[['Route' => 'forward', 'Server' => '192.0.2.53']]];
+		$this->assertSame($said, $tables('pass', 'answered', ['rcode' => 'NOERROR']));
+		$this->assertSame($said, $tables('error', 'rcode', ['rcode' => 'SERVFAIL']));
+		$this->assertSame($said, $tables('error', 'timeout', ['error' => 'timeout']));
+		$this->assertSame([[['Route' => 'forward', 'Server' => '192.0.2.53', 'Result' => 'NXDOMAIN']]], $tables('pass', 'answered', ['rcode' => 'NXDOMAIN']));
+	}
+
+	/** After a block the lists and the firewall look at addresses that the client does not get, and the page says whose they are. */
+	public function testTheAddressesThatDnsHidesAreExplained(): void
+	{
+		$text = fn (string $status, string $code, array $answer): string => $this->step($this->simulate(self::answer([
+			['id' => 'answer', 'status' => $status, 'code' => $code, 'details' => $answer], self::lists(['198.51.100.7' => ['pass', 'no_match']])]), [self::firewall(1)]), 'IP lists')['text'];
+		$this->assertSame('Not in any IP list. Checked with the real addresses of the name, which DNS hides from the client.',
+		    $text('blocked', 'blocked', ['records' => [['name' => 'ads.example', 'type' => 'A', 'data' => '0.0.0.0']]]));
+		$this->assertSame('Not in any IP list.', $text('pass', 'answered', ['addresses' => ['198.51.100.7'], 'records' => [['name' => 'ads.example', 'type' => 'A', 'data' => '198.51.100.7']]]));
+	}
+
 	/** A CNAME target is what the step is about, so it is named, and its entry only when that is another name. */
 	public function testTheCnameTargetIsNamed(): void
 	{
@@ -796,7 +831,7 @@ final class PfbSimulatorTest extends TestCase
 		], [['CNAME targets' => 'cdn.example → edge.example']]], $this->step($sim, 'Name resolution')['tables']);
 		$this->assertSame([[['Type' => 'A', 'Answer' => '198.51.100.7']]], $this->step($sim, 'DNS answer')['tables']);
 		$own = pfb_simulator_resolution(['exchanges' => [['name' => 'a.example', 'route' => 'unbound', 'rcode' => 'NOERROR', 'servers' => [['server' => 'unbound', 'rcode' => 'NOERROR']]]]], 'a.example');
-		$this->assertSame([['Route' => 'unbound', 'Result' => 'NOERROR']], $own[0], 'a server that is the route is named once');
+		$this->assertSame([['Route' => 'unbound']], $own[0], 'a server that is the route is named once');
 	}
 
 	/** A code of a newer Core is shown as it is, so that nothing is hidden. */
@@ -826,11 +861,11 @@ final class PfbSimulatorTest extends TestCase
 			self::lists(['198.51.100.7' => ['pass', 'no_match']])]), [self::firewall(1)]);
 		$this->assertSame('p.one → p.two → Baseline', $this->step($sim, 'Client')['text']);
 		$this->assertSame([[['User' => 'Kim', 'User Groups' => 'g.kids']], [
-			['Policy that does not apply' => 'p.night', 'Reason' => 'The time is outside its Schedule'],
-			['Policy that does not apply' => 'p.gone', 'Reason' => 'Something it refers to is missing: Laptops'],
-			['Policy that does not apply' => 'p.off', 'Reason' => 'It is disabled'],
-			['Policy that does not apply' => 'p.staff', 'Reason' => 'The client is not in any of its User Groups'],
-			['Policy that does not apply' => 'p.new', 'Reason' => 'brand-new']]], $this->step($sim, 'Client')['tables']);
+			['Skipped policy' => 'p.night', 'Reason' => 'Outside its Schedule'],
+			['Skipped policy' => 'p.gone', 'Reason' => 'Missing: Laptops'],
+			['Skipped policy' => 'p.off', 'Reason' => 'Disabled'],
+			['Skipped policy' => 'p.staff', 'Reason' => 'Client not in its User Groups'],
+			['Skipped policy' => 'p.new', 'Reason' => 'brand-new']]], $this->step($sim, 'Client')['tables']);
 		$this->assertSame([[['Policy' => 'p.one', 'Outcome' => 'No match', 'Group' => '', 'Feed' => '', 'Entry' => ''],
 			['Policy' => 'p.two', 'Outcome' => 'Blocked', 'Group' => 'Ads', 'Feed' => 'Ads_feed', 'Entry' => '.ads.example']]],
 		    $this->step($sim, 'DNSBL and Group Policies')['tables']);
@@ -866,9 +901,9 @@ final class PfbSimulatorTest extends TestCase
 		$step = $this->step($this->simulate(self::answer([$lists]), [self::firewall(2), self::firewall(1)]), 'IP lists');
 		$one = ['Address' => '198.51.100.7', 'Country' => 'NL', 'Outcome' => 'Blocked', 'List' => 'pfB_Abuse_v4', 'Action' => 'Deny Inbound', 'Entry' => '198.51.100.0/24'];
 		$this->assertEquals(['', [[
-			$one + ['Feed' => 'A1_v4', 'Entry of the feed' => '198.51.100.0/25'],
-			$one + ['Feed' => 'A2_v4', 'Entry of the feed' => '198.51.100.7'],
-			['Address' => '198.51.100.8', 'Outcome' => 'Not in any list', 'List' => '', 'Action' => '', 'Entry' => '', 'Feed' => '', 'Entry of the feed' => ''] + $one,
+			$one + ['Feed' => 'A1_v4', 'Feed entry' => '198.51.100.0/25'],
+			$one + ['Feed' => 'A2_v4', 'Feed entry' => '198.51.100.7'],
+			['Address' => '198.51.100.8', 'Outcome' => 'Not in any list', 'List' => '', 'Action' => '', 'Entry' => '', 'Feed' => '', 'Feed entry' => ''] + $one,
 		]]], [$step['text'], $step['tables']]);
 	}
 

@@ -170,9 +170,7 @@ def test_the_page_says_why_a_client_does_not_reach_a_target(
     report = _report(_simulate(webui, BLOCKED_IP, OTHER_CLIENT, port="8443"))
     assert "The client does not reach the target: the firewall stops the connection." in report
     assert "Connection: TCP 8443, in on LAN" in report
-    assert (
-        f"Firewall: {BLOCKED_IP} [Blocked]\n" in report and f"; Result: Rejected; Rule: {IP_ALIAS} auto rule" in report
-    )
+    assert "Firewall [Blocked]\n" in report and f"; Result: Rejected; Rule: {IP_ALIAS} auto rule" in report
     assert reached in _report(_simulate(webui, FREE_IP, OTHER_CLIENT))
 
     # An IPv4-only name has no IPv6 address, which is no block
@@ -296,7 +294,7 @@ def test_a_row_of_reports_opens_the_simulator_with_its_values(webui: WebUI, name
         "Blocked by a pfBlockerNG IP list." in report
         and f"List: {IP_ALIAS}; Action: Deny Both; Entry: {BLOCKED_IP}; " in report
     )
-    assert f"Firewall: {rows.wan_ip} [Blocked]" in report
+    assert "Firewall [Blocked]" in report
     assert "Not in any IP list." in _report(_simulate(webui, rows.wan_ip, FREE_IP, **came))
     refused = html.unescape(input_errors_block(_simulate(webui, names.denied, FREE_IP, **came)) or "")
     assert "Target must be an IPv4 or IPv6 address when the connection comes in." in refused, refused
@@ -423,3 +421,10 @@ def test_each_row_has_a_label_and_the_result_can_be_read_in_both_themes(
     assert "Policy" in cell.evaluate("cell => getComputedStyle(cell, '::before').content")
     assert not page.locator("#pfb-sim-steps [open] .pfb-sim-table thead").first.is_visible()
     assert page.evaluate("() => document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+    # No line stands between "Details" and the first fact, and the one between two rows is as wide as the step
+    table = page.locator("#pfb-sim-steps [open] .pfb-sim-table").first
+    line, wide = table.evaluate(
+        """table => [parseFloat(getComputedStyle(table.querySelector('tbody tr')).borderTopWidth),
+            table.getBoundingClientRect().width / table.parentElement.clientWidth]"""
+    )
+    assert line == 0 and wide > 0.95, (line, wide)
