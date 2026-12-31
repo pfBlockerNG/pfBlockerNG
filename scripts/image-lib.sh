@@ -151,7 +151,7 @@ image_oci_push() {
 # nothing when the tag, the record or the registry's answer is missing.
 image_published_build() {
     oras manifest fetch "$1" 2>/dev/null |
-        jq -r '.annotations["io.github.pfblockerng.pfsense-build"] // empty' 2>/dev/null || true
+        jq -r '.annotations["io.github.pfblockerng.pfsense-build"] // empty'
 }
 
 # image_gather_facts OUTFILE RUNNER — read the LIVE box's version facts through

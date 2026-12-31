@@ -6,9 +6,9 @@ name: Version Tracker
 # fan-out (ADR-04 Accepted, so these are LIVE, not gated).
 #
 # DETECT = THE BOX, APPLY = HUMAN-MERGED (issue #1823): the best-effort
-# `reconcile` job boots the newest published smoke image(s) per channel daily,
-# reads the truth from the box (`/etc/version`, `pfSense-repoc -p`,
-# `pfSense-upgrade -c`), and reconciles the matrix + published images against
+# `reconcile` job boots the newest published CE and Plus smoke images daily (the
+# CE one also answers for unified pfSense, 26.10 and later), reads the truth
+# from the box (`/etc/version`, `pfSense-repoc -p`, `pfSense-upgrade -c`), and reconciles the matrix + published images against
 # it: matrix changes become tracker/* PRs a human merges; image moves become
 # image-refresh.yml direct legs.  No page scraping, no tracking issues, no
 # upgrade.available curation.  It NEVER pushes to ci-metadata itself.
@@ -250,16 +250,16 @@ jobs:
 
   # ── 3. Daily image reconcile (issue #1823) ───────────────────────────────────
   #
-  # The box is the source of truth; the matrix is the desired state. Per channel:
-  # boot the newest published image(s) as throwaway overlays, gather facts
+  # The box is the source of truth; the matrix is the desired state. Boot
+  # the newest published CE and Plus images as throwaway overlays, gather facts
   # (/etc/version, `pfSense-repoc -p`, `pfSense-upgrade -c`), plan actions with
   # scripts/reconcile-plan.py, then execute them:
   #   - matrix_pr_add / matrix_pr_ga_flip → tracker/* PRs against ci-metadata
   #     (the ONLY human gate; the reconcile NEVER pushes ci-metadata itself)
   #   - republish / publish_new → image-refresh.yml direct legs
   # No Netgate page scraping, no tracking issues, no upgrade.available curation.
-  # Best-effort: any failure degrades to fewer facts → fewer actions, and the last
-  # step then fails the job; react is never blocked.
+  # A box that does not answer means fewer facts → fewer actions, and the last step
+  # then fails the job; react is never blocked.
   #
   # DISABLING: set skip_probe='true' on workflow_dispatch, or add the repo label
   # 'tracker-probe-disabled', or remove this job entirely.
@@ -324,9 +324,7 @@ jobs:
           fi
 
       - name: Gather box facts (boot newest images)
-        id: facts
         if: steps.probe_gate.outputs.probe_disabled != 'true'
-        continue-on-error: true
         env:
           ROUTE_MATRIX: ${{ steps.matrix.outputs.route }}
           SMOKE_IMAGE_REPO: ${{ vars.SMOKE_IMAGE_REPO }}
@@ -421,8 +419,7 @@ jobs:
       # ── Plan: pure decision from facts + matrix ─────────────────────────────
       - name: Plan reconciliation
         id: plan
-        if: steps.probe_gate.outputs.probe_disabled != 'true' && steps.facts.outcome == 'success'
-        continue-on-error: true
+        if: steps.probe_gate.outputs.probe_disabled != 'true'
         env:
           ROUTE_MATRIX: ${{ steps.matrix.outputs.route }}
         run: |
@@ -451,7 +448,6 @@ jobs:
       # ── Act 1: dispatch image-refresh direct legs ───────────────────────────
       - name: Dispatch planned image legs
         if: steps.probe_gate.outputs.probe_disabled != 'true' && steps.plan.outcome == 'success'
-        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -460,6 +456,7 @@ jobs:
           ROUTE_MATRIX: ${{ steps.matrix.outputs.route }}
         run: |
           set -euo pipefail
+          RC=0
           for PLAN in facts/plan-*.json; do
             [ -f "$PLAN" ] || continue
             CHANNEL=$(basename "$PLAN" .json)
@@ -482,12 +479,11 @@ jobs:
                     branch: ($a.branch // ""),
                     target: $a.family,
                     from: (if ($a.from // "") != "" then $a.from else $a.family end),
-                    force_flag: (if (if ($a.from // "") != "" then $a.from else $a.family end) == $a.family then "--force"
-                                 elif $a.type == "republish" then "--if-newer" else "" end) }
+                    force_flag: (if $a.type == "republish" then "--if-newer" else "" end) }
               ]' "$PLAN")
             # Annotations first — the zero-legs continue below must not swallow
-            # them. error = mislabeled image (issue #1857): loud, and the planner
-            # already quarantined that boot's facts.
+            # them. error = an image that may be behind or is mislabeled
+            # (issues #4491, #1857); the last step then fails the job.
             jq -r '.actions[] | select(.type == "warn") | "::warning::\(.family): \(.message)"' "$PLAN"
             jq -r '.actions[] | select(.type == "error") | "::error::\(.family): \(.message)"' "$PLAN"
             N=$(printf '%s\n' "$LEGS" | jq 'length')
@@ -506,9 +502,10 @@ jobs:
                 --repo "$REPO" \
                 --ref "$REF" \
                 -f "direct_leg=${LEG}" \
-                || echo "  ::warning::Dispatch of image-refresh.yml direct leg failed"
+                || { echo "::error::Dispatch of image-refresh.yml direct leg failed"; RC=1; }
             done
           done
+          exit "$RC"
 
       # Facts outlive the runner: an intermittent boot failure is otherwise
       # undiagnosable from the log alone (issue #1848).
@@ -630,7 +627,7 @@ jobs:
               # shellcheck disable=SC2016  # markdown backticks in the PR body, not expansions
               {
                 printf '## Add pfSense %s %s (seen on the update servers)\n\n' "$CHANNEL" "$FAMILY"
-                printf 'The daily reconcile booted the current %s smoke image and found the\n' "$CHANNEL"
+                printf 'The daily reconcile found, on a booted smoke image, the\n'
                 printf 'repo branch `%s` serving `%s` (`pfSense-repoc -p`).\n\n' "$REPO_BRANCH" "$FAMILY"
                 printf 'This PR adds the matrix entry with `status: %s` and `ci: false` (no\n' "$STATUS"
                 printf 'image exists yet). Merging it makes the next reconcile run build and\n'
@@ -687,35 +684,29 @@ jobs:
 
           echo "Invariant confirmed: matrix changes proposed as PRs only — no ci-metadata push."
 
-      # Every step above is best-effort, so the job must say when an image may be behind: a failed
-      # scheduled run opens a tracking issue (nightly-failure-alert.yml). image-refresh.yml runs are
-      # dispatched, which that alert ignores, so this run reports those since the previous one.
+      # A failed scheduled run opens a tracking issue (nightly-failure-alert.yml), so the job fails when
+      # an image may be behind. That alert ignores dispatched runs such as image-refresh.yml, so this
+      # step reports those since the previous daily run.
       - name: Fail when an image may be behind
         if: "!cancelled() && steps.probe_gate.outputs.probe_disabled != 'true'"
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           REF: ${{ github.ref_name }}
-          FACTS_OUTCOME: ${{ steps.facts.outcome }}
-          PLAN_OUTCOME: ${{ steps.plan.outcome }}
         run: |
           set -eu
           BAD=0
-          if [ "$FACTS_OUTCOME" != success ] || [ "$PLAN_OUTCOME" != success ]; then
-            echo "::error::reconcile incomplete: facts=${FACTS_OUTCOME} plan=${PLAN_OUTCOME}"
-            BAD=1
-          fi
-          for S in facts/*/*/status; do
-            [ -f "$S" ] || continue
+          # An unmatched pattern stays as it is and is reported: no image of that channel was booted.
+          for S in facts/CE/*/status facts/Plus/*/status; do
             [ "$(cat "$S")" = ok ] || { echo "::error::${S%/status}: could not look for a newer pfSense build"; BAD=1; }
           done
           for PLAN in facts/plan-*.json; do
             [ -f "$PLAN" ] || continue
             jq -e 'all(.actions[]; .type != "error")' "$PLAN" > /dev/null || BAD=1   # annotated by the dispatch step
           done
-          # 30 hours: scheduled runs start up to a few hours late.
+          # 36 hours: scheduled runs start late, and gaps of 32 hours happened.
           FAILED=$(gh run list --repo "$REPO" --workflow image-refresh.yml --branch "$REF" \
-            --created ">=$(date -u -d '30 hours ago' +%Y-%m-%dT%H:%M:%SZ)" --limit 100 --json url,conclusion \
+            --created ">=$(date -u -d '36 hours ago' +%Y-%m-%dT%H:%M:%SZ)" --limit 100 --json url,conclusion \
             --jq '[.[] | select(.conclusion != "" and .conclusion != "success") | .url] | join(" ")')
           [ -z "$FAILED" ] || { echo "::error::image refresh failed: ${FAILED}"; BAD=1; }
           exit "$BAD"

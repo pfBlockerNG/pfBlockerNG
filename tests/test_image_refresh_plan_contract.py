@@ -564,3 +564,12 @@ class TestActivationPr:
         (tmp_path / "scripts" / "install-from-repo.sh").write_text("#!/bin/sh\n", encoding="utf-8")
         self._run(tmp_path, facts=FACTS_857)
         assert (tmp_path / "scripts" / "install-from-repo.sh").exists()
+
+
+def test_nothing_published_means_no_post_publish_smoke(tmp_path: Path) -> None:
+    """The daily --if-newer leg mostly publishes nothing (issue #4491): it must not boot the old image."""
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    step = next(s for s in workflow["jobs"]["refresh"]["steps"] if s.get("name") == "pfBlockerNG smoke (non-blocking)")
+    proc = subprocess.run(["bash", "-c", step["run"]], cwd=tmp_path, capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, proc.stderr
+    assert "nothing was published" in proc.stdout

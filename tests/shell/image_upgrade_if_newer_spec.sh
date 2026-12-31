@@ -68,7 +68,23 @@ Describe 'image-upgrade.sh --if-newer'
     The output should equal ''
   End
 
-  It 'still reports nothing to publish for a refresh of the same version'
+  # The tracker saw a newer build and the box denies it: Plus 26.07 stayed behind for two weeks this way
+  It 'fails when a planned refresh of the same version finds nothing'
+    When call run_check 1 '' 'Your system is up to date' nothing-to-publish 2.9
+    The status should be failure
+    The stderr should include '2.9'
+    The output should equal ''
+  End
+
+  # Without the record, --if-newer would rebuild and publish the same build every day
+  It 'takes the option and records the offered build on the published image'
+    option() { grep -c '^        --if-newer)  *FORCE=1; IF_NEWER=1; shift ;;$' "$SCRIPT"; }
+    pushed() { grep -c '^image_oci_push .* "\$NEW_VER" "\$OFFERED_BUILD"$' "$SCRIPT"; }
+    When call sh -c "echo $(option) $(pushed)"
+    The output should equal '1 1'
+  End
+
+  It 'still reports nothing to publish for an operator refresh of the same version'
     When call run_check 0 '' 'Your system is up to date' nothing-to-publish 2.9
     The status should be success
     The output should include 'nothing to publish'

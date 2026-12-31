@@ -25,7 +25,8 @@
 # -> boot it under QEMU/KVM there (read-write, with internet) ->
 # [optional: pkg update -f + verified pkg upgrade, reboot, wait SSH back] ->
 # check for an available OS upgrade (pfSense-upgrade -c). Current and no
-# verified package apply -> exit 0 without publishing. Current after a
+# verified package apply -> exit 0 without publishing (an error with --if-newer
+# or when --to names another version). Current after a
 # verified package apply (or /etc/version already moved, e.g. BETA->RC) ->
 # publish without running pfSense-upgrade or the version-change poll.
 # Otherwise run pfSense-upgrade over an SSH jump -> wait for /etc/version
@@ -149,7 +150,8 @@
 #   --keep           keep the work dirs (image copies, console log) afterwards
 #   --force          overwrite the target tag if it already exists
 #   --if-newer       like --force, but exit 0 without publishing when the target tag
-#                    already records the pfSense build that is on offer
+#                    already records the pfSense build that is on offer, and fail
+#                    when the box finds no upgrade
 #
 # Auth: as in image-publish.sh (local oras login, or SMOKE_GHCR_USER/SMOKE_GHCR_TOKEN).
 
@@ -1188,9 +1190,11 @@ if [ "$IF_NEWER" -eq 1 ] && [ -n "$OFFERED_BUILD" ] && [ "$OFFERED_BUILD" = "$(i
     exit 0
 fi
 if [ "$_decision" = nothing-to-publish ]; then
-    # "Up to date" cannot be true on the way to another version: success here would leave the old image in place.
-    [ -z "$TO" ] || [ "$TO" = "$(image_version_tag "$OLD_VER")" ] ||
+    # The tracker saw a newer build, or the target is another version: "up to date" contradicts both,
+    # and success here would leave the old image in place.
+    if [ "$IF_NEWER" -eq 1 ] || { [ -n "$TO" ] && [ "$TO" != "$(image_version_tag "$OLD_VER")" ]; }; then
         die "box at '${OLD_VER}' reports no upgrade to ${TO} (branch '${BRANCH}')"
+    fi
     log "no OS upgrade available — box is current at '${OLD_VER}'; nothing to publish."
     exit 0
 fi

@@ -238,6 +238,14 @@ class TestRepublishNewerBranch:
             {"type": "republish", "family": "26.03", "branch": "26_03_2", "reason": "newer-branch"},
         ]
 
+    def test_the_highest_of_several_newer_branches_wins(self) -> None:
+        # Netgate lists prereleases first
+        repoc = "26_03_2\t\tpfSense+ 26.03.2 (RC)\n26_03_3\t\tpfSense+ 26.03.3 (current)\n"
+        actions = _plan([PLUS_2603], {"26.03": True}, [_boot("26.03", "26.03.1-RELEASE", repoc)])
+        assert actions == [
+            {"type": "republish", "family": "26.03", "branch": "26_03_3", "reason": "newer-branch"},
+        ]
+
     def test_final_replaces_the_prerelease_with_the_same_number(self) -> None:
         # Without this, following a prerelease patch would keep the image on it after its final release
         prerelease = "26_03_2\t\tpfSense+ 26.03.2 (RC)\n"
@@ -292,10 +300,18 @@ class TestUnifiedPfSense:
 
     def test_the_first_build_starts_from_the_ce_image(self) -> None:
         actions = self._plan(self.RC, published=False)
-        assert actions == [{"type": "publish_new", "family": "26.10", "branch": "26.10", "from": "2.9"}]
+        assert actions == [self._rebuild("26.10")]
 
-    def test_a_published_image_without_a_branch_warns(self) -> None:
-        assert [(a["type"], a["family"]) for a in self._plan("")] == [("warn", "26.10")]
+    def test_the_newest_version_without_a_branch_is_an_error(self) -> None:
+        # Nobody can tell whether a newer build exists, so the daily run must not look healthy
+        assert [(a["type"], a["family"]) for a in self._plan("")] == [("error", "26.10")]
+
+    def test_an_older_version_that_left_the_list_only_warns(self) -> None:
+        # Netgate lists only the newest versions, so this is the normal end of a version
+        rows = [self.ROW, dict(self.ROW, pfsense_version="27.01")]
+        boot = _boot("2.9", "2.9.2-RELEASE", "27.01\t\tpfSense 27.01 (beta)\n" + self.CE_CURRENT)
+        actions = _plan(rows, {"26.10": True, "27.01": True}, [boot], channel="pfSense")
+        assert [(a["type"], a["family"]) for a in actions] == [("warn", "26.10"), ("republish", "27.01")]
 
 
 class TestUnreadBranchRow:
