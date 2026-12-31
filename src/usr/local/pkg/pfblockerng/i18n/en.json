@@ -1751,7 +1751,7 @@
 	"group.state.label": "State",
 	"group.states.help": "After an Update, clear the firewall states of the addresses that this group blocks. Works only while **Kill States** on **IP** is on.",
 	"group.states.label": "Kill States",
-	"group.top1m.help": "This group does not block the names of the TOP1M list or their `www.` form. **TOP1M** must be on in **DNS** > **DNSBL**.",
+	"group.top1m.help": "When this is on, this group does not block the names of the TOP1M list or their `www.` form. **TOP1M** must be on in **DNS** > **DNSBL**.",
 	"group.top1m.help.detail": "Deeper subdomains stay blocked, and so do the names in a **Custom Source** set to **Deny**. A **Custom Source** set to **Permit** always takes precedence.",
 	"group.top1m.label": "TOP1M Whitelist",
 	"groups.delete.changed": "The group was not deleted: it was changed by another save. Reload the page and try again.",

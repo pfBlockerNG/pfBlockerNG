@@ -1751,7 +1751,7 @@
 	"group.state.label": "Estado",
 	"group.states.help": "Após uma atualização, encerrar os estados do firewall dos endereços que este grupo bloqueia. Só funciona enquanto **Encerrar estados** está habilitado em **IP**.",
 	"group.states.label": "Encerrar estados",
-	"group.top1m.help": "Este grupo não bloqueia os nomes da lista TOP1M nem a forma deles com `www.`. O **TOP1M** precisa estar habilitado em **DNS** > **DNSBL**.",
+	"group.top1m.help": "Com esta opção habilitada, este grupo não bloqueia os nomes da lista TOP1M nem a forma deles com `www.`. O **TOP1M** precisa estar habilitado em **DNS** > **DNSBL**.",
 	"group.top1m.help.detail": "Os subdomínios mais profundos continuam bloqueados, assim como os nomes de uma **Fonte personalizada** definida como **Negar**. Uma **Fonte personalizada** definida como **Permitir** sempre prevalece.",
 	"group.top1m.label": "Lista branca TOP1M",
 	"groups.delete.changed": "O grupo não foi excluído porque foi alterado por outro salvamento. Recarregue a página e tente de novo.",
