@@ -24,10 +24,12 @@ if TYPE_CHECKING:
 GENERAL = "/pfblockerng/pfblockerng_dns_general.php"
 IP = "/pfblockerng/pfblockerng_ip.php"
 SYNC = "/pfblockerng/pfblockerng_sync.php"
+FEED = "/pfblockerng/pfblockerng_feed_edit.php?type=ipv4&new=download"
 PAGE_MARKERS = {
     GENERAL: ("DNS Reply Logging", "pfB-DNS Settings"),
     IP: ("IP Configuration",),
     SYNC: ("XMLRPC Sync Settings",),
+    FEED: ("Download Mode",),
 }
 
 pytestmark = pytest.mark.usefixtures("php_error_log_guard")
@@ -52,6 +54,8 @@ LIST_HELP = (
     (GENERAL, "pfb_dns", (("Resolver Addresses", "VIP-Only Mode", "Sync Scope"), ("DNS Name", "SSL/TLS Certificate"))),
     (IP, "pfb_agg_types", (("List Action",), ("Deny Inbound", "Deny Outbound", "Deny Both", "Alias Deny"))),
     (IP, "pfb_alias_delta_mode", (("Auto (recommended)", "5%"), ("Always incremental",), ("Always full replace",))),
+    (FEED, "format", (("Auto",), ("Regex",), ("RSync", "rsync://"))),
+    (FEED, "state", (("Normal", "Update Frequency"), ("Download once", "Force Download"))),
     (SYNC, "syncscope", (("VIP-Only Mode",), ("DNS Name", "SSL/TLS Certificate"), ("Automatic VIP Interface",))),
 )
 EXPANDABLE_HELP = tuple(row for row in LIST_HELP if row[1] not in {"pfb_alias_delta_mode", "syncscope"})
