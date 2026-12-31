@@ -742,7 +742,7 @@ final class SyncPolicyStatusPanelTest extends TestCase
 		return [
 			'changed'              => [['outcome' => 'changed'], $at . 'accepted with changes'],
 			'unchanged'            => [['outcome' => 'unchanged'], $at . 'accepted unchanged'],
-			'refused with reason'  => [['outcome' => 'refused', 'reason' => 'syncscope is not policy'], $at . 'refused: the sender uses a Sync Scope that this firewall does not know'],
+			'refused with reason'  => [['outcome' => 'refused', 'reason' => 'syncscope is not policy'], $at . 'refused: the sender uses a Sync Scope that this firewall does not recognize'],
 			'refused no reason'    => [['outcome' => 'refused'], $at . 'refused'],
 			'refused array reason' => [['outcome' => 'refused', 'reason' => ['x']], $at . 'refused'],
 			'unknown accepted'     => [['outcome' => 'accepted'], $at . 'unknown outcome'],

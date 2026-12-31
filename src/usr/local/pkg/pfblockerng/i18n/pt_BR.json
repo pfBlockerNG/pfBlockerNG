@@ -3131,7 +3131,7 @@
 	"sync.receiver.title": "Receptor: último recebimento de política",
 	"sync.refused.block_logging": "o valor recebido para o registro em log dos nomes bloqueados não é válido",
 	"sync.refused.received_value": "o valor recebido em {path} não é válido",
-	"sync.refused.scope": "o emissor usa um escopo de sincronização que este firewall não conhece",
+	"sync.refused.scope": "o emissor usa um escopo de sincronização que este firewall não reconhece",
 	"sync.refused.stored_value": "o valor salvo neste firewall em {path} não é válido",
 	"sync.save": "Salvar configurações de sincronização XMLRPC",
 	"sync.scope.all": "Todas as configurações (legado)",
