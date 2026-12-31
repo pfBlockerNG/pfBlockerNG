@@ -267,6 +267,10 @@ final class FeedPagesTest extends TestCase
 			self::store([], ['A' => []], $gtype);
 			$this->assertSame($says, str_contains(self::text(self::page('feed_edit', ['type' => $gtype])), 'the feed gets the action that all entries of that group have'), $gtype);
 		}
+		self::store([self::own(['id' => self::DOMAINS, 'name' => 'Domains'])], ['A' => [self::use(self::DOMAINS)]], 'dnsbl');
+		$variant = self::text(self::page('feed_edit', ['type' => 'dnsbl', 'id' => self::DOMAINS, 'variant' => 'on']));
+		$this->assertStringContainsString('The groups that use your version', $variant);
+		$this->assertStringNotContainsString('all entries of that group have', $variant, 'an own version keeps the action of the feed it replaces');
 	}
 
 	/** No interface and no script for what is typed, and no Never: its names would not be looked up. */
