@@ -390,6 +390,7 @@ final class PfbSimulatorTest extends TestCase
 		$this->assertCount(2, $this->asked);
 		$this->assertSame([['Addr' => '203.0.113.50'], ['Addr' => '192.0.2.8', 'Port' => ['First' => 22, 'Last' => 22]]], [$this->asked[1][1]['Src'], $this->asked[1][1]['Dst']]);
 		$this->assertSame('blocked', $this->step($sim, 'Firewall')['status']);
+		$this->assertSame([[['Address' => '203.0.113.50', 'Country' => 'NL']]], $this->step($sim, 'IP lists')['tables'], 'not the target, whose lists nobody looked at');
 		$this->assertContains('Direction: Incoming', $sim['input']);
 	}
 
@@ -721,12 +722,13 @@ final class PfbSimulatorTest extends TestCase
 	/** Baseline is last, so nothing follows it. An alert and a lock name what they are about. */
 	public function testALayerSaysWhatItSaw(): void
 	{
-		$sim = $this->simulate(self::answer([['id' => 'layers', 'status' => 'alert', 'code' => 'idn_alert', 'details' => [['policy' => 'p.one'],
+		$sim = $this->simulate(self::answer([['id' => 'layers', 'status' => 'alert', 'code' => 'idn_alert', 'details' => [
+			['policy' => 'p.one', 'temporary' => 'unlock', 'redirect' => 'safe.example', 'off' => [['feature' => 'a_feature', 'policy' => 'p.two']]],
 			['policy' => 'p.two', 'temporary' => 'lock', 'lock' => 'example', 'match' => ['entry' => 'a.example', 'group' => 'G', 'feed' => 'F']],
 			['policy' => '', 'alert' => ['entry' => 'ex\u{e4}mple.com (example.com)', 'group' => 'IDN', 'feed' => 'IDN_feed']]]], self::lists([], 'unknown', 'not_resolved')]));
-		$none = ['Outcome' => '', 'Group' => '', 'Feed' => '', 'Entry' => '', 'Looks like' => '', 'Note' => ''];
+		$none = ['Outcome' => '', 'Group' => '', 'Feed' => '', 'Entry' => '', 'Looks like' => '', 'Redirected to' => '', 'Note' => ''];
 		$this->assertEquals([[
-			['Policy' => 'p.one', 'Outcome' => 'No match'] + $none,
+			['Policy' => 'p.one', 'Outcome' => 'No match', 'Redirected to' => 'safe.example', 'Note' => 'Temporarily unlocked; a_feature is turned off by p.two'] + $none,
 			['Policy' => 'p.two', 'Outcome' => 'Did not decide', 'Group' => 'G', 'Feed' => 'F', 'Entry' => 'a.example', 'Note' => 'Temporarily locked: example'] + $none,
 			['Policy' => 'Baseline', 'Outcome' => 'Warning', 'Group' => 'IDN', 'Feed' => 'IDN_feed', 'Looks like' => 'ex\u{e4}mple.com (example.com)'] + $none,
 		]], $this->step($sim, 'DNSBL and Group Policies')['tables']);
@@ -739,7 +741,7 @@ final class PfbSimulatorTest extends TestCase
 	{
 		$lists = self::lists(['198.51.100.7' => ['unknown', 'unknown']], 'unknown', 'unknown');
 		$lists['details'][0]['unknown'] = ['sets', 'asn'];
-		$this->assertSame([[['Country' => 'NL', 'Outcome' => 'Unknown, as the lists cannot all be read, or no Update has made them yet']]],
+		$this->assertSame([[['Address' => '198.51.100.7', 'Country' => 'NL', 'Outcome' => 'Unknown, as the lists cannot all be read, or no Update has made them yet']]],
 		    $this->step($this->simulate(self::answer([$lists]), [self::firewall(1)]), 'IP lists')['tables']);
 	}
 
@@ -791,14 +793,29 @@ final class PfbSimulatorTest extends TestCase
 		$this->assertSame([[['Route' => 'forward', 'Server' => '192.0.2.53', 'Result' => 'NXDOMAIN']]], $tables('pass', 'answered', ['rcode' => 'NXDOMAIN']));
 	}
 
-	/** After a block the lists and the firewall look at addresses that the client does not get, and the page says whose they are. */
-	public function testTheAddressesThatDnsHidesAreExplained(): void
+	/**
+	 * After a block the lists and the firewall look at addresses that the client does not get: the page says so, and which they are, also where
+	 * no step of the firewall names them. An address that the client gets stands in the DNS answer already.
+	 */
+	#[DataProvider('answersAndTheirAddresses')]
+	public function testTheAddressesThatDnsHidesAreExplained(string $status, string $code, array $answer, string $text, array $row): void
 	{
-		$text = fn (string $status, string $code, array $answer): string => $this->step($this->simulate(self::answer([
-			['id' => 'answer', 'status' => $status, 'code' => $code, 'details' => $answer], self::lists(['198.51.100.7' => ['pass', 'no_match']])]), [self::firewall(1)]), 'IP lists')['text'];
-		$this->assertSame('Not in any IP list. Checked with the real addresses of the name, which DNS hides from the client.',
-		    $text('blocked', 'blocked', ['records' => [['name' => 'ads.example', 'type' => 'A', 'data' => '0.0.0.0']]]));
-		$this->assertSame('Not in any IP list.', $text('pass', 'answered', ['addresses' => ['198.51.100.7'], 'records' => [['name' => 'ads.example', 'type' => 'A', 'data' => '198.51.100.7']]]));
+		$sim = $this->simulate(self::answer([['id' => 'answer', 'status' => $status, 'code' => $code, 'details' => $answer],
+			self::lists(['198.51.100.7' => ['pass', 'no_match']])]), [], ['sim_client' => '']);
+		$this->assertSame([$text, [[$row]]], array_values(array_intersect_key($this->step($sim, 'IP lists'), ['text' => 1, 'tables' => 1])));
+	}
+
+	public static function answersAndTheirAddresses(): array
+	{
+		$hidden = 'Not in any IP list. Checked with the real addresses of the name, which DNS hides from the client.';
+		$records = static fn (string $data): array => ['addresses' => [$data], 'records' => [['name' => 'ads.example', 'type' => 'A', 'data' => $data]]];
+		$named = ['Address' => '198.51.100.7', 'Country' => 'NL'];
+		return [
+			'a block that answers with the null address' => ['blocked', 'blocked', $records('0.0.0.0'), $hidden, $named],
+			'a block that answers with nothing' => ['blocked', 'nxdomain', ['rcode' => 'NXDOMAIN'], $hidden, $named],
+			'No AAAA' => ['alert', 'nodata', ['rcode' => 'NOERROR'], $hidden, $named],
+			'an answer' => ['pass', 'answered', $records('198.51.100.7'), 'Not in any IP list.', ['Country' => 'NL']],
+		];
 	}
 
 	/** A CNAME target is what the step is about, so it is named, and its entry only when that is another name. */
@@ -881,14 +898,16 @@ final class PfbSimulatorTest extends TestCase
 				'reputation' => ['network' => '198.51.100.0/24', 'feed' => 'A1_v4', 'entry' => '198.51.100.7']],
 			['table' => 'pfB_Spam_v4', 'class' => 'deny', 'action' => 'deny', 'direction' => ['egress'], 'state' => 'unlocked', 'entry' => '198.51.100.7', 'expires' => 1797595200, 'feeds' => []],
 			['table' => 'pfB_Scan_v4', 'class' => 'deny', 'action' => 'deny', 'direction' => ['egress'], 'state' => 'exempt', 'feeds' => []],
-			['table' => 'crowdsec_v4', 'class' => 'crowdsec', 'state' => 'unknown', 'reason' => 'not_loaded', 'feeds' => []]];
+			['table' => 'crowdsec_v4', 'class' => 'crowdsec', 'state' => 'unknown', 'reason' => 'not_loaded', 'feeds' => []],
+			['table' => 'crowdsec_v6', 'class' => 'crowdsec', 'state' => 'held', 'entry' => '198.51.100.7/32', 'scenario' => 'ssh-bf', 'pending' => TRUE, 'feeds' => []]];
 		$until = date('Y-m-d H:i T', 1797595200);
-		$row = ['Country' => 'NL']; // the address is in the title of the firewall's step
+		$row = ['Address' => '198.51.100.7', 'Country' => 'NL'];
 		$this->assertSame([[
 			$row + ['List' => 'pfB_Abuse_v4', 'Action' => 'Deny Both', 'Entry' => '198.51.100.0/25', 'Feed' => 'A1_v4', 'Note' => 'Blocked as a whole by Reputation: 198.51.100.0/24'],
 			$row + ['List' => 'pfB_Spam_v4', 'Action' => 'Deny Outbound', 'Entry' => '', 'Feed' => '', 'Note' => "Temporarily unlocked until {$until}"],
 			$row + ['List' => 'pfB_Scan_v4', 'Action' => 'Deny Outbound', 'Entry' => '', 'Feed' => '', 'Note' => 'Kept out by an Exempt group'],
 			$row + ['List' => 'crowdsec_v4', 'Action' => '', 'Entry' => '', 'Feed' => '', 'Note' => 'Unknown, because CrowdSec has not loaded its decisions'],
+			$row + ['List' => 'crowdsec_v6', 'Action' => '', 'Entry' => '198.51.100.7/32', 'Feed' => '', 'Note' => 'ssh-bf; A newer list waits to be applied'],
 		]], $this->step($this->simulate(self::answer([$lists]), [self::firewall(2)]), 'IP lists')['tables']);
 	}
 
@@ -1062,7 +1081,7 @@ final class PfbSimulatorTest extends TestCase
 			2. DNSBL and Group Policies [Blocked]
 			   - Policy: Baseline; Group: DNSBL_Ads; Feed: Ads_feed
 			3. IP lists [Passed]: Not in any IP list.
-			   - Country: NL
+			   - Address: 198.51.100.7; Country: NL
 			4. Firewall: 198.51.100.7 [Blocked]
 			   - Where: In on igb1; Result: Blocked; Rule: Block <b>the</b> list
 
