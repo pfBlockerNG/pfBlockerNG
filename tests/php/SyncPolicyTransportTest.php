@@ -682,6 +682,32 @@ final class SyncPolicyTransportTest extends TestCase
 		$this->assertSame('/pfblockerng/pfblockerng_sync.php', $uri, 'and the page has it back');
 	}
 
+	/** @return array<string, array{string}> ports that pfSense's is_port() takes and PHP's parse_url() refuses */
+	public static function unparsablePorts(): array
+	{
+		return ['a service name' => ['https'], 'more than five digits' => ['000443']];
+	}
+
+	/** Issue #6665: a target whose address PHP cannot parse is a failed send of that target, and its text has no password. */
+	#[DataProvider('unparsablePorts')]
+	public function testATargetWhoseAddressCannotBeParsedIsAFailedSendWithoutThePassword(string $port): void
+	{
+		$this->seed(self::node()['sections'], PFB_SYNC_POLICY, 'manual');
+		$GLOBALS['pfb_test_xmlrpc_attempts'] = 0;
+		$GLOBALS['pfb_test_sleeps'] = [];
+		$GLOBALS['pfb_test_logger_calls'] = [];
+
+		$sent = pfblockerng_do_xmlrpc_sync('192.0.2.7', $port, 'https', 'admin', 'Thr0w@way', '150', $error);
+
+		$this->assertFalse($sent);
+		$this->assertSame('transport error', $error);
+		$text = "The XMLRPC target https://192.0.2.7:{$port}/xmlrpc.php is not a valid address.";
+		$this->assertSame([[LOG_ERR, $text]], array_map(static fn(array $call): array => [$call['priority'], $call['message']], $GLOBALS['pfb_test_logger_calls']),
+			'one line in the system log, without the login');
+		$this->assertSame([$text], array_column($GLOBALS['pfb_test_file_notices'] ?? [], 'notice'), 'one notice, without the login');
+		$this->assertSame([0, []], [$GLOBALS['pfb_test_xmlrpc_attempts'], $GLOBALS['pfb_test_sleeps']], 'no request is made and none is waited for');
+	}
+
 	/** The request goes to the stored address, port and protocol with the stored login, as a call of pfSense's XMLRPC methods to a peer whose certificate is its own. */
 	public function testTheRequestGoesToTheStoredTargetWithItsLoginAndTheOptionsOfPfSensesClient(): void
 	{
