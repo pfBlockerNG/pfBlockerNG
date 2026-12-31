@@ -72,23 +72,11 @@ if ($input_errors) {
 
 pfb_display_top_tabs('diagnostics');
 pfb_print_pending_changes_box();
+if ($pfb_sim_linked) {
+	print_info_box('<span id="pfb-sim-linked">' . pfb_text_html('diagnostics.simulator.linked_notice') . '</span>', 'info');
+}
 ?>
 <style>
-.pfb-sim-tuples {
-	margin-bottom: 10px;
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 8px 14px;
-}
-.pfb-sim-tuple {
-	font-size: 13px;
-	padding: 3px 7px;
-}
-.pfb-sim-translated {
-	font-size: 12px;
-	opacity: 0.78;
-}
 .pfb-sim-meta {
 	display: flex;
 	flex-wrap: wrap;
@@ -156,6 +144,7 @@ pfb_print_pending_changes_box();
 }
 .pfb-sim-step details {
 	margin-top: 6px;
+	overflow-x: auto;
 }
 .pfb-sim-step summary {
 	display: list-item;
@@ -163,39 +152,75 @@ pfb_print_pending_changes_box();
 	font-size: 12px;
 	opacity: 0.78;
 }
-.pfb-sim-layers li + li {
-	margin-top: 2px;
+.pfb-sim-table {
+	width: auto;
+	margin: 4px 0 0;
 }
-.pfb-sim-step details > ul,
-.pfb-sim-step details > ol {
-	margin: 4px 0 0 0;
-	padding-left: 20px;
+.pfb-sim-table > thead > tr > th,
+.pfb-sim-table > tbody > tr > td {
+	padding: 3px 20px 3px 0;
+}
+.pfb-sim-table > thead > tr > th {
+	border-bottom-width: 1px;
+	font-size: 12px;
+}
+@media (max-width: 767px) {	/* one line for each cell, with its label */
+	.pfb-sim-table > thead,
+	.pfb-sim-table > tbody > tr > td:empty {
+		display: none;
+	}
+	.pfb-sim-table {
+		width: 100%;
+	}
+	.pfb-sim-table > tbody > tr {
+		display: block;
+		padding: 4px 0;
+	}
+	.pfb-sim-table > tbody > tr + tr,
+	.pfb-sim-table + .pfb-sim-table > tbody > tr {
+		border-top: 1px solid rgba(127, 127, 127, 0.25);
+	}
+	.pfb-sim-table > tbody > tr > td {
+		display: block;
+		padding: 1px 0;
+		border: 0;
+		overflow-wrap: anywhere;
+	}
+	.pfb-sim-table > tbody > tr > td::before {
+		content: attr(data-label) ": ";
+		font-weight: 600;
+	}
 }
 #pfb-sim-report {
 	font-family: monospace;
 	font-size: 12px;
 	margin-bottom: 8px;
+	background: rgba(127, 127, 127, 0.08);
+	border-color: rgba(127, 127, 127, 0.25);
+	color: inherit;
+}
+#pfb-sim-result h3 {
+	font-size: 15px;
+	font-weight: 600;
+	margin: 14px 0 8px;
+}
+/* pfSense paints a button's icon white, also on the white button of its light theme */
+#sim_clear .icon-embed-btn {
+	color: inherit;
 }
 </style>
 <?php
 $form = new Form(FALSE);
 $section = new Form_Section(pfb_text('diagnostics.simulator.section.title'));
-$section->addInput(new Form_StaticText(
-	NULL,
-	pfb_text_html('diagnostics.simulator.intro')
-	. '<div class="infoblock"><ul>'
-	. '<li>' . pfb_text_html('diagnostics.simulator.intro.live_dns') . '</li>'
-	. '<li>' . pfb_text_html('diagnostics.simulator.intro.new_connection') . '</li>'
-	. '<li>' . pfb_text_html('diagnostics.simulator.intro.qtype') . '</li>'
-	. '</ul></div>'
-));
-if ($pfb_sim_linked) {
-	$section->addInput(new Form_StaticText(NULL, '<div id="pfb-sim-linked">' . pfb_text_html('diagnostics.simulator.linked_notice') . '</div>'));
-}
 $section->addInput(new Form_Input('sim_target', pfb_text('diagnostics.simulator.field.target'), 'text', $pfb_sim_value('target'), [
 	'aria-label' => pfb_text('diagnostics.simulator.field.target'),
 	'placeholder' => 'https://www.example.com/',
-]))->setHelp(pfb_text_html('diagnostics.simulator.field.target.help'));
+]))->setHelp(pfb_text_html('diagnostics.simulator.field.target.help')
+	. '<div class="infoblock"><p>' . pfb_text_html('diagnostics.simulator.intro') . '</p><ul>'
+	. '<li>' . pfb_text_html('diagnostics.simulator.intro.live_dns') . '</li>'
+	. '<li>' . pfb_text_html('diagnostics.simulator.intro.new_connection') . '</li>'
+	. '<li>' . pfb_text_html('diagnostics.simulator.intro.qtype') . '</li>'
+	. '</ul></div>');
 $section->addInput(new Form_Input('sim_client', pfb_text('diagnostics.simulator.field.client'), 'text', $pfb_sim_value('client'), [
 	'aria-label' => pfb_text('diagnostics.simulator.field.client'),
 	'placeholder' => pfb_text('diagnostics.simulator.field.client.placeholder'),
@@ -222,7 +247,7 @@ $section->addInput(new Form_Select('sim_interface', pfb_text('diagnostics.simula
 $form->add($section);
 $form->addGlobal(new Form_Button('simulate', pfb_text('diagnostics.simulator.button.simulate'), NULL, 'fa-solid fa-play'))->addClass('btn-primary');
 if ($pfb_sim_result) {
-	$form->addGlobal(new Form_Button('sim_clear', pfb_text('diagnostics.simulator.button.clear'), '/pfblockerng/pfblockerng_diagnostics.php', 'fa-solid fa-eraser'))->addClass('btn-default');
+	$form->addGlobal(new Form_Button('sim_clear', pfb_text('diagnostics.simulator.button.clear'), '/pfblockerng/pfblockerng_diagnostics.php', 'fa-solid fa-eraser'));
 }
 print($form);
 if ($pfb_sim_result) {
@@ -232,7 +257,7 @@ if ($pfb_sim_result) {
 $form = new Form(FALSE);
 $section = new Form_Section(pfb_text('diagnostics.export.section.title'));
 $section->addInput(new Form_StaticText(
-	NULL,
+	pfb_text('diagnostics.export.file.label'),
 	pfb_text_html('diagnostics.export.intro')
 ));
 $section->addInput(new Form_Checkbox(

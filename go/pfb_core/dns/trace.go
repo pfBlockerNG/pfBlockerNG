@@ -29,8 +29,6 @@ type TraceQuery struct {
 	Transport  string     // one of transportNames; "" is UDP
 	Listener   netip.Addr // the address asked; invalid: not known
 	NoUpstream bool       // ask neither Unbound nor a server
-	// IgnoreTemporary asks for the answer without the temporary unlocks and locks and without DNSBL Control's commands, such as a bypass
-	IgnoreTemporary bool
 	// Clients is who the client is, by text, the Group Policies of the snapshot served
 	Clients func(text []byte, client netip.Addr) clientpolicy.Explanation
 }
@@ -271,7 +269,7 @@ func (t *tracer) run(ctx context.Context, srv *server) (Trace, error) {
 	var tr decider.Trace
 	ended := false
 	reply, late := g.decided(ctx, func(w []byte, _ string, fwd func([]byte) []byte, _, _, _ string) []byte {
-		tr = srv.frontend.(*decider.Frontend).Trace(w, clientIP, fwd, explain, t.q.IgnoreTemporary)
+		tr = srv.frontend.(*decider.Frontend).Trace(w, clientIP, fwd, explain)
 		ended = true
 		return tr.Reply
 	}, client, listener, clientTCP, t.wire, func(ctx context.Context, w []byte) []byte {

@@ -17,7 +17,6 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_group_row_html')]
 #[CoversFunction('pfb_group_entry_search')]
 #[CoversFunction('pfb_feeds_faults')]
-#[CoversFunction('pfb_simulator_solution')]
 final class NoAaaaActionTest extends TestCase
 {
 	private const NAMES = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -170,12 +169,5 @@ final class NoAaaaActionTest extends TestCase
 		$settings = pfb_core_policy_clients_settings(base64_encode(json_encode($clients + $empty)));
 		$this->assertSame(['Kids'], array_column($settings['policies'], 'name'));
 		$this->assertSame([$read, FALSE], [$settings['policies'][0]['noAaaa'], isset($settings['policies'][0]['noAaaaList'])]);
-	}
-
-	public function testTheSimulatorSaysWhereTheEntryIs(): void
-	{
-		$solution = pfb_simulator_solution(['layer' => 'dns', 'code' => 'remove_no_aaaa_entry', 'params' => ['policy' => 'group-policy.dnsbl.baseline', 'entry' => '.example.com'], 'guardrails' => []]);
-		$this->assertSame(['Remove .example.com from the Custom Source that has the action No AAAA in a DNSBL group. Applies on the next Update.', '/pfblockerng/pfblockerng_category.php?type=dnsbl', 'DNSBL Groups'],
-			[$solution['text'], $solution['url'], $solution['page']]);
 	}
 }

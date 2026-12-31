@@ -70,8 +70,6 @@ type listedFeed struct {
 	Feed  string `json:"feed"`
 	Kind  string `json:"kind"`
 	Entry string `json:"entry"`
-	made  bool   // eventlog.Holder's
-	own   string
 }
 
 // listedDomain is what LookupListed says of a domain: the trace's step that decides it before anything is resolved (docs/misc/dns-trace.md).
@@ -281,7 +279,7 @@ func (l *lister) withFeeds(s update.SetEntry, a netip.Addr, kind func(string) st
 		case h.Mark == eventlog.Resolved:
 			k = update.KindResolved
 		}
-		set.Feeds = append(set.Feeds, listedFeed{h.Feed, k, h.Entry, h.Made, h.Own})
+		set.Feeds = append(set.Feeds, listedFeed{h.Feed, k, h.Entry})
 	}
 	if reputed.Network != "" {
 		set.Reputation = &reputed

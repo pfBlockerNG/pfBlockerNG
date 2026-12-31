@@ -36,9 +36,7 @@ Nothing limits how many traces run at once: the caller has to.
 ## The query
 
 `TraceQuery`: the name (an IDN in its `xn--` form), the type (A by default), the client, the transport, the address asked (the listener) and
-`NoUpstream`. With `IgnoreTemporary` it says what the answer would be without anything temporary: the unlocks, the locks, and what DNSBL
-Control's commands changed (a bypass, or blocking switched off). `SimulateTraffic` asks that second question where a lock covers a blocked
-name, to know whether the lock alone blocks it. When DNSBL hides the addresses of the name, `Trace.Withheld` has them, which takes one upstream query that a client's would not when the
+`NoUpstream`. When DNSBL hides the addresses of the name, `Trace.Withheld` has them, which takes one upstream query that a client's would not when the
 name was not resolved; no step changes. `pfbDNS.tracer` takes the time, for all the queries of one call. The time applies to the Schedules of Group Policies alone: settings, temporary unlocks,
 DNSBL Control and the servers are those of now. Without a client, Baseline alone applies and Unbound is asked as 127.0.0.1.
 

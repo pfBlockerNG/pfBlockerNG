@@ -18,7 +18,7 @@ import (
 // tracesIn is the trace of a query by client, "" for none, for what policies say.
 func tracesIn(t *testing.T, f *Frontend, client, name string, qtype uint16, fwd forward, policies func([]byte, netip.Addr) []string) Trace {
 	t.Helper()
-	return f.Trace(qtypeWire(t, name+".", qtype), client, fwd, policies, false)
+	return f.Trace(qtypeWire(t, name+".", qtype), client, fwd, policies)
 }
 
 // said is a trace in short: each layer, each alias judged, and what decided.

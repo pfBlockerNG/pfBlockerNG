@@ -4,7 +4,7 @@ The form is posted on a firewall with a DNSBL feed, an IP list that blocks one a
 the LAN client (civm) with a DNSBL group of its own that denies one more domain. The page must say, from the live Core
 and the live firewall rules:
 
-* that Kids' client does not get the denied domain, by which policy and where to change it, while the client beside it
+* that Kids' client does not get the denied domain, and by which policy, while the client beside it
   reaches it; civm's own DNS query is answered as the page says;
 * that the feed blocks its domain for both, and that the IP list's firewall rule stops the blocked address;
 * that a name has no IPv6 address, and that a connection of the firewall itself comes in on no interface;
@@ -14,7 +14,8 @@ and the live firewall rules:
 A row of Reports links to the form with the values of the row: a DNSBL row, and an IP row of a connection that came in,
 which is then simulated in that direction. The link fills in the form and asks nothing.
 
-In a browser, "Copy report" puts the report on the clipboard. The words themselves are PfbSimulatorTest's.
+In a browser, "Copy report" puts the report on the clipboard, each row of the page has a label, and the result can be
+read in the light and the dark theme (issue #6705). The words themselves are PfbSimulatorTest's.
 """
 
 from __future__ import annotations
@@ -45,6 +46,33 @@ REPORTS = "/pfblockerng/pfblockerng_alerts.php"
 OTHER_CLIENT = "192.168.1.20"
 FREE_IP, BLOCKED_IP = "198.51.100.77", "198.51.100.88"
 IP_ALIAS = "pfB_smoke4301_v4"
+
+
+DARK_THEME = """() => new Promise(done => {
+    const link = [...document.querySelectorAll('link[rel=stylesheet]')].find(l => /\\/css\\/pfSense/.test(l.href));
+    link.addEventListener('load', () => setTimeout(done, 800));
+    link.href = '/css/pfSense-dark.css';
+})"""
+# The contrast ratio of WCAG between the text of an element and what is painted behind it
+CONTRAST = """element => {
+    const parse = color => {
+        const [r, g, b, a = 1] = color.match(/[\\d.]+/g).map(Number);
+        return [r, g, b, a];
+    };
+    const over = (top, below) => [0, 1, 2].map(i => top[i] * top[3] + below[i] * (1 - top[3])).concat(1);
+    const layers = [];
+    for (let e = element; e; e = e.parentElement) {
+        layers.push(parse(getComputedStyle(e).backgroundColor));
+    }
+    const back = layers.reduceRight((below, top) => over(top, below), [255, 255, 255, 1]);
+    const light = color => {
+        const linear = c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+        const [r, g, b] = color.slice(0, 3).map(c => linear(c / 255));
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05;
+    };
+    const [a, b] = [light(over(parse(getComputedStyle(element).color), back)), light(back)];
+    return Math.max(a, b) / Math.min(a, b);
+}"""
 
 
 class Names(NamedTuple):
@@ -128,13 +156,7 @@ def test_the_page_says_why_a_client_does_not_reach_a_target(
     # One domain, two clients: only Kids' policy denies it
     page = _simulate(webui, f"https://{names.denied}/x", CLIENT_LAN_IP)
     report = _report(page)
-    assert no_address in report and f"Kids blocks the domain: {names.denied}" in report
-    advice = f"Add {names.denied} to a Custom Source of the type Domains on Permit, in a DNSBL group that is selected"
-    assert f"{advice} in Kids." in report
-    solutions = page[page.index('id="pfb-sim-solutions"') :]
-    link = re.search(r'href="(/pfblockerng/pfblockerng_category\.php\?type=dnsbl)"', solutions)
-    assert link, solutions[:1500]
-    assert "smoke4301kids" in webui.get(link[1]).text, "the link does not open the DNSBL groups"
+    assert no_address in report and "- Blocked by Kids.\n" in report and "   - Policy: Kids; Group: " in report
     answer = helpers.dns_probe_client(client_vm, names.denied)
     assert helpers.is_null_ip(answer), f"civm got {answer!r}, and the page says that Kids is blocked"
 
@@ -144,16 +166,16 @@ def test_the_page_says_why_a_client_does_not_reach_a_target(
     # A feed's domain is blocked for both; an IP list's address by its firewall rule
     for client in (CLIENT_LAN_IP, OTHER_CLIENT):
         report = _report(_simulate(webui, names.listed, client))
-        assert no_address in report and f"blocks the domain: {names.listed}" in report
+        assert no_address in report and "- Blocked by " in report
     report = _report(_simulate(webui, BLOCKED_IP, OTHER_CLIENT, port="8443"))
     assert "The client does not reach the target: the firewall stops the connection." in report
     assert "Connection: TCP 8443, in on LAN" in report
-    assert f'Firewall: {BLOCKED_IP} [Blocked]: Rejected by "{IP_ALIAS} auto rule".' in report
+    assert "Firewall [Blocked]\n" in report and f"; Result: Rejected; Rule: {IP_ALIAS} auto rule" in report
     assert reached in _report(_simulate(webui, FREE_IP, OTHER_CLIENT))
 
     # An IPv4-only name has no IPv6 address, which is no block
     report = _report(_simulate(webui, names.denied, OTHER_CLIENT, qtype="AAAA"))
-    assert "DNS gives the client no IPv6 address for the target. Simulate again with Query Type A for IPv4." in report
+    assert "DNS gives the client no IPv6 address for the target." in report
 
     # The firewall's own address: the connection starts there, and comes in on no interface
     report = _report(_simulate(webui, FREE_IP, PFSENSE_LAN_IP))
@@ -173,7 +195,7 @@ def test_the_page_says_why_a_client_does_not_reach_a_target(
 
     # Without a client: Baseline, which does not deny the domain, and no firewall
     report = _report(_simulate(webui, names.denied))
-    assert "Client: none" in report and "Kids blocks" not in report
+    assert "Client: none" in report and "by Kids" not in report
     assert "Whether the client reaches the target is unknown." in report
 
     # A value that cannot be used is refused, and stays in the form
@@ -268,8 +290,11 @@ def test_a_row_of_reports_opens_the_simulator_with_its_values(webui: WebUI, name
     came = {"direction": "in", "port": "22", "interface": "wan"}
     report = _report(_simulate(webui, rows.wan_ip, BLOCKED_IP, **came))
     assert "Direction: Incoming" in report and "Connection: TCP 22, in on WAN" in report
-    assert "Blocked by a pfBlockerNG IP list." in report and f"{IP_ALIAS} (deny): holds {BLOCKED_IP}" in report
-    assert f"Firewall: {rows.wan_ip} [Blocked]" in report
+    assert (
+        "Blocked by a pfBlockerNG IP list." in report
+        and f"List: {IP_ALIAS}; Action: Deny Both; Entry: {BLOCKED_IP}; " in report
+    )
+    assert "Firewall [Blocked]" in report
     assert "Not in any IP list." in _report(_simulate(webui, rows.wan_ip, FREE_IP, **came))
     refused = html.unescape(input_errors_block(_simulate(webui, names.denied, FREE_IP, **came)) or "")
     assert "Target must be an IPv4 or IPv6 address when the connection comes in." in refused, refused
@@ -349,3 +374,60 @@ def test_form_controls_toggle_irrelevant_fields_and_clear_resets_result(
     page.locator("#sim_target").wait_for(timeout=JS_TIMEOUT_MS)
     assert page.locator("#pfb-sim-result").count() == 0
     assert page.locator("#sim_target").input_value() == ""
+
+
+@pytest.mark.ui_browser
+def test_each_row_has_a_label_and_the_result_can_be_read_in_both_themes(
+    browser_page: Page, webui: WebUI, screenshot_dir: Path, names: Names
+) -> None:
+    page = browser_page
+    labels = "rows => rows.map(row => row.querySelector('label').innerText.trim())"
+    _open(page, webui, f"{PAGE}?sim_target={names.denied}")
+    assert page.locator("#pfb-sim-linked").is_visible()
+    found = page.locator(".form-group").evaluate_all(labels)
+    assert len(found) == 10 and all(found), found
+
+    page.get_by_label("Client", exact=True).fill(CLIENT_LAN_IP)
+    page.get_by_role("button", name="Simulate").click()
+    page.locator("#pfb-sim-result").wait_for(timeout=JS_TIMEOUT_MS * 6)
+    # The result says what happens and why, and gives no advice
+    assert page.locator("#pfb-sim-result h3").all_inner_texts() == ["Steps"]
+    # A connection to the Internet leaves from an address of the firewall
+    fields = page.locator(".pfb-sim-meta dt").all_text_contents()
+    assert fields == ["Target", "Client", "Time (Group Policy Schedules)", "Query Type", "Connection", "Translated"]
+    size = "element => parseFloat(getComputedStyle(element).fontSize)"
+    panel, heading, phase = (
+        page.locator(f"#pfb-sim-result {part}").first.evaluate(size) for part in (".panel-title", "h3", "h4")
+    )
+    assert panel > heading > phase, (panel, heading, phase)
+    for theme in ("light", "dark"):
+        if theme == "dark":
+            page.evaluate(DARK_THEME)
+        _shot(page, screenshot_dir, f"traffic_simulator_result_{theme}")
+        for part, least in (("#sim_clear i", 3), ("#pfb-sim-report", 4.5), (".pfb-sim-meta dd", 4.5)):
+            contrast = page.locator(part).first.evaluate(CONTRAST)
+            assert contrast >= least, (theme, part, contrast)
+
+    # A heading stands right above its cells
+    lefts = page.locator("#pfb-sim-steps [open] .pfb-sim-table").first.evaluate(
+        """table => ['th', 'td'].map(tag => {
+            const range = document.createRange();
+            range.selectNodeContents(table.querySelector(tag));
+            return range.getBoundingClientRect().left;
+        })"""
+    )
+    assert abs(lefts[0] - lefts[1]) < 1, lefts
+
+    # On a phone each cell has its label, and nothing is cut off
+    page.set_viewport_size({"width": 390, "height": 844})
+    cell = page.locator("#pfb-sim-steps [open] .pfb-sim-table td", has_text="Kids").first
+    assert "Policy" in cell.evaluate("cell => getComputedStyle(cell, '::before').content")
+    assert not page.locator("#pfb-sim-steps [open] .pfb-sim-table thead").first.is_visible()
+    assert page.evaluate("() => document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+    # No line stands between "Details" and the first fact, and the one between two rows is as wide as the step
+    table = page.locator("#pfb-sim-steps [open] .pfb-sim-table").first
+    line, wide = table.evaluate(
+        """table => [parseFloat(getComputedStyle(table.querySelector('tbody tr')).borderTopWidth),
+            table.getBoundingClientRect().width / table.parentElement.clientWidth]"""
+    )
+    assert line == 0 and wide > 0.95, (line, wide)
