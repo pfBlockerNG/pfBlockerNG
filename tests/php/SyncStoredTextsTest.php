@@ -138,6 +138,25 @@ final class SyncStoredTextsTest extends TestCase
 		}
 	}
 
+	/** Issue #6657: while no rule was written, a line about a rule says in each language that the rule may be active, not that it is. */
+	public function testALineAboutARuleDoesNotSayThatItIsActiveWhileNoRuleWasWritten(): void
+	{
+		$lines = array_values(array_filter(self::findings(), static fn(string $line): bool => pfb_sync_finding_warns($line) && !str_starts_with($line, PFB_SYNC_RULES_UNWRITTEN)));
+		$this->assertCount(4, $lines);
+		foreach (['en', 'fr', 'pt_BR'] as $language) {
+			config_set_path('system/language', $language);
+			$texts = json_decode((string) file_get_contents(dirname(__DIR__, 2) . "/src/usr/local/pkg/pfblockerng/i18n/{$language}.json"), TRUE);
+			[$is, $may] = [$texts['sync.finding.rule_active'], $texts['sync.finding.rule_may_be_active']];
+			$this->assertNotSame($is, $may);
+			foreach ($lines as $line) {
+				$this->assertStringContainsString($is, pfb_sync_stored_text($line), $language);
+				$this->assertStringNotContainsString($may, pfb_sync_stored_text($line), $language);
+				$this->assertStringContainsString($may, pfb_sync_stored_text($line, TRUE), $language);
+				$this->assertStringNotContainsString($is, pfb_sync_stored_text($line, TRUE), $language);
+			}
+		}
+	}
+
 	/** A sentence of a newer version, and the words of a peer or of pfSense, are shown as they are stored. */
 	public function testAnotherSentenceIsShownAsItIsStored(): void
 	{
@@ -158,7 +177,8 @@ final class SyncStoredTextsTest extends TestCase
 	public function testThePanelsShowTheTextsInTheLanguage(): void
 	{
 		config_set_path('system/language', 'pt_BR');
-		$shown = static fn(string $sentence): string => htmlspecialchars(pfb_sync_stored_text($sentence), ENT_QUOTES);
+		// the findings have the line of rules that were not written, so the lines about a rule say that it may be active
+		$shown = static fn(string $sentence): string => htmlspecialchars(pfb_sync_stored_text($sentence, TRUE), ENT_QUOTES);
 		$reload = 'firewall reload not confirmed; pending changes kept';
 		$receiver = pfb_sync_receiver_panel(['accepted_digest' => 'd', 'last' => ['time' => 1, 'outcome' => 'refused', 'reason' => 'syncscope is not policy'],
 			'apply' => ['time' => 1, 'outcome' => 'failed', 'reason' => $reload]], FALSE, ['time' => 1, 'findings' => self::findings()], []);

@@ -21070,15 +21070,18 @@ function pfb_sync_send_record(array $attempts, string $dbdir, array $io = array(
 /**
  * Issue #6405: the text of a sentence that a background job stored for the panels of the Sync page. They are stored in English, and the log
  * and the notice have some of them, so a new sentence needs a row here. What is not known, of a newer version for example, is shown as it is stored.
+ * $unwritten (issue #6657): the last Update wrote no rule, so a line about a rule says that the rule may be active (an earlier Update may have
+ * written it), not that it is.
  */
-function pfb_sync_stored_text(string $stored): string {
+function pfb_sync_stored_text(string $stored, bool $unwritten = FALSE): string {
 	if (str_contains($stored, ' | ')) {	// the checks of a target
 		return implode(' | ', array_map('pfb_sync_stored_text', explode(' | ', $stored)));
 	}
+	$active = $unwritten ? pfb_text('sync.finding.rule_may_be_active') : pfb_text('sync.finding.rule_active');
 	if (str_starts_with($stored, PFB_SYNC_OPEN_PERMIT)) {	// issue #6595
 		$entry = substr($stored, strlen(PFB_SYNC_OPEN_PERMIT));
 		if (preg_match('/^(IPv[46]) group (.*)$/Ds', $entry, $m) === 1) {
-			return pfb_text('sync.finding.open_permit.group', ['family' => $m[1], 'group' => $m[2]]);
+			return pfb_text('sync.finding.open_permit.group', ['family' => $m[1], 'group' => $m[2], 'active' => $active]);
 		}
 		$continent = match ($entry) {
 			'GeoIP Top Spammers'        => pfb_text('tab.geoip.top_spammers'),
@@ -21092,14 +21095,14 @@ function pfb_sync_stored_text(string $stored): string {
 			'GeoIP Proxy and Satellite' => pfb_text('tab.geoip.proxy_and_satellite'),
 			default                     => '',
 		};
-		return $continent === '' ? $stored : pfb_text('sync.finding.open_permit.continent', ['continent' => $continent]);
+		return $continent === '' ? $stored : pfb_text('sync.finding.open_permit.continent', ['continent' => $continent, 'active' => $active]);
 	}
 	if (str_starts_with($stored, PFB_SYNC_INVERTED_LIST)) {	// issue #6646
 		if (preg_match('/^(Invert (?:Source|Destination)) is on: the (in|out)bound (Permit|Deny|Match) rule matches every address not in the group; fix it on the sender\): (IPv[46]) group (.*)$/Ds',
 		    substr($stored, strlen(PFB_SYNC_INVERTED_LIST)), $m) !== 1) {
 			return $stored;
 		}
-		return pfb_text('sync.finding.inverted_list', ['family' => $m[4], 'group' => $m[5],
+		return pfb_text('sync.finding.inverted_list', ['family' => $m[4], 'group' => $m[5], 'active' => $active,
 			'box' => $m[1] === 'Invert Source' ? pfb_text('rules.advanced.in.invert.label') : pfb_text('rules.advanced.out.invert.label'),
 			'action' => pfb_rule_action_choices()["{$m[3]}_" . ucfirst($m[2]) . 'bound']]);
 	}
@@ -21199,6 +21202,7 @@ function pfb_sync_receiver_panel(array $receive, ?bool $drift, array $findings, 
 	// issue #6450: findings that name a policy are shown for that policy alone
 	$found = ($receive['accepted_digest'] ?? NULL) !== NULL && ($findings['digest'] ?? $receive['accepted_digest']) === $receive['accepted_digest']
 	    ? $strs($findings['findings'] ?? NULL) : array();
+	$unwritten = array_filter($found, static fn (string $line): bool => str_starts_with($line, PFB_SYNC_RULES_UNWRITTEN)) !== array();
 
 	$objects = array();
 	// The two words that pfb_sync_copied_diff() stores beside the names of settings.
@@ -21225,7 +21229,8 @@ function pfb_sync_receiver_panel(array $receive, ?bool $drift, array $findings, 
 			NULL    => pfb_text_html('sync.receiver.drift.unknown'),
 		}),
 		'findings' => array(pfb_text_html('sync.receiver.findings.label'), $found === array() ? pfb_text_html('sync.receiver.findings.none') : $ul(array_map(
-			static fn (string $line): string => (pfb_sync_finding_warns($line) ? '<span class="text-danger">' . pfb_text_html('common.warning') . '</span> ' : '') . $e(pfb_sync_stored_text($line)), $found))),
+			static fn (string $line): string => (pfb_sync_finding_warns($line) ? '<span class="text-danger">' . pfb_text_html('common.warning') . '</span> ' : '')
+				. $e(pfb_sync_stored_text($line, $unwritten)), $found))),
 		'copied'   => array(pfb_text_html('sync.receiver.copied.label'), $objects === array() ? pfb_text_html('sync.receiver.copied.none') : $ul($objects)),
 	);
 

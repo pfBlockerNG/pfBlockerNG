@@ -224,6 +224,13 @@ final class SyncPolicyStatusPanelTest extends TestCase
 		$cell      = $this->cell($this->receiverPanel(self::accepting(), NULL, self::findings($unwritten, 'MaxMind: license key missing')), 'findings');
 		$this->assertStringContainsString("<li>{$mark}The last Update wrote no firewall rules, neither inbound nor outbound, because no interface is selected under Inbound Firewall Rules. ", $cell);
 		$this->assertSame(1, substr_count($cell, 'text-danger'));
+
+		// While no rule was written, the page cannot tell whether an earlier Update wrote the rule of a line, so it does not say that the rule is active
+		$open = pfb_sync_effective_findings(['open_permits' => ['IPv4 group G']])[0];
+		$this->assertStringContainsString('The rule is active on this firewall.', $this->cell($this->receiverPanel(self::accepting(), NULL, self::findings($open, $inverted)), 'findings'));
+		$cell = $this->cell($this->receiverPanel(self::accepting(), NULL, self::findings($unwritten, $open, $inverted)), 'findings');
+		$this->assertSame(2, substr_count($cell, 'The rule may be active on this firewall.'));
+		$this->assertStringNotContainsString('The rule is active on this firewall.', $cell);
 	}
 
 	/** @return array{time:?int,findings:list<string>} */
