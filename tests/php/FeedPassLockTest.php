@@ -523,19 +523,27 @@ final class FeedPassLockTest extends TestCase
 		$this->assertTrue($freed, 'the lock must be released by the kernel when the holder is SIGKILLed');
 	}
 
-	/** @return array<string, array{callable-string}> */
+	/** @return array<string, array{callable-string, string, bool}> */
 	public static function updateLocks(): array
 	{
-		return ['feed pass' => ['pfb_feed_pass_acquire'], 'scheduler dispatcher' => ['pfb_schedule_dispatch_begin']];
+		return [
+			'feed pass, first Update' => ['pfb_feed_pass_acquire', 'pfb_feed_pass.lock', FALSE],
+			'feed pass, the lock file exists' => ['pfb_feed_pass_acquire', 'pfb_feed_pass.lock', TRUE],
+			'scheduler dispatcher, first Update' => ['pfb_schedule_dispatch_begin', 'pfb_schedule_dispatch.lock', FALSE],
+			'scheduler dispatcher, the lock file exists' => ['pfb_schedule_dispatch_begin', 'pfb_schedule_dispatch.lock', TRUE],
+		];
 	}
 
 	/**
 	 * issue #6746: an Update starts Unbound while it holds its locks. Killed after that, it must not leave them held by Unbound, or every
-	 * later Update is skipped.
+	 * later Update is skipped. pfb_lock_open() creates the file on the first Update only; after that it opens the existing one.
 	 */
 	#[DataProvider('updateLocks')]
-	public function testAKilledUpdateLeavesNoLockToAProgramItStarted(string $acquire): void
+	public function testAKilledUpdateLeavesNoLockToAProgramItStarted(string $acquire, string $lock, bool $exists): void
 	{
+		if ($exists) {
+			touch("{$this->dbdir}/{$lock}");
+		}
 		$GLOBALS['pfb']['schedule_state_dir'] = $this->dbdir;
 		$started = "{$this->dbdir}/started.pid";
 		$update = pcntl_fork();
