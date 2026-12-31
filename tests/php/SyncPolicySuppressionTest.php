@@ -486,10 +486,12 @@ final class SyncPolicySuppressionTest extends TestCase
 			pfb_sync_on_update();
 		};
 
-		$age(299);
+		// Issue #6647: the mark has the time of the receive, and the clock runs on while the test does. A minute of room each way:
+		// 299 seconds failed whenever a second began between the receive and the check.
+		$age(240);
 		$this->assertFalse(isset($GLOBALS['pfb_test_xmlrpc_connection']), 'before-state: the mark still counts');
 
-		$age(2);
+		$age(61);
 		$this->assertTrue(isset($GLOBALS['pfb_test_xmlrpc_connection']));
 	}
 
