@@ -15,8 +15,6 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
 )
 
-const refusedHost = "feed host resolves to a non-permitted address"
-
 // ownBox is a firewall whose LAN address is 10.9.8.1 and whose WAN address is 198.51.100.1, a remote feed server at 127.0.0.2,
 // which is on the exceptions list, and a server on the firewall itself at 127.0.0.1, which counts its requests.
 func ownBox(t *testing.T, names map[string][]string, answer http.HandlerFunc) (f *feedfetch.Fetcher, remote, own string, asked *atomic.Int32) {
@@ -67,8 +65,8 @@ func TestARedirectToTheFirewallItselfIsRefusedUnlessExcepted(t *testing.T) {
 			to = "http://" + tc.host + ":" + port(t, own) + "/A.txt"
 			feed := feedfetch.Feed{Dir: t.TempDir(), Name: "FEED"}
 			res := f.Ingest(context.Background(), feed, feedfetch.Request{URL: remote + "/a/A.txt", Timeout: 2 * time.Second})
-			if res.Reason != refusedHost || asked.Load() != 0 {
-				t.Errorf("a redirect to %s: %+v after %d requests to the firewall, want %q and none", to, res, asked.Load(), refusedHost)
+			if res.Reason != nonPermitted || asked.Load() != 0 {
+				t.Errorf("a redirect to %s: %+v after %d requests to the firewall, want %q and none", to, res, asked.Load(), nonPermitted)
 			}
 			if tc.except == "" {
 				return
@@ -90,12 +88,12 @@ func TestAFeedHostNamedForTheFirewallAndAnotherServerIsRefused(t *testing.T) {
 			t.Parallel()
 			f, _, box, asked := ownBox(t, map[string][]string{"feed.example": {"203.0.113.5", own}}, http.NotFound)
 			url := "http://feed.example:" + port(t, box) + "/a/A.txt"
-			if reason := f.Check(context.Background(), url, false); reason != refusedHost {
-				t.Errorf("the check: %q, want %q", reason, refusedHost)
+			if reason := f.Check(context.Background(), url, false); reason != nonPermitted {
+				t.Errorf("the check: %q, want %q", reason, nonPermitted)
 			}
 			res := f.Ingest(context.Background(), feedfetch.Feed{Dir: t.TempDir(), Name: "FEED"}, feedfetch.Request{URL: url, Timeout: 2 * time.Second})
-			if res.Reason != refusedHost || asked.Load() != 0 {
-				t.Errorf("the download: %+v after %d requests to the firewall, want %q and none", res, asked.Load(), refusedHost)
+			if res.Reason != nonPermitted || asked.Load() != 0 {
+				t.Errorf("the download: %+v after %d requests to the firewall, want %q and none", res, asked.Load(), nonPermitted)
 			}
 		})
 	}
@@ -124,8 +122,8 @@ func TestAFeedWhoseHostTurnsIntoTheFirewallIsRefused(t *testing.T) {
 				return addrs("127.0.0.1"), nil
 			}
 			req.Timeout = 2 * time.Second
-			if res := f.Ingest(context.Background(), feed, req); res.Reason != refusedHost || recorded("args") != "<none>" {
-				t.Errorf("the download: %+v, rsync %q, want %q and no rsync", res, recorded("args"), refusedHost)
+			if res := f.Ingest(context.Background(), feed, req); res.Reason != nonPermitted || recorded("args") != "<none>" {
+				t.Errorf("the download: %+v, rsync %q, want %q and no rsync", res, recorded("args"), nonPermitted)
 			}
 		})
 	}
@@ -139,6 +137,20 @@ func TestAnRsyncFeedOnTheFirewallItselfNeedsNoException(t *testing.T) {
 	f.RsyncBin, f.Allow, f.Resolve = bin, nil, func(context.Context, string) ([]netip.Addr, error) { return addrs("127.0.0.1"), nil }
 	if res := f.Ingest(context.Background(), feed, feedfetch.Request{URL: "rsync://box.example/A.txt", Rsync: true}); !res.OK {
 		t.Errorf("the download: %+v, rsync %q", res, recorded("args"))
+	}
+}
+
+// Scenario: GIVEN an rsync feed whose host is the firewall itself WHEN its answer is another private server after the check
+// THEN the download is refused: only the firewall's own addresses need no entry on the exceptions list.
+func TestAFeedOnTheFirewallItselfThatTurnsIntoAnotherServerIsRefused(t *testing.T) {
+	t.Parallel()
+	bin, recorded := recordingRsync(t)
+	f, feed := quickFetcher(t)
+	f.RsyncBin, f.Allow = bin, nil
+	f.Resolve = func(context.Context, string) ([]netip.Addr, error) { return addrs("127.0.0.1"), nil }
+	rebindAfter(f, 1) // the check looks up a name of the firewall once
+	if res := f.Ingest(context.Background(), feed, feedfetch.Request{URL: "rsync://box.example/A.txt", Rsync: true}); res.Reason != nonPermitted || recorded("args") != "<none>" {
+		t.Errorf("the download: %+v, rsync %q, want %q and no rsync", res, recorded("args"), nonPermitted)
 	}
 }
 
