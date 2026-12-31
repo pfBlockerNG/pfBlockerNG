@@ -3127,8 +3127,6 @@
 	"sync.finding.geoip_token": "Falta o token do provedor {provider} para o GeoIP",
 	"sync.finding.maxmind_account": "Falta o ID da conta da MaxMind",
 	"sync.finding.maxmind_key": "Falta a chave de licença da MaxMind",
-	"sync.finding.open_permit.continent": "GeoIP {continent} permite tráfego de entrada sem definir um protocolo, ou sem definir porta nem destino válidos. A regra está ativa neste firewall. Corrija essa configuração no emissor.",
-	"sync.finding.open_permit.group": "O grupo {family} {group} permite tráfego de entrada sem definir um protocolo, ou sem definir porta nem destino válidos. A regra está ativa neste firewall. Corrija o grupo no emissor.",
 	"sync.finding.reserved_name": "O feed {feed} é ignorado porque o nome dele é reservado",
 	"sync.finding.top1m_token": "Falta o token de API do provedor do TOP1M",
 	"sync.mode.auto": "Sincronizar com o servidor de backup do sistema configurado",
