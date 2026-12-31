@@ -46,16 +46,15 @@ func TestTheStatusOfAnUnusableCertificateHasACode(t *testing.T) {
 	}
 }
 
-// A value of a code keeps the rules of a reason: a consumer rejects the whole status for one bad text.
-func TestTheValuesOfACodeAreCleanedLikeTheReason(t *testing.T) {
+// The gateway adds the code and the values of the decider's reason to the status as they are.
+func TestTheStatusHasTheCodeOfTheDecider(t *testing.T) {
 	var lost decider.DegradedPart
-	if err := json.Unmarshal([]byte(`{"Part": "dnsbl", "Reason": "why", "reasonCode": "some_code", "reasonParams": {"detail": "bad\nvalue", "previous": "`+
-		strings.Repeat("x", 400)+`"}}`), &lost); err != nil {
+	if err := json.Unmarshal([]byte(`{"Part": "dnsbl", "Reason": "why", "reasonCode": "some_code", "reasonParams": {"detail": "value"}}`), &lost); err != nil {
 		t.Fatal(err)
 	}
 	srv, _ := startHealthy(t, func(decider.Options) (frontend, error) { return lossyFrontend{lost: []decider.DegradedPart{lost}}, nil }, nil)
 	got := codedRows(t, srv)["dnsbl"]
-	if got.ReasonCode != "some_code" || got.ReasonParams["detail"] != "badvalue" || got.ReasonParams["previous"] != strings.Repeat("x", 300) {
-		t.Errorf("dnsbl is %+v, want the code, one line, and 300 bytes at most", got)
+	if got.Reason != "why" || got.ReasonCode != "some_code" || got.ReasonParams["detail"] != "value" {
+		t.Errorf("dnsbl is %+v, want the reason, the code and its value", got)
 	}
 }

@@ -392,13 +392,7 @@ final class PfbDnsStatusDegradedTest extends TestCase
 			$status = pfb_dns_status();
 			$why = pfb_core_reason_text(['code' => $code, 'params' => self::DETAILS]);
 			$this->assertNotSame('', $why);
-			$this->assertSame(match ($key) {
-				'dns.degraded.dnsbl'           => pfb_text('dns.degraded.dnsbl', ['reason' => $why]),
-				'dns.degraded.dnsbl_filtered'  => pfb_text('dns.degraded.dnsbl_filtered', ['reason' => $why]),
-				'dns.degraded.dnsbl_settings'  => pfb_text('dns.degraded.dnsbl_settings', ['reason' => $why]),
-				'dns.degraded.statistics'      => pfb_text('dns.degraded.statistics', ['reason' => $why]),
-				'dns.degraded.tls_certificate' => pfb_text('dns.degraded.tls_certificate', ['reason' => $why]),
-			}, $this->panel($status)->evaluate("string(//tr[@id='pfb-dns-status-degraded-{$part}']/td)"));
+			$this->assertSame(pfb_text($key, ['reason' => $why]), $this->panel($status)->evaluate("string(//tr[@id='pfb-dns-status-degraded-{$part}']/td)"));
 			$shown = pfb_dns_status_panel($status) . $status['mode'] . json_encode(pfb_dns_widget_status($status), JSON_UNESCAPED_UNICODE);
 			$this->assertStringNotContainsString('as Core says it', $shown);
 		}

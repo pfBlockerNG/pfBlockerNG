@@ -2,9 +2,6 @@ package dns
 
 import (
 	"context"
-	"errors"
-	"fmt"
-	"io/fs"
 	"net"
 	"net/netip"
 	"os"
@@ -93,15 +90,6 @@ func bindAll(wants []dnslisten.Want) ([]Socket, map[string]string) {
 	return out, refused
 }
 
-// fileCause is the cause of a file error without the operation and the path, which the caller names.
-func fileCause(err error) error {
-	var pe *fs.PathError
-	if errors.As(err, &pe) {
-		return pe.Err
-	}
-	return err
-}
-
 // cfgBinder binds what a test's config asks for at each Up and keeps nothing: what start() takes is all there is. With a TLS
 // socket among them it hands the content of the certificate file pem, read then, as the Outpost does. A test names only pem:
 // startBound fills cfg in.
@@ -116,7 +104,7 @@ func (b cfgBinder) Up(context.Context) (Handed, error) {
 	if slices.ContainsFunc(h.Sockets, func(s Socket) bool { return s.Kind == "dot" || s.Kind == "doh" || s.Kind == "doq" }) {
 		var err error
 		if h.Cert, err = os.ReadFile(b.pem); err != nil {
-			h.Cert, h.CertErr = nil, fmt.Sprintf("%s: cannot read: %v", b.pem, fileCause(err))
+			h.Cert, h.CertErr = nil, err.Error()
 		}
 	}
 	return h, nil

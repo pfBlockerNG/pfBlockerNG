@@ -8435,7 +8435,7 @@ function pfb_dns_proxy_applied_status(): ?array {
 	if (property_exists($data, 'upstream') && ($data->upstream = pfb_dns_proxy_endpoint($data->upstream)) === NULL) {
 		return NULL;
 	}
-	// issue #3848: absent from a gateway older than the field (nothing degraded); present, a list of {part, reason} rows, each part of the closed set once
+	// issue #3848: absent from a gateway older than the field (nothing degraded); present, a list of {part, reason} rows, some with a code of the reason, each part of the closed set once
 	$degraded = [];
 	if (property_exists($data, 'degraded')) {
 		if (!is_array($data->degraded) || !array_is_list($data->degraded)) {

@@ -1,7 +1,6 @@
 package dns
 
 import (
-	"maps"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -63,12 +62,12 @@ func nameAndDDR(cfg config, secure *tlsListeners, logf func(format string, args 
 }
 
 // degraded is what the gateway serves without now: its own start-time losses, the decider's and the certificate store's, each
-// part once (the first to name it wins: the gateway's dnsbl is the first boot's error), in degradedParts' order.
+// part once (the first to name it wins), in degradedParts' order.
 func (c *statusView) degraded() []statusDegraded {
 	lost := map[string]statusDegraded{}
 	lose := func(part, why string, code reason.Why) {
 		if _, listed := lost[part]; !listed {
-			lost[part] = statusDegraded{part, degradedReason(why), degradedCode(code)}
+			lost[part] = statusDegraded{part, degradedReason(why), code}
 		}
 	}
 	for part, why := range c.lost {
@@ -110,16 +109,4 @@ func degradedReason(reason string) string {
 		return degradedReasonNone
 	}
 	return reason
-}
-
-// degradedCode is why with each text among its values as degradedReason carries a reason: they are parts of it.
-func degradedCode(why reason.Why) reason.Why {
-	values := maps.Clone(why.ReasonParams) // the decider's own, which every status reads
-	for name, value := range values {
-		if text, ok := value.(string); ok {
-			values[name] = degradedReason(text)
-		}
-	}
-	why.ReasonParams = values
-	return why
 }

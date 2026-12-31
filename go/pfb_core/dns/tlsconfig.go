@@ -20,8 +20,6 @@ import (
 
 const defaultDoTPort = 853
 
-const noCertificate = "no TLS certificate is loaded"
-
 var certificateUnusable = reason.New("tls_certificate_unusable",
 	"TLS certificate not loaded: %s; DoT, DoH and DoQ handshakes fail until a usable one is handed over", "detail")
 
@@ -81,7 +79,7 @@ func (s *certStore) getCertificate(*tls.ClientHelloInfo) (*tls.Certificate, erro
 	if cert := s.cert.Load(); cert != nil {
 		return cert, nil
 	}
-	return nil, errors.New(noCertificate)
+	return nil, errors.New("no TLS certificate is loaded")
 }
 
 // dot is the TLS 1.2+ configuration of DoT.

@@ -83,7 +83,7 @@ final class CoreReasonTextTest extends TestCase
 				config_set_path('system/language', $language);
 				$texts["{$code} {$language}"] = $text = pfb_core_reason_text($fault);
 				$this->assertStringNotContainsString('as Core says it', $text, $code);
-				foreach (array_diff($params, $code === 'dnsbl_snapshot_missing' ? ['detail'] : ['pattern']) as $name) {	// its detail is always "no such file"
+				foreach (array_diff($params, $code === 'dnsbl_snapshot_missing' ? ['detail'] : ['pattern']) as $name) {	// the system's words for a missing file, which its text leaves out
 					$this->assertStringContainsString("<{$name}>", $text, $code);
 				}
 			}
