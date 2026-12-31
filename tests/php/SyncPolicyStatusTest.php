@@ -377,7 +377,6 @@ final class SyncPolicyStatusTest extends TestCase
 		$this->receive(self::injectedPayload());
 		$second = $this->last();
 		$this->assertSame('unchanged', $second['outcome']);
-		$this->assertArrayNotHasKey('from_digest', $second, 'pfSense writes nothing for it (issue #6555)');
 		foreach (['incoming_digest', 'accepted_digest', 'ignored', 'ignored_count'] as $key) {
 			$this->assertArrayHasKey($key, $second);
 			$this->assertSame($first[$key], $second[$key], $key);
@@ -415,9 +414,8 @@ final class SyncPolicyStatusTest extends TestCase
 		sort($keys);
 		$this->assertSame(['accepted_digest', 'last', 'legacy_digests'], $keys, 'no prior apply or value may be synthesized; the legacy digests are this receive\'s');
 		$this->assertSame(
-			['time', 'outcome', 'incoming_digest', 'accepted_digest', 'ignored', 'ignored_count', 'from_digest'],
-			array_keys($this->last()),
-			'from_digest: pfSense has not written the paths of this receive yet (issue #6555)'
+			['time', 'outcome', 'incoming_digest', 'accepted_digest', 'ignored', 'ignored_count'],
+			array_keys($this->last())
 		);
 		$this->assertNotNull($state['accepted_digest']);
 	}
