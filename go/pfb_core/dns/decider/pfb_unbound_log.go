@@ -465,7 +465,7 @@ func (m *pfbUnbound) getDetailsReply(mType string, qinfo *queryInfo, qstate *mod
 
 	rAddr = isUnknown(rAddr)
 	// Determine if domain was noAAAA blocked.
-	if rAddr == "NXDOMAIN" && (noAAAA || by.action == "noaaaa") {
+	if rAddr == "NXDOMAIN" && noAAAA {
 		rAddr = "noAAAA"
 	}
 	if qType == "SOA" && rAddr == "NXDOMAIN" {
