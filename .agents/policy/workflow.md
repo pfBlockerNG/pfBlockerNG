@@ -102,7 +102,7 @@ Every code change set gets one independent adversarial review, covering all four
 reviewer surface, once before its PR opens — not per change or commit — plus mechanical
 gates and CI. Reviewer never edits. Triage findings from Codex, CodeRabbit, Leveret, and
 other reviewers the same way. Loop limits are below. See [`landing.md`](landing.md) for
-review sources, CI waits, and signed linear landing. [`review-bots.md`](review-bots.md)
+review sources, CI waits, and landing through the merge queue. [`review-bots.md`](review-bots.md)
 covers the late requests for Codex, CodeRabbit, and Leveret.
 
 ### Continuation

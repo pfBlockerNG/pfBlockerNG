@@ -161,6 +161,18 @@ EOF
     The output should include "CI green on ${ancestor}"
   End
 
+  It 'does not take the green check of a documentation commit for the code before it'
+    # The merge queue reports the check for documentation too, with the code jobs skipped.
+    commit_paths code src/usr/local/pkg/code.inc
+    payload "$tip" '{"check_runs":[{"name":"All tests passed","conclusion":"failure"}]}'
+    code="$tip"
+    commit_paths docs docs/a.md
+    payload "$tip" '{"check_runs":[{"name":"All tests passed","conclusion":"success"}]}'
+    When call run_gate
+    The status should be failure
+    The output should include "'All tests passed' for ${code} is 'failure'"
+  End
+
   It 'rejects an unchecked ordinary code commit'
     commit_paths code 'scripts/changed.sh'
     code_sha="$tip"

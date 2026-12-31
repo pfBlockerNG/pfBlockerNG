@@ -36,7 +36,7 @@ See [`workflow.md`](workflow.md), [`waits.md`](waits.md), and [`review-bots.md`]
 ## Preflight
 
 - **Identify the PR:** given PR number, else current branch's open PR (number, head ref, base ref, state, draft flag, mergeability, URL). None → stop and ask. Resolve `OWNER/REPO` once.
-- **Dev-only classes** ([`git.md`](git.md): documentation, ADR text, skills, agent config) need a PR, a green `All tests passed` (it skips the code jobs), and nothing else of this file.
+- **Dev-only classes** ([`git.md`](git.md): documentation, ADR text, skills, agent config) need no review step: go straight to the Merge step. A change of documentation only skips the code jobs.
 - **Transport check (once):** confirm GitHub CLI present and authenticated. Absent → use client's GitHub MCP tools with wakeup-paced bounded checks ([`waits.md`](waits.md) §4 "Managed environments"); neither transport → stop and report.
 - **Refusal cases (re-checked immediately before landing):** never land a PR that is not OPEN, is draft (ask user to mark ready), or is CONFLICTING (rebase it first). Mergeability UNKNOWN means GitHub still computing — re-read after few seconds.
 
@@ -150,7 +150,7 @@ Proceed to landing ONLY when review step finished cleanly:
 - Every finding from **every review received** — the adversarial review, CodeRabbit's and Codex's reviews once asked for, any other bot, any contributor comment — triaged, accepted fixes committed and pushed, nothing left needing human decision. Adversarial review mandatory — never land without its findings triaged, even when every bot came back clean.
 - **Findings ledger:** numbered list of every finding with its outcome — `fixed@<commit>` / `skipped: <evidence>` / `deferred: <issue link>` — folded into audit comment; refuse to land while any item lack outcome.
 - **After the asks below, neither CodeRabbit nor Leveret reviewed the PR:** do not land; report it to the owner, who may name a substitute. Only one did: note the other in the audit trail.
-- **Catch-all sweep — immediately before the push, never at gate time:** list ALL reviews, inline and top-level comments on PR (paginated, no login filter) and triage anything unhandled. A rebase and the exact-head CI wait sit between this gate and the push, so a sweep taken before them is STALE: reviewers answer threads inside that window (seen 2026-09-05). Re-run it after the fence. Summary-only review with no findings noted in audit trail.
+- **Catch-all sweep — immediately before you add the PR to the queue, never at gate time:** list ALL reviews, inline and top-level comments on PR (paginated, no login filter) and triage anything unhandled. A rebase and the exact-head CI wait can sit between this gate and the queue, so a sweep taken before them is STALE: reviewers answer threads inside that window (seen 2026-09-05). Summary-only review with no findings noted in audit trail.
 - **CodeRabbit at landing:** the gate is where the ask happens — with every other condition met, post the one `@coderabbitai review` and wait it out per [`review-bots.md`](review-bots.md). Still no finished review after that path → once merged, record a miss as a comment on issue #6603. Codex: same ask point, [`review-bots.md`](review-bots.md#codex). Only the owner, in conversation, spends a slot anyway or names a substitute reviewer.
 - Unresolved, contested, or user-decision findings → stop and report; do not land.
 
@@ -183,10 +183,11 @@ Poll until every **required** check complete, excluding only the advisory contex
 - Bind `reviewed_sha=$(git rev-parse HEAD)`. Run `git fetch origin "pull/N/head"`; `FETCH_HEAD` must
   equal `reviewed_sha`, else restart the affected review plus exact-head CI. Re-run the catch-all
   sweep here: its gate-time run predates the CI wait.
-- **Set the PR title to `<scope>: <summary> (#issue)`** and put `Fixes #N` in the PR body. The
-  queue makes the commit message from them and ignores `--subject` and `--body`.
+- **Set the PR title to `<scope>: <summary> (#issue)`** and put `Fixes #N` in the PR body. The title
+  becomes the commit's title; the queue ignores `--subject` and `--body`.
 - **Add to the queue:** `gh pr merge N --squash --match-head-commit "$reviewed_sha"`. The command returns
   before the PR lands. A PR whose checks still run enters the queue by itself once they pass.
+  `gh` needs the repository setting "Allow auto-merge" for this (cli/cli#13398).
 - **Wait for the state `MERGED`** as for any PR event ([`waits.md`](waits.md)). A PR that is `OPEN` and
   no longer queued was removed: a check failed on the merged result, or it conflicts. Read the
   `merge_group` run or rebase, fix, and queue it again. Take a PR out before you push to it.

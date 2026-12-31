@@ -1,8 +1,7 @@
 # Context byte budgets + routing headers (map #1383, #1437) — a standalone
-# workflow, NOT a test.yml job: test.yml's global `paths-ignore` ('**/*.md')
-# would skip that entire workflow for an md-only change — the exact change
-# class this gate polices (the budgets flag re-accretion of the hot context,
-# and policy/docs edits land md-only, often pushed straight to devel). The
+# workflow, NOT a test.yml job: test.yml skips its code jobs for an md-only change,
+# the exact change class this gate polices (the budgets flag re-accretion of the
+# hot context, and policy/docs edits land md-only). The
 # `paths` lists mirror scripts/check_context_budget.py's trigger surfaces and
 # are pinned by
 # tests/test_context_budget.py::test_ci_workflow_paths_match_checker_triggers.

@@ -1,6 +1,6 @@
 name: Tests
 
-# push: runs on direct commits to main/devel (post-merge, admin bypass).
+# push: runs on what landed on main/devel.
 # pull_request: covers feature branches — the push trigger intentionally
 # omits them to avoid running two sets of checks on every PR commit.
 # For pull requests from forks, GitHub's built-in fork PR approval
@@ -88,6 +88,7 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           # A pull request is checked out as its merge commit, whose first parent is the base.
+          # A merge group is compared with the group ahead of it, so the queue must require every entry to pass.
           BASE: ${{ github.event.merge_group.base_sha || 'HEAD^1' }}
         run: |
           set -eu

@@ -90,10 +90,16 @@ def test_landing_policy_pins_the_merge_queue_as_the_only_path() -> None:
         )
     ]
     assert order == sorted(order)
+    assert '"Allow auto-merge"' in merge, "without that setting gh cannot add a pull request to the queue"
     assert "Never pass `--admin`" in merge
     assert "Never pass `--delete-branch`" in merge
 
-    policies = [ROOT / "AGENTS.md", ROOT / ".github/copilot-instructions.md", *(ROOT / ".agents/policy").glob("*.md")]
+    policies = [
+        ROOT / "AGENTS.md",
+        ROOT / "GROK.md",
+        ROOT / ".github/copilot-instructions.md",
+        *(ROOT / ".agents/policy").glob("*.md"),
+    ]
     for policy in policies:
         text = policy.read_text(encoding="utf-8")
         assert "HEAD:devel" not in text and "local fast-forward" not in text, f"{policy.name}: a way past the queue"

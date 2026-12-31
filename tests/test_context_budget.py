@@ -909,7 +909,7 @@ def test_ci_workflow_paths_match_checker_triggers() -> None:
     # Compare each trigger block INDEPENDENTLY: the two hand-duplicated paths
     # lists drift exactly one-block-at-a-time, and a whole-file set comparison
     # cannot see an entry dropped from only one of them.
-    assert "push:" in text, "md-only pushes straight to devel are the dominant re-accretion vector"
+    assert "push:" in text, "what landed on devel is checked again"
     push_block = extract_before(text, "pull_request:")
     pr_block = extract_between(text, "pull_request:", "permissions:")
     for name, block in (("push", push_block), ("pull_request", pr_block)):
