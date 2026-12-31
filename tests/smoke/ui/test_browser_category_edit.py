@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from .. import helpers
+from .feeds_catalog import catalog_feed
 from .test_browser_category import JS_TIMEOUT_MS, _open, _shot
 from .test_browser_credentials import stored_set  # noqa: F401
 from .test_category_edit import (
@@ -268,6 +269,29 @@ def test_the_entries_of_a_group_fit_a_phone(
             )
     finally:
         _del_rowid(vm, config, rowid)
+
+
+@pytest.mark.parametrize("width", [1280, 1024, 800, 390])
+def test_the_label_of_a_feed_with_a_long_name_stays_in_its_column(
+    browser_page: Page, webui: WebUI, screenshot_dir: Path, width: int
+) -> None:
+    """Issue #6700: the label "Add <feed> to" names the feed, and a feed's name has no space to break at."""
+    page = browser_page
+    feed = catalog_feed("dnsbl", "7a8286d7-6f61-4950-8e63-f0e1856d7624")
+    page.set_viewport_size({"width": width, "height": 900})
+    _open(page, webui, f"{CATEGORY_PAGE}?type=dnsbl&act=add&atype={feed['id']}")
+    label = page.locator(".form-group", has=page.locator("#pfb_add_to")).locator("label.control-label")
+    expect(label).to_contain_text(feed["header"])
+    _shot(page, screenshot_dir, f"group_editor_long_feed_name_{width}")
+    text, column = label.evaluate(
+        """label => {
+            const range = document.createRange();
+            range.selectNodeContents(label);
+            const [text, column] = [range.getBoundingClientRect(), label.getBoundingClientRect()];
+            return [[text.left, text.right], [column.left, column.right]];
+        }"""
+    )
+    assert column[0] - 1 <= text[0] and text[1] <= column[1] + 1, f"text {text}, column {column}"
 
 
 def test_only_a_custom_source_offers_no_aaaa(

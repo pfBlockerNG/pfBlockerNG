@@ -434,9 +434,9 @@ function pfb_geoip_countries(): array {
  * What the group editor offers for $term, the best first: the type's stored feeds, then the catalog's others, then countries, AS numbers and
  * categories, but no feed that the catalog calls discontinued. Each has the entry's `value`, `<kind>|<ref>`, the `name` it gets, and a `label`
  * that says what it is; a feed also has the `action` that it starts with in a DNSBL group, and a stored one `noaaaa`, whether it can have
- * the action No AAAA.
+ * the action No AAAA. A country or an AS number has the `kind` that its row shows, and `ref`, which one it is.
  *
- * @return list<array{value: string, name: string, label: string, action?: string, noaaaa?: bool}>
+ * @return list<array{value: string, name: string, label: string, kind?: string, ref?: string, action?: string, noaaaa?: bool}>
  */
 function pfb_group_entry_search(string $gtype, string $term): array {
 	$term = trim($term);
