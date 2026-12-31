@@ -33,6 +33,8 @@ final class PfbSimulatorChangesTest extends TestCase
 	/** What pf would do if tables had the target or did not, and what was supposed of them. */
 	private ?int $then = NULL;
 	private array $supposed = [];
+	/** The sets of the address that an unlock opened. */
+	private array $unlocked = [];
 
 	protected function setUp(): void
 	{
@@ -91,7 +93,7 @@ final class PfbSimulatorChangesTest extends TestCase
 		[$params, $traffic, $errors] = pfb_simulator_input($form + ['sim_target' => $target, 'sim_client' => '192.0.2.8'], static fn (): string => 'igb1', ['lan' => 'LAN']);
 		$this->assertSame([], $errors);
 		$listed = array_column($diagnosis, 'layer') === ['ip'] || in_array(self::IP, $diagnosis, TRUE)
-			? [['table' => 'pfB_Ads_v4', 'effect' => 'blocks'], ['table' => 'pfB_Free_v4', 'effect' => 'inactive']] : [];
+			? [['table' => 'pfB_Ads_v4', 'effect' => 'blocks'], ['table' => 'pfB_Free_v4', 'effect' => 'inactive']] : $this->unlocked;
 		$core = ['input' => ['kind' => $address ? 'address' : 'domain', 'target' => $target, 'time' => 1797595200, 'qtype' => 'A'] + $params, 'diagnosis' => $diagnosis, 'changes' => $changes,
 			'segments' => [['id' => 'ip_lists', 'status' => 'pass', 'code' => 'no_match', 'details' => array_map(static fn (string $a): array =>
 				['address' => $a, 'sets' => $listed, 'country' => '', 'asn' => '', 'unknown' => [], 'status' => 'pass', 'code' => 'no_match'], $addresses)]]];
@@ -197,8 +199,9 @@ final class PfbSimulatorChangesTest extends TestCase
 	}
 
 	#[DataProvider('silences')]
-	public function testNoLinkWithoutACertainChange(array $diagnosis, array $changes, array $firewall, string $target = '198.51.100.7', array $form = []): void
+	public function testNoLinkWithoutACertainChange(array $diagnosis, array $changes, array $firewall, string $target = '198.51.100.7', array $form = [], ?int $then = NULL): void
 	{
+		$this->then = $then;
 		$this->assertSame('', $this->box($diagnosis, $changes, $firewall, $target, $form));
 	}
 
@@ -211,6 +214,9 @@ final class PfbSimulatorChangesTest extends TestCase
 			'a floating rule' => [[self::NONE], [], [self::firewall(FALSE, '15')]],
 			'a rule of pfSense' => [[self::NONE], [], [self::firewall(FALSE, '21')]],
 			'a rule on the way out' => [[self::NONE], [], [self::firewall(FALSE, '13', 5)]],
+			'no route' => [[self::NONE], [], [['Verdict' => 4, 'Steps' => array_slice(self::firewall(TRUE, '14')['Steps'], 0, 1)] + self::firewall(TRUE, '14')]],
+			'a floating rule on an address of a list' => [[self::IP], [self::EXEMPT], [self::firewall(FALSE, '15')], '198.51.100.7', [], 2],
+			'a rule on the way out, too' => [[self::IP], [self::EXEMPT], [self::firewall(FALSE, '13', 5)], '198.51.100.7', [], 2],
 			'a port forward' => [[self::NONE], [], [self::firewall(TRUE, '14', 0, '192.0.2.99')]],
 			'a list that no rule uses' => [[self::IP], [['list' => '', 'group' => ''] + self::EXEMPT], [self::firewall(TRUE, '15')]],
 			'the outcome is not known' => [[['layer' => 'dns', 'code' => 'unknown']], [self::PERMIT], [self::firewall(TRUE, '14')], 'ads.example'],
@@ -220,6 +226,12 @@ final class PfbSimulatorChangesTest extends TestCase
 			'the list is gone' => [[self::DNS], [['list' => $gone] + self::PERMIT], [self::firewall(TRUE, '14')], 'ads.example'],
 			'the group is gone' => [[self::DNS], [['list' => '', 'group' => 'Gone'] + self::PERMIT], [self::firewall(TRUE, '14')], 'ads.example'],
 		];
+	}
+
+	public function testAnAddressUnderATemporaryUnlockHasNoChange(): void
+	{
+		$this->unlocked = [['table' => 'pfB_Ads_v4', 'state' => 'unlocked', 'effect' => '']];
+		$this->assertSame('', $this->box([self::NONE], [], [self::firewall(TRUE, '14')], '198.51.100.7'));
 	}
 
 	public function testWhatBlocksADomainThatPasses(): void

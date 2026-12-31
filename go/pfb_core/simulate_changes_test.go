@@ -20,7 +20,7 @@ func (s simulatedReply) says() string {
 	var out []string
 	for _, c := range s.Changes {
 		var words []string
-		for _, w := range []string{c.Layer, c.Code, c.Action, c.Feature, c.Entry} {
+		for _, w := range []string{c.Layer, string(c.Code), string(c.Action), c.Feature, c.Entry} {
 			if w != "" {
 				words = append(words, w)
 			}
@@ -311,8 +311,19 @@ func TestSimulateTrafficNamesWhatTurnsAnAddressAround(t *testing.T) {
 		t.Errorf("banned by CrowdSec too: %s", got)
 	}
 	r.crowdSec.answers = nil
-	four["groups"] = []any{four["groups"].([]any)[1]} // Permit alone
-	conf["feeds/ipv4"] = four
+	groups := four["groups"].([]any)
+	four["groups"] = []any{map[string]any{"name": "Yes", "action": "Permit_Outbound", "listClass": "permit", "entries": []any{map[string]any{"ref": feedID("Mine")}}}, groups[len(groups)-1]}
+	r.configure(conf)
+	if got, want := at("203.0.113.71"), "ip remove_entry 203.0.113.64/28 list=Mine group=Mine for="; got != want {
+		t.Errorf("a list that another group permits with:\n got %s\nwant %s", got, want)
+	}
+	named := customList("Named", "203.0.113.130\nshop.example", "updateFrequency", "01hour")
+	four["groups"] = []any{map[string]any{"name": "Named", "action": "Deny_Outbound", "listClass": "deny", "entries": []any{map[string]any{"ref": named["id"]}}}}
+	r.configure(conf)
+	if got, want := at("203.0.113.200"), "ip add_entry deny 203.0.113.200 group=Named for="; got != want {
+		t.Errorf("a list with names, from which an Exempt group takes addresses:\n got %s\nwant %s", got, want)
+	}
+	four["groups"] = groups[1:2] // Permit alone
 	r.configure(conf)
 	if got := at("203.0.113.200"); got != "" {
 		t.Errorf("no group denies: %s", got)
@@ -357,6 +368,7 @@ func TestNoChangeForAnAddressThatCoreIsNotSureOf(t *testing.T) {
 		{"its feeds are not read", true, func(a *simulatedAddress) { a.Unknown = []string{"feeds"} }, 0},
 		{"not listed", false, func(a *simulatedAddress) { a.Sets = nil }, 1},
 		{"permitted", false, func(a *simulatedAddress) { a.Sets[0].Effect = "permits" }, 0},
+		{"under a temporary unlock", false, func(a *simulatedAddress) { a.Sets[0].State, a.Sets[0].Effect = update.SetUnlocked, "" }, 0},
 	} {
 		of := c.blockAddress
 		if x.free {
@@ -364,6 +376,17 @@ func TestNoChangeForAnAddressThatCoreIsNotSureOf(t *testing.T) {
 		}
 		if got := of(addr(x.alter)); len(got) != x.want {
 			t.Errorf("%s: %+v, want %d changes", x.name, got, x.want)
+		}
+	}
+}
+
+// Scenario (#6739): a policy on Bypass All ends the policies of the client, so that Baseline decides nothing for it.
+func TestNoChangeForAllWhereBaselineDoesNotDecide(t *testing.T) {
+	c := changerOf(t, changeSettings())
+	trace := dns.Trace{Segments: []dns.Segment{{ID: "layers", Details: []decider.LayerTrace{{Policy: "p.kids", NameTrace: decider.NameTrace{Blocked: true}}}}}}
+	for _, action := range []listAction{actionPermit, actionDeny} {
+		if got := c.names(trace, "a.example", action); len(got) != 1 || !slices.Equal(got[0].Policies, []string{"p.kids"}) {
+			t.Errorf("%s: %+v, want the change of p.kids alone", action, got)
 		}
 	}
 }

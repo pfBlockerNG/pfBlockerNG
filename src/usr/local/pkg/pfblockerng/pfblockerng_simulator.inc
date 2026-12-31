@@ -854,11 +854,11 @@ function pfb_simulator_path(array $result, array $names, array $packet): array {
 	return [$status, $text, pfb_simulator_rows($rows, (string) $packet['Dst']['Addr']), $translated];
 }
 
-/** The number of the rule that lets the connection in or stops it there; '' when another one decides, or when a port forward sends it to another address first. */
+/** The number of the rule that lets the connection in or stops it there; '' when another one or the route decides, or when a port forward sends it to another address first. */
 function pfb_simulator_decider(array $result, string $address): string {
 	$filters = array_values(array_filter($result['Steps'] ?? [], static fn (array $step): bool => $step['Kind'] === 0));
 	$step = ($result['Verdict'] === 1 ? reset($filters) : end($filters)) ?: [];
-	return ($step['Point'] ?? -1) === 0 && $step['Why'] === '' && $step['After']['Dst']['Addr'] === $address
+	return in_array($result['Verdict'], [1, 2, 3], TRUE) && ($step['Point'] ?? -1) === 0 && $step['Why'] === '' && $step['After']['Dst']['Addr'] === $address
 	    && preg_match('~^filter/([0-9]+)$~D', $step['Rule'], $m) === 1 ? $m[1] : '';
 }
 
@@ -983,16 +983,19 @@ function pfb_simulator_changes_html(array $answer, string $status, array $firewa
 		return '';
 	}
 	$client = (string) ($answer['input']['client'] ?? '');
+	$sets = array_column($answer['segments'], NULL, 'id')['ip_lists']['details'][0]['sets'] ?? [];
+	if (!$allow && in_array('unlocked', array_column($sets, 'state'), TRUE)) { // a temporary unlock ends by itself
+		return '';
+	}
 	$some = static fn (string $line): bool => $line !== '';
 	$changes = static fn (string $layer): array => array_filter($answer['changes'] ?? [], static fn (array $c): bool => $c['layer'] === $layer && (($c['action'] ?? '') === 'deny') !== $allow);
 	$core = static fn (string $layer): array => array_filter(array_map('pfb_simulator_change_html', $changes($layer)), $some);
 	// Only pf's rules say what becomes of the connection when the tables of the lists change: another rule can stop it too, or theirs is not for it
-	$listed = static function () use ($allow, $answer, $firewall, $client, $changes, $core, $call): array {
+	$listed = static function () use ($allow, $sets, $firewall, $client, $changes, $core, $call): array {
 		if ($changes('ip') === [] || $client === '') {
 			return $core('ip');
 		}
-		$sets = array_filter(array_column($answer['segments'], NULL, 'id')['ip_lists']['details'][0]['sets'] ?? [], static fn (array $set): bool => $set['effect'] === 'blocks');
-		$tables = $allow ? array_column($sets, 'table')
+		$tables = $allow ? array_column(array_filter($sets, static fn (array $set): bool => $set['effect'] === 'blocks'), 'table')
 			: array_map(static fn (array $c): string => "pfB_{$c['group']}_" . (str_contains($c['entry'], ':') ? 'v6' : 'v4'), $changes('ip'));
 		$reply = isset($firewall[0]['packet']) ? $call('SimulateFirewall', $firewall[0]['packet'] + ['Tables' => (object) array_fill_keys($tables, !$allow)], NULL, 10) : [];
 		return in_array($reply['body']['Verdict'] ?? 0, $allow ? [1] : [2, 3], TRUE) ? $core('ip') : [];
