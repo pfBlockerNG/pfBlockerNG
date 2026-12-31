@@ -668,7 +668,7 @@ final class FeedPagesTest extends TestCase
 
 	public function testTheFeedsPageListsEachFeedOnce(): void
 	{
-		$this->assertStringContainsString('no feeds yet', pfb_feeds_rows_html('ipv4'));
+		$this->assertStringContainsString('No feeds yet', pfb_feeds_rows_html('ipv4'));
 		self::store([self::own(['name' => 'zeta<i>', 'url' => 'javascript:alert(1)']), self::typed(), self::own(['id' => self::OPEN, 'name' => 'Alpha', 'url' => 'https://former.example/']),
 			self::own(['id' => self::KEYED, 'name' => 'Beta'])],
 			['A' => [self::use(self::OPEN)], 'B' => [self::use(self::OPEN, ['state' => 'Disabled'])]]);
@@ -1306,6 +1306,26 @@ final class FeedPagesTest extends TestCase
 	private static function text(Dom\HTMLDocument $page): string
 	{
 		return (string) preg_replace('/\s+/', ' ', $page->body->textContent);
+	}
+
+	/** Issue #6676: what to do with a feed comes first, the search is a form of its own, and the settings of the catalog are last. */
+	public function testTheFeedsPageHasItsSectionsInOrder(): void
+	{
+		$page = self::page('feeds', ['type' => 'dnsbl']);
+		$titles = array_map(static fn($h): string => $h->textContent, iterator_to_array($page->querySelectorAll('h2')));
+		$this->assertSame(['Your Feeds', 'Search', 'Predefined Feeds', 'Feeds Catalog'], $titles);
+		$labels = array_map(static fn($l): string => $l->textContent, iterator_to_array($page->querySelectorAll('.pfb-finder label')));
+		$this->assertSame(['Name', 'Language', 'License', 'Commercial Use', 'Account', 'Sort by'], $labels);
+		foreach (['#pfb_catalog .pfb-finder [data-find]', '#pfb_catalog details', '#pfb_catalog [role=status] [data-similar][hidden]', '#pfb_catalog [role=status] [data-none][hidden]'] as $part) {
+			$this->assertNotNull($page->querySelector($part), $part);
+		}
+	}
+
+	/** Issue #6676: the note has the owner's words and markup. */
+	public function testTheNoteAboveThePredefinedFeeds(): void
+	{
+		$this->assertSame('Feeds on this page are categorized by what they block. <strong>Note:</strong> <em>pfBlockerNG</em> does not maintain the feeds themselves. '
+			. 'They are offered as-is and without guarantees. Use them at your own risk.', self::page('feeds', ['type' => 'ipv4'])->querySelector('.pfb-catalog-note')->innerHTML);
 	}
 
 	/** The live check of regular expressions has the length limit that is stored: the page can switch to them, whatever it was opened with. */

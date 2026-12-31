@@ -100,12 +100,30 @@ if ($over_http) {
 		</form>
 	</div>
 </div>
-<nav class="action-buttons">
-	<a class="btn btn-success btn-sm" id="addfeed" href="<?=htmlspecialchars(pfb_feed_url($gtype, '', 'download'))?>"><i class="fa-solid fa-plus icon-embed-btn" aria-hidden="true"></i><?=pfb_text_html('feeds.add')?></a>
-	<a class="btn btn-success btn-sm" id="addsource" href="<?=htmlspecialchars(pfb_feed_url($gtype, '', PFB_FEED_TYPED))?>"><i class="fa-solid fa-plus icon-embed-btn" aria-hidden="true"></i><?=pfb_text_html('feeds.add_source')?></a>
-</nav>
-<div class="infoblock">
+<div class="pfb-own-actions clearfix">
+	<nav class="action-buttons pull-right">
+		<a class="btn btn-success btn-sm" id="addfeed" href="<?=htmlspecialchars(pfb_feed_url($gtype, '', 'download'))?>"><i class="fa-solid fa-plus icon-embed-btn" aria-hidden="true"></i><?=pfb_text_html('feeds.add')?></a>
+		<a class="btn btn-success btn-sm" id="addsource" href="<?=htmlspecialchars(pfb_feed_url($gtype, '', PFB_FEED_TYPED))?>"><i class="fa-solid fa-plus icon-embed-btn" aria-hidden="true"></i><?=pfb_text_html('feeds.add_source')?></a>
+	</nav>
+	<div class="infoblock">
 <?php print_info_box('<p>' . pfb_text_html('feeds.help') . '</p><p>' . pfb_text_html('feeds.help.source') . '</p>', 'info', FALSE); ?>
+	</div>
+</div>
+<div id="pfb_catalog" data-locale="<?=htmlspecialchars(strtr((string) config_get_path('system/language', '') ?: 'en', '_', '-'))?>">
+<?=pfb_feeds_finder_html()?>
+	<div class="panel panel-default">
+		<div class="panel-heading"><h2 class="panel-title"><?=pfb_text_html('feeds.section.catalog')?></h2></div>
+		<div class="panel-body">
+			<p class="pfb-catalog-note"><?=pfb_text_html('feeds.catalog.note', [], array('package' => '<em>pfBlockerNG</em>'))?></p>
+			<div role="status">
+				<p class="pfb-status" data-similar hidden><?=pfb_text_html('feeds.find.similar')?></p>
+				<p class="pfb-status" data-none hidden><?=pfb_text_html('feeds.find.none')?></p>
+			</div>
+		</div>
+		<div class="list-group">
+<?=pfb_feeds_by_category_html($gtype)?>
+		</div>
+	</div>
 </div>
 <form action="/pfblockerng/pfblockerng_feeds.php?type=<?=$gtype?>" method="post" name="iform" id="iform" class="form-horizontal">
 <input type="hidden" name="type" id="type" value="<?=$gtype?>" />
@@ -125,7 +143,7 @@ $section->addInput(new Form_Select(
 	. '<li>' . pfb_text_html('feeds.catalog.updates.help.auto') . '</li>'
 	. '<li>' . pfb_text_html('feeds.catalog.updates.help.off') . '</li>'
 	. '</ul><p>' . pfb_text_html('feeds.catalog.updates.help.groups') . '</p></div>')
-->setWidth(3);
+->setWidth(5);
 
 $btn_save = new Form_Button(
 	'save_catalog',
@@ -142,24 +160,24 @@ print ($section);
 
 ?>
 </form>
-<div class="panel panel-default">
-	<div class="panel-heading"><h2 class="panel-title"><?=pfb_text_html('feeds.section.catalog')?></h2></div>
-	<div class="panel-body">
-		<p><?=pfb_text_html('feeds.catalog.help', array('count' => (string) count(pfb_catalog_offers($gtype))))?></p>
-		<p><?=pfb_text_html('common.warning')?> <?=pfb_text_html('feeds.catalog.warning')?></p>
-		<div id="pfb_catalog" data-locale="<?=htmlspecialchars(strtr((string) config_get_path('system/language', '') ?: 'en', '_', '-'))?>">
-<?=pfb_feeds_finder_html()?>
-<?=pfb_feeds_by_category_html($gtype)?>
-		</div>
-	</div>
-</div>
 <style>
-#pfb_feeds td.pfb-address { overflow-wrap: anywhere; }
-#pfb_catalog summary { cursor: pointer; display: list-item; padding: 6px 0; }
+#pfb_feeds td.pfb-address { min-width: 16em; overflow-wrap: anywhere; }
+.pfb-own-actions { margin: 10px 0 15px; }
+.pfb-own-actions .action-buttons { margin: 0 0 10px; }
+.pfb-own-actions > [id^="showinfo"] { margin-top: 5px; }
+.pfb-own-actions > [class^="infoblock"] { clear: both; }
+#pfb_catalog [hidden] { display: none; }
+#pfb_catalog .pfb-catalog-note { margin: 0; padding: 10px 15px; }
+#pfb_catalog .pfb-status { margin: 0 15px 10px; }
+#pfb_catalog details { padding: 0; }
+#pfb_catalog summary { cursor: pointer; display: list-item; padding: 10px 15px; }
+#pfb_catalog summary > [id^="showinfo"] { font-size: 16px !important; margin: 0 0 0 6px !important; vertical-align: -1px; }
+#pfb_catalog .pfb-cat-info { cursor: default; display: block; }
+#pfb_catalog .pfb-cat-info > .alert { display: block; margin: 8px 0 0; padding: 8px 12px; }
 #pfb_catalog .pfb-first { white-space: nowrap; }
+#pfb_catalog table i.fa-solid { font-size: 14px; }
 #pfb_catalog .fa-question { opacity: .67; }
-#pfb_catalog .pfb-notes { max-width: 75vw; white-space: pre-line; }
-#pfb_catalog .pfb-finder label { margin: 0 12px 8px 0; font-weight: normal; }
+#pfb_catalog .pfb-notes { max-width: 75vw; opacity: .78; overflow-wrap: break-word; white-space: pre-line; }
 </style>
 <?=pfb_js_asset('pfblockerng_feeds_catalog.js', '/usr/local/www/pfblockerng/pfblockerng_feeds_catalog.js')?>
 

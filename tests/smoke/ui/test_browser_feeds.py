@@ -199,8 +199,6 @@ def test_the_catalog_is_searched_sorted_and_filtered(browser_page: Page, webui: 
     expect(catalog.locator("[data-similar]")).to_be_visible()
     assert all("Firebog" in name for name in rows.evaluate_all("rows => rows.map(r => r.dataset.name)"))
     _shot(page, screenshot_dir, "feeds_catalog_similar")
-    found = "rows => String(new Set(rows.map(r => r.dataset.id)).size)"
-    expect(catalog.locator("[data-found] b")).to_have_text(rows.evaluate_all(found))
     find.fill("no such feed at all")
     expect(rows).to_have_count(0)
     expect(catalog.locator("[data-none]")).to_be_visible()
@@ -258,6 +256,34 @@ def test_the_catalog_is_searched_sorted_and_filtered(browser_page: Page, webui: 
     assert width < 390, f"a long note is {width}px wide on a phone"
     rows.get_by_role("img", name=re.compile("^Commercial use: ")).first.scroll_into_view_if_needed()
     _shot(page, screenshot_dir, "feeds_catalog_phone")
+
+
+def test_the_description_of_a_category_opens_from_its_info_button(
+    browser_page: Page, webui: WebUI, screenshot_dir: Path
+) -> None:
+    """Issue #6676: the button beside a category's name shows its description, and the category stays as it is."""
+    page = browser_page
+    _open(page, webui, f"{FEEDS_BASE}?type=ipv4")
+    catalog = page.locator("#pfb_catalog")
+    expect(catalog.locator('[data-filter="license"]')).to_be_visible()
+    expect(catalog.locator('[data-filter="languages"]')).to_be_hidden()  # no IP feed has a language
+    category = catalog.locator("details").first
+    button = category.locator("summary [id^=showinfo]")
+    description = category.locator("summary [role=note]")
+    expect(description).to_be_hidden()
+    for closed in (True, False):
+        button.click()
+        expect(description).to_be_visible()
+        description.click()
+        expect(description).to_be_visible()
+        expect(category.locator("tbody")).to_be_hidden() if closed else expect(
+            category.locator("tbody")
+        ).to_be_visible()
+        _shot(page, screenshot_dir, f"feeds_category_description_{'closed' if closed else 'open'}")
+        button.click()
+        expect(description).to_be_hidden()
+        category.locator("summary strong").click()
+    expect(category.locator("tbody")).to_be_hidden()
 
 
 def test_open_fails_on_a_full_page_whose_jquery_never_loads(browser_page: Page, webui: WebUI) -> None:

@@ -800,7 +800,7 @@ function pfb_feeds_rows_html(string $gtype): string {
 				($feed['credential'] ?? '') !== '' => htmlspecialchars((string) ($feed['url'] ?? '')),	// the browser would ask for it without the account
 				default                        => pfb_feed_address_html((string) ($feed['url'] ?? '')),
 			} . '</td><td>' . htmlspecialchars($frequency) . "{$state}</td><td>"
-			. (implode(', ', pfb_feed_use_links($gtype, $uses)) ?: pfb_text_html('feeds.unused')) . '</td><td><a class="btn btn-xs btn-info" href="'
+			. (implode(', ', pfb_feed_use_links($gtype, $uses)) ?: pfb_text_html('feeds.unused')) . '</td><td class="text-nowrap"><a class="btn btn-xs btn-info" href="'
 			. htmlspecialchars(pfb_feed_url($gtype, $feed['id'])) . '" aria-label="' . pfb_text_html('feeds.edit.label', ['name' => (string) ($feed['name'] ?? '')])
 			. '"><i class="fa-solid fa-pencil icon-embed-btn" aria-hidden="true"></i>' . pfb_text_html('common.edit') . "</a>{$delete}</td></tr>\n";
 	}
@@ -933,7 +933,7 @@ function pfb_feed_offer_html(string $gtype, array $feed, array $names, array $gr
 		. ($feed['register'] === '' ? '' : ' ' . pfb_feed_link_html($feed['register'], ltrim($label('info', pfb_text_html('feeds.account')))))
 		. ($languages === [] ? '' : $label('default', htmlspecialchars(implode(', ', $languages))))
 		. (isset($feed['donate']) ? ' ' . pfb_feed_link_html($feed['donate'], '<i class="fa-solid fa-cart-plus" role="img" aria-label="' . pfb_text_html('feeds.catalog.donate') . '" title="' . pfb_text_html('feeds.catalog.donate') . '"></i>') : '')
-		. ($notes === [] ? '' : '<div class="small text-muted pfb-notes">' . htmlspecialchars(implode("\n", $notes)) . '</div>')
+		. ($notes === [] ? '' : '<div class="small pfb-notes">' . htmlspecialchars(implode("\n", $notes)) . '</div>')
 		. '</td><td>' . (isset($feed['credential']) ? htmlspecialchars($feed['header']) : pfb_feed_link_html($feed['url'], htmlspecialchars($feed['header']))) . '</td><td>' . pfb_feed_method_html($feed['method'] ?? '') . '</td><td>' . pfb_feed_updates_html($feed['update_frequency'] ?? '')
 		. '</td><td class="pfb-first">' . match (TRUE) { $first === '' => pfb_feed_unknown_html(), isset($feed['first_published_url']) => pfb_feed_link_html($feed['first_published_url'], $first), default => $first }
 		. '</td><td>' . pfb_feed_license_html($feed) . '</td><td class="text-center">' . pfb_feed_commercial_html($feed) . '</td><td>'
@@ -946,18 +946,21 @@ function pfb_feed_offer_html(string $gtype, array $feed, array $names, array $gr
  * feeds on the page to their choices.
  */
 function pfb_feeds_finder_html(): string {
-	$select = static function (string $attribute, string $label, array $choices): string {
-		$options = array_map(static fn(string $value, string $text): string => "<option value=\"{$value}\">{$text}</option>", array_keys($choices), $choices);
-		return "<label>{$label} <select class=\"form-control input-sm\" {$attribute}>" . implode($options) . '</select></label>';
-	};
-	$any = ['' => pfb_text_html('feeds.filter.any')];
-	return '<div class="form-inline pfb-finder" hidden><label>' . pfb_text_html('feeds.find.label') . ' <input type="search" class="form-control input-sm" data-find /></label>'
-		. $select('data-sort', pfb_text_html('feeds.sort.label'), ['name' => pfb_text_html('feeds.sort.name'), 'first' => pfb_text_html('feeds.sort.first')])
-		. $select('data-filter="languages"', pfb_text_html('feeds.filter.language'), $any)
-		. $select('data-filter="license"', pfb_text_html('feeds.license.label'), $any + ['custom' => pfb_text_html('feeds.license.custom'), 'unknown' => pfb_text_html('feeds.unknown')])
-		. $select('data-filter="commercial"', pfb_text_html('feeds.filter.commercial'), $any + ['yes' => pfb_text_html('feeds.filter.commercial.yes'), 'no' => pfb_text_html('feeds.filter.commercial.no'), 'unknown' => pfb_text_html('feeds.unknown')])
-		. $select('data-filter="account"', pfb_text_html('feeds.filter.account'), $any + ['no' => pfb_text_html('feeds.filter.account.no'), 'yes' => pfb_text_html('feeds.filter.account.yes')])
-		. '<p role="status"><span data-similar hidden>' . pfb_text_html('feeds.find.similar') . ' </span><span data-found hidden>' . pfb_text_html('feeds.find.found') . ' <b></b></span><span data-none hidden>' . pfb_text_html('feeds.find.none') . '</span></p></div>';
+	$any = ['' => pfb_text('feeds.filter.any')];
+	$unknown = ['unknown' => pfb_text('feeds.unknown')];
+	$section = new Form_Section(pfb_text('feeds.section.search'));
+	$section->addInput(new Form_Input('pfb_find', pfb_text('feed.name.label'), 'search', NULL, ['data-find' => '']))->setWidth(5);
+	foreach ([
+		['languages', pfb_text('feeds.filter.language'), $any],
+		['license', pfb_text('feeds.license.label'), $any + ['custom' => pfb_text('feeds.license.custom')] + $unknown],
+		['commercial', pfb_text('feeds.filter.commercial'), $any + ['yes' => pfb_text('feeds.filter.commercial.yes'), 'no' => pfb_text('feeds.filter.commercial.no')] + $unknown],
+		['account', pfb_text('feeds.filter.account'), $any + ['no' => pfb_text('feeds.filter.account.no'), 'yes' => pfb_text('feeds.filter.account.yes')]],
+	] as [$fact, $label, $choices]) {
+		$section->addInput(new Form_Select("pfb_find_{$fact}", $label, '', $choices))->setAttribute('data-filter', $fact)->setWidth(5);
+	}
+	$section->addInput(new Form_Select('pfb_find_sort', pfb_text('feeds.sort.label'), 'name', ['name' => pfb_text('feeds.sort.name'), 'first' => pfb_text('feeds.sort.first')]))
+		->setAttribute('data-sort', '')->setWidth(5);
+	return "<div class=\"form-horizontal pfb-finder\" hidden>{$section}</div>";
 }
 
 /** The feeds that the catalog offers for $gtype, by what they block: a feed is in each of its categories (issue #6106). */
@@ -974,11 +977,11 @@ function pfb_feeds_by_category_html(string $gtype): string {
 		if ($feeds === []) {
 			continue;
 		}
-		$html .= '<details><summary><strong>' . htmlspecialchars($category['label'] ?? '') . '</strong> <span class="badge pfb-count">' . count($feeds) . '</span></summary><p>'
-			. htmlspecialchars($category['description'] ?? '') . "</p><div class=\"table-responsive\"><table class=\"table table-striped table-hover table-condensed\"><thead><tr>{$head}</tr></thead><tbody>\n"
+		$html .= '<details class="list-group-item"><summary><strong>' . htmlspecialchars($category['label'] ?? '') . '</strong> <span class="badge pfb-count">' . count($feeds)
+			. '</span><span class="infoblock pfb-cat-info"><span class="alert alert-info" role="note">' . htmlspecialchars($category['description'] ?? '') . "</span></span></summary><div class=\"table-responsive\"><table class=\"table table-striped table-hover table-condensed\"><thead><tr>{$head}</tr></thead><tbody>\n"
 			. implode(array_map(static fn(array $feed): string => pfb_feed_offer_html($gtype, $feed, $names, $groups, $category['id']), $feeds)) . "</tbody></table></div></details>\n";
 	}
-	return $html === '' ? '<p>' . pfb_text_html('feeds.catalog.none') . '</p>' : $html;
+	return $html === '' ? '<p class="list-group-item">' . pfb_text_html('feeds.catalog.none') . '</p>' : $html;
 }
 
 /**

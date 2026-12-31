@@ -2354,7 +2354,16 @@ if (!class_exists('Form_Input', FALSE)) {
 		public function __toString(): string
 		{
 			return '<input name="' . htmlspecialchars($this->name) . '" id="' . htmlspecialchars($this->name) . '" type="' . htmlspecialchars($this->type)
-				. '" value="' . htmlspecialchars((string) $this->value) . '"/>';
+				. '" value="' . htmlspecialchars((string) $this->value) . '"' . $this->dataAttributes() . '/>';
+		}
+
+		protected function dataAttributes(): string
+		{
+			$html = '';
+			foreach ($this->attributes as $key => $value) {
+				$html .= str_starts_with($key, 'data-') && $value !== NULL ? " {$key}=\"" . htmlspecialchars((string) $value) . '"' : '';
+			}
+			return $html;
 		}
 	}
 }
@@ -2368,11 +2377,6 @@ if (!class_exists('Form_Select', FALSE)) {
 			parent::__construct($multiple ? "{$name}[]" : $name, $title);
 		}
 
-		public function setAttribute(string $key, mixed $value = NULL): static
-		{
-			return $this;
-		}
-
 		public function __toString(): string
 		{
 			$options = '';
@@ -2381,7 +2385,7 @@ if (!class_exists('Form_Select', FALSE)) {
 				$options .= '<option value="' . htmlspecialchars((string) $value) . '"' . ($selected ? ' selected' : '') . '>'
 					. htmlspecialchars((string) $name) . '</option>';
 			}
-			return '<select name="' . htmlspecialchars($this->name) . "\">{$options}</select>";
+			return '<select name="' . htmlspecialchars($this->name) . "\"{$this->dataAttributes()}>{$options}</select>";
 		}
 	}
 }

@@ -78,7 +78,7 @@ final class FeedsByCategoryTest extends TestCase
 		$found = [];
 		$page = self::page();
 		foreach ($page->querySelectorAll('details') as $category) {
-			$found[$category->querySelector('summary strong')->textContent] = [$category->querySelector('.pfb-count')->textContent, $category->querySelector('p')->textContent,
+			$found[$category->querySelector('summary strong')->textContent] = [$category->querySelector('.pfb-count')->textContent, $category->querySelector('summary > .infoblock')->textContent,
 				array_map(static fn($r): string => $r->getAttribute('data-name'), iterator_to_array($category->querySelectorAll('tbody tr')))];
 		}
 		$this->assertSame(['Attackers' => ['2', 'They attack.', ['Full <list> Full', 'Full <list> Full_30d']],
@@ -89,7 +89,7 @@ final class FeedsByCategoryTest extends TestCase
 	public function testAFeedShowsItsFactsAndAnAlternativeHasThoseOfItsFeed(): void
 	{
 		[$full, $other] = iterator_to_array(self::page()->querySelectorAll('tbody tr'));
-		$this->assertSame(['Full <list> Experimental Norwegian Bokmål, DanishNot proven yet. D This feed uses the Pre-process Script ip_pre_pfB_Full.star. Already included in: Bare', 'Full', 'Honeypots',
+		$this->assertSame(['Full <list> Experimental Norwegian Bokmål, DanishNot proven yet. D Pre-process Script: ip_pre_pfB_Full.star Already included in: Bare', 'Full', 'Honeypots',
 			'Every 30 minutes', 'ca. 2010', "Provider's own terms", '', '', ''], self::cells($full));
 		$this->assertSame(['Full <list> Alternative Account needed Norwegian Bokmål, DanishNot proven yet. D', 'Full_30d', 'Honeypots', 'Every 30 minutes', 'ca. 2010', "Provider's own terms", '', '', ''], self::cells($other));
 		$facts = ['data-first' => 'ca. 2010', 'data-license' => 'custom', 'data-commercial' => 'yes', 'data-languages' => 'nb da'];
@@ -120,7 +120,7 @@ final class FeedsByCategoryTest extends TestCase
 	public function testCommercialUseIsAnIconInAColumnOfItsOwn(): void
 	{
 		$headings = array_map(static fn($h): string => $h->textContent, iterator_to_array(self::page()->querySelector('thead')->querySelectorAll('th')));
-		$this->assertSame(['Update frequency', 'First Published', 'License', 'Commercial use'], array_slice($headings, 3, 4));
+		$this->assertSame(['Update Frequency', 'First Published', 'License', 'Commercial Use'], array_slice($headings, 3, 4));
 		$rows = self::page()->querySelectorAll('tbody tr');
 		$this->assertCount(count($headings), $rows->item(0)->querySelectorAll('td'));
 		$this->assertStringContainsString('fa-check ', $rows->item(0)->querySelectorAll('td')->item(6)->innerHTML);
@@ -149,7 +149,7 @@ final class FeedsByCategoryTest extends TestCase
 
 	public function testTheCategoriesAreInTheLanguageOfTheInterfaceAndATypeCanHaveNone(): void
 	{
-		$this->assertStringContainsString('no feeds of this type', pfb_feeds_by_category_html('dnsbl'));
+		$this->assertStringContainsString('No predefined feeds', pfb_feeds_by_category_html('dnsbl'));
 		config_set_path('system/language', 'fr');
 		$this->assertSame('Attaquants', self::page()->querySelector('summary strong')->textContent);
 	}
@@ -185,13 +185,13 @@ final class FeedsByCategoryTest extends TestCase
 		$page = self::page();
 		$this->assertCount(0, $page->querySelectorAll('b'));
 		$this->assertSame($evil, $page->querySelector('summary strong')->textContent);
-		$this->assertSame($evil, $page->querySelector('details > p')->textContent);
+		$this->assertSame($evil, $page->querySelector('summary > .infoblock')->textContent);
 		foreach ($page->querySelectorAll('tbody tr') as $row) {
 			$this->assertSame(["{$evil} Bare", $evil, $evil, $evil], array_map(static fn(string $n): ?string => $row->getAttribute("data-{$n}"), ['name', 'first', 'license', 'commercial']));
 			$this->assertStringStartsWith("{$evil}\n", $row->querySelector('.pfb-notes')->textContent);
 			$this->assertStringStartsWith($evil, $row->querySelector('.pfb-first')->textContent);
 		}
-		$this->assertNotNull($page->querySelector('a[href="https://bare.example/give?a&b"] i[aria-label="Open the donation page"]'));
+		$this->assertNotNull($page->querySelector('a[href="https://bare.example/give?a&b"] i[aria-label="Donate"]'));
 	}
 
 	/** What pfblockerng_feeds_catalog.js looks for: it filters by the data attributes of the rows, and a filter's first choice changes nothing. */
@@ -207,7 +207,7 @@ final class FeedsByCategoryTest extends TestCase
 		}
 		$this->assertSame(['languages' => [''], 'license' => ['', 'custom', 'unknown'], 'commercial' => ['', 'yes', 'no', 'unknown'], 'account' => ['', 'no', 'yes']], $options);
 		$this->assertSame(['name', 'first'], array_map(static fn($o): string => $o->getAttribute('value'), iterator_to_array($finder->querySelectorAll('select[data-sort] option'))));
-		foreach (['.pfb-finder[hidden]', 'input[data-find]', '[role=status] [data-similar][hidden]', '[role=status] [data-none][hidden]', '[role=status] [data-found][hidden] b'] as $part) {
+		foreach (['.pfb-finder[hidden]', 'input[type=search][data-find]'] as $part) {
 			$this->assertNotNull($finder->querySelector($part), $part);
 		}
 	}
