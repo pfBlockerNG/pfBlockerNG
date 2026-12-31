@@ -95,6 +95,10 @@ pfb_print_pending_changes_box();
 if (!$input_errors && isset($_GET['saved'])) {
 	print_info_box(pfb_text_html('group.saved'), 'success');
 }
+$pfb_alias_warnings = $gtype === 'dnsbl' ? array() : pfb_custom_alias_warnings((string) ($stored['action'] ?? ''), $stored, array($gtype === 'ipv6' ? '_v6' : '_v4'));	// issue #6588
+foreach (pfb_custom_alias_boxes($pfb_alias_warnings) as $pfb_box_class => $pfb_box_html) {
+	print_info_box($pfb_box_html, $pfb_box_class);
+}
 
 if (($prefill ?? NULL) !== NULL && $text('act') === 'add') {
 	echo pfb_group_add_to_html($gtype, $text('atype'), $text('category'), $groups, $rowid);
@@ -257,7 +261,8 @@ if ($gtype !== 'dnsbl') {
 		),
 	) as $advmode => $texts) {
 
-		$section = new Form_Section($texts['title'], "adv{$advmode}boundsettings", COLLAPSIBLE|SEC_CLOSED);
+		$section = new Form_Section($texts['title'], "adv{$advmode}boundsettings",
+			COLLAPSIBLE | (in_array($advmode, array_column($pfb_alias_warnings, 'dir'), TRUE) ? SEC_OPEN : SEC_CLOSED));	// open where a warning leads (issue #6588)
 		$section->addInput(new Form_StaticText(
 			NULL,
 			$texts['help']));
@@ -314,7 +319,8 @@ if ($gtype !== 'dnsbl') {
 			$pconfig['aliasaddr_' . $advmode]
 		))->sethelp('<a target="_blank" rel="noopener noreferrer" href="/firewall_aliases.php?tab=ip">' . pfb_text_html('rules.advanced.aliases') . '</a><br />'
 			. pfb_text_html('rules.advanced.address.help') . '<br />'
-			. $texts['address_help'])
+			. $texts['address_help']
+			. pfb_custom_alias_field_warning(array($gtype === 'ipv6' ? '_v6' : '_v4')))	// issue #6588
 		  ->setWidth(8);
 		$section->add($group);
 

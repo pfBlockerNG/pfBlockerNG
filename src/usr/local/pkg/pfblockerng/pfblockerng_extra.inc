@@ -3700,6 +3700,111 @@ function pfb_permit_inbound_errors(string $action, array $group): array {
 }
 
 /**
+ * Issue #6588: the IP families ('_v4', '_v6') that the host or network alias $alias holds an address of. NULL when its content is not
+ * known before it loads: a URL alias, a host name among its members, or no such alias. An empty alias holds none.
+ *
+ * @return list<string>|null
+ */
+function pfb_alias_families(string $alias): ?array {
+	if (!in_array(pfb_alias_type($alias), ['host', 'network'], TRUE)) {
+		return NULL;
+	}
+	$addresses = [];
+	foreach (config_get_path('aliases/alias', []) as $stored) {	// only what holds its content: a nested URL alias stays a member that is no address
+		if (is_array($stored) && in_array($stored['type'] ?? '', ['host', 'network'], TRUE) && isset($stored['name'])) {
+			$addresses[$stored['name']] = (string) ($stored['address'] ?? '');
+		}
+	}
+	$found = pfb_alias_members($alias, $addresses);
+	if ($found['other'] !== []) {	// a host name, a URL alias, or what pfSense does not store in an alias
+		return NULL;
+	}
+	$families = [];
+	foreach ([...$found['hosts'], ...$found['subnets']] as $member) {
+		$families[is_ipaddrv6(explode('/', $member)[0]) ? '_v6' : '_v4'] = TRUE;
+	}
+	return array_keys($families);
+}
+
+/**
+ * Issue #6588: what the editor says about the custom aliases of $group, whose $action writes rules for $families. Invert means every
+ * address not in the alias, and pf writes one rule per IP family, so an inverted alias without an address of a family matches every
+ * address of that family, and a plain one matches none. pfSense can change an alias at any time, so nothing is refused: a Permit or a
+ * Match with an inverted alias is always warned about, and what the alias lacks now is said beside it.
+ *
+ * @param array<string, mixed> $group
+ * @param list<string> $families
+ * @return list<array{level: string, dir: string, text: string}> the box ('danger' for a Permit that is open now, else 'warning'), the side ('in', 'out'), the plain text
+ */
+function pfb_custom_alias_warnings(string $action, array $group, array $families): array {
+	[$kind, $side] = explode('_', $action, 2) + ['', ''];
+	$texts = [];
+	if (!in_array($kind, ['Permit', 'Deny', 'Match'], TRUE)) {
+		return $texts;
+	}
+	foreach (['in' => 'Inbound', 'out' => 'Outbound'] as $dir => $name) {
+		$alias = $group["aliasaddr_{$dir}"] ?? '';
+		if (!in_array($side, [$name, 'Both'], TRUE) || !is_string($alias) || $alias === '' || !pfb_dnsbl_toggle_enabled($group["autoaddr_{$dir}"] ?? '')) {
+			continue;
+		}
+		$inverted = pfb_dnsbl_toggle_enabled($group["autonot_{$dir}"] ?? '');
+		$field = $dir === 'in' ? pfb_text('rules.advanced.in.address.label') : pfb_text('rules.advanced.out.address.label');
+		$ip = static fn(string $family): string => $family === '_v6' ? 'IPv6' : 'IPv4';
+		foreach ($inverted && $kind !== 'Deny' ? $families : [] as $family) {
+			$texts[] = ['level' => 'warning', 'dir' => $dir, 'text' => pfb_text('rules.custom_alias.warning.standing', ['alias' => $alias, 'field' => $field, 'family' => $ip($family)])];
+		}
+		foreach (array_diff($families, pfb_alias_families($alias) ?? $families) as $family) {
+			$texts[] = ['level' => $inverted && $kind === 'Permit' ? 'danger' : 'warning', 'dir' => $dir, 'text' => match (TRUE) {
+				!$inverted => pfb_text('rules.custom_alias.warning.never_matches', ['alias' => $alias, 'field' => $field, 'family' => $ip($family)]),
+				$kind === 'Deny' => pfb_text('rules.custom_alias.warning.inverted_deny', ['alias' => $alias, 'field' => $field, 'family' => $ip($family)]),
+				$kind === 'Match' => pfb_text('rules.custom_alias.warning.inverted_match', ['alias' => $alias, 'field' => $field, 'family' => $ip($family)]),
+				default => pfb_text('rules.custom_alias.warning.inverted_permit', ['alias' => $alias, 'field' => $field, 'family' => $ip($family)]),
+			}];
+		}
+	}
+	return $texts;
+}
+
+/**
+ * Issue #6588: the boxes for pfb_custom_alias_warnings(): what is open now first, one box for each level, one line for each text,
+ * and each line leads to its field.
+ *
+ * @param list<array{level: string, dir: string, text: string}> $warnings
+ * @return array<string, string> the class of print_info_box() => its HTML
+ */
+function pfb_custom_alias_boxes(array $warnings): array {
+	$boxes = [];
+	foreach ($warnings as $warning) {
+		$label = $warning['dir'] === 'in' ? pfb_text('rules.advanced.in.address.label') : pfb_text('rules.advanced.out.address.label');
+		$boxes[$warning['level']][] = htmlspecialchars($warning['text']) . ' <a href="#aliasaddr_' . $warning['dir'] . '">'
+			. pfb_text_html('rules.custom_alias.warning.show_field', ['field' => $label]) . '</a>';
+	}
+	ksort($boxes);	// 'danger' before 'warning'
+	return array_map(static fn(array $lines): string => implode('<br />', $lines), $boxes);
+}
+
+/**
+ * Issue #6588: the warning beside a custom address field, shown always: what a rule does when the alias has no address of its
+ * family, for each IP family of $families ('_v4', '_v6'), then what pfBlockerNG cannot check.
+ *
+ * @param list<string> $families
+ * @return string HTML that follows the help of the field
+ */
+function pfb_custom_alias_field_warning(array $families): string {
+	$html = '';
+	foreach ($families as $family) {
+		$html .= '<br /><span class="text-danger">' . pfb_text_html('common.warning') . '</span> '
+			. pfb_text_html('rules.advanced.address.help.warning', ['family' => $family === '_v6' ? 'IPv6' : 'IPv4']);
+	}
+	return $html . '<br />' . pfb_text_html('rules.advanced.address.help.unchecked');
+}
+
+/** The IP families a continent with the settings $row writes rules for: those it has a country of. @param array<string, mixed> $row @return list<string> */
+function pfb_geoip_families(array $row): array {
+	return array_keys(array_filter(['_v4' => $row['countries4'] ?? '', '_v6' => $row['countries6'] ?? '']));
+}
+
+/**
  * What is wrong with the firewall rules that a continent's settings $new ask for: the posted editor, or the stored settings with another action.
  *
  * @param array<string, mixed> $new
