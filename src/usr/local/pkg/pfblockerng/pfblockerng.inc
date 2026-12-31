@@ -17142,6 +17142,15 @@ function pfb_firewall_rule($action, $pfb_alias, $vtype, $pfb_log, $agateway_in='
 	$rule = array();
 	$rule_out = NULL;
 
+	// issue #6588: pfSense can change the alias between two views of the editor, so each Update says what the rule does with the alias as it is
+	foreach (array('Inbound' => array($adest_in, $anot_in, 'Custom Destination Address'), 'Outbound' => array($asrc_out, $anot_out, 'Custom Source Address')) as $side => list($custom, $not, $field)) {
+		if (!empty($custom) && preg_match("/^(Permit|Deny|Match)_({$side}|Both)$/", (string) $action, $kind) && !in_array($vtype, pfb_alias_families((string) $custom) ?? array($vtype), TRUE)) {
+			$ip = $vtype == '_v6' ? 'IPv6' : 'IPv4';
+			pfb_logger("\n[ {$pfb_alias} ] {$field} alias [ {$custom} ] has no {$ip} address: the "
+				. ($not == 'on' ? "{$kind[1]} rule applies to every {$ip} address" : "{$ip} rule has no effect") . "\n", 1);
+		}
+	}
+
 	// issue #3382: a floating rule matches on the interface traffic ENTERS, so every floating
 	// auto-rule is direction 'in', outbound ones included (a floating 'out' never saw client egress).
 	switch ($action) {

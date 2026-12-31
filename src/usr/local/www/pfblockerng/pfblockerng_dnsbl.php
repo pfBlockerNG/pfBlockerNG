@@ -2420,6 +2420,10 @@ if ($input_errors) {
 
 pfb_display_dns_tabs('dnsbl');
 pfb_print_pending_changes_box();
+$pfb_alias_warnings = $input_errors ? array() : pfb_custom_alias_warnings((string) $pconfig['action'], $pconfig, array('_v4', '_v6'));	// issue #6588: the stored settings, not a refused post
+foreach (pfb_custom_alias_boxes($pfb_alias_warnings) as $pfb_box_class => $pfb_box_html) {
+	print_info_box($pfb_box_html, $pfb_box_class);
+}
 
 if (isset($_REQUEST['savemsg'])) {
 	$savemsg = htmlspecialchars($_REQUEST['savemsg']);
@@ -3173,7 +3177,8 @@ foreach (array('in', 'out') as $advmode) {
 	$inbound = $advmode === 'in';
 
 	$section = new Form_Section(pfb_text('dnsbl.ips.advanced.section', ['title' => $inbound ? pfb_text('rules.advanced.in.title') : pfb_text('rules.advanced.out.title')]),
-		"adv{$advmode}boundsettings", COLLAPSIBLE|SEC_CLOSED);
+		"adv{$advmode}boundsettings",
+		COLLAPSIBLE | (in_array($advmode, array_column($pfb_alias_warnings, 'dir'), TRUE) ? SEC_OPEN : SEC_CLOSED));	// open where a warning leads (issue #6588)
 	$section->addInput(new Form_StaticText(
 		null,
 		pfb_text_html('dnsbl.ips.advanced.help') . '<br />'
@@ -3243,6 +3248,7 @@ foreach (array('in', 'out') as $advmode) {
 	))->sethelp('<a target="_blank" rel="noopener noreferrer" href="/firewall_aliases.php?tab=ip">' . pfb_text_html('rules.advanced.aliases') . '</a><br />'
 		. pfb_text_html('rules.advanced.address.help') . '<br />'
 		. ($inbound ? pfb_text_html('rules.advanced.in.address.help.invert') : pfb_text_html('rules.advanced.out.address.help.invert'))
+		. pfb_custom_alias_field_warning(array('_v4', '_v6'))	// issue #6588
 	)->setWidth(8)
 	 ->addClass('dnsbl_ip');
 	$section->add($group);

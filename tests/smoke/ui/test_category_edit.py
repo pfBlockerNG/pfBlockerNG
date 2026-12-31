@@ -335,6 +335,118 @@ def test_no_aaaa_is_an_action_of_a_custom_source_alone(webui: WebUI, smoke_vm: h
         _drop_feeds(vm, "dnsbl", "smknoaaaa_typed")
 
 
+def _store(vm: helpers.SmokeVM, path: str, value: Any) -> None:
+    """Write ``value`` at ``path`` of the configuration; None takes the path away, as a test found it."""
+    stored = helpers._php_str(json.dumps(value))
+    snippet = f"config_set_path({helpers._php_str(path)}, json_decode({stored}, TRUE));\n"
+    if value is None:
+        snippet = f"config_del_path({helpers._php_str(path)});\n"
+    snippet += "write_config('pfBlockerNG smoke: rule settings');\necho 'OK';"
+    assert "OK" in helpers.php_eval(vm, snippet, timeout=SAVE_TIMEOUT).stdout
+
+
+STANDING = "Invert is on for"  # the warning that depends on the settings only (issue #6588)
+
+
+def test_an_inverted_alias_without_the_groups_family(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """Issue #6588: "not in the alias" is every IPv6 address when the alias holds IPv4 only, and the editor says so.
+
+    Given: a network alias of IPv4 addresses, a port alias and a free place for an IPv6 group
+    When:  the group is saved with that alias as an inverted Custom Destination, as Permit Inbound, then as Deny Inbound
+    Then:  both are stored; the permit's editor shows the standing warning and what the rule permits now, the deny's
+           editor what it blocks, and the field carries its warning either way
+    """
+    vm = smoke_vm
+    rowid = _free_rowid(vm, CFG_IPV6)
+    rules = {"autoproto_in": "tcp", "autoaddr_in": "on", "aliasaddr_in": "smkinvnet", "autonot_in": "on"}
+    rules |= {"autoports_in": "on", "aliasports_in": "smkinvport"}
+    try:
+        _mk_alias(vm, "smkinvnet", "network", "192.0.2.0/24")
+        _mk_alias(vm, "smkinvport", "port", "443")
+        permit = _ip_payload("ipv6", rowid, "smkinv", action="Permit_Inbound", **rules)
+        _post_form(webui, permit)
+        assert _stored(vm, f"{CFG_IPV6}/{rowid}")["action"] == "Permit_Inbound"
+        shown = webui.get(CATEGORY_PAGE, params={"type": "ipv6", "rowid": str(rowid)}).text
+        assert STANDING in shown
+        danger = re.search(r'<div class="alert alert-danger[^>]*>(.*?)</div>', shown, re.S)
+        assert danger and "the Permit rule applies to every IPv6 address" in danger.group(1), "what is open now is red"
+        assert STANDING not in danger.group(1)
+        assert shown.count('href="#aliasaddr_in"') == 2 and 'id="aliasaddr_in"' in shown, "each line leads to its field"
+        assert "cannot check the addresses of a URL" in shown
+        assert "If the alias has no IPv6 address" in shown and "If the alias has no IPv4 address" not in shown
+        assert re.search(r'id="advinboundsettings_panel-body" class="[^"]*\bcollapse in\b', shown), "open"
+        assert re.search(r'id="advoutboundsettings_panel-body" class="[^"]*\bcollapse(?! in\b)', shown), "closed"
+        assert not body_has_php_error(shown)
+
+        _post_form(webui, permit | {"action": "Deny_Inbound"})
+        assert _stored(vm, f"{CFG_IPV6}/{rowid}")["action"] == "Deny_Inbound"
+        shown = webui.get(CATEGORY_PAGE, params={"type": "ipv6", "rowid": str(rowid)}).text
+        assert "the Deny rule applies to every IPv6 address" in shown
+        assert STANDING not in shown
+        assert not body_has_php_error(shown)
+    finally:
+        _del_rowid(vm, CFG_IPV6, rowid)
+        _rm_alias(vm, "smkinvnet")
+        _rm_alias(vm, "smkinvport")
+
+
+def test_a_continent_warns_about_an_inverted_alias_without_a_family(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """Issue #6588: the continent editor says what a stored rule does with an alias of IPv4 addresses only.
+
+    Given: Africa stored with a country of each family, Deny Inbound and an inverted Custom Destination of IPv4 only
+    When:  its page is opened, and again once the alias is not inverted
+    Then:  the page says that the Deny rule applies to every IPv6 address, then that the IPv6 rule has no effect
+    """
+    vm = smoke_vm
+    path = "installedpackages/pfblockerngafrica/config/0"
+    before = _stored(vm, path)
+    row = {"action": "Deny_Inbound", "countries4": "DZ", "countries6": "DZ", "autoproto_in": "tcp", "autoaddr_in": "on"}
+    row |= {"aliasaddr_in": "smkinvnet", "autonot_in": "on"}
+    try:
+        _mk_alias(vm, "smkinvnet", "network", "192.0.2.0/24")
+        _store(vm, path, row)
+        shown = webui.get("/pfblockerng/pfblockerng_Africa.php").text
+        assert "the Deny rule applies to every IPv6 address" in shown
+        assert "cannot check the addresses of a URL" in shown
+        assert not body_has_php_error(shown)
+
+        _store(vm, path, row | {"autonot_in": ""})
+        shown = webui.get("/pfblockerng/pfblockerng_Africa.php").text
+        assert "the Deny rule applies to every" not in shown
+        note = re.search(r'<div class="alert alert-info[^>]*>(?:(?!</div>).)*the IPv6 rule has no effect', shown, re.S)
+        assert note, "a rule without effect is a note, not a warning"
+    finally:
+        _store(vm, path, before)
+        _rm_alias(vm, "smkinvnet")
+
+
+def test_the_dnsbl_page_warns_about_an_inverted_alias_without_a_family(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """Issue #6588: the rules of the DNSBL IPs take both families, so the DNSBL page warns as the editors do.
+
+    Given: the DNSBL settings stored with Deny Both, the widest action of that page, and an inverted Custom Source
+           of IPv4 addresses only
+    When:  the DNSBL page is opened
+    Then:  it shows what the IPv6 rule blocks now, with a link to the field, and the warning at the field
+    """
+    vm = smoke_vm
+    path = "installedpackages/pfblockerngdnsblsettings/config/0"
+    before = _stored(vm, path)
+    rules = {"action": "Deny_Both", "autoaddr_out": "on", "aliasaddr_out": "smkinvnet", "autonot_out": "on"}
+    try:
+        _mk_alias(vm, "smkinvnet", "network", "192.0.2.0/24")
+        _store(vm, path, (before or {}) | rules)
+        shown = webui.get("/pfblockerng/pfblockerng_dnsbl.php").text
+        assert "the Deny rule applies to every IPv6 address" in shown
+        assert "the Deny rule applies to every IPv4 address" not in shown
+        assert STANDING not in shown  # a Deny can only block more
+        assert 'href="#aliasaddr_out"' in shown
+        assert "cannot check the addresses of a URL" in shown
+        assert not body_has_php_error(shown)
+    finally:
+        _store(vm, path, before)
+        _rm_alias(vm, "smkinvnet")
+
+
 def test_a_refused_group_is_shown_as_it_was_posted(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
     """A name that no group can have stops the save: nothing is stored, neither the group nor its new source."""
     vm = smoke_vm
