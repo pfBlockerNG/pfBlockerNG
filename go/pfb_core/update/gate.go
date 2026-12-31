@@ -158,9 +158,9 @@ func New(logPath string, run RunFunc, done func(Request, Result, error)) *Gate {
 }
 
 // Hold runs fn under the admission an Update takes (issue #4264): what fn writes, the resource store an Update writes too,
-// has one writer at a time. It returns at once, without running fn: ErrHeld during another Hold, ErrRunning while an Update runs
-// or is the next one after a Hold that ended, ErrStopped after Stop, and the lease's error when that cannot be taken. Otherwise it
-// returns fn's error, and an Update may start once it returns.
+// has one writer at a time. It returns without running fn: ErrHeld during another Hold, ErrRunning while an Update runs
+// or is the next one after a Hold that ended, ErrStopped after Stop, and the lease's error when that cannot be taken,
+// which Admit may wait a moment for. Otherwise it returns fn's error, and an Update may start once it returns.
 // A finished Update that awaits recovery does not stop it: recovery writes no resource.
 func (g *Gate) Hold(fn func() error) error {
 	g.mu.Lock()

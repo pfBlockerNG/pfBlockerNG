@@ -1,4 +1,4 @@
-// Package reason says why a setting is refused or left out, for a person (Message) and for a program that shows its own text
+// Package reason says why Core refuses a setting or a request, or leaves a setting out, for a person (Message) and for a program that shows its own text
 // (Code and Params, issue #5120). docs/misc/core-api-protocol.md "Codes of the settings checks" lists every code.
 package reason
 

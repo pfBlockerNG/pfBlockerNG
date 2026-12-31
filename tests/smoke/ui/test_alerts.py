@@ -1981,7 +1981,7 @@ def test_ip_unlock_lifts_the_block_of_every_feed(
         resp = _ip_post(
             webui, vm, {"ip_remove": "unlock", "ip": target, "table": custom.alias, "unlock_duration": "3600"}
         )
-        assert "an Unlock covers the entries of feeds only" in resp.text, (
+        assert "GeoIP or a Custom Source blocks it, and an unlock does not change that" in resp.text, (
             "the page does not say why it refused the Unlock"
         )
         assert target not in _ip_unlock_hosts(vm), f"Core holds an unlock of {target} after the refused one"
@@ -2080,7 +2080,7 @@ def test_ip_unlock_not_currently_blocked_records_nothing(
     Then: the unlock store gains no entry for it and is otherwise BYTE-FOR-BYTE
         unchanged (the primary oracle -- pre-fix it gains an entry); the
         table's actual member is unchanged (still matches); the response is
-        not the login page and its savemsg names the "not currently blocked"
+        not the login page and its savemsg names the "no feed blocks it"
         case (the same resp.text savemsg idiom the covered-host addexempt
         test above uses).
     """
@@ -2135,9 +2135,9 @@ def test_ip_unlock_not_currently_blocked_records_nothing(
             f"{target} unexpectedly matches pf table {table} after the not-currently-blocked unlock POST; "
             f"pfctl said: {raw!r}"
         )
-        # THEN: the savemsg names the "not currently blocked" case, not a claimed unlock.
-        assert "is not currently blocked" in resp.text, (
-            "expected the 'is not currently blocked' savemsg after an unlock POST for a host nothing live "
+        # THEN: the savemsg names the "no feed blocks it" case, not a claimed unlock.
+        assert "no feed blocks it at the moment" in resp.text, (
+            "expected the 'no feed blocks it at the moment' savemsg after an unlock POST for a host nothing live "
             "blocks; response body did not contain it"
         )
     finally:

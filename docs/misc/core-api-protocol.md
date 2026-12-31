@@ -734,6 +734,8 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `invalid_identifier` | | `must be an IP address, a network without host bits or a MAC address, in lower case and its shortest form` |
 | `invalid_network` | | `must be an IP address or a network without host bits, in lower case and its shortest form` |
 | `invalid_proxy_url` | | `must use http, https, socks5 or socks5h with a port from 1 to 65535 and no credentials, path or query` |
+| `ip_unlock_kept` | | `an Unlock covers the entries of feeds only: GeoIP or a Custom Source blocks the address` |
+| `ip_unlock_not_blocked` | | `nothing to unlock: no feed of a Deny table blocks the address` |
 | `left_out_empty` | `projection` (string), `field` (string), `value` (string) | `{projection}: the {field} "{value}" is left out: nothing is left of it once the characters that are no letter, digit or underscore are removed` |
 | `left_out_taken` | `projection` (string), `field` (string), `value` (string), `becomes` (string) | `{projection}: the {field} "{value}" is left out: it becomes "{becomes}", which another one holds` |
 | `local_feed_unreadable` | | `not a regular file directly in a folder a local feed may sit in` |
@@ -2602,8 +2604,8 @@ Unlock and Lock of an IP. The page sends the whole set it wants, as for [SetTemp
   these rules is `invalid_argument` with a field error, and nothing changes. `unlocks` and `exempt` hold at most 4096
   entries each; more is `invalid_argument` naming the field.
 - A new unlock of an address neither the table's set nor a Deny set (as Core last built them) holds is refused with `conflict`
-  ("... is not currently blocked by ..."), #1470, and so is one whose own `table` holds the address through GeoIP or a Custom
-  List ("an Unlock covers the entries of feeds only ..."), before Core keeps anything: a request Core refuses leaves a queued one
+  ("... is not currently blocked by ...", `reasonCode` `ip_unlock_not_blocked`), #1470, and so is one whose own `table` holds the address through GeoIP or a Custom
+  List ("an Unlock covers the entries of feeds only ...", `ip_unlock_kept`), before Core keeps anything: a request Core refuses leaves a queued one
   as it was. An unlock Core holds, or one of the queued request, is refused for that second reason alone, and only when the request gives it a later
   `expires` than the held and the queued one have (issue #5811); with the same or an earlier one it is taken.
 - Core keeps the request in `ip-unlocks.pending` in `--state-dir` (synced to disk) first, then carries it out under the
@@ -3393,7 +3395,7 @@ validated.
 ### The code of a reason
 
 `code` is one of the classes above. A refusal that a person can cause and mend says why with `reasonCode` too, and with the values of that text in `reasonParams`
-(issue #6462), so that a client can show a text of its own. `AcceptFeedCatalog`, `SetTemporaryUnlocks` and `StartUpdate` do: `{"error": {"code": "conflict", "message": "an Update is running", "reasonCode": "update_running"}}`. An answer whose result
+(issue #6462), so that a client can show a text of its own. `AcceptFeedCatalog`, `SetTemporaryIPUnlocks`, `SetTemporaryUnlocks` and `StartUpdate` do: `{"error": {"code": "conflict", "message": "an Update is running", "reasonCode": "update_running"}}`. An answer whose result
 holds a `reason`, such as `CheckFeedURL`'s, has the two beside it. Both are left out when Core has no code for the reason: an error of the network, of the
 operating system or of a program has none, and neither has a malformed call. The codes and their params are in the table of the
 [codes of the settings checks](#codes-of-the-settings-checks). The `message` may add to the text of the code what to do about it.
@@ -3581,7 +3583,7 @@ Update asked for is unaffected.
 
 **The Update page** (`pfblockerng_update.php`) is Core's client. Run Now, Force and the Wizard reload call `pfb_update_start()`: a
 `StartUpdate` of `manual` with the page's scope and forced parts (allow-listed before the call), and an Update that already runs is
-`conflict`, reported as "An Update is running."; another `conflict` is reported with Core's message. The live view polls `?ajax=update[&after=<cursor>]` once a second:
+`conflict`, reported as "An Update is running."; another `conflict` is reported with the text for its `reasonCode`, or with Core's message when it has none. The live view polls `?ajax=update[&after=<cursor>]` once a second:
 `pfb_update_view_response()` relays `GetUpdate` as `{running, done, log, next, update}` (`after` only as the string of decimal digits
 it is; anything else is dropped), and the poller stops when `done` and the log is drained. A changed `update.startedAt` clears
 the viewed log and drops the cursor; a Core that restarted answers `update` null, which leaves what is shown as it is. The status

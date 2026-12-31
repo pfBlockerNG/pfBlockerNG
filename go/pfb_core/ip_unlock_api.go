@@ -18,6 +18,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/contain"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/reason"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
 )
@@ -47,6 +48,9 @@ var (
 	// errIPKept refuses an Unlock from a table that lists the address through GeoIP or a Custom Source (#4716): it would go on
 	// blocking it, as it does an exempt address.
 	errIPKept = errors.New("an Unlock covers the entries of feeds only")
+
+	ipUnlockNotBlocked = reason.New("ip_unlock_not_blocked", "nothing to unlock: no feed of a Deny table blocks the address")
+	ipUnlockKept       = reason.New("ip_unlock_kept", "an Unlock covers the entries of feeds only: GeoIP or a Custom Source blocks the address")
 )
 
 // ipUnlockExpiresMessage refuses an expiry. One already past is none of these: its unlock has ended and is left out (ipHoles.set).
@@ -703,8 +707,11 @@ func ipUnlockMethods(h *ipHoles) map[string]method {
 				return nil, unavailable
 			}
 			queued, err := h.set(ipUnlockRequest{Unlocks: *p.Unlocks, Exempt: p.Exempt})
-			if errors.Is(err, errIPNotBlocked) || errors.Is(err, errIPKept) {
-				return nil, newError(codeConflict, err.Error())
+			if errors.Is(err, errIPNotBlocked) {
+				return nil, newError(codeConflict, err.Error()).because(ipUnlockNotBlocked)
+			}
+			if errors.Is(err, errIPKept) {
+				return nil, newError(codeConflict, err.Error()).because(ipUnlockKept)
 			}
 			if err != nil {
 				return nil, newError(codeUnavailable, err.Error())

@@ -166,8 +166,8 @@ func TestAnUpdateThatWaitsComesBeforeTheNextHold(t *testing.T) {
 				t.Errorf("Start = %v after %v, want the Update to start as the first Hold ends", err, time.Since(began))
 			}
 			for range cap(next) {
-				if err := <-next; !errors.Is(err, ErrRunning) {
-					t.Errorf("a Hold that followed = %v, want ErrRunning", err)
+				if err := <-next; !errors.Is(err, ErrRunning) || errors.Is(err, ErrHeld) {
+					t.Errorf("a Hold that followed = %v, want ErrRunning and not ErrHeld", err)
 				}
 			}
 			h.finish(t, nil)
