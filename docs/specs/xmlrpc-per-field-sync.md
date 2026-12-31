@@ -81,7 +81,8 @@ never claims that a peer supports, accepted, or applied a payload.
   - A config element written empty reparses as `''`, and an empty array is written as an empty
     element (`xmlparse.inc:105-111`, `:293-295`, `:305-307`), so `''` and `[]` are indistinguishable
     once stored.
-  - `xmlrpc_client` retries a failed call up to four times (`xmlrpc_client.inc:95-150`).
+  - `xmlrpc_client` retries a failed call up to four times (`xmlrpc_client.inc:95-150`); the package's own send
+    (`pfb_sync_xmlrpc_request()`, issue #6625) does the same.
   - pfSense HA replaces `filter`, `nat`, and `aliases` wholesale on the receiver
     (`xmlrpc.php:199-233`); the sender strips only entries flagged `nosync`
     (`rc.filter_synchronize:110-129`).

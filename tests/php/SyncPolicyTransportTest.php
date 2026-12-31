@@ -158,7 +158,7 @@ function pfb_test_released_plugin_xmlrpc_recv($new_sections) {
  * registry default alone never sends: only the stored leaf counts.
  *
  * The real pfblockerng_sync_on_changes() drives the manual path through the recording
- * pfsense_xmlrpc_client double, so the assertions compare what a real client would be asked to
+ * XML_RPC2_Client double (issue #6625), so the assertions compare what a real client would be asked to
  * send with the expected method, payload and timeout.
  */
 #[CoversFunction('pfblockerng_plugin_xmlrpc_send')]
@@ -208,7 +208,13 @@ final class SyncPolicyTransportTest extends TestCase
 		unset(
 			$GLOBALS['pfb_test_xmlrpc_connection'],
 			$GLOBALS['pfb_test_xmlrpc_connections'],
-			$GLOBALS['pfb_test_xmlrpc_calls']
+			$GLOBALS['pfb_test_xmlrpc_calls'],
+			$GLOBALS['pfb_test_xmlrpc_fail'],
+			$GLOBALS['pfb_test_xmlrpc_fail_times'],
+			$GLOBALS['pfb_test_xmlrpc_attempts'],
+			$GLOBALS['pfb_test_sleeps'],
+			$GLOBALS['pfb_test_xmlrpc_request_uris'],
+			$GLOBALS['pfb_test_file_notices']
 		);
 	}
 
@@ -415,9 +421,9 @@ final class SyncPolicyTransportTest extends TestCase
 
 		$payload = self::expectedPayload([self::GATE => PFB_SYNC_POLICY] + $fx['policy']);
 		$this->assertSame(
-			[['restore_config_section', $payload, 37000], ['restore_config_section', $payload, 37000]],
+			[['restore_config_section', $payload, 37, 37000], ['restore_config_section', $payload, 37, 37000]],
 			$calls,
-			'one restore_config_section per enabled target, the payload itself, the configured timeout'
+			'one restore_config_section per enabled target, the payload itself, the configured limit: seconds for the peer, milliseconds for the client (issue #6625)'
 		);
 		$this->assertSame(self::ENABLED_IPS, $this->dialled(), 'the disabled target is never dialled');
 		$this->assertSame(['installedpackages'], array_keys($calls[0][1]), 'core strips the installedpackages key itself; the payload is never wrapped again');
@@ -446,15 +452,15 @@ final class SyncPolicyTransportTest extends TestCase
 				$t['varsyncprotocol'],
 				$t['varsyncusername'],
 				$t['varsyncpassword'],
-				(int) self::TIMEOUT * 1000,	// issue #6556: the send hands the stored seconds over in milliseconds
+				(int) self::TIMEOUT,
 				$scope === 'lists' ? PfbToggle::On : PfbToggle::Off
 			);
 		}
 
-		$this->assertSame($this->calls(), $actual, 'identical method, payload and timeout per target');
+		$this->assertSame($this->calls(), array_map(static fn(array $call): array => array_slice($call, 0, 3), $actual), 'identical method, payload and number for the peer per target');
 		$this->assertSame($this->dialled(), $actualDialled);
 		$this->assertSame('merge_installedpackages_section', $actual[0][0]);
-		$this->assertSame(37000, $actual[0][2]);
+		$this->assertSame([37, 37000], array_slice($actual[0], 2), 'issue #6625: seconds for the peer, milliseconds for the client');
 		$this->assertCount($scope === 'lists' ? 19 : 22, $actual[0][1], 'the 19 or 22 whole sections');
 		foreach ($actual[0][1] as $section => $blob) {
 			$this->assertSame($GLOBALS['config']['installedpackages'][$section], $blob, "{$section} is sent whole");
@@ -623,24 +629,95 @@ final class SyncPolicyTransportTest extends TestCase
 	}
 
 	/**
-	 * Issue #6556: pfSense's client reads its time limit in milliseconds. The field is in seconds and at most 600; a higher
-	 * stored value counts as 600 and stays as it is stored. Nothing, 0 and what is no positive number are the default of 150 seconds:
-	 * 0 milliseconds would be no time limit at all.
+	 * Issue #6556: the field is in seconds and at most 600; a higher stored value counts as 600 and stays as it is stored. Nothing, 0 and
+	 * what is no positive number are the default of 150 seconds: 0 would be no time limit at all. Issue #6625: the peer makes the number it
+	 * gets the socket limit of its request, in seconds, so it gets the seconds; the sender's own client takes milliseconds.
 	 */
-	#[TestWith(['37', 37000])]
-	#[TestWith(['600', 600000])]
-	#[TestWith(['5000', 600000])]
-	#[TestWith(['', 150000])]
-	#[TestWith(['0', 150000])]
-	#[TestWith(['00', 150000])]
-	#[TestWith(['abc', 150000])]
-	#[TestWith(['-5', 150000])]
-	public function testTheStoredSecondsReachTheClientInMilliseconds(string $stored, int $sent): void
+	#[TestWith(['37', 37])]
+	#[TestWith(['600', 600])]
+	#[TestWith(['5000', 600])]
+	#[TestWith(['', 150])]
+	#[TestWith(['0', 150])]
+	#[TestWith(['00', 150])]
+	#[TestWith(['abc', 150])]
+	#[TestWith(['-5', 150])]
+	public function testThePeerGetsTheLimitInSecondsAndTheSendersClientInMilliseconds(string $stored, int $seconds): void
 	{
 		$this->seed(self::node()['sections'], PFB_SYNC_POLICY, 'manual');
 		config_set_path(self::SYNC_ROOT . '/varsynctimeout', $stored);
 
-		$this->assertSame([$sent, $sent], array_column($this->manualCalls(), 2));
+		$calls = $this->manualCalls();
+		$this->assertSame([$seconds, $seconds], array_column($calls, 2), 'what the peer gets');
+		$this->assertSame([$seconds * 1000, $seconds * 1000], array_column($calls, 3), "the limit of the sender's client");
 		$this->assertSame($stored, config_get_path(self::SYNC_ROOT . '/varsynctimeout'));
+	}
+
+	/** As pfSense's client: a request that fails is made four times, a second apart, and the last error is the result. */
+	public function testAFailedRequestIsMadeFourTimes(): void
+	{
+		$this->seed(self::node()['sections'], PFB_SYNC_POLICY, 'manual');
+		$peer = self::targets()[0]['varsyncipaddress'];
+		$GLOBALS['pfb_test_xmlrpc_fail'][$peer] = 'A communications error occurred while attempting to call XMLRPC method restore_config_section: Request timed out after 150 second(s)';
+		$GLOBALS['pfb_test_xmlrpc_attempts'] = 0;
+		$GLOBALS['pfb_test_sleeps'] = [];
+		$GLOBALS['pfb_test_logger_calls'] = [];
+		$_SERVER['REQUEST_URI'] = '/pfblockerng/pfblockerng_sync.php';
+
+		$sent = pfblockerng_do_xmlrpc_sync($peer, '443', 'https', 'admin', 'secret', '150', $error);
+		$uri = $_SERVER['REQUEST_URI'] ?? NULL;
+		unset($_SERVER['REQUEST_URI']);
+
+		$this->assertFalse($sent);
+		$this->assertSame('timeout', $error);
+		$this->assertSame(4, $GLOBALS['pfb_test_xmlrpc_attempts']);
+		$this->assertSame([1, 1, 1], $GLOBALS['pfb_test_sleeps'], 'a second between the attempts, none after the last');
+		$text = 'A communications error occurred while attempting to call XMLRPC method restore_config_section: Request timed out after 150 second(s)';
+		$this->assertSame([...array_fill(0, 3, [LOG_NOTICE, "Retrying XMLRPC Request due to error: {$text}"]), [LOG_ERR, $text]],
+			array_map(static fn(array $call): array => [$call['priority'], $call['message']], $GLOBALS['pfb_test_logger_calls']), 'the system log has each retry and the last error');
+		$this->assertCount(1, $GLOBALS['pfb_test_file_notices'] ?? [], 'one notice, as from pfSense\'s client');
+		$this->assertSame('A communications error occurred while attempting to call XMLRPC method restore_config_section: Request timed out after 150 second(s)',
+			$GLOBALS['pfb_test_file_notices'][0]['notice'], 'the message of the failed connection without its file and line');
+		$this->assertSame(['sync_settings', 'XMLRPC Error'], [$GLOBALS['pfb_test_file_notices'][0]['id'], $GLOBALS['pfb_test_file_notices'][0]['category']]);
+		$this->assertSame([NULL, NULL, NULL, NULL], $GLOBALS['pfb_test_xmlrpc_request_uris'], "as pfSense's client: no REQUEST_URI during a call");
+		$this->assertSame('/pfblockerng/pfblockerng_sync.php', $uri, 'and the page has it back');
+	}
+
+	/** The request goes to the stored address, port and protocol with the stored login, as a call of pfSense's XMLRPC methods to a peer whose certificate is its own. */
+	public function testTheRequestGoesToTheStoredTargetWithItsLoginAndTheOptionsOfPfSensesClient(): void
+	{
+		$this->seed(self::node()['sections'], PFB_SYNC_POLICY, 'manual');
+		config_set_path('system/webgui/protocol', 'http');
+
+		$this->assertTrue(pfblockerng_do_xmlrpc_sync('192.0.2.7', '8443', 'https', 'ad min', 'p@ss/w:rd', '150'));
+
+		$this->assertSame(['ip' => '192.0.2.7', 'port' => '8443', 'username' => 'ad min', 'password' => 'p@ss/w:rd', 'protocol' => 'https'], $GLOBALS['pfb_test_xmlrpc_connection'],
+			'the stored protocol, not the one the port and the GUI would give');
+		$this->assertSame(['prefix' => 'pfsense.', 'sslverify' => FALSE, 'connectionTimeout' => 150000], $GLOBALS['pfb_test_xmlrpc_options']);
+	}
+
+	/** A request that fails once and then works is a send. */
+	public function testARequestThatWorksAtTheSecondAttemptIsSent(): void
+	{
+		$this->seed(self::node()['sections'], PFB_SYNC_POLICY, 'manual');
+		$peer = self::targets()[0]['varsyncipaddress'];
+		$GLOBALS['pfb_test_xmlrpc_fail'][$peer] = 'Exception calling XMLRPC method restore_config_section # reset by peer';
+		$GLOBALS['pfb_test_xmlrpc_fail_times'][$peer] = 1;
+		$GLOBALS['pfb_test_xmlrpc_attempts'] = 0;
+
+		$this->assertTrue(pfblockerng_do_xmlrpc_sync($peer, '443', 'https', 'admin', 'secret', '150', $error));
+		$this->assertSame(2, $GLOBALS['pfb_test_xmlrpc_attempts']);
+	}
+
+	/** As pfSense's client: a target without a stored protocol is https on port 443 or when this node's GUI is https, else http. */
+	#[TestWith(['443', 'http', 'https'])]
+	#[TestWith(['8443', 'https', 'https'])]
+	#[TestWith(['8080', 'http', 'http'])]
+	public function testATargetWithoutAProtocolTakesTheOneOfPfSense(string $port, string $gui, string $scheme): void
+	{
+		$this->seed(self::node()['sections'], PFB_SYNC_POLICY, 'manual');
+		config_set_path('system/webgui/protocol', $gui);
+
+		$this->assertTrue(pfblockerng_do_xmlrpc_sync(self::targets()[0]['varsyncipaddress'], $port, '', 'admin', 'secret', '150'));
+		$this->assertSame($scheme, $GLOBALS['pfb_test_xmlrpc_connection']['protocol']);
 	}
 }

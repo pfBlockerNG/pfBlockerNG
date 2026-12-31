@@ -2006,9 +2006,10 @@ if (!function_exists('install_cron_job')) {
 
 // --- xmlrpc_client.inc double (issue #1778) ---
 //
+// Until issue #6625 pfblockerng_do_xmlrpc_sync() made its request with this client; the copy of the released code in SyncPolicyTransportTest
+// still does. The send itself now uses the double of XML_RPC2_Client below, which keeps the same records.
 // pfblockerng_do_xmlrpc_sync() require_once()s 'xmlrpc_client.inc' (empty shim,
-// tests/php/shims/) and instantiates pfSense's pfsense_xmlrpc_client to dial the
-// sync peer. This double captures setConnectionData()'s arguments into
+// tests/php/shims/). This double captures setConnectionData()'s arguments into
 // $GLOBALS['pfb_test_xmlrpc_connection'] instead of making a real network call,
 // so XmlrpcSyncIdnTargetTest can call the REAL pfblockerng_sync_on_changes() end
 // to end and assert exactly what reaches the connection -- no eval-extraction of
@@ -2017,16 +2018,11 @@ if (!function_exists('install_cron_job')) {
 // timeout]; tests reset both) so a transport test can assert exactly what a real client
 // would be asked to send. xmlrpc_method() returns a truthy stub response so the
 // caller's isset($resp) success branch runs (pfb_logger " done." vs " Failed!").
-// Opt-in failure (issue #3453): $GLOBALS['pfb_test_xmlrpc_fail'][<ip as passed to
-// setConnectionData>] = '<error text>' makes xmlrpc_method() return NULL (the real
-// client's failure result) and get_error() return that text; the call is still recorded.
+// The opt-in failure of issue #3453 is with the XML_RPC2_Client double below.
 
 if (!class_exists('pfsense_xmlrpc_client')) {
 	class pfsense_xmlrpc_client {
-		private $ip = null;
-
 		public function setConnectionData($ip, $port, $username, $password, $protocol) {
-			$this->ip = $ip;
 			$GLOBALS['pfb_test_xmlrpc_connection'] = $GLOBALS['pfb_test_xmlrpc_connections'][] = [
 				'ip'       => $ip,
 				'port'     => $port,
@@ -2038,11 +2034,69 @@ if (!class_exists('pfsense_xmlrpc_client')) {
 
 		public function xmlrpc_method($method, $params, $timeout = null) {
 			$GLOBALS['pfb_test_xmlrpc_calls'][] = [$method, $params, $timeout];
-			return isset($GLOBALS['pfb_test_xmlrpc_fail'][$this->ip]) ? null : ['status' => 'ok'];
+			return ['status' => 'ok'];
+		}
+	}
+}
+
+// Issue #6625: the send makes its request with PEAR's XML_RPC2 client itself (pfb_sync_xmlrpc_request()), so that the peer gets the limit in
+// seconds. This double takes that client's place under the records of the double above: create() records the connection (read back from the
+// URL), the first call of a client records [method, params, the number handed to the peer, the client's own limit in milliseconds], and every
+// call counts in $GLOBALS['pfb_test_xmlrpc_attempts']. $GLOBALS['pfb_test_xmlrpc_fail'][<ip>] is still the error text of pfSense's client: the
+// double throws, or answers, what makes pfSense's code build that text (a text of no known form is the message of a plain exception; '' is a
+// reply of NULL). $GLOBALS['pfb_test_xmlrpc_fail_times'][<ip>] limits the failure to that many calls. $GLOBALS['pfb_test_xmlrpc_request_uris']
+// holds what $_SERVER['REQUEST_URI'] was at each call.
+// The second between two attempts is not slept under PHPUnit: it is recorded in $GLOBALS['pfb_test_sleeps']. A function, as some tests
+// put back the globals of before them, which would take a global seam away.
+function pfb_test_sleep(int $seconds): void {
+	$GLOBALS['pfb_test_sleeps'][] = $seconds;
+}
+if (!class_exists('XML_RPC2_Client')) {
+	class XML_RPC2_FaultException extends Exception {
+		public function getFaultCode() { return $this->getCode(); }
+		public function getFaultString() { return $this->getMessage(); }
+	}
+	class XML_RPC2_CurlException extends Exception {}
+	class XML_RPC2_Client {
+		private int $calls = 0;
+
+		private function __construct(private string $ip, private array $options) {}
+
+		public static function create($url, $options) {
+			preg_match('~^(\w+)://([^:@]*):([^@]*)@(.*):([^:/]*)/xmlrpc\.php$~', $url, $m);
+			$GLOBALS['pfb_test_xmlrpc_connection'] = $GLOBALS['pfb_test_xmlrpc_connections'][] = [
+				'ip' => $m[4], 'port' => $m[5], 'username' => rawurldecode($m[2]), 'password' => rawurldecode($m[3]), 'protocol' => $m[1],
+			];
+			$GLOBALS['pfb_test_xmlrpc_options'] = $options;
+			return new self($m[4], $options);
 		}
 
-		public function get_error() {
-			return (string) ($GLOBALS['pfb_test_xmlrpc_fail'][$this->ip] ?? '');
+		public function __call($method, $args) {
+			if ($this->calls++ === 0) {
+				$GLOBALS['pfb_test_xmlrpc_calls'][] = [$method, $args[0], $args[1], $this->options['connectionTimeout']];
+			}
+			$GLOBALS['pfb_test_xmlrpc_attempts'] = ($GLOBALS['pfb_test_xmlrpc_attempts'] ?? 0) + 1;
+			$GLOBALS['pfb_test_xmlrpc_request_uris'][] = $_SERVER['REQUEST_URI'] ?? NULL;
+			$text = $GLOBALS['pfb_test_xmlrpc_fail'][$this->ip] ?? NULL;
+			if ($text === NULL || $this->calls > ($GLOBALS['pfb_test_xmlrpc_fail_times'][$this->ip] ?? PHP_INT_MAX)) {
+				return ['status' => 'ok'];
+			}
+			if ($text === '') {
+				return NULL;
+			}
+			if (str_starts_with($text, 'An authentication failure')) {
+				return 'Authentication failed';
+			}
+			if (preg_match('/^Exception calling XMLRPC method \S+ #(-?\d+) : (.*)$/s', $text, $m) === 1) {
+				throw new XML_RPC2_FaultException($m[2], (int) $m[1]);
+			}
+			if (preg_match('/^CurlException calling XMLRPC method \S+ #(.*)$/s', $text, $m) === 1) {
+				throw new XML_RPC2_CurlException('curl', 0, new Exception($m[1]));
+			}
+			if (preg_match('/^A communications error occurred while attempting to call XMLRPC method \S+: (.*)$/s', $text, $m) === 1) {
+				throw new XML_RPC2_CurlException("HTTP_Request2_ConnectionException: {$m[1]} in /usr/local/share/pear/HTTP/Request2/Adapter/Curl.php:1");
+			}
+			throw new Exception(preg_match('/^Exception calling XMLRPC method \S+ # (.*)$/s', $text, $m) === 1 ? $m[1] : $text);
 		}
 	}
 }

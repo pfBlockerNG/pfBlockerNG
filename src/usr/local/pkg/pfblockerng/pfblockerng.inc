@@ -20538,6 +20538,61 @@ function pfblockerng_sync_dnsblip_mismatch(string $scope, mixed $synconchanges, 
 	    && !str_starts_with($dnsbl_ip_action, 'Alias_');
 }
 
+/**
+ * One XMLRPC request to a sync peer, after pfsense_xmlrpc_client (setConnectionData() and xmlrpc_internal(), pfSense CE 2.8 and 2.9): the same
+ * address, up to four attempts a second apart, the same error texts, the notice of the last error. The one wanted difference is why it exists
+ * (issue #6625); besides it, an attempt that fails is judged by its own error (pfSense's client lets an earlier reply "Authentication failed"
+ * replace it), and a fault of the peer is noticed once, with the last error, not at each attempt.
+ * pfSense's client takes one number as its own limit in milliseconds and hands that number to the peer, whose handler makes it the limit of
+ * the sockets of its request, in seconds: 150 seconds became 150000 there. When the peer's event daemon (check_reload_status) hangs, the
+ * peer's web worker then waits for it for days, and each attempt holds one more. Here the peer gets $seconds, and the client $seconds * 1000.
+ *
+ * @param array<array-key, mixed> $xml
+ * @return array{mixed, string} the reply and '', or NULL and the error of the last attempt
+ */
+function pfb_sync_xmlrpc_request(mixed $syncip, mixed $port, mixed $username, mixed $password, mixed $scheme, string $method, array $xml, int $seconds): array {
+	if ((string) $scheme === '') {
+		$scheme = $port == '443' || config_get_path('system/webgui/protocol') == 'https' ? 'https' : 'http';
+	}
+	$logurl = "{$scheme}://{$syncip}:{$port}/xmlrpc.php";	// the caller has put an IPv6 literal in brackets
+	$client = XML_RPC2_Client::create("{$scheme}://" . rawurlencode((string) $username) . ':' . rawurlencode((string) $password) . "@{$syncip}:{$port}/xmlrpc.php",
+		array('prefix' => 'pfsense.', 'sslverify' => FALSE, 'connectionTimeout' => $seconds * 1000));
+	for ($attempt = 1; $attempt <= 4; $attempt++) {
+		$error = '';
+		$resp  = NULL;
+		$uri   = $_SERVER['REQUEST_URI'] ?? NULL;
+		unset($_SERVER['REQUEST_URI']);	// as pfSense's client does around its call
+		try {
+			$resp = $client->$method($xml, $seconds);
+		} catch (XML_RPC2_FaultException $e) {
+			$error = "Exception calling XMLRPC method {$method} #{$e->getFaultCode()} : {$e->getFaultString()}";
+		} catch (XML_RPC2_CurlException $e) {
+			$error = $e->getPrevious() !== NULL ? "CurlException calling XMLRPC method {$method} #{$e->getPrevious()->getMessage()}"
+				: "A communications error occurred while attempting to call XMLRPC method {$method}: "
+					. (preg_match('/HTTP_Request2_ConnectionException: (.*) in \/.*/', $e->getMessage(), $found) === 1 && $found[1] !== '' ? $found[1] : $e->getMessage());
+		} catch (Exception $e) {
+			$error = "Exception calling XMLRPC method {$method} # {$e->getMessage()}";
+		} finally {
+			if ($uri !== NULL) {
+				$_SERVER['REQUEST_URI'] = $uri;
+			}
+		}
+		if ($error === '' && is_string($resp) && trim($resp) === 'Authentication failed') {
+			$error = "An authentication failure occurred while trying to access {$logurl} ({$method}).";
+		}
+		if ($error === '') {
+			return array($resp, '');
+		}
+		if ($attempt < 4) {
+			logger(LOG_NOTICE, "Retrying XMLRPC Request due to error: {$error}", LOG_PREFIX_PKG_PFBLOCKERNG);
+			(function_exists('pfb_test_sleep') ? 'pfb_test_sleep' : 'sleep')(1);	// PHPUnit records the second and does not wait
+		}
+	}
+	logger(LOG_ERR, $error, LOG_PREFIX_PKG_PFBLOCKERNG);
+	file_notice('sync_settings', $error, 'XMLRPC Error', '');
+	return array(NULL, $error);
+}
+
 /* Do the actual XMLRPC sync */
 function pfblockerng_do_xmlrpc_sync($sync_to_ip, $port, $protocol, $username, $password, $synctimeout, &$error = NULL) {
 	global $g;
@@ -20607,19 +20662,12 @@ function pfblockerng_do_xmlrpc_sync($sync_to_ip, $port, $protocol, $username, $p
 		}
 	}
 
-	// Issue #6556: the setting is in seconds, at most 600, and pfSense's client reads milliseconds as the time limit of one attempt
-	// (it makes up to four). The client also hands the number to the peer, whose handler
-	// reads it as seconds for the socket default of its request (150000 for 150 seconds), so that default no longer limits the peer.
-	// What is no positive number is the default: 0 milliseconds would be no time limit.
-	$synctimeout = min(600, max(0, intval($synctimeout)) ?: 150) * 1000;
-	$rpc_client = new pfsense_xmlrpc_client();
-	$rpc_client->setConnectionData($sync_to_ip, $port, $username, $password, $protocol);
-	$resp = $rpc_client->xmlrpc_method($method, $xml, $synctimeout);
+	// Issue #6556: the setting is in seconds, at most 600. What is no positive number is the default: 0 would be no time limit.
+	[$resp, $text] = pfb_sync_xmlrpc_request($sync_to_ip, $port, $username, $password, $protocol, $method, $xml, min(600, max(0, intval($synctimeout))) ?: 150);
 
 	if (!isset($resp)) {
-		// The client's own message (peer-controlled for a fault) stays in the system log where pfSense writes it; the state keeps only its class.
+		// The message (peer-controlled for a fault) stays in the system log, where pfb_sync_xmlrpc_request() wrote it; the state keeps only its class.
 		// The target host is echoed (tls://<host>, getaddrinfo for <host>) and may contain class words (ssl.lan, timeout.lan); remove it there only.
-		$text  = (string) $rpc_client->get_error();
 		if ((string) $sync_to_ip !== '') {
 			$text = preg_replace('/(?:(?<=:\/\/)|(?<=getaddrinfo for ))' . preg_quote((string) $sync_to_ip, '/') . '(?![\w.\-])/i', '', $text) ?? $text;
 		}
