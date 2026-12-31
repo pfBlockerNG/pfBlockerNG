@@ -841,7 +841,7 @@ function pfb_feed_method_html(string $method): string {
 		'curated'   => pfb_text_html('feeds.method.curated'),
 		'automatic' => pfb_text_html('feeds.method.automatic'),
 		'compiled'  => pfb_text_html('feeds.method.compiled'),
-		default     => pfb_text_html('feeds.unknown'),
+		default     => pfb_feed_unknown_html(),
 	};
 }
 
@@ -925,7 +925,7 @@ function pfb_feed_offer_html(string $gtype, array $feed, array $names, array $gr
 		. (isset($feed['donate']) ? ' ' . pfb_feed_link_html($feed['donate'], '<i class="fa-solid fa-cart-plus" role="img" aria-label="' . pfb_text_html('feeds.catalog.donate') . '" title="' . pfb_text_html('feeds.catalog.donate') . '"></i>') : '')
 		. ($notes === [] ? '' : '<div class="small text-muted pfb-notes">' . htmlspecialchars(implode("\n", $notes)) . '</div>')
 		. '</td><td>' . (isset($feed['credential']) ? htmlspecialchars($feed['header']) : pfb_feed_link_html($feed['url'], htmlspecialchars($feed['header']))) . '</td><td>' . pfb_feed_method_html($feed['method'] ?? '') . '</td><td>' . pfb_feed_updates_html($feed['update_frequency'] ?? '')
-		. '</td><td class="pfb-first">' . match (TRUE) { $first === '' => pfb_text_html('feeds.unknown'), isset($feed['first_published_url']) => pfb_feed_link_html($feed['first_published_url'], $first), default => $first }
+		. '</td><td class="pfb-first">' . match (TRUE) { $first === '' => pfb_feed_unknown_html(), isset($feed['first_published_url']) => pfb_feed_link_html($feed['first_published_url'], $first), default => $first }
 		. '</td><td>' . pfb_feed_license_html($feed) . '</td><td class="text-center">' . pfb_feed_commercial_html($feed) . '</td><td>'
 		. implode(', ', pfb_feed_use_links($gtype, pfb_feed_uses($feed['id'], $groups))) . '</td><td>'
 		. pfb_feeds_add_html($gtype, $feed['id'], $category, pfb_text_html('feeds.catalog.add', ['name' => $feed['header']])) . "</td></tr>\n";

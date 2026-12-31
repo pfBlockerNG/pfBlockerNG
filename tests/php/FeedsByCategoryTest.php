@@ -105,12 +105,12 @@ final class FeedsByCategoryTest extends TestCase
 		$this->assertNotContains('https://full.example/30', $links($other), 'the browser would ask for it without the account');
 	}
 
-	/** Most feeds do not state how often they are updated: there and for the license, an icon says so (issue #6627). */
+	/** A fact that the catalog does not have shows as the same icon in every column (issue #6627). */
 	public function testAFactThatIsNotKnownSaysSo(): void
 	{
 		$bare = self::page()->querySelector('[data-name="A bare list Bare"]');
-		$this->assertSame(['A bare list', 'Bare', 'Unknown', '', 'Unknown', '', '', '', ''], self::cells($bare));
-		foreach ([3, 5] as $column) {
+		$this->assertSame(['A bare list', 'Bare', '', '', '', '', '', '', ''], self::cells($bare));
+		foreach ([2, 3, 4, 5] as $column) {
 			$this->assertSame(self::UNKNOWN, $bare->querySelectorAll('td')->item($column)->innerHTML);
 		}
 		$this->assertSame(['', 'unknown', 'unknown', 'no', ''], array_map(static fn(string $n): ?string => $bare->getAttribute("data-{$n}"), ['first', 'license', 'commercial', 'account', 'languages']));
@@ -140,7 +140,7 @@ final class FeedsByCategoryTest extends TestCase
 
 	public function testTheWordsOfAMethodAFrequencyAndALicense(): void
 	{
-		$this->assertSame(['Honeypots', 'Curated by hand', 'Automatic', 'Compiled from other lists', 'Unknown', 'Unknown'], array_map('pfb_feed_method_html', ['honeypot', 'curated', 'automatic', 'compiled', '', 'new']));
+		$this->assertSame(['Honeypots', 'Curated by hand', 'Automatic', 'Compiled from other lists', self::UNKNOWN, self::UNKNOWN], array_map('pfb_feed_method_html', ['honeypot', 'curated', 'automatic', 'compiled', '', 'new']));
 		$this->assertSame(['Every 5 minutes', 'Every hour', 'Every 12 hours', 'Every day', 'Every 2 days', 'Every week', 'Every 2 weeks', 'Every month', 'Every 3 months', 'Irregular', self::UNKNOWN, self::UNKNOWN],
 			array_map('pfb_feed_updates_html', ['PT5M', 'PT1H', 'PT12H', 'P1D', 'P2D', 'P1W', 'P2W', 'P1M', 'P3M', 'irregular', '', 'P1Y']));
 		$this->assertSame('<a target="_blank" rel="noopener noreferrer" href="https://a.example/&quot;">MIT OR Apache-2.0</a>', pfb_feed_license_html(['license' => 'MIT OR Apache-2.0', 'license_url' => 'https://a.example/"']));
