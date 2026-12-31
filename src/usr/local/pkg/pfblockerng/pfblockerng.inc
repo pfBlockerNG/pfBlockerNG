@@ -16413,38 +16413,10 @@ function pfb_ip_in_cidr($ip, $cidr) {
 }
 
 
-// Parse the General-settings 'internal-address exemption' allowlist into a list of
-// valid IP/CIDR entries. The stored value is one entry per line (also accepting
-// comma/space separators); blank and invalid entries are silently dropped (only a
-// valid is_ipaddr() literal or an is_subnet() CIDR survives). $ignored receives the
-// count of non-blank entries that were rejected as invalid (for a neutral log line).
-function pfb_feed_internal_allowlist($ignored = NULL) {
-
-	$ignored = 0;
-	$raw = PfbConfig::read('gen/pfb_feed_internal_allowlist');
-	if (!is_string($raw) || $raw === '') {
-		return array();
-	}
-
-	// The allowlist is stored base64-encoded, like every other pfBlockerNG textarea
-	// (suppression / whitelist / custom; see pfb_text_area_decode). Decode before
-	// parsing; an undecodable value yields no entries, so the filter stays fail-closed.
-	$raw = (string) base64_decode($raw);
-
-	$entries = array();
-	foreach (preg_split('/[\s,]+/', $raw) as $entry) {
-		$entry = trim($entry);
-		if ($entry === '') {
-			continue;
-		}
-		if (is_ipaddr($entry) || is_subnet($entry)) {
-			$entries[] = $entry;
-		} else {
-			$ignored++;
-		}
-	}
-
-	return $entries;
+/** @return list<string> the addresses and CIDRs in the Block Private-Address Exceptions box, without its comments; what is neither is left out */
+function pfb_feed_internal_allowlist(): array {
+	$entries = preg_split('/[\s,]+/', implode(' ', pfb_text_area_decode(PfbConfig::read('gen/pfb_feed_internal_allowlist'), TRUE, FALSE)));
+	return array_values(array_filter($entries, static fn(string $entry): bool => is_ipaddr($entry) || is_subnet($entry)));
 }
 
 
