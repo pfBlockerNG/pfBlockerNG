@@ -9,8 +9,8 @@ python_control.*``) is retained behind a new, separate, opt-in sub-toggle
 
   * legacy OFF (the DEFAULT): a ``python_control.`` DNS TXT query is NOT honoured --
     the DNS-TXT path performs no DNSBL control action;
-  * legacy ON: the same query IS honoured -- proving the gate is a REAL branch, not an
-    always-off path.
+  * legacy ON: the same query IS honoured over plain DNS from loopback -- proving the gate
+    is a REAL branch, not an always-off path. Over DoT, DoH or DoQ it is refused.
 
 Per the repo coverage rules each transition test asserts the BEFORE state first, so a
 green proves the gate value CAUSED the outcome. The shared handler
@@ -25,7 +25,7 @@ import types
 from typing import Any
 
 import pytest
-from unboundmodule import MODULE_EVENT_NEW, DNSMessage
+from unboundmodule import MODULE_EVENT_NEW, MODULE_FINISHED, MODULE_WAIT_MODULE, DNSMessage
 
 import pfb_unbound as P
 
@@ -178,7 +178,9 @@ class TestLegacyTxtControlGate:
         P.operate(0, MODULE_EVENT_NEW, qstate, None)
 
         assert P.pfb["python_blacklist"] is not honoured
-        assert (qstate.return_msg is not None) is honoured  # refused: no answer of its own, the resolver is asked
+        assert (qstate.return_msg is not None) is honoured
+        # A refused command has no answer of its own: the resolver is asked.
+        assert qstate.ext_state[0] == (MODULE_FINISHED if honoured else MODULE_WAIT_MODULE)
 
 
 class TestLegacyControlStartupWarning:
