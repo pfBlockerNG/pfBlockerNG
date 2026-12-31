@@ -26,7 +26,6 @@ func newTranscriptGate(t *testing.T, path string, command *Command) (*Gate, <-ch
 }
 
 func TestUpdateTranscriptRetainsLargeOutputCursorsAndRunIdentity(t *testing.T) {
-	t.Parallel()
 	command, dir := program(t, `exec 4<> "$D/hold"
 printf 'EARLY\n'
 echo ready > "$D/ready"

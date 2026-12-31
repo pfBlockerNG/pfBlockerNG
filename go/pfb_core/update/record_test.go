@@ -97,7 +97,6 @@ func TestTheEndStaysThePreviousOneWhileAnUpdateRuns(t *testing.T) {
 // GIVEN a worker killed in the middle of an Update
 // THEN its start stays later than the previous end, also once a new Core recovered the Update: it was cut short.
 func TestAKilledUpdateLeavesItsStartLaterThanTheEnd(t *testing.T) {
-	t.Parallel()
 	c := e2eCaseNamed(t, "both_first_run_then_unchanged_then_changed")
 	sb := newE2ESandbox(t, c, "")
 	dir := filepath.Dir(sb.log.Name())

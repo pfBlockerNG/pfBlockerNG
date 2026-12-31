@@ -12,13 +12,16 @@ import (
 // They go on naming a feed as before, by its type and header: the fixture gives an Update the IDs of those names, and gives the names back for
 // the IDs of its answers. A test whose settings have shared feeds names the IDs itself.
 
-// earlierIDs is, by the ID of a list that converted made, the one that earlier versions had for it.
-var earlierIDs sync.Map
+// earlierIDs is, by the ID of a list that converted made, the one that earlier versions had for it, and nowIDs is the reverse.
+var earlierIDs, nowIDs sync.Map
 
 // earlierNames names feeds as earlier versions did, for the tests without a loopFixture.
 var earlierNames = &loopFixture{}
 
-func named(id, earlier string) { earlierIDs.Store(id, earlier) }
+func named(id, earlier string) {
+	earlierIDs.Store(id, earlier)
+	nowIDs.Store(earlier, id)
+}
 
 // byName reports whether fx names its feeds as earlier versions did.
 func (fx *loopFixture) byName() bool { _, shared := fx.settings["feeds/ipv4"]["feeds"]; return !shared }
@@ -35,16 +38,12 @@ func (fx *loopFixture) earlier(id string) string {
 
 // now is the ID that an Update has for the one of an earlier version.
 func (fx *loopFixture) now(earlier string) string {
-	id := earlier
 	if fx.byName() {
-		earlierIDs.Range(func(k, v any) bool {
-			if v == earlier {
-				id = k.(string)
-			}
-			return v != earlier
-		})
+		if id, ok := nowIDs.Load(earlier); ok {
+			return id.(string)
+		}
 	}
-	return id
+	return earlier
 }
 
 // asked is req with the IDs of its feeds.

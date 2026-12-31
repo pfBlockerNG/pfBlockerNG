@@ -60,7 +60,6 @@ func TestAHeldDescriptorCannotWriteTheNextAdmission(t *testing.T) {
 }
 
 func TestACompleteResultIsSalvagedOnceWhenTheWorkerDidNotPublish(t *testing.T) {
-	t.Parallel()
 	log := independentLog(t)
 	body := validWorkerJSON(t)
 	if err := os.WriteFile(log.Name()+".status", []byte(body), 0o600); err != nil {
@@ -89,7 +88,6 @@ func TestACompleteResultIsSalvagedOnceWhenTheWorkerDidNotPublish(t *testing.T) {
 }
 
 func TestSettledReceiptIsNotReapplied(t *testing.T) {
-	t.Parallel()
 	log := independentLog(t)
 	body := validWorkerJSON(t)
 	body = body[:len(body)-1] + `,"finishedAt":101,"exitCode":0,"settled":true}`
@@ -110,7 +108,6 @@ func TestSettledReceiptIsNotReapplied(t *testing.T) {
 }
 
 func TestOwnedWorkerCrashDoesNotContaminateTheNextAdmission(t *testing.T) {
-	t.Parallel()
 	p, dir := program(t, `echo ready > "$D/ready"; read _ < "$D/release"; echo OLDPHP; printf '%s\n' '{"version":1,"outcomes":{"ipv4:old_v4":"success"},"attempted":["ipv4:old_v4"]}' >&3; echo wrote > "$D/wrote"; read _ < "$D/release"; echo finished > "$D/finished"`)
 	if err := syscall.Mkfifo(filepath.Join(dir, "release"), 0o600); err != nil {
 		t.Fatal(err)
@@ -247,7 +244,6 @@ func TestOwnedWorkerCrashDoesNotContaminateTheNextAdmission(t *testing.T) {
 }
 
 func TestKilledWorkerSalvagesCompleteResultLinesWithoutClaimingSuccess(t *testing.T) {
-	t.Parallel()
 	p, dir := program(t, `printf '%s\n' '{"version":1,"outcomes":{"ipv4:complete_v4":"success"}}' >&3; printf '%s' '{"version":1,"outcomes":{"ipv4:unfinished_v4":' >&3; echo ready > "$D/ready"; read _ < "$D/release"; echo finished > "$D/finished"`)
 	if err := syscall.Mkfifo(filepath.Join(dir, "release"), 0o600); err != nil {
 		t.Fatal(err)

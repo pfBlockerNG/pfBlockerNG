@@ -118,7 +118,6 @@ func TestADeferredReceiptKeepsTheChecksAlone(t *testing.T) {
 
 // WHEN a worker that reported a check alone died before publishing completion THEN recovery records the check.
 func TestASalvagedCheckIsRecorded(t *testing.T) {
-	t.Parallel()
 	log := independentLog(t)
 	touch(t, log.Name()+".status", validWorkerJSON(t))
 	touch(t, log.Name()+".result", `{"version":1,"outcomes":{},"checked":["extra:dcc"]}`+"\n")
