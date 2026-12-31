@@ -465,10 +465,6 @@ node's own classification.
    selected provider requires one (`pfb_top1m_auth_headers()`; TOP1M has no notice today), and a
    feed row whose header collides with a package-reserved name, which the apply skips with its
    existing notice (`pfblockerng_apply.inc:1426-1429`, `:1472-1477`).
-   The list also names, first and with the page's warning mark, each IP group and continent whose
-   stored inbound permit the editor's check would refuse (`pfb_permit_inbound_errors()`) and which
-   gets a rule: a receive stores the policy without that check, nothing is refused, and the fix is
-   made on the sender (issue #6595).
 5. **Copied `pfB_*` objects.** pfSense keeps copying `filter`, `nat`, and `aliases`, and
    pfBlockerNG neither flags its objects `nosync` nor re-inserts them. Each apply records a digest
    of the pfB-managed aliases, filter rules, and NAT rules it leaves in config
