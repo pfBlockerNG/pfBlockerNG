@@ -1474,7 +1474,7 @@ final class FeedPagesTest extends TestCase
 		$page = self::page('category_edit', ['type' => 'dnsbl', 'rowid' => '0']);
 		$group = self::text($page);
 		$this->assertStringContainsString('Permit allows them. A Custom Source on Permit opens every block: example.com allows that name and www.example.com, and .example.com all its subdomains too. A feed on Permit only opens ordinary feed blocks: those of Custom Sources, your settings and rules marked $important stay.', $group);
-		$this->assertStringContainsString('Select Enable to activate this DNSBL group.', $group);
+		$this->assertStringContainsString('When the group is enabled, the Action of each entry blocks or allows its domains.', $group);
 		$this->assertStringContainsString((string) preg_replace('/\s+/', ' ', strip_tags(pfb_dnsbl_block_response_help())), $group);
 		$this->assertSame(['Disabled' => 'Disabled', 'unbound' => 'Enable'], pfb_group_choices('dnsbl', [])['action']);
 		$this->assertSame(['default' => 'Default (Null address)'] + pfb_dnsbl_block_response_labels(), pfb_group_choices('dnsbl', [])['block_response']);

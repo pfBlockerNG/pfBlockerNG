@@ -2330,8 +2330,12 @@ if (!class_exists('Form_Input', FALSE)) {
 			return $this;
 		}
 
+		/** pfSense's limit: the label has the other two of the twelve columns. */
 		public function setWidth(int $width): static
 		{
+			if ($width < 1 || $width > 10) {
+				throw new Exception('Incorrect size, pass a number between 1 and 10');
+			}
 			return $this;
 		}
 

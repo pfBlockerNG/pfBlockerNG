@@ -672,7 +672,7 @@ function pfb_group_prefill(string $gtype, string $action, string $what, array $g
 }
 
 /** The choice of the group to add the catalog's feed $id to: a new one for $category, or one of the stored $groups. The one at $rowid is open. */
-function pfb_group_add_to_html(string $gtype, string $id, string $category, array $groups, int $rowid): string {
+function pfb_group_add_to(string $gtype, string $id, string $category, array $groups, int $rowid): Form_StaticText {
 	$names = pfb_group_names($groups);
 	$feed = array_column(pfb_catalog_offers($gtype), NULL, 'id')[$id];
 	$new = pfb_group_prefill($gtype, 'add', $id, $groups, $category, '')[1]['aliasname'];
@@ -687,9 +687,10 @@ function pfb_group_add_to_html(string $gtype, string $id, string $category, arra
 		[$class, $current] = (string) $into === $open ? [' class="active"', ' aria-current="true"'] : ['', ''];
 		$html .= "<li{$class}><a href=\"" . htmlspecialchars($url) . "\"{$current}>" . htmlspecialchars($text) . '</a></li>';
 	}
-	return '<div id="pfb_add_to"><span id="pfb_add_to_label">' . pfb_text_html('group.add_to.label', ['name' => $feed['header']])
-		. '</span> <span class="btn-group"><button type="button" id="pfb_add_to_open" aria-labelledby="pfb_add_to_label pfb_add_to_open" class="btn btn-default dropdown-toggle" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">'
-		. htmlspecialchars($choices[$open]) . " <span class=\"caret\"></span></button><ul class=\"dropdown-menu\">{$html}</ul></span></div>";
+	$label = pfb_text('group.add_to.label', ['name' => $feed['header']]);
+	return new Form_StaticText($label, '<div id="pfb_add_to" class="btn-group"><span id="pfb_add_to_label" class="sr-only">' . htmlspecialchars($label)
+		. '</span><button type="button" id="pfb_add_to_open" aria-labelledby="pfb_add_to_label pfb_add_to_open" class="btn btn-default dropdown-toggle" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">'
+		. htmlspecialchars($choices[$open]) . " <span class=\"caret\"></span></button><ul class=\"dropdown-menu\">{$html}</ul></div>");
 }
 
 /** The name that the group editor shows for the entry $row. @param array<string, mixed> $with the feeds, catalog and providers of pfb_group_row_html() */
@@ -740,7 +741,7 @@ function pfb_group_row_html(string $gtype, string $n, array $row, array $with, b
 		foreach (['pre' => pfb_text_html('feed.script.pre'), 'post' => pfb_text_html('feed.script.post')] as $when => $label) {
 			$has = $row["script_{$when}"];
 			$options = ['' => pfb_text('feed.script.none')] + $with['scripts'][$when] + ($has === '' ? [] : [$has => $has]);
-			$scripts .= $with['scripts'] === ['pre' => [], 'post' => []] && $has === '' ? '' : '<td>' . ($named && $kind !== 'new' ? $select("script_{$when}", $label, $has, $options) : '') . '</td>';
+			$scripts .= $with['scripts'] === ['pre' => [], 'post' => []] && $has === '' ? '' : '<td class="pfb-entry-script">' . ($named && $kind !== 'new' ? $select("script_{$when}", $label, $has, $options) : '') . '</td>';
 		}
 	}
 	return "<tr class=\"pfb-entry\"><td>{$shown}<input type=\"hidden\" name=\"entry-{$n}\" value=\"" . htmlspecialchars($row['value']) . "\" /></td><td class=\"pfb-entry-kind\">{$what}</td><td>"
