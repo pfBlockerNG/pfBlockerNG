@@ -6914,7 +6914,7 @@ function pfb_outpost_report($out, array $report): bool
 function pfb_outpost_apply(array $request, $out, ?string $socket = NULL, array $seams = []): int
 {
 	global $pfb;
-	$started = microtime(TRUE);	// with its fraction: Core starts the Update of a receive in the second of the receive (issue #6450)
+	$started = time();
 	if ($request['trigger'] === 'scheduled' && pfb_cron_disabled()) {
 		pfb_logger("\n Outpost apply: the scheduled Update is skipped: " . pfb_cron_disable_path() . " disables scheduled work.\n", 1);
 		return PFB_EXIT_LOCKED;
@@ -6946,7 +6946,7 @@ function pfb_outpost_apply(array $request, $out, ?string $socket = NULL, array $
 		pfb_global();
 		// what an earlier release left of its IP unlocks, when the install could not put it back without the lock
 		pfb_ip_unlock_upgrade_retire();
-		$timed = $request['trigger'] !== 'apply' && pfb_pass_status_record('last_start', (int) $started);
+		$timed = $request['trigger'] !== 'apply' && pfb_pass_status_record('last_start', $started);
 		$pfb['save'] = FALSE;
 		// first: the mark is written over a bad token, and its issue is filed with Core's wherever they are
 		$request['issues'] = [...$request['issues'], ...pfb_outpost_repair_pending_marker()];
@@ -7000,7 +7000,7 @@ function pfb_outpost_apply(array $request, $out, ?string $socket = NULL, array $
  *
  * @param array<string, callable> $seams see pfb_outpost_apply()
  */
-function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $absorb, float $started, array $seams = []): int
+function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $absorb, int $started, array $seams = []): int
 {
 	global $pfb;
 	$pfb['filter_configure'] = FALSE;

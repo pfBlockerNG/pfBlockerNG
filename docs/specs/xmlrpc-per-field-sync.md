@@ -521,12 +521,6 @@ node's own classification.
 > `pfb_sync_findings.json`, so a former receiver neither reports nor shows stale findings. The
 > receiver panel still renders from the receive record's last outcome; with no findings file it
 > lists none.
->
-> **Correction 2026-12-30 (#6450).** `pfb_sync_findings.json` also holds `digest`, the policy digest
-> that was accepted when an Update stored the findings. The receiver panel lists the findings only
-> while that digest is the accepted one, so a policy accepted later does not show the findings of
-> the one before it; its own completed Update stores them again, without a second notice when the
-> list is the same. A file without `digest` (written by an earlier version) is listed as before.
 
 ## Acceptance criteria
 

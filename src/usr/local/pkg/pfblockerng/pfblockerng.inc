@@ -19787,21 +19787,6 @@ function pfb_remove_config_settings() {
 }
 
 
-/*
- * Issue #6428: the send of an Update. A Sync save during the Update stores the mode, then drops the received policy;
- * the record is read first and the settings again after it, so that no send follows a save that turned sync off.
- */
-function pfb_sync_on_update(): void {
-	global $pfb;
-
-	if (!pfb_sync_receive_suppressed()) {
-		config_read_file(FALSE, TRUE);
-		if (!pfb_sync_receive_unwritten(pfb_sync_receive_state_read($pfb['outpostdir'])['last'])) {
-			pfblockerng_sync_on_changes();
-		}
-	}
-}
-
 /* Uses XMLRPC to synchronize the changes to a remote node */
 function pfblockerng_sync_on_changes() {
 	global $pfb;
@@ -20875,9 +20860,9 @@ function pfb_sync_json_read(string $path): ?array {
 /*
  * Findings state, {$dbdir}/pfb_sync_findings.json (root-only, finding strings only). Kept apart from the
  * receive state, whose writer rebuilds that file from its own keys. A missing or corrupt file reads as no
- * findings; non-string entries are dropped. 'digest' names the policy that was accepted when an Update stored the findings (issue #6450).
+ * findings; non-string entries are dropped.
  *
- * @return array{time: ?int, findings: list<string>, digest?: string}
+ * @return array{time: ?int, findings: list<string>}
  */
 function pfb_sync_findings_read(string $dbdir): array {
 	$state = array('time' => NULL, 'findings' => array());
@@ -20887,9 +20872,6 @@ function pfb_sync_findings_read(string $dbdir): array {
 		if (is_array($data['findings'] ?? NULL)) {
 			$state['findings'] = array_values(array_filter($data['findings'], 'is_string'));
 		}
-		if (is_string($data['digest'] ?? NULL)) {
-			$state['digest'] = $data['digest'];
-		}
 	}
 	return $state;
 }
@@ -20897,25 +20879,23 @@ function pfb_sync_findings_read(string $dbdir): array {
 /*
  * Stores the findings and raises ONE notice and log line when the list changed; an unchanged list touches
  * nothing and a cleared list is stored without a notice. FALSE = not published (one value-free log line).
- * The same list for another policy ($digest) is stored for it without a notice. $io is the publisher's test-only seam.
+ * $io is the publisher's test-only seam.
  *
  * @param list<string> $findings
  */
-function pfb_sync_findings_record(array $findings, string $dbdir, array $io = array(), ?string $digest = NULL): bool {
+function pfb_sync_findings_record(array $findings, string $dbdir, array $io = array()): bool {
 	$findings  = array_values($findings);
-	$untouched = $changed = FALSE;
+	$untouched = FALSE;
 	$published = pfb_schedule_atomic_json_publish(
 		"{$dbdir}/pfb_sync_findings.json",
-		static function () use ($findings, $dbdir, $digest, &$untouched, &$changed): ?array {
-			$stored    = pfb_sync_findings_read($dbdir);
-			$changed   = $stored['findings'] !== $findings;
-			$untouched = !$changed && ($stored['digest'] ?? NULL) === $digest;
-			return $untouched ? NULL : array('time' => time(), 'findings' => $findings) + ($digest === NULL ? array() : array('digest' => $digest));
+		static function () use ($findings, $dbdir, &$untouched): ?array {
+			$untouched = pfb_sync_findings_read($dbdir)['findings'] === $findings;
+			return $untouched ? NULL : array('time' => time(), 'findings' => $findings);
 		},
 		'is_array',
 		$io
 	);
-	if ($published && $changed && $findings !== array()) {
+	if ($published && $findings !== array()) {
 		$text = 'Policy that cannot take effect on this node: ' . implode('; ', $findings);
 		file_notice('pfBlockerNG Sync', $text, 'pfBlockerNG', '/pfblockerng/pfblockerng_sync.php', 2);
 		logger(LOG_WARNING, $text, LOG_PREFIX_PKG_PFBLOCKERNG);
@@ -21066,9 +21046,7 @@ function pfb_sync_receiver_panel(array $receive, ?bool $drift, array $findings, 
 	}
 
 	// Only an accepting receiver reports findings; a write that raced a Sync save is not shown.
-	// issue #6450: findings that name a policy are shown for that policy alone
-	$found = ($receive['accepted_digest'] ?? NULL) !== NULL && ($findings['digest'] ?? $receive['accepted_digest']) === $receive['accepted_digest']
-	    ? $strs($findings['findings'] ?? NULL) : array();
+	$found = ($receive['accepted_digest'] ?? NULL) !== NULL ? $strs($findings['findings'] ?? NULL) : array();
 
 	$objects = array();
 	// The two words that pfb_sync_copied_diff() stores beside the names of settings.
@@ -21142,8 +21120,7 @@ function pfb_sync_sender_panel(array $send): string {
 
 /*
  * Receive state, {$dbdir}/pfb_sync_receive.json (root-only, never a payload value): the digest of the
- * last accepted policy, the last receive outcome (with 'from_digest' until pfSense has written a
- * changed receive, #6555), once a changed receive opened one, the apply
+ * last accepted policy, the last receive outcome, once a changed receive opened one, the apply
  * record and, from an accepted receive on, the legacy payload digests at that receive (#3674).
  * A missing or corrupt file reads as both NULL with no apply or legacy_digests key.
  *
@@ -21233,22 +21210,17 @@ function pfb_sync_receive_record(string $outcome, ?string $accepted_digest, stri
  * reason). Only a changed receive opens one ($open); every other caller moves an OPEN record
  * (waiting|failed), so a purely local apply never creates or changes it. The record keeps the time it
  * was opened ('opened'; a record without one falls back to its last move). With $moved_by set, a record
- * opened after that time stays as it is (a pass settles only what it could have applied). Core starts the Update in
- * the second of the receive, so 'opened_at' holds the moment with its fraction (issue #6450); a record without one
- * settles in the second it was opened in.
+ * opened after that time stays as it is (a pass settles only what it could have applied).
  */
-function pfb_sync_apply_record(string $outcome, string $reason, string $dbdir, bool $open = FALSE, ?float $moved_by = NULL, array $io = []): void {
+function pfb_sync_apply_record(string $outcome, string $reason, string $dbdir, bool $open = FALSE, ?int $moved_by = NULL, array $io = []): void {
 	pfb_sync_receive_state_update($dbdir, static function (array $state) use ($outcome, $reason, $open, $moved_by): ?array {
-		$opened    = $state['apply']['opened'] ?? $state['apply']['time'] ?? 0;
-		$opened_at = $state['apply']['opened_at'] ?? NULL;
-		$later     = $moved_by !== NULL && ($opened_at ?? $opened) > $moved_by;
-		if (!$open && ($later || !in_array($state['apply']['outcome'] ?? NULL, array('waiting', 'failed'), TRUE))) {
+		$opened = $state['apply']['opened'] ?? $state['apply']['time'] ?? 0;
+		if (!$open && (!in_array($state['apply']['outcome'] ?? NULL, array('waiting', 'failed'), TRUE)
+		    || ($moved_by !== NULL && $opened > $moved_by))) {
 			return NULL;
 		}
-		$now       = microtime(TRUE);
-		$opened_at = $open ? $now : $opened_at;
-		$state['apply'] = array('time' => (int) $now, 'opened' => $open ? (int) $now : $opened, 'outcome' => $outcome)
-		    + ($opened_at === NULL ? array() : array('opened_at' => $opened_at)) + ($reason === '' ? array() : array('reason' => $reason));
+		$now = time();
+		$state['apply'] = array('time' => $now, 'opened' => $open ? $now : $opened, 'outcome' => $outcome) + ($reason === '' ? array() : array('reason' => $reason));
 		return $state;
 	}, $io);
 }
@@ -21269,27 +21241,13 @@ function pfb_sync_receive_accepted_clear(string $dbdir, array $io = []): void {
 }
 
 /*
- * Issue #6555: a changed receive is recorded before pfSense writes its paths. Until that write this node's policy is still the
- * one that the receive started from ('from_digest' of the last record), and an Update that ends then would send that policy,
- * take its legacy digests for the received one and store its findings under the received digest. The mark ends with the receive
- * (pfblockerng_plugin_xmlrpc_recv_done()), so a later edit back to that policy is an edit. A receive that died before the write
- * leaves its mark, so the mark counts for five minutes; the write follows the record within seconds. An Update that read the
- * configuration just before the record was published still sends the policy of before: no order on one node prevents that.
- *
- * @param ?array<string,mixed> $last the last record of the receive state
- */
-function pfb_sync_receive_unwritten(?array $last): bool {
-	return is_string($last['from_digest'] ?? NULL) && time() - (int) ($last['time'] ?? 0) < 300 && $last['from_digest'] === pfb_sync_policy_current_digest();
-}
-
-/*
  * The apply of a received policy writes into synced sections too (DNSBL auto-VIP, name cleanup, one-shot flags). A pass
  * that started suppressed records its result as the accepted legacy payload, so its own writes never read as an edit (#3674).
  * shortcut: an operator save landing during that pass is absorbed as well; record per writer if that is ever reported.
  */
 function pfb_sync_receive_legacy_absorb(string $dbdir): void {
 	pfb_sync_receive_state_update($dbdir, static function (array $state): ?array {
-		if ($state['accepted_digest'] === NULL || pfb_sync_receive_unwritten($state['last'])) {
+		if ($state['accepted_digest'] === NULL) {
 			return NULL;
 		}
 		$state['legacy_digests'] = pfb_sync_legacy_digests(array('all', 'lists'));
@@ -21704,7 +21662,6 @@ function pfb_sync_receive_policy(array $new_sections, mixed $gate): array {
 		}
 	}
 	$accepted = pfb_sync_policy_digest(pfb_sync_policy_projection($settled));
-	$from     = pfb_sync_policy_current_digest();
 	// What this node's legacy scopes send once the merge is written: merged sections as settled, the rest as stored.
 	$legacy = pfb_sync_legacy_digests(array('all', 'lists'), $settled + pfb_sync_stored_sections(pfb_sync_legacy_sections(TRUE)));
 
@@ -21720,7 +21677,7 @@ function pfb_sync_receive_policy(array $new_sections, mixed $gate): array {
 			'accepted_digest' => $accepted,
 			'ignored'         => array_slice($ignored, 0, 100),
 			'ignored_count'   => count($ignored),
-		) + ($changed === array() ? array() : array('from_digest' => $from)),
+		),
 		$legacy
 	)) {
 		return array();
@@ -21756,15 +21713,6 @@ function pfb_sync_receive_policy(array $new_sections, mixed $gate): array {
 // Core calls this after a receive wrote its paths and reloaded the filter, in the same request.
 function pfblockerng_plugin_xmlrpc_recv_done($unused) {
 	global $pfb;
-
-	// Issue #6555: pfSense has written the paths of the receive
-	pfb_sync_receive_state_update($pfb['outpostdir'], static function (array $state): ?array {
-		if (!isset($state['last']['from_digest'])) {
-			return NULL;
-		}
-		unset($state['last']['from_digest']);
-		return $state;
-	});
 
 	// issue #4139: the bouncer follows a received master enable or CrowdSec setting here, in the receive itself; the pass never applies it
 	if (pfb_crowdsec_received()) {
