@@ -186,6 +186,7 @@ if ($act === '') {
 }
 
 $form = new Form(pfb_text('common.save'));
+$form->setAttribute('novalidate', 'novalidate');	// a browser refuses a hidden field without a word; the save names it
 $form->addGlobal(new Form_Input('act', 'act', 'hidden', $act));
 // The names selected in a list: as posted after an error, else as stored. What is selected stays an option when it is gone
 $picked = static fn(string $field, array $stored, string $key = 'group'): array => $posted !== NULL ? array_filter((array) ($posted[$field] ?? array()), 'is_string') : array_column($stored, $key);
