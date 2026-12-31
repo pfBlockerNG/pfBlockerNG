@@ -741,7 +741,7 @@ function pfb_group_row_html(string $gtype, string $n, array $row, array $with, b
 		foreach (['pre' => pfb_text_html('feed.script.pre'), 'post' => pfb_text_html('feed.script.post')] as $when => $label) {
 			$has = $row["script_{$when}"];
 			$options = ['' => pfb_text('feed.script.none')] + $with['scripts'][$when] + ($has === '' ? [] : [$has => $has]);
-			$scripts .= $with['scripts'] === ['pre' => [], 'post' => []] && $has === '' ? '' : '<td class="pfb-entry-script">' . ($named && $kind !== 'new' ? $select("script_{$when}", $label, $has, $options) : '') . '</td>';
+			$scripts .= $with['scripts'] === ['pre' => [], 'post' => []] && $has === '' ? '' : '<td class="pfb-entry-script" data-label="' . $label . '">' . ($named && $kind !== 'new' ? $select("script_{$when}", $label, $has, $options) : '') . '</td>';
 		}
 	}
 	return "<tr class=\"pfb-entry\"><td>{$shown}<input type=\"hidden\" name=\"entry-{$n}\" value=\"" . htmlspecialchars($row['value']) . "\" /></td><td class=\"pfb-entry-kind\">{$what}</td><td>"
