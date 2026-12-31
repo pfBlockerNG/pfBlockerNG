@@ -279,22 +279,15 @@ func script(t *testing.T, path, body string) {
 	executable(t, path, "#!/bin/sh\n"+body+"\n")
 }
 
-// executable writes the program text at path. No test beside it starts a process meanwhile: that would hold a copy of the open file
-// until its own exec, and a start of the program would fail with ETXTBSY.
+// executable writes the program text at path, through a process of its own: a program that a test beside this one starts holds a copy
+// of what this process has open until its own exec, and a program that is open for writing does not start (ETXTBSY).
 func executable(t *testing.T, path, text string) {
 	t.Helper()
-	syscall.ForkLock.RLock()
-	defer syscall.ForkLock.RUnlock()
-	if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
-		t.Fatal(err)
+	cmd := exec.Command("/bin/sh", "-c", `cat >"$0" && chmod 755 "$0"`, path)
+	cmd.Stdin = strings.NewReader(text)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%s cannot be written: %v: %s", path, err, out)
 	}
-}
-
-// unlock closes lock, the Update lock, and so frees it: as in executable, no process that starts beside it keeps a copy.
-func unlock(lock *os.File) {
-	syscall.ForkLock.RLock()
-	defer syscall.ForkLock.RUnlock()
-	lock.Close()
 }
 
 func newLoopFixture(t *testing.T) *loopFixture {
@@ -408,11 +401,8 @@ func (fx *loopFixture) run(t *testing.T, req Request) (Result, error) {
 
 func (fx *loopFixture) runLoop(t *testing.T, loop *Loop, req Request) (Result, error) {
 	t.Helper()
-	lock, err := operationLock(fx.log.Name())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer unlock(lock)
+	lock := awaitUnlocked(t, fx.log.Name())
+	defer lock.Close()
 	result, err := replaceRegular(fx.log.Name() + ".result")
 	if err != nil {
 		t.Fatal(err)

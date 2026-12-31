@@ -317,7 +317,6 @@ func TestKilledWorkerSalvagesCompleteResultLinesWithoutClaimingSuccess(t *testin
 }
 
 func TestOwnedWorkerSetupFailureReapsDirectCommand(t *testing.T) {
-	t.Parallel()
 	p, dir := program(t, `echo ran > "$D/ran"`)
 	log := independentLog(t)
 	cmd, err := startOwnedWorker(t, p.Path, log, true)
@@ -335,7 +334,6 @@ func TestOwnedWorkerSetupFailureReapsDirectCommand(t *testing.T) {
 }
 
 func TestWorkerDeathKeepsExclusionUntilTheNativeProgramExits(t *testing.T) {
-	t.Parallel()
 	p, dir := program(t, `echo ready > "$D/ready"; echo once >> "$D/starts"; read _ < "$D/release"; echo finished > "$D/finished"`)
 	if err := syscall.Mkfifo(filepath.Join(dir, "release"), 0o600); err != nil {
 		t.Fatal(err)
@@ -390,6 +388,8 @@ func TestWorkerDeathKeepsExclusionUntilTheNativeProgramExits(t *testing.T) {
 
 // awaitUnlocked waits until the operation lock is free and returns it held. A native program writes its "finished"
 // marker before the exit that drops the lock it inherited, so the marker alone does not mean the lock is free (#4040).
+// Nor does a close: a program that a parallel test starts holds a copy of the closed lock until its own exec. So a test that proves
+// the lock free at once, with operationLock, is not parallel.
 func awaitUnlocked(t *testing.T, logPath string) *os.File {
 	t.Helper()
 	for deadline := time.Now().Add(stuck); ; time.Sleep(5 * time.Millisecond) {

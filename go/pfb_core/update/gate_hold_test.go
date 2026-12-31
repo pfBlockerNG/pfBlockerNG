@@ -7,7 +7,6 @@ import (
 
 // A worker retained from an earlier Core holds the operation lock while this Core's own admission is free: Hold runs nothing.
 func TestHoldIsRefusedWhileARetainedWorkerHoldsTheOperationLock(t *testing.T) {
-	t.Parallel()
 	log := independentLog(t)
 	g := New(log.Name(), nil, nil)
 	g.Admit = (&Command{Path: "/bin/true"}).Admit
@@ -180,7 +179,6 @@ func TestAHoldRunsWhileAFinishedUpdateAwaitsRecovery(t *testing.T) {
 // Between an admission taking the lifetime lock and its worker publishing a receipt, the receipt on disk is the previous
 // Update's, already recorded: Recover leaves it, and does not report a result waiting to be recorded (issue #4517).
 func TestRecoverWhileTheNextUpdateIsAdmittedLeavesTheRecordedReceipt(t *testing.T) {
-	t.Parallel()
 	log := independentLog(t)
 	finished, exitCode := int64(200), 0
 	if err := writeWorkerState(log.Name()+".status", workerState{

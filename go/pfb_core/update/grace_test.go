@@ -10,7 +10,6 @@ import (
 )
 
 func TestACanceledContextStartsNothingEvenWhenThePathIsMissing(t *testing.T) {
-	t.Parallel()
 	c := &Command{Path: filepath.Join(t.TempDir(), "absent")}
 	log := newLog(t)
 	ctx, cancel := context.WithCancel(context.Background())

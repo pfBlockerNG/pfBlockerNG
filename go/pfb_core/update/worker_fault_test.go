@@ -12,7 +12,6 @@ import (
 )
 
 func TestWorkerPublicationFailureCannotReportSuccessOrRetainOwnership(t *testing.T) {
-	t.Parallel()
 	p, dir := independentProgram(t)
 	log := independentLog(t)
 	ended := make(chan error, 1)
@@ -44,7 +43,6 @@ func TestWorkerPublicationFailureCannotReportSuccessOrRetainOwnership(t *testing
 }
 
 func TestWorkerPreparationFilesystemErrorsNeverLaunchProgram(t *testing.T) {
-	t.Parallel()
 	for _, suffix := range []string{".lock", ".status", ".request", ".result"} {
 		t.Run(suffix, func(t *testing.T) {
 			p, dir := program(t, `echo ran > "$D/ran"`)

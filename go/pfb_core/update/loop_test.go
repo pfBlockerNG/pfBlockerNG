@@ -147,11 +147,8 @@ func loopAnswering(t *testing.T, reply string) *loopFixture {
 // file.
 func (fx *loopFixture) updater(t *testing.T, req Request) *updater {
 	t.Helper()
-	lock, err := operationLock(fx.log.Name())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { unlock(lock) })
+	lock := awaitUnlocked(t, fx.log.Name())
+	t.Cleanup(func() { lock.Close() })
 	result, err := replaceRegular(fx.log.Name() + ".result")
 	if err != nil {
 		t.Fatal(err)

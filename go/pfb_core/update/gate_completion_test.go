@@ -13,7 +13,6 @@ import (
 )
 
 func TestGateViewWaitsForLocalCompletionTeardown(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		exit       int

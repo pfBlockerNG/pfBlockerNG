@@ -75,7 +75,6 @@ func TestWorkerSpawnFailurePublishesFailureAndReleasesOwnership(t *testing.T) {
 }
 
 func TestWorkerRequiresValidReleaseAndRequestBeforeLaunchingProgram(t *testing.T) {
-	t.Parallel()
 	for _, mode := range []string{"EOF", "wrong byte", "malformed request", "missing descriptors"} {
 		t.Run(mode, func(t *testing.T) {
 			p, dir := program(t, `echo unadmitted > "$D/started"`)
@@ -163,7 +162,6 @@ func TestWorkerRequiresValidReleaseAndRequestBeforeLaunchingProgram(t *testing.T
 }
 
 func TestWorkerControlDescriptorsDoNotKeepLockInSurvivingService(t *testing.T) {
-	t.Parallel()
 	p, dir := program(t, `sh -c 'exec 4<> "$D/service"; echo ready > "$D/service-ready"; read release <&4; echo done > "$D/service-done"' &
 while [ ! -f "$D/service-ready" ]; do :; done
 printf '{"version":1}\n' >&3`)
