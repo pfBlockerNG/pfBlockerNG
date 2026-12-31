@@ -22,7 +22,7 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_global')]
 final class SyncPolicyStatusFindingsTest extends TestCase
 {
-	private const NOTICE_PREFIX = 'Policy that cannot take effect on this node: ';
+	private const NOTICE_PREFIX = 'Received policy that needs attention on this node: ';
 	private const ANY_FINDING   = 'TOP1M: provider token missing';
 	private const COUNTRY       = ['kind' => 'country', 'code' => 'NL'];
 

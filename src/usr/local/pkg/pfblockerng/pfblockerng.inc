@@ -20575,7 +20575,7 @@ function pfb_blacklist_reg_providers(string $usage_glob = '/usr/local/pkg/pfbloc
 }
 
 /*
- * Facts about received policy that cannot take effect on this node, read from the state the apply pass
+ * Facts about received policy that needs attention on this node (what cannot take effect, and an inbound permit that is open), read from the state the apply pass
  * just used. A missing token is named by its provider ('': none is). Names and flags only, never a credential, VIP address or interface.
  *
  * @return array{maxmind_missing: list<string>, geoip_token_missing: string, asn_token_missing: string, top1m_token_missing: bool, reserved_headers: list<string>, blacklist_missing: list<string>, open_permits: list<string>, drift: bool}
@@ -20755,7 +20755,7 @@ function pfb_sync_findings_record(array $findings, string $dbdir, array $io = ar
 		$io
 	);
 	if ($published && $changed && $findings !== array()) {
-		$text = 'Policy that cannot take effect on this node: ' . implode('; ', $findings);
+		$text = 'Received policy that needs attention on this node: ' . implode('; ', $findings);
 		file_notice('pfBlockerNG Sync', $text, 'pfBlockerNG', '/pfblockerng/pfblockerng_sync.php', 2);
 		logger(LOG_WARNING, $text, LOG_PREFIX_PKG_PFBLOCKERNG);
 	} elseif (!$published && !$untouched) {
