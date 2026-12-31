@@ -354,8 +354,7 @@ if ($pfb_view_start) {
 
 // Run Now handler (and the Wizard reload): ask Core for a manual Update of the scope with the forced parts.
 // An Update that already runs is reported, and the poller views it.
-if ($pfb['enable'] === PfbToggle::On && isset($pconfig['run']) &&
-    isset($pconfig['pfb_scope']) && !pfb_is_empty($pconfig['pfb_scope'])) {
+if ($pfb['enable'] === PfbToggle::On && isset($pconfig['run']) && isset($pconfig['pfb_scope'])) {
 	$pfb_poll = TRUE;
 	pfbupdate_status(pfb_update_start($pconfig['pfb_scope'], $pfb_force_parse, $pfb_force_download, 'pfb_core_call'));
 
