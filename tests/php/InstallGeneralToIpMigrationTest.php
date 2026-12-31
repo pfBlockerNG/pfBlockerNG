@@ -7,8 +7,8 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * Issue #1772 — the installer's "General Tab -> IP Tab settings" migration
- * (pfblockerng_install.inc) evaled verbatim, InstallGrandfatherChokepointTest's
- * extraction idiom.
+ * (pfblockerng_install.inc) evaled verbatim, an
+ * extraction idiom of the source-scanning tests.
  *
  * On a genuinely fresh install the General section holds ONLY the installer's
  * own `settings_family` schema marker (seeded by pfb_settings_family_replace()
