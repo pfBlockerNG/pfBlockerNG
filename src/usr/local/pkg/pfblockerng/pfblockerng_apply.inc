@@ -1179,7 +1179,8 @@ function pfb_apply_settle(bool $pfb_accounting_pending, bool $pfb_filter_reload_
 			return TRUE;
 		}
 		$reason = $pfb_accounting_pending ? 'DNSBL accounting or reload not confirmed; pending changes kept'
-			: ($pfb_filter_reload_unknown || $pfb_failure === NULL ? 'firewall reload not confirmed; pending changes kept' : $pfb_failure);
+			: ($pfb_filter_reload_unknown ? 'firewall reload not confirmed; pending changes kept'
+			: ($pfb_failure ?? 'the pending mark could not be cleared; pending changes kept'));	// issue #6655: all was applied, the due ledger was not written
 		pfb_sync_apply_record('failed', $reason, $pfb['outpostdir'], FALSE, $pfb_pass_started);
 		return FALSE;
 	}

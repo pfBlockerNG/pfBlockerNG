@@ -94,7 +94,8 @@ final class OutpostApplySettleTest extends TestCase
 
 		$this->assertTrue(pfb_due_ledger_is_pending('cron', $this->dir), 'before: the flag could not be cleared');
 		$this->assertFalse($settled);
-		$this->assertSame('failed', $this->record()[0]);
+		$this->assertSame(['failed', 'the pending mark could not be cleared; pending changes kept'], $this->record(),
+			'issue #6655: its own reason, not the one of a firewall reload that was not confirmed');
 	}
 
 	/** WHEN everything was applied THEN the settlement clears the due flag, records the apply and returns TRUE. */

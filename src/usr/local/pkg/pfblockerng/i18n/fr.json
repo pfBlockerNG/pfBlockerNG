@@ -3086,6 +3086,7 @@
 	"sync.apply.dnsbl_reload": "les statistiques DNSBL n'ont pas été enregistrées, ou le rechargement de DNSBL n'a pas été confirmé, les modifications restent donc en attente",
 	"sync.apply.firewall_reload": "le rechargement des règles du pare-feu n'a pas été confirmé, les modifications restent donc en attente",
 	"sync.apply.part": "une partie de la mise à jour n'a pas été appliquée, les modifications restent donc en attente",
+	"sync.apply.pending_mark": "la mise à jour a été appliquée, mais pfBlockerNG n'a pas pu l'enregistrer, les modifications restent donc en attente",
 	"sync.apply.result": "le service Core de pfBlockerNG n'a pas reçu le résultat de la mise à jour, les modifications restent donc en attente",
 	"sync.apply.table": "une table du pare-feu n'a pas été appliquée, les modifications restent donc en attente",
 	"sync.dnsbl_ip.help": "**Système > Synchronisation haute disponibilité** copie les règles de pare-feu, mais **Listes et paramètres globaux uniquement (ancien)** omet les paramètres DNSBL nécessaires aux alias `pfB_DNSBLIP_v4` et `pfB_DNSBLIP_v6`.",
