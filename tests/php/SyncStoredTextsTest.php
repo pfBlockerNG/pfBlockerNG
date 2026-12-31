@@ -66,12 +66,14 @@ final class SyncStoredTextsTest extends TestCase
 		} catch (InvalidArgumentException $refusal) {
 			$this->assertSame('pfb_sync_incoming_now: invalid incoming value in pfblockerngblacklist', $refusal->getMessage());
 		}
+		$english = array_combine($stored, array_map('pfb_sync_stored_text', $stored));
 		foreach (['fr', 'pt_BR'] as $language) {
 			config_set_path('system/language', $language);
 			$texts = [];
 			foreach (array_unique($stored) as $sentence) {
 				$texts[$sentence] = $text = pfb_sync_stored_text($sentence);
 				$this->assertNotSame($sentence, $text, $language);
+				$this->assertNotSame($english[$sentence], $text, "a text that {$language} does not have is shown in English");
 				preg_match('/IPinfo|Mine \(pfblockernglistsv4\)|regprov|Mine|IPv6|pfblockerngblacklist\S*/', $sentence, $value);
 				$this->assertStringContainsString($value[0] ?? '', $text, $language);
 			}

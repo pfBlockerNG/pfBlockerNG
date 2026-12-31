@@ -3055,7 +3055,7 @@
 	"software.up_to_date": "Atualizado",
 	"software.update.help": "Instalar a versão mais recente pelo Gerenciador de Pacotes do pfSense. Disponível só quando uma versão nova é encontrada.",
 	"software.update.label": "Instalar a versão mais recente",
-	"sync.apply.dnsbl_reload": "a recarga do DNSBL não foi confirmada, então as alterações continuam pendentes",
+	"sync.apply.dnsbl_reload": "as estatísticas do DNSBL não foram salvas ou a recarga do DNSBL não foi confirmada, então as alterações continuam pendentes",
 	"sync.apply.firewall_reload": "a recarga das regras do firewall não foi confirmada, então as alterações continuam pendentes",
 	"sync.apply.part": "parte da atualização não foi aplicada, então as alterações continuam pendentes",
 	"sync.apply.result": "não foi possível salvar o resultado da atualização, então as alterações continuam pendentes",

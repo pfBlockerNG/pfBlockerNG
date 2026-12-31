@@ -3055,7 +3055,7 @@
 	"software.up_to_date": "Up to date",
 	"software.update.help": "Install the latest version via the pfSense Package Manager. Available only when an update is found.",
 	"software.update.label": "Update now",
-	"sync.apply.dnsbl_reload": "the DNSBL reload was not confirmed, so the changes stay pending",
+	"sync.apply.dnsbl_reload": "the DNSBL statistics were not saved, or the DNSBL reload was not confirmed, so the changes stay pending",
 	"sync.apply.firewall_reload": "the reload of the firewall rules was not confirmed, so the changes stay pending",
 	"sync.apply.part": "part of the Update was not applied, so the changes stay pending",
 	"sync.apply.result": "the result of the Update could not be saved, so the changes stay pending",

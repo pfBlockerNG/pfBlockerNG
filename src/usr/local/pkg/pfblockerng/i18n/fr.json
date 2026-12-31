@@ -3055,7 +3055,7 @@
 	"software.up_to_date": "À jour",
 	"software.update.help": "Installe la dernière version par le Gestionnaire de paquets de pfSense. Disponible uniquement lorsqu'une nouvelle version est trouvée.",
 	"software.update.label": "Installer maintenant",
-	"sync.apply.dnsbl_reload": "le rechargement de DNSBL n'a pas été confirmé, les modifications restent donc en attente",
+	"sync.apply.dnsbl_reload": "les statistiques DNSBL n'ont pas été enregistrées, ou le rechargement de DNSBL n'a pas été confirmé, les modifications restent donc en attente",
 	"sync.apply.firewall_reload": "le rechargement des règles du pare-feu n'a pas été confirmé, les modifications restent donc en attente",
 	"sync.apply.part": "une partie de la mise à jour n'a pas été appliquée, les modifications restent donc en attente",
 	"sync.apply.result": "le résultat de la mise à jour n'a pas pu être enregistré, les modifications restent donc en attente",
