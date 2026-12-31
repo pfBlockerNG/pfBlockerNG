@@ -37,7 +37,7 @@ func (f *Fetcher) fetchHTTP(ctx context.Context, src *source, req Request, dst s
 	var pins []netip.Addr
 	if !f.NoFilter {
 		var reason string
-		if pins, _, reason = f.vet(ctx, src.host); reason != "" {
+		if pins, _, reason = f.vet(ctx, src.host, false); reason != "" {
 			return transfer{reason: reason}
 		}
 	}

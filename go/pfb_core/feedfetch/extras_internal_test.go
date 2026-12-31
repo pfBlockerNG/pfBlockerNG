@@ -131,6 +131,7 @@ func TestATop1MFullDownloadAfterA304StoresItsOwnValidators(t *testing.T) {
 		}
 	}
 	f := &Fetcher{RetryDelay: 1}
+	f.Allow = []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}
 	f.Resolve = func(context.Context, string) ([]netip.Addr, error) {
 		return []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("203.0.113.11")}, nil
 	}
@@ -307,6 +308,7 @@ func TestABlacklistArchiveThatCannotBeKeptIsAPublicationFailure(t *testing.T) {
 	}
 	t.Cleanup(func() { rename = origRename })
 	f := &Fetcher{RetryDelay: 1}
+	f.Allow = []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}
 	f.Resolve = func(context.Context, string) ([]netip.Addr, error) {
 		return []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("203.0.113.9")}, nil
 	}
@@ -373,6 +375,7 @@ func servedOnce(t *testing.T, host, path string, body []byte) (*Fetcher, string)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write(body) }))
 	t.Cleanup(srv.Close)
 	f := &Fetcher{RetryDelay: 1}
+	f.Allow = []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}
 	f.Resolve = func(context.Context, string) ([]netip.Addr, error) {
 		return []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("203.0.113.9")}, nil
 	}

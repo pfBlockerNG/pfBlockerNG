@@ -24,11 +24,12 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
 )
 
-// fetcherFor resolves every name to loopback plus a public address, so it is neither refused nor self-hosted.
+// fetcherFor resolves every name to loopback plus a public address, so it is not self-hosted.
 func fetcherFor(t *testing.T) (*feedfetch.Fetcher, feedfetch.Feed) {
 	t.Helper()
 	dir := t.TempDir()
 	return &feedfetch.Fetcher{Policy: feedfetch.Policy{
+		Allow: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32"), netip.MustParsePrefix("::1/128")}, // the test's servers
 		Resolve: func(context.Context, string) ([]netip.Addr, error) {
 			return []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("203.0.113.5")}, nil
 		},
