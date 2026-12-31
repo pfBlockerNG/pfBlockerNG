@@ -708,6 +708,18 @@ final class SyncPolicyTransportTest extends TestCase
 		$this->assertSame([0, []], [$GLOBALS['pfb_test_xmlrpc_attempts'], $GLOBALS['pfb_test_sleeps']], 'no request is made and none is waited for');
 	}
 
+	/** Issue #6665: a first target whose address cannot be parsed does not end the send; the target after it gets its request. */
+	public function testATargetWhoseAddressCannotBeParsedDoesNotStopTheTargetsAfterIt(): void
+	{
+		$this->seed(self::node()['sections'], PFB_SYNC_POLICY, 'manual');
+		config_set_path(self::SYNC_ROOT . '/row/0/varsyncport', 'https');
+
+		$calls = $this->manualCalls();
+
+		$this->assertSame([self::ENABLED_IPS[1]], $this->dialled(), 'no client for the first target, one for the second');
+		$this->assertCount(1, $calls);
+	}
+
 	/** The request goes to the stored address, port and protocol with the stored login, as a call of pfSense's XMLRPC methods to a peer whose certificate is its own. */
 	public function testTheRequestGoesToTheStoredTargetWithItsLoginAndTheOptionsOfPfSensesClient(): void
 	{

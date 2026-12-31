@@ -20527,7 +20527,7 @@ function pfb_sync_xmlrpc_request(mixed $syncip, mixed $port, mixed $username, #[
 	try {
 		$client = XML_RPC2_Client::create("{$scheme}://" . rawurlencode((string) $username) . ':' . rawurlencode((string) $password) . "@{$syncip}:{$port}/xmlrpc.php",
 			array('prefix' => 'pfsense.', 'sslverify' => FALSE, 'connectionTimeout' => $seconds * 1000));
-	} catch (Exception $e) {
+	} catch (Exception) {
 		$error = "The XMLRPC target {$logurl} is not a valid address.";
 	}
 	for ($attempt = 1; $client !== NULL && $attempt <= 4; $attempt++) {
