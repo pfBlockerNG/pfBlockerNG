@@ -747,7 +747,7 @@ function pfb_group_row_html(string $gtype, string $n, array $row, array $with, b
 		. $select('state', pfb_text_html('group.state.label'), $row['state'], ['Enabled' => pfb_text('common.on'), 'Disabled' => pfb_text('common.off')]) . '</td>'
 		. ($gtype === 'dnsbl' ? '<td>' . $select('action', pfb_text_html('group.action.label'), $row['action'], ['Deny' => pfb_text('group.action.deny'), 'Permit' => pfb_text('group.action.permit')]
 			+ ($row['value'] === '' || $row['action'] === 'NoAAAA' || $kind === 'new' || $feed !== NULL && pfb_feed_takes_no_aaaa($feed) ? ['NoAAAA' => pfb_text('group.action.no_aaaa')] : [])) . '</td>' : $scripts)
-		. '<td><button type="button" class="btn btn-warning btn-xs pfb-entry-remove"><i class="fa-solid fa-trash-can icon-embed-btn" aria-hidden="true"></i>' . pfb_text_html('group.remove') . '</button></td></tr>';
+		. '<td>' . pfb_row_icon('fa-trash-can no-confirm pfb-entry-remove', pfb_text_html('group.remove'), 'type="button"') . '</td></tr>';
 }
 
 /** Why a DNSBL group cannot be called $name: DNSBL Category gives a provider's title to the group it makes of an older configuration (issue #6102). '' when it can. */

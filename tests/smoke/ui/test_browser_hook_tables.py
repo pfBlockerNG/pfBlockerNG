@@ -115,7 +115,7 @@ def test_each_row_has_a_pencil_action_that_loads_the_script(
 
     row = page.locator(f"tr[data-pfb-hook='{probe_hook}']")
     expect(row).to_be_visible(timeout=JS_TIMEOUT_MS)
-    pencil = row.locator("a .fa-pencil")
+    pencil = row.locator("a.fa-pencil")
     expect(pencil).to_be_visible(timeout=JS_TIMEOUT_MS)
 
     pencil.click()
@@ -171,7 +171,7 @@ def test_saving_a_script_still_works_alongside_the_delete_field(
 
     row = page.locator(f"tr[data-pfb-hook='{probe_hook}']")
     expect(row).to_be_visible(timeout=JS_TIMEOUT_MS)
-    row.locator("a .fa-pencil").click()
+    row.locator("a.fa-pencil").click()
     page.wait_for_load_state("networkidle", timeout=JS_TIMEOUT_MS * 3)
     assert page.locator("#pfb_eh_cur_script").input_value() == probe_hook, "precondition: the script is loaded"
 
@@ -249,7 +249,7 @@ def test_enter_in_name_field_never_discards_unsaved_editor_content(
 
     row = page.locator(f"tr[data-pfb-hook='{probe_hook}']")
     expect(row).to_be_visible(timeout=JS_TIMEOUT_MS)
-    row.locator("a .fa-pencil").click()
+    row.locator("a.fa-pencil").click()
     page.wait_for_load_state("networkidle", timeout=JS_TIMEOUT_MS * 3)
     assert page.locator("#pfb_eh_cur_script").input_value() == probe_hook, "precondition: the script is loaded"
 

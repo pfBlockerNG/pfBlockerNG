@@ -37,7 +37,7 @@ require_once __DIR__ . '/PageStatementLoader.php';
 #[CoversFunction('pfb_policy_alias_sizes')]
 #[CoversFunction('pfb_policy_missing')]
 #[CoversFunction('pfb_policy_row_buttons')]
-#[CoversFunction('pfb_policy_row_icon')]
+#[CoversFunction('pfb_row_icon')]
 #[CoversFunction('pfb_policy_done_url')]
 final class GroupPolicyPagesTest extends TestCase
 {

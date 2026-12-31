@@ -100,13 +100,12 @@ foreach ($pfb_els_groups as $pfb_els_group => $pfb_els_group_label) {
 			. '<td' . ($pfb_els_active ? ' class="text-bold"' : '') . '>' . $pfb_els_safe
 			. ($pfb_els_row_shipped ? ' <small class="text-muted">' . pfb_text_html('hooks.lists.shipped') . '</small>' : '') . '</td>'
 			. '<td>' . htmlspecialchars($pfb_els_lang_label) . '</td>'
-			. '<td><a href="' . htmlspecialchars($pfb_els_href) . '" title="'
-			. ($pfb_els_row_shipped ? pfb_text_html('hooks.lists.view.title') : pfb_text_html('hooks.editor.load')) . '">'
-			. '<i class="fa-solid ' . ($pfb_els_row_shipped ? 'fa-eye" alt="view' : 'fa-pencil" alt="edit') . '"></i></a>'
-			. ($pfb_els_row_shipped ? '' : '&emsp;<button type="button" class="btn btn-link btn-xs no-confirm" title="' . pfb_text_html('hooks.lists.delete.title') . '"'
-			. ' aria-label="' . pfb_text_html('hooks.lists.delete.title') . '"'
-			. ' onclick="pfb_els_delete_script(\'' . $pfb_els_group . '\', \''
-			. htmlspecialchars(addslashes($pfb_els_name), ENT_QUOTES) . '\');"><i class="fa-solid fa-trash-can no-confirm"></i></button>') . '</td></tr>';
+			. '<td class="text-nowrap">'
+			. pfb_row_icon($pfb_els_row_shipped ? 'fa-eye' : 'fa-pencil', $pfb_els_row_shipped ? pfb_text_html('hooks.lists.view.title') : pfb_text_html('hooks.editor.load'),
+				'href="' . htmlspecialchars($pfb_els_href) . '"')
+			. pfb_row_icon('fa-trash-can no-confirm', $pfb_els_row_shipped ? '' : pfb_text_html('hooks.lists.delete.title'),
+				'type="button" onclick="pfb_els_delete_script(\'' . $pfb_els_group . '\', \'' . htmlspecialchars(addslashes($pfb_els_name), ENT_QUOTES) . '\');"')
+			. '</td></tr>';
 	}
 	if ($pfb_els_rows === '') {
 		$pfb_els_rows = '<tr><td colspan="3"><em>' . pfb_text_html('hooks.editor.none') . '</em></td></tr>';

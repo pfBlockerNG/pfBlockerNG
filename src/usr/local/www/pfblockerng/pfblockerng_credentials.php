@@ -149,11 +149,12 @@ if (!$editing) {
 					</td>
 					<td><?=implode('<br />', $fields)?></td>
 					<td><?=implode('<br />', array_map('htmlspecialchars', $uses[$id] ?? array())) ?: pfb_text_html('credentials.uses.none')?></td>
-					<td>
+					<td class="text-nowrap">
 <?php
+		$href = 'href="' . htmlspecialchars(pfb_credential_set_url($id)) . '"';
 		if ($values === NULL) {
 ?>
-						<a class="btn btn-xs btn-success" href="<?=htmlspecialchars(pfb_credential_set_url($id))?>" aria-label="<?=htmlspecialchars(pfb_text('credentials.add.aria', array('name' => $id)))?>"><i class="fa-solid fa-plus icon-embed-btn" aria-hidden="true"></i><?=pfb_text_html('common.add')?></a>
+						<?=pfb_row_icon('fa-plus', pfb_text_html('credentials.add.aria', array('name' => $id)), $href) . pfb_row_icon()?>
 					</td>
 				</tr>
 <?php
@@ -162,8 +163,8 @@ if (!$editing) {
 ?>
 						<form action="<?=PFB_CREDENTIALS_PAGE?>" method="post">
 							<input type="hidden" name="id" value="<?=htmlspecialchars($id)?>" />
-							<a class="btn btn-xs btn-info" href="<?=htmlspecialchars(pfb_credential_set_url($id))?>"><i class="fa-solid fa-pencil icon-embed-btn" aria-hidden="true"></i><?=pfb_text_html('common.edit')?></a>
-							<button type="submit" name="delete" value="1" class="btn btn-xs btn-danger" aria-label="<?=htmlspecialchars(pfb_text('credentials.delete.aria', array('name' => $id)))?>"><i class="fa-solid fa-trash-can icon-embed-btn no-confirm" aria-hidden="true"></i><?=pfb_text_html('common.delete')?></button>
+							<?=pfb_row_icon('fa-pencil', pfb_text_html('credentials.edit.aria', array('name' => $id)), $href)
+								. pfb_row_icon('fa-trash-can', pfb_text_html('credentials.delete.aria', array('name' => $id)), 'name="delete" value="1"')?>
 						</form>
 					</td>
 				</tr>
@@ -251,9 +252,7 @@ foreach ($names as $i => $name) {
 		->setHelp($i === $last ? pfb_text_html('credentials.field.value.help') : NULL)->setWidth(4);
 	$group->add($has_value ? (new Form_Checkbox("clear-{$i}", NULL, pfb_text('credentials.field.clear'), FALSE, 'on'))->setAttribute('aria-label', pfb_text('credentials.field.clear.aria', array('number' => (string) $n)))
 		: new Form_StaticText(NULL, ''))->setWidth(1);
-	$group->add(new Form_Button("deleterow{$i}", pfb_text('common.delete'), NULL, 'fa-solid fa-trash-can'))
-		->removeClass('btn-primary')->addClass('btn-warning btn-xs no-confirm')->setAttribute('type', 'button')	// Enter in a field saves, never deletes a row
-		->setAttribute('aria-label', pfb_text('credentials.field.delete.aria', array('number' => (string) $n)));
+	$group->add(pfb_row_delete($i, pfb_text_html('credentials.field.delete.aria', array('number' => (string) $n))));
 	$section->add($group);
 }
 $add = new Form_Button('addrow', pfb_text('credentials.field.add'), NULL, 'fa-solid fa-plus');
@@ -283,7 +282,8 @@ events.push(function() {
 			$(this).find('[id^="name-"]').attr('aria-label', texts.name.replaceAll('{n}', i + 1));
 			$(this).find('[id^="value-"]').attr('aria-label', texts.value.replaceAll('{n}', i + 1));
 			$(this).find('[id^="clear-"]').attr('aria-label', texts.clear.replaceAll('{n}', i + 1));
-			$(this).find('[id^="deleterow"]').attr('aria-label', texts.deleterow.replaceAll('{n}', i + 1));
+			const remove = texts.deleterow.replaceAll('{n}', i + 1);
+			$(this).find('[id^="deleterow"]').attr({title: remove, 'aria-label': remove});
 			// pfSense gives the first row's label to the row that takes its place, and to an added one
 			$(this).children('label').text($(this).data('label') || (i === 0 ? texts.fields : ''));
 		});

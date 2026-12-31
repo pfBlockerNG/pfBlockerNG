@@ -388,13 +388,7 @@ foreach ($rowdata as $r_id => $row) {
 	))->setHelp(($numrows == $rowcounter) ? pfb_text_html('hooks.description.label') : NULL)
 	  ->setWidth(2);
 
-	$group->add(new Form_Button(
-		'deleterow' . $rowcounter,
-		pfb_text('common.delete'),
-		null,
-		'fa-solid fa-trash-can'
-	))->removeClass('btn-primary')->addClass('btn-warning btn-xs')
-	  ->setAttribute('style', PFB_LAST_COLUMN_BUTTON_CSS);
+	$group->add(pfb_row_delete($rowcounter, pfb_text_html('hooks.delete.title')));
 
 	$rowcounter++;
 	$section->add($group);

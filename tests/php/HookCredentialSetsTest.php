@@ -62,6 +62,7 @@ final class HookCredentialSetsTest extends TestCase
 				class Form_Group { public array $inputs = []; public function __construct(public string $title) {} public function addClass(string $class): void {}
 					public function add(Form_Input $input): Form_Input { return $this->inputs[] = $input; } }
 				function pfb_name_select(): Form_Select { return new Form_Select; }
+				function pfb_row_delete(): Form_Button { return new Form_Button; }
 				function row(bool $pfb_show_credentials): array { $r_id = $rowcounter = $numrows = 0; $row = []; $options_when = [];
 					$options_script = ["pre" => [], "post" => []]; $pfb_credential_options = ["telegram" => "telegram"];' . $region
 				. ' return [$group->title, array_column($group->inputs, "width")]; }');

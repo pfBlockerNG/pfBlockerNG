@@ -442,10 +442,7 @@ foreach ($pfb_dns_rows as $pfb_dns_i => $pfb_dns_row) {
 	$group->add(new Form_Input("pfb_dns_server_descr-{$pfb_dns_i}", NULL, 'text', $pfb_dns_row['descr'], ['placeholder' => pfb_text('dns.server.descr'),
 	    'aria-label' => pfb_text('dns.server.descr.aria', array('number' => $pfb_dns_n))]))
 	    ->setHelp($pfb_dns_i === $pfb_dns_last ? pfb_text_html('dns.server.descr') : NULL)->setWidth(2);
-	$group->add(new Form_Button("deleterow{$pfb_dns_i}", pfb_text('common.delete'), NULL, 'fa-solid fa-trash-can'))
-	    ->removeClass('btn-primary')->addClass('btn-warning btn-xs')->setAttribute('type', 'button')	// Enter in a field saves, never deletes a row
-	    ->setAttribute('aria-label', pfb_text('dns.server.delete.aria', array('number' => $pfb_dns_n)))
-	    ->setAttribute('style', PFB_LAST_COLUMN_BUTTON_CSS);
+	$group->add(pfb_row_delete($pfb_dns_i, pfb_text_html('dns.server.delete.aria', array('number' => $pfb_dns_n))));
 	$section->add($group);
 }
 $pfb_dns_add = new Form_Button('addrow', pfb_text('dns.server.add'), NULL, 'fa-solid fa-plus');
@@ -898,7 +895,8 @@ events.push(function() {
 			['transport', 'host', 'address', 'descr'].forEach(function(name) {
 				field(this, name).attr('aria-label', texts.aria[name].replaceAll('{n}', n));
 			}, this);
-			$(this).find('[id^="deleterow"]').attr('aria-label', texts.delete.replaceAll('{n}', n));
+			const remove = texts.delete.replaceAll('{n}', n);
+			$(this).find('[id^="deleterow"]').attr({title: remove, 'aria-label': remove});
 		});
 	}
 
