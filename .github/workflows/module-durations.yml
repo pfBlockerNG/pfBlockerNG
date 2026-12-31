@@ -164,7 +164,7 @@ jobs:
           git add tests/smoke/module-durations.txt
           git commit -m "$title"
           git push --force origin "$branch"
-          open=$(gh pr list --head "$branch" --base devel --state open --json number --jq '.[].number')
+          open=$(gh pr list --head "$branch" --base devel --state open --json number,isCrossRepository --jq '.[] | select(.isCrossRepository | not) | .number')
           if [ -n "$open" ]; then
             echo "The open PR #$open now has the new table."
             exit 0

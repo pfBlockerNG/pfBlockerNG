@@ -157,7 +157,7 @@ jobs:
 
           # One open PR at a time: the force-push above
           # already updated any existing one.
-          PR_NUMBER=$(gh pr list --head "$BRANCH" --base devel --state open --json number --jq '.[0].number // empty')
+          PR_NUMBER=$(gh pr list --head "$BRANCH" --base devel --state open --json number,isCrossRepository --jq '.[] | select(.isCrossRepository | not) | .number')
           if [ -n "$PR_NUMBER" ]; then
             echo "An open PR from $BRANCH already exists (#$PR_NUMBER) — the force-push updated it."
           else

@@ -59,9 +59,15 @@ while [ "$walked" -lt 20 ]; do
 		echo "::error::check-runs query failed for ${sha} — cannot verify CI state; aborting instead of walking back."
 		exit 1
 	fi
-	# A green check of a commit that changes documentation says nothing about the code.
+	# The green check of a documentation commit counts only if its run tested the code: ShellCheck stands for the
+	# code jobs, which are skipped or run together.
 	if [ "$c" = success ] && ! git diff --quiet "${sha}^" "$sha" 2>/dev/null && only_documentation "${sha}^" "$sha"; then
-		c=""
+		if ! tested=$(gh api "repos/${REPO}/commits/${sha}/check-runs?check_name=ShellCheck&per_page=100" \
+			--jq 'any(.check_runs[]; .name == "ShellCheck" and .conclusion == "success")'); then
+			echo "::error::check-runs query failed for ${sha} — cannot verify CI state; aborting instead of walking back."
+			exit 1
+		fi
+		[ "$tested" = true ] || c=""
 	fi
 	if [ -n "$c" ]; then CONCLUSION="$c"; CHECK_SHA="$sha"; break; fi
 	if ! parent=$(git rev-parse --verify "${sha}^" 2>/dev/null); then

@@ -1044,7 +1044,8 @@ jobs:
   # its reliability/speed warrant it — tracked as a follow-up issue.
   ui-suite:
     name: UI fan-out (all CI legs, live pfSense VM)
-    if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ui-tests')
+    # The bot's label comes after its pull request opens, and GitHub starts no run for it, so its branch counts too.
+    if: github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'ui-tests') || github.head_ref == 'tld-refresh/auto')
     # ui-tests.yml builds the images it needs itself, ahead of its own jobs; needing ci-image here
     # publishes them once for it. packages: write lets the callee's nested ci-image call do so.
     needs: ci-image
@@ -1064,7 +1065,7 @@ jobs:
   # ── Coverage-pairing gate (issue #921) ───────────────────────────────────
   # PR-only: diffs the PR head against its base and enforces src<->tests and
   # www<->ui-tests pairing (scripts/check_coverage_pairing.py). On push (post-
-  # merge, no PR base) it is skipped and folds into all-tests-passed as a pass,
+  # merge, no PR base) or in the merge queue it is skipped and folds into all-tests-passed as a pass,
   # same shape as the ui-suite label fold below.
   coverage-pairing:
     name: Coverage pairing (src/tests + www/ui)
@@ -1159,7 +1160,7 @@ jobs:
   # so the pre-existing narration is grandfathered until its cleanup lands. Forbids
   # ADR phase numbers, RESULTS/ handoff refs, and review archaeology in new
   # comments — that evidence belongs in the ADR / handoff / PR body. On push
-  # (post-merge, no PR base) it is skipped and folds into all-tests-passed as a
+  # (post-merge, no PR base) or in the merge queue it is skipped and folds into all-tests-passed as a
   # pass, same shape as coverage-pairing above.
   comment-narration:
     name: Comment narration (no process narration in new comments)
@@ -1191,7 +1192,7 @@ jobs:
     # (issue #42). Add it here + a result check below to make the kill-gates
     # required once their on-runner baseline is stable.
     # The ADR-14 UI suite (`ui-suite`) IS folded in: it is skipped (== pass) on an
-    # unlabeled PR / push, and only a `ui-tests`-labeled PR whose UI suite FAILS
+    # unlabeled PR, push and merge queue, and only a `ui-tests`-labeled PR whose UI suite FAILS
     # blocks here — that is how the opt-in label gates a merge.
     needs: [changes, read-matrix, test, test-typing, ruff, shellcheck, actionlint, go-quality, shell-tests, php-syntax, php-static-analysis, php-codesniffer, php-unit, markdownlint, widget-js-tests, webassets-vendor, ui-suite, coverage-pairing, comment-narration]
     runs-on: ubuntu-latest
@@ -1223,14 +1224,14 @@ jobs:
           expect "$code" php-unit "${{ needs.php-unit.result }}"
           expect "$code" widget-js-tests "${{ needs.widget-js-tests.result }}"
           expect "$code" webassets-vendor "${{ needs.webassets-vendor.result }}"
-          # ADR-14 UI suite (label-gated): 'skipped' (unlabeled PR / push) is a
+          # ADR-14 UI suite (label-gated): 'skipped' (unlabeled PR, push, merge queue) is a
           # PASS; only a `ui-tests`-labeled PR whose live-VM UI suite actually
           # FAILED (or was cancelled) blocks the merge.
           case "${{ needs.ui-suite.result }}" in
             success|skipped) ;;
             *) echo "Labeled UI suite (ui-tests) failed or was cancelled."; exit 1 ;;
           esac
-          # Coverage-pairing gate (issue #921): 'skipped' (push, no PR base) is a
+          # Coverage-pairing gate (issue #921): 'skipped' (push or merge queue, no PR base) is a
           # PASS; a PR whose src<->tests / www<->ui-tests pairing actually FAILED
           # (or was cancelled) blocks the merge, unless the no-test-needed label
           # already downgraded it to a warning (job still reports success).
@@ -1238,7 +1239,7 @@ jobs:
             success|skipped) ;;
             *) echo "Coverage-pairing gate (src/tests, www/ui) failed or was cancelled."; exit 1 ;;
           esac
-          # Comment-narration gate: 'skipped' (push, no PR base) is a PASS; a PR
+          # Comment-narration gate: 'skipped' (push or merge queue, no PR base) is a PASS; a PR
           # that ADDS process-narration comments (Phase N, RESULTS/, review
           # archaeology) blocks here.
           case "${{ needs.comment-narration.result }}" in

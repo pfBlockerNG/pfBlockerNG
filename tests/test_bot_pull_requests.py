@@ -25,7 +25,11 @@ def _steps(workflow: str) -> dict[str, dict[str, Any]]:
 
 def _run(workflow: str, step: str, tmp_path: Path, changed: str, open_pr: str) -> list[list[str]]:
     """Run the step in a clone whose file `changed` differs from devel; the calls of `gh`."""
-    env = {**scrubbed_git_env(), "GIT_CONFIG_GLOBAL": str(tmp_path / "gitconfig"), "GIT_CONFIG_SYSTEM": os.devnull}
+    env = {
+        **scrubbed_git_env(drop_git_vars=True),
+        "GIT_CONFIG_GLOBAL": str(tmp_path / "gitconfig"),
+        "GIT_CONFIG_SYSTEM": os.devnull,
+    }
     (tmp_path / "gitconfig").write_text("[user]\nname = t\nemail = t@example.com\n[init]\ndefaultBranch = devel\n")
 
     def git(cwd: Path, *args: str) -> None:
@@ -47,7 +51,7 @@ def _run(workflow: str, step: str, tmp_path: Path, changed: str, open_pr: str) -
     gh = tmp_path / "bin/gh"
     gh.write_text(
         '#!/bin/sh\nprintf \'%s\\037\' "$@" >> "$CALLS"; printf \'\\036\' >> "$CALLS"\n'
-        'case "$1 $2" in "pr list") echo "$OPEN_PR" ;; "run list") echo https://example.com/run ;; esac\n'
+        'case "$1 $2" in "pr list") echo "$OPEN_PR" ;; esac\n'
     )
     gh.chmod(0o755)
     path = f"{tmp_path / 'bin'}:{env['PATH']}"
@@ -60,7 +64,9 @@ def _run(workflow: str, step: str, tmp_path: Path, changed: str, open_pr: str) -
 
 def _on_origin(tmp_path: Path, ref: str, name: str) -> str:
     show = ["git", "--git-dir", str(tmp_path / "origin"), "show", f"{ref}:{name}"]
-    return subprocess.run(show, env=scrubbed_git_env(), check=True, capture_output=True, text=True).stdout
+    return subprocess.run(
+        show, env=scrubbed_git_env(drop_git_vars=True), check=True, capture_output=True, text=True
+    ).stdout
 
 
 def test_the_durations_table_goes_through_one_pull_request(tmp_path: Path) -> None:

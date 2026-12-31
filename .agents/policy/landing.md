@@ -11,12 +11,15 @@ See [`workflow.md`](workflow.md), [`waits.md`](waits.md), and [`review-bots.md`]
 - **Landing means terminal state.** The change is on `devel`, the non-draft PR passed
   review and CI, and the PR plus linked issue are closed correctly. Commit alone is not landing.
 - **Review before landing.** No PR enters the merge queue until its review finishes cleanly.
+  Dev-only classes need no review (Preflight).
 - **Land on green** (owner, 2026-12-30: "land on green and clean reviews, reviewed by at least
   CodeRabbit or Leveret"). CI green on the PR's own head, every finding fixed or answered, and
   a finished review of the PR by CodeRabbit or Leveret. A moved `devel` holds nothing up.
 - **One path: the merge queue** (owner, 2026-12-30), documentation included. The queue squashes
   the PR onto `devel` and the PRs ahead of it, runs `All tests passed` on that result, and lands
   it when green. Nobody pushes to `devel`; merge commits and server-side rebase merges stay disabled.
+  Another base, such as a release branch, has no queue: there the same command merges at once, and
+  `--subject` and `--body` count.
 - **Bot checks never gate.** Exclude their contexts; triage real findings on merit.
 - **One independent read-only adversarial review per change set, before its PR opens**
   (owner, 2026-11-17) — not per change or commit. One reviewer covers all four lenses:
@@ -188,18 +191,18 @@ Poll until every **required** check complete, excluding only the advisory contex
 - **Add to the queue:** `gh pr merge N --squash --match-head-commit "$reviewed_sha"`. The command returns
   before the PR lands. A PR whose checks still run enters the queue by itself once they pass.
   `gh` needs the repository setting "Allow auto-merge" for this (cli/cli#13398).
-- **Wait for the state `MERGED`** as for any PR event ([`waits.md`](waits.md)). A PR that is `OPEN` and
-  no longer queued was removed: a check failed on the merged result, or it conflicts. Read the
-  `merge_group` run or rebase, fix, and queue it again. Take a PR out before you push to it.
+- **Wait for the state `MERGED`** as for any PR event ([`waits.md`](waits.md)). A PR that was
+  queued, is no longer, and is still `OPEN` was removed: a check failed or timed out on the merged result,
+  or it conflicts. Read the `merge_group` run or rebase, fix, and queue it again. Take a PR out before you push to it.
 - **To take it out yourself:** "Remove from queue" on the PR page, or
   `gh api graphql -f query='mutation{dequeuePullRequest(input:{id:"<PR node ID>"}){clientMutationId}}'`.
   Checks still running, so not queued yet: `gh pr merge N --disable-auto`.
 - **Never pass `--admin`:** it lands past the queue. Only the owner does that, in an emergency.
 - After `MERGED`: fetch `origin`, require GitHub's signature on the landed commit, and compare the
   PR's head with `reviewed_sha`. A newer head did not land: keep branch and worktree, and take the
-  newer commits to a new PR.
+  newer commits to a new PR. Triage the comments that arrived since the sweep; fixes go to a new PR too.
 - Delete with `git push --force-with-lease=refs/heads/<head>:<reviewed_sha> origin --delete <head>`.
-  A branch that GitHub has already deleted is fine.
+  Skip this when GitHub has already deleted it.
   **On lease failure:** the head moved: keep branch and worktree, new commits go to a new PR.
 - Never pass `--delete-branch`: `gh` refuses it with a merge queue.
 - Only after leased deletion succeeds, From OUTSIDE the worktree prefer

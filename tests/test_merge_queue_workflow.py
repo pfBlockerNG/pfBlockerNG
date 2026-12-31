@@ -19,6 +19,8 @@ _JOBS: dict[str, Any] = _WORKFLOW["jobs"]
 _AGGREGATE = _JOBS["all-tests-passed"]
 # They need the pull request itself, or run for every change.
 _NOT_CODE_ONLY = {"read-matrix", "changes", "markdownlint", "ui-suite", "coverage-pairing", "comment-narration"}
+# ci-image: every job that uses it fails with it. The benchmarks run by hand only.
+_NOT_REQUIRED = {"all-tests-passed", "ci-image", "benchmarks"}
 _CODE_JOBS = sorted(set(_AGGREGATE["needs"]) - _NOT_CODE_ONLY)
 
 
@@ -36,6 +38,19 @@ def test_the_workflow_runs_for_every_pull_request_and_merge_group() -> None:
 def test_a_code_job_is_skipped_for_documentation_only(job: str) -> None:
     assert _JOBS[job]["if"] == "needs.changes.outputs.code == 'true'"
     assert "changes" in _JOBS[job]["needs"]
+
+
+def test_the_required_check_has_its_name_and_waits_for_every_job() -> None:
+    assert _AGGREGATE["name"] == "All tests passed", "the ruleset of devel and the release gate look for this name"
+    assert set(_AGGREGATE["needs"]) == set(_JOBS) - _NOT_REQUIRED
+
+
+def test_the_ui_suite_runs_for_the_tld_refresh_without_the_event_label() -> None:
+    # Its label is set after the pull request opens, and GitHub starts no run for a label that a workflow sets.
+    assert _JOBS["ui-suite"]["if"] == (
+        "github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'ui-tests')"
+        " || github.head_ref == 'tld-refresh/auto')"
+    )
 
 
 def test_the_expressions_that_the_scripts_depend_on() -> None:
@@ -96,7 +111,7 @@ def test_the_aggregate_fails_when_the_kind_of_change_is_unknown() -> None:
 class _Repo:
     def __init__(self, path: Path) -> None:
         self.path = path
-        self.env = {**scrubbed_git_env(), "GIT_CONFIG_GLOBAL": os.devnull}
+        self.env = {**scrubbed_git_env(drop_git_vars=True), "GIT_CONFIG_GLOBAL": os.devnull}
         self.git("init", "-q", "-b", "devel")
         self.commit("src/old.php")
 
