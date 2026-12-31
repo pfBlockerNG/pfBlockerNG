@@ -115,6 +115,7 @@ func TestPadBringsAMessageToTheBlockOrLeavesItAsItIs(t *testing.T) {
 		{"an OPT record", edns, 128, 128},
 		{"no byte short of the block", edns, full, full},
 		{"one byte over the block", edns, full - 1, 2 * (full - 1)},
+		{"a header alone, as of a bare error (#6551)", make([]byte, 12), 128, 128},
 		{"bytes after the last record", append(bytes.Clone(plain), 1, 2, 3), 128, 128},
 	} {
 		got := Pad(c.wire, c.block)
@@ -134,7 +135,7 @@ func TestPadBringsAMessageToTheBlockOrLeavesItAsItIs(t *testing.T) {
 		return append(w, make([]byte, n)...)
 	}
 	for name, wire := range map[string][]byte{"a record after the OPT record": afterOPT, "3 bytes of room": filled(3), "a record cut short": edns[:len(edns)-1],
-		"a header alone": make([]byte, 12), "nothing": nil} {
+		"nothing": nil} {
 		if got := Pad(wire, 128); !bytes.Equal(got, wire) {
 			t.Errorf("%s: %d bytes became %d; want the message as it was", name, len(wire), len(got))
 		}

@@ -69,7 +69,7 @@ func (u *upstream) check(ctx context.Context) ServerCheck {
 		for ti, t := range order {
 			wg.Go(func() {
 				got := &answers[ai][ti]
-				got.reply, got.err = u.ask(ctx, t, []netip.Addr{a}, probeQuery())
+				got.reply, got.err = u.ask(ctx, t, []netip.Addr{a}, hopEDNS(probeQuery()))
 			})
 		}
 	}

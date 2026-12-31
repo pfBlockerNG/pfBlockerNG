@@ -259,6 +259,7 @@ func (c *streamClient) dial(ctx context.Context) (net.Conn, error) {
 	return td.DialContext(ctx, "tcp", c.at.String())
 }
 
+// exchange is the reply to wire. A reply that does not match it comes with errMismatch: it can be the bare error of a server without EDNS.
 func (c *streamClient) exchange(ctx context.Context, wire []byte) ([]byte, error) {
 	for range 2 { // a kept connection the server closed meanwhile is dialled again once
 		var conn net.Conn
@@ -283,7 +284,7 @@ func (c *streamClient) exchange(ctx context.Context, wire []byte) ([]byte, error
 		}
 		_ = conn.Close()
 		if !reused || ctx.Err() != nil {
-			return nil, err
+			return reply, err
 		}
 	}
 	return nil, errors.New("the connection closed")
@@ -302,7 +303,7 @@ func (c *streamClient) try(ctx context.Context, conn net.Conn, wire []byte) ([]b
 		return nil, err
 	}
 	if !matches(wire, reply) {
-		return nil, errMismatch
+		return reply, errMismatch
 	}
 	return reply, nil
 }

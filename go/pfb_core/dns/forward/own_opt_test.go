@@ -1,6 +1,7 @@
 package forward
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"net/netip"
@@ -14,12 +15,14 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/dnswire"
 )
 
-// optServer is an upstream that answers with an OPT record of its own: 4096 bytes, an unassigned flag bit, and no DO bit. It is not safe
-// for queries at the same time.
+// optServer is an upstream that answers with an OPT record of its own: 4096 bytes, an extended error code, an unassigned flag bit, no DO
+// bit, and the option ede. It is not safe for queries at the same time.
 type optServer struct {
 	t    *testing.T
 	seen []*dnswire.Message
 }
+
+var ede = []byte{0, 15, 0, 2, 0, 3} // an extended DNS error, RFC 8914
 
 func (s *optServer) close() {}
 
@@ -33,7 +36,7 @@ func (s *optServer) exchange(_ context.Context, wire []byte) ([]byte, error) {
 	m.Flags |= dnswire.QR
 	m.Answers = []dnswire.RR{{Name: m.Questions[0].Name, Rtype: 1, Rclass: 1, TTL: 300, Rdata: []byte{192, 0, 2, 7}}}
 	opt := dnswire.MakeOpt(4096, false, nil)
-	opt.TTL = 0x0001
+	opt.TTL, opt.Rdata = 0x01000001, ede
 	m.Additional = []dnswire.RR{opt}
 	return dnswire.Encode(m)
 }
@@ -53,10 +56,10 @@ func withFlags(flags *uint32) []byte {
 //
 // Given a reply cache, when clients without EDNS, with it, with the DO bit and with the CO bit ask the same, from the server and again from
 // the cache, then the server is asked once without the DO bit and once with it, and it never sees another flag; and each client gets an OPT
-// record of 1232 bytes with its own DO bit alone, or none when it sent none.
+// record of 1232 bytes with its own DO bit alone and the server's error code and option, or none when it sent none.
 func TestTheOPTRecordIsOfPfBDNSOnBothSides(t *testing.T) {
 	flags := func(f uint32) *uint32 { return &f }
-	clients := []*uint32{flags(0x4000), nil, flags(0), flags(0xc000), flags(0x8000), nil}
+	clients := []*uint32{nil, flags(0x4000), flags(0), flags(0xc000), flags(0x8000), nil}
 	for _, tr := range []Transport{UDP, TCP, DoT, DoH3, DoH2, DoQ} {
 		s := &optServer{t: t}
 		r := newRouter(t, Config{Servers: []Server{{Transport: tr, Addr: netip.MustParseAddrPort("192.0.2.53:53")}}, CacheSize: 10, CacheMax: time.Hour}, newClock(), Seams{})
@@ -70,8 +73,9 @@ func TestTheOPTRecordIsOfPfBDNSOnBothSides(t *testing.T) {
 				if len(m.Additional) != 0 {
 					t.Errorf("%s, client %d sent no OPT record and got %+v", tr, i, m.Additional)
 				}
-			} else if len(m.Additional) != 1 || m.Additional[0].Rtype != dnswire.TYPE_OPT || m.Additional[0].Rclass != 1232 || m.Additional[0].TTL != *f&0x8000 {
-				t.Errorf("%s, client %d with the flags %#x got %+v, want an OPT record of 1232 bytes with its DO bit alone", tr, i, *f, m.Additional)
+			} else if len(m.Additional) != 1 || m.Additional[0].Rtype != dnswire.TYPE_OPT || m.Additional[0].Rclass != 1232 || m.Additional[0].TTL != 0x01000000|*f&0x8000 ||
+				!bytes.Equal(m.Additional[0].Rdata, ede) {
+				t.Errorf("%s, client %d with the flags %#x got %+v, want an OPT record of 1232 bytes with its DO bit alone and what the server said", tr, i, *f, m.Additional)
 			}
 		}
 		var saw []uint32
@@ -164,5 +168,64 @@ func TestTheServerAfterOneWithoutEDNSGetsTheOPTRecord(t *testing.T) {
 	r := newRouter(t, Config{Servers: []Server{{Transport: UDP, Addr: first.addr}, {Transport: UDP, Addr: second.addr}}}, newClock(), Seams{})
 	if m := ask(t, r, query(t, "www.example.", dnsmessage.TypeA, false, false)); len(m.Answers) != 1 || first.asked.Load() != 2 || records.Load() != 1 {
 		t.Errorf("%+v, the first server asked %d times, the second with %d OPT records; want its answer, 2 and 1", m, first.asked.Load(), records.Load())
+	}
+}
+
+// Scenario (#6551, RFC 6891 section 7): an error without the question, but with an OPT record, is from a server that knows EDNS. It is asked
+// once, and a client that sent no OPT record gets none. Over TCP such a reply does not count as one.
+func TestAnErrorWithoutTheQuestionButWithAnOPTRecord(t *testing.T) {
+	for _, rcode := range []dnsmessage.RCode{dnsmessage.RCodeRefused, dnsmessage.RCodeNotImplemented} {
+		for _, tr := range []Transport{UDP, TCP} {
+			server := newPlainServer(t, func(q dnsmessage.Message) dnsmessage.Message {
+				return dnsmessage.Message{Header: dnsmessage.Header{ID: q.ID, Response: true, RCode: rcode}, Additionals: q.Additionals}
+			})
+			for _, edns := range []bool{false, true} {
+				r := newRouter(t, Config{Servers: []Server{{Transport: tr, Addr: server.addr}}}, newClock(), Seams{})
+				server.asked.Store(0)
+				wire := r.Exchange(t.Context(), query(t, "www.example.", dnsmessage.TypeA, edns, false), nil)
+				if n := server.asked.Load(); n != 1 {
+					t.Errorf("%s, %v, a client with EDNS %t: the server was asked %d times, want once", tr, rcode, edns, n)
+				}
+				if tr == TCP {
+					if wire != nil {
+						t.Errorf("tcp, %v, a client with EDNS %t got %x, want no reply", rcode, edns, wire)
+					}
+					continue
+				}
+				var m dnsmessage.Message
+				if err := m.Unpack(wire); err != nil || m.RCode != rcode || (len(m.Additionals) == 1) != edns {
+					t.Errorf("udp, %v, a client with EDNS %t got %+v (%v), want the error, with an OPT record only for a client with one", rcode, edns, m, err)
+				}
+			}
+		}
+	}
+}
+
+// Scenario (#6551): the server's error is the answer when it does not answer the query without the OPT record.
+func TestAServersErrorIsKeptWhenItDoesNotAnswerTheSecondQuery(t *testing.T) {
+	server := newPlainServer(t, func(q dnsmessage.Message) dnsmessage.Message {
+		m := dnsmessage.Message{Header: dnsmessage.Header{ID: q.ID, Response: true, RCode: dnsmessage.RCodeFormatError}, Questions: q.Questions}
+		if len(q.Additionals) == 0 {
+			m.ID++ // not a reply to it
+		}
+		return m
+	})
+	r := newRouter(t, Config{Servers: []Server{{Transport: UDP, Addr: server.addr}}, Timeout: 200 * time.Millisecond}, newClock(), Seams{})
+	if m := ask(t, r, query(t, "www.example.", dnsmessage.TypeA, false, false)); m.RCode != dnsmessage.RCodeFormatError || server.asked.Load() != 2 {
+		t.Errorf("%+v after %d queries, want the server's FORMERR after 2", m, server.asked.Load())
+	}
+}
+
+// Scenario (#6551): the check of the servers asks as the forwarder does, with the OPT record, so a server that does not answer such a query
+// does not work there either.
+func TestTheServerCheckAsksWithTheOPTRecord(t *testing.T) {
+	var records atomic.Int32
+	server := newPlainServer(t, func(q dnsmessage.Message) dnsmessage.Message {
+		records.Store(int32(len(q.Additionals)))
+		return aRecord("192.0.2.1", 60)(q)
+	})
+	got := CheckServers(t.Context(), []Server{{Transport: UDP, Addr: server.addr}}, nil, nil, 2*time.Second)
+	if len(got) != 1 || len(got[0].Addresses) != 1 || !got[0].Addresses[0].Works || records.Load() != 1 {
+		t.Errorf("%+v, asked with %d OPT records; want a server that works, asked with 1", got, records.Load())
 	}
 }

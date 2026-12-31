@@ -357,16 +357,19 @@ func hopEDNS(wire []byte) []byte {
 	if binary.BigEndian.Uint16(wire[10:12]) != 0 { // Refuse() lets no record but the OPT through
 		do = wire[skipName(wire, n)+6] & doBit
 	}
-	bare := append([]byte(nil), wire[:n]...)
-	binary.BigEndian.PutUint16(bare[10:], 0)
-	return addOPT(bare, do)
+	out := addOPT(wire[:n], do)
+	binary.BigEndian.PutUint16(out[10:], 1)
+	return out
 }
 
-// knowsNoEDNS is whether reply is what a server that does not know EDNS says to a query with an OPT record (RFC 6891 7).
+// knowsNoEDNS is whether reply, nil for none, is what a server that does not know EDNS says to a query with an OPT record (RFC 6891 7).
 func knowsNoEDNS(reply []byte) bool {
+	if len(reply) < 12 {
+		return false
+	}
 	rcode := reply[3] & 0x0f
 	o, _ := findOPT(reply)
-	return (rcode == dnswire.RCODE_FORMERR || rcode == byte(dnsmessage.RCodeNotImplemented)) && o.start == 0
+	return (rcode == dnswire.RCODE_FORMERR || rcode == dnswire.RCODE_NOTIMP) && o.start == 0
 }
 
 // questionName is wire's question name, ASCII lower case, without the trailing dot; "" when there is none.
@@ -509,9 +512,10 @@ func (u *upstream) ask(ctx context.Context, t Transport, addrs []netip.Addr, wir
 		if err == nil && t.Encrypted() {
 			reply = unpadded(reply)
 		}
-		// over TCP an error without the question does not match the query
-		if !t.Encrypted() && (err == nil && knowsNoEDNS(reply) || errors.Is(err, errMismatch)) {
-			reply, err = c.exchange(ctx, withoutOPT(bytes.Clone(wire)))
+		if !t.Encrypted() && knowsNoEDNS(reply) {
+			if again, errAgain := c.exchange(ctx, withoutOPT(bytes.Clone(wire))); errAgain == nil {
+				reply, err = again, nil
+			}
 		}
 		if err == nil || ctx.Err() != nil {
 			return reply, err

@@ -18,9 +18,13 @@ const (
 // additional records come before it. start is 0 when there is none. last is where the message's last record ends.
 type optRecord struct{ start, data, end, before, last int }
 
-// findOPT is wire's OPT record; false when wire has not one question, or not all the records it counts.
+// findOPT is wire's OPT record; false when wire has more than one question, or not all the records it counts. A server's bare error has no
+// question.
 func findOPT(wire []byte) (o optRecord, ok bool) {
 	off := questionEnd(wire)
+	if off == 0 && len(wire) >= 12 && binary.BigEndian.Uint16(wire[4:]) == 0 {
+		off = 12
+	}
 	if off == 0 {
 		return o, false
 	}
