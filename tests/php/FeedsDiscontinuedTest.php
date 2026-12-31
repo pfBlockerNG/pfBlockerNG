@@ -85,4 +85,16 @@ final class FeedsDiscontinuedTest extends TestCase
 		$this->assertCount(1, $matches, 'AntiSocial_UK_BD must remain in dnsbl/Malicious2 (flagged, not deleted)');
 		$this->assertSame('discontinued', $matches[0]['status'] ?? NULL, 'AntiSocial_UK_BD must be marked discontinued (#4230)');
 	}
+
+	/** Their provider, BBcan177, asked for it (#4232). They stay in the list, flagged. */
+	public function testTheFeedsOfBbcan177AreDiscontinued(): void
+	{
+		$feeds = $this->loadFeeds();
+		foreach (['MS_1' => $feeds['ipv4']['PRI5']['feeds'], 'MS_2' => $feeds['dnsbl']['BBcan177']['feeds']] as $header => $group) {
+			$feed = array_column($group, NULL, 'header')[$header] ?? NULL;
+			$this->assertNotNull($feed, "{$header} must stay in the list (flagged, not deleted)");
+			$this->assertSame('discontinued', $feed['status'] ?? NULL, $header);
+			$this->assertSame('Discontinued at the request of its provider.', $feed['info'] ?? NULL, $header);
+		}
+	}
 }
