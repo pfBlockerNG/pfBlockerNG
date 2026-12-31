@@ -89,7 +89,7 @@ final class FeedsByCategoryTest extends TestCase
 	public function testAFeedShowsItsFactsAndAnAlternativeHasThoseOfItsFeed(): void
 	{
 		[$full, $other] = iterator_to_array(self::page()->querySelectorAll('tbody tr'));
-		$this->assertSame(['Full <list> Experimental Norwegian Bokmål, DanishFullNot proven yet. D Pre-process Script: ip_pre_pfB_Full.star Already included in: Full_30dA bare list (Bare)', 'https://full.example/l', 'Honeypots',
+		$this->assertSame(['Full <list> Experimental Norwegian Bokmål, DanishFullNot proven yet. D Pre-process Script: ip_pre_pfB_Full.star Included in: Full_30dA bare list (Bare)', 'https://full.example/l', 'Honeypots',
 			'Every 30 minutes', 'ca. 2010', "Provider's own terms", '', '', ''], self::cells($full));
 		$this->assertSame(['Full <list> Alternative Norwegian Bokmål, DanishFull_30dNot proven yet. D', 'https://full.example/30', 'Honeypots', 'Every 30 minutes', 'ca. 2010', "Provider's own terms", '', '', ''], self::cells($other));
 		$facts = ['data-first' => 'ca. 2010', 'data-license' => 'custom', 'data-commercial' => 'yes', 'data-languages' => 'nb da'];
@@ -122,14 +122,14 @@ final class FeedsByCategoryTest extends TestCase
 		$rows = self::page()->querySelectorAll('tbody tr');
 		$this->assertSame(['Full_30d', 'A bare list (Bare)'], array_map(static fn($l): string => $l->textContent, iterator_to_array($rows->item(0)->querySelectorAll('.pfb-notes li'))));
 		$bare = $rows->item(4)->querySelector('.pfb-notes');
-		$this->assertSame(['Already included in: Full <list> (Full_30d)', NULL], [$bare->textContent, $bare->querySelector('li')]);
+		$this->assertSame(['Included in: Full <list> (Full_30d)', NULL], [$bare->textContent, $bare->querySelector('li')]);
 	}
 
 	/** A fact that the catalog does not have shows as the same icon in every column (issue #6627). */
 	public function testAFactThatIsNotKnownSaysSo(): void
 	{
 		$bare = self::page()->querySelector('[data-name="A bare list Bare"]');
-		$this->assertSame(['A bare listBareAlready included in: Full <list> (Full_30d)', 'https://bare.example/', '', '', '', '', '', '', ''], self::cells($bare));
+		$this->assertSame(['A bare listBareIncluded in: Full <list> (Full_30d)', 'https://bare.example/', '', '', '', '', '', '', ''], self::cells($bare));
 		foreach ([2, 3, 4, 5] as $column) {
 			$this->assertSame(self::UNKNOWN, $bare->querySelectorAll('td')->item($column)->innerHTML);
 		}

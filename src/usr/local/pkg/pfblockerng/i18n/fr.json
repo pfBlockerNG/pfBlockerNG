@@ -1493,7 +1493,7 @@
 	"feeds.first_published.label": "Première publication",
 	"feeds.help": "Une liste peut servir à plusieurs groupes. Elle n'est téléchargée que si un groupe actif l'utilise. Vous pouvez la supprimer dès qu'aucun groupe ne l'utilise.",
 	"feeds.help.source": "Une **Source personnalisée** est une liste dont vous saisissez vous-même le contenu.",
-	"feeds.included_in": "Déjà incluse dans : {names}",
+	"feeds.included_in": "Incluse dans : {names}",
 	"feeds.kind.catalog": "Prédéfinie",
 	"feeds.kind.label": "Type",
 	"feeds.kind.own": "Liste personnelle",

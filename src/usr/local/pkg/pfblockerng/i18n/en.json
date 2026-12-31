@@ -1493,7 +1493,7 @@
 	"feeds.first_published.label": "First Published",
 	"feeds.help": "A feed can be used by more than one group. It is downloaded only while an enabled group uses it. A feed can be deleted once no group uses it.",
 	"feeds.help.source": "A **Custom Source** is a feed whose content you type yourself.",
-	"feeds.included_in": "Already included in: {names}",
+	"feeds.included_in": "Included in: {names}",
 	"feeds.kind.catalog": "Predefined",
 	"feeds.kind.label": "Kind",
 	"feeds.kind.own": "Own feed",

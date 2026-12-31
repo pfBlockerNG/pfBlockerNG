@@ -1493,7 +1493,7 @@
 	"feeds.first_published.label": "Primeira publicação",
 	"feeds.help": "Um feed pode ser usado por mais de um grupo. Ele só é baixado enquanto um grupo ativo o usa. Um feed pode ser excluído quando nenhum grupo o usa.",
 	"feeds.help.source": "Uma **Fonte personalizada** é um feed cujo conteúdo você mesmo digita.",
-	"feeds.included_in": "Já incluído em: {names}",
+	"feeds.included_in": "Incluído em: {names}",
 	"feeds.kind.catalog": "Predefinido",
 	"feeds.kind.label": "Tipo",
 	"feeds.kind.own": "Feed próprio",
