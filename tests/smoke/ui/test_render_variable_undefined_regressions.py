@@ -121,7 +121,7 @@ def test_category_edit_add_dnsbl_stale_atype_renders_clean(smoke_vm: SmokeVM, we
     guard.snapshot()
 
     resp = webui.get(CATEGORY_EDIT_ADD_DNSBL_STALE_PAGE)
-    result = evaluate_render(CATEGORY_EDIT_ADD_DNSBL_STALE_PAGE, resp.status_code, resp.text, ("Add an Entry",))
+    result = evaluate_render(CATEGORY_EDIT_ADD_DNSBL_STALE_PAGE, resp.status_code, resp.text, ("Add Source",))
     assert result.ok, f"Tier-A render oracle failed for the stale-atype add path: {result.detail}"
 
     guard.assert_no_growth()

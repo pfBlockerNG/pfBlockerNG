@@ -129,6 +129,22 @@ function pfb_feed_name_errors(string $name): array {
 	};
 }
 
+/** What a Custom List of DNSBL can hold. @return array<string, string> */
+function pfb_feed_contents(): array {
+	return ['domains' => pfb_text('feed.content.domains'), 'regex' => pfb_text('feed.content.regex'), 'tlds' => pfb_text('feed.content.tlds')];
+}
+
+/** What to type in a Custom List of $gtype, as HTML: in DNSBL one text for each content, of which the page's script shows that of the chosen one. */
+function pfb_feed_text_help(string $gtype): string {
+	return match ($gtype) {
+		'ipv4'  => pfb_text_html('feed.text.help.ipv4'),
+		'ipv6'  => pfb_text_html('feed.text.help.ipv6'),
+		default => '<span data-content="domains">' . pfb_text_html('feed.text.help.dnsbl') . '</span><span data-content="regex">' . pfb_text_html('feed.text.help.regex', [],
+			['link' => '<a target="_blank" rel="noopener noreferrer" href="https://github.com/google/re2/wiki/Syntax">' . pfb_text_html('feed.text.help.regex.link') . '</a>'])
+			. ' ' . pfb_text_html('feed.text.help.regex_limits') . '</span><span data-content="tlds">' . pfb_text_html('feed.text.help.tlds') . '</span>',
+	} . '<br />' . pfb_text_html('feed.text.help.comment') . ($gtype === 'dnsbl' ? '' : ' ' . pfb_text_html('feed.text.help.asn'));
+}
+
 /** The Update Frequencies that a feed offers. A Custom Source looks its names up, so it has no `Never`. @return array<string, string> */
 function pfb_feed_frequencies(bool $typed): array {
 	$all = ['Never' => pfb_text('feed.frequency.never'), '01hour' => pfb_text('feed.frequency.hour')];
@@ -444,68 +460,120 @@ function pfb_geoip_shown(string $code, string $name): array {
 	};
 }
 
+/** What the group editor can add to a group of $gtype, in the order of its buttons. A `list` is a stored Custom List. @return list<string> */
+function pfb_group_entry_kinds(string $gtype): array {
+	return $gtype === 'dnsbl' ? ['feed', 'category', 'list'] : ['feed', 'country', 'asn', 'list'];
+}
+
 /**
- * What the group editor offers for $term, the best first: the type's stored feeds, then the catalog's others, then countries, AS numbers and
- * categories, but no feed that the catalog calls discontinued, except the user's own version of one. Each has the entry's `value`,
- * `<kind>|<ref>`, the `name` it gets, and a `label` that says what it is; a feed also has the `action` that it starts with in a DNSBL group,
- * and a stored one `noaaaa`, whether it can have the action No AAAA. A country or an AS number has the `kind` that its row shows, and `ref`,
- * which one it is.
+ * What the group editor offers for $term, of the $kind that the user chose (pfb_group_entry_kinds()). Of the feeds it has the type's stored ones
+ * first and then the catalog's others, but none that the catalog calls discontinued, except the user's own version of one.
  *
- * @return list<array{value: string, name: string, label: string, kind?: string, ref?: string, action?: string, noaaaa?: bool}>
+ * Each has the entry's `value`, `<kind>|<ref>`, the `name` it gets, and the `kind` that its row shows. A country or an AS number has `ref`, which
+ * one it is. `info` and a short `tag` in place of `kind` are for the search alone, and `warning` says why the entry does nothing. A feed has the
+ * `action` that it starts with in a DNSBL group, and a stored one `noaaaa`, whether it can have the action No AAAA.
+ *
+ * @return list<array{value: string, name: string, kind: string, ref?: string, tag?: string, info?: string, warning?: string, action?: string, noaaaa?: bool}>
  */
-function pfb_group_entry_search(string $gtype, string $term): array {
+function pfb_group_entry_search(string $gtype, string $kind, string $term): array {
 	$term = trim($term);
 	$has = static fn(string ...$texts): bool => $term === '' || array_filter($texts, static fn(string $t): bool => mb_stripos($t, $term) !== FALSE) !== [];
-	$found = $stored = [];
-	$catalog = pfb_catalog_feeds($gtype);
-	$offers = array_column(pfb_catalog_offers($gtype), NULL, 'id');
-	$discontinued = array_diff_key($catalog, $offers);
-	foreach (pfb_shared_feeds_stored("feeds/{$gtype}", 0) as $feed) {
-		if (is_array($feed) && is_string($feed['id'] ?? NULL) && is_string($feed['name'] ?? NULL)) {
-			$stored[$feed['id']] = TRUE;
-			if (!isset($discontinued[$feed['id']]) && $has($feed['name'], $catalog[$feed['id']]['feed'] ?? $catalog[$feed['catalog_feed'] ?? '']['feed'] ?? '', isset($feed['text']) ? '' : (string) (pfb_feed_now($feed, $catalog)['url'] ?? ''))) {
-				$found[] = ['value' => "feed|{$feed['id']}", 'name' => $feed['name'], 'action' => (($offers[$feed['id']] ?? $offers[$feed['catalog_feed'] ?? ''] ?? [])['permit'] ?? FALSE) ? 'Permit' : 'Deny', 'noaaaa' => pfb_feed_takes_no_aaaa($feed),
-					'label' => isset($feed['text']) ? pfb_text('group.entry.source', ['name' => $feed['name']]) : pfb_text('group.entry.feed', ['name' => $feed['name']])];
-			}
-		}
-	}
-	foreach (array_diff_key($offers, $stored) as $id => $feed) {
-		if ($has($feed['header'], $feed['feed'] ?? '', $feed['url'])) {
-			$found[] = ['value' => "feed|{$id}", 'name' => $feed['header'], 'action' => $feed['permit'] ? 'Permit' : 'Deny', 'label' => pfb_text('group.entry.catalog', ['name' => $feed['header']]) . ($feed['register'] === '' ? '' : ' (' . pfb_text('feeds.account') . ')')];
-		}
-	}
-	if ($gtype === 'dnsbl') {
-		$providers_on = pfb_category_providers_on(PfbConfig::readSection('installedpackages/pfblockerngblacklist'));
-		foreach (pfb_category_providers((string) config_get_path('installedpackages/pfblockerngblacklist/blacklist_lang', 'EN')) as $id => $provider) {
-			$off = in_array($id, $providers_on, TRUE) ? '' : ' ' . pfb_text('group.entry.provider_off');
-			foreach ($provider['categories'] as $code => $category) {
-				if ($has($category['name'], "{$provider['title']}_{$code}", $category['info'])) {
-					$found[] = ['value' => "category|{$id}/{$code}", 'name' => "{$provider['title']}_{$code}",
-						'label' => pfb_text('group.entry.category', ['name' => $category['name'], 'provider' => $provider['title'], 'info' => $category['info']]) . $off];
+	$found = [];
+	switch (in_array($kind, pfb_group_entry_kinds($gtype), TRUE) ? $kind : '') {
+		case 'list':
+		case 'feed':
+			$stored = [];
+			$catalog = pfb_catalog_feeds($gtype);
+			$offers = array_column(pfb_catalog_offers($gtype), NULL, 'id');
+			$discontinued = array_diff_key($catalog, $offers);
+			foreach (pfb_shared_feeds_stored("feeds/{$gtype}", 0) as $feed) {
+				if (!is_array($feed) || !is_string($feed['id'] ?? NULL) || !is_string($feed['name'] ?? NULL)) {
+					continue;
+				}
+				$stored[$feed['id']] = TRUE;
+				$typed = isset($feed['text']);
+				$url = $typed ? '' : (string) (pfb_feed_now($feed, $catalog)['url'] ?? '');
+				if ($typed === ($kind === 'list') && !isset($discontinued[$feed['id']]) && $has($feed['name'], $catalog[$feed['id']]['feed'] ?? $catalog[$feed['catalog_feed'] ?? '']['feed'] ?? '', $url)) {
+					$found[] = ['value' => "feed|{$feed['id']}", 'name' => $feed['name'], 'kind' => $typed ? pfb_text('feeds.kind.typed') : pfb_text('group.kind.feed')] + ($typed ? [] : ['info' => $url])
+						+ ['action' => (($offers[$feed['id']] ?? $offers[$feed['catalog_feed'] ?? ''] ?? [])['permit'] ?? FALSE) ? 'Permit' : 'Deny', 'noaaaa' => pfb_feed_takes_no_aaaa($feed)];
 				}
 			}
-		}
-	} elseif ($term !== '') {
-		foreach (pfb_geoip_countries() as $code => $name) {
-			if ($has($code, $name)) {
-				[$kind, $ref] = pfb_geoip_shown($code, $name);
-				$found[] = ['value' => "country|{$code}", 'name' => $code, 'kind' => $kind, 'ref' => $ref,
-					'label' => $ref === '' ? "{$kind} ({$code})" : pfb_text('group.entry.country', ['name' => $name, 'code' => $code])];
+			foreach ($kind === 'feed' ? array_diff_key($offers, $stored) : [] as $id => $feed) {
+				if ($has($feed['header'], $feed['feed'] ?? '', $feed['url'])) {
+					$found[] = ['value' => "feed|{$id}", 'name' => $feed['header'], 'kind' => pfb_text('group.kind.catalog'), 'tag' => pfb_text('group.add.predefined'),
+						'info' => trim(($feed['feed'] ?? '') . ($feed['register'] === '' ? '' : ' (' . pfb_text('feeds.account') . ')')), 'action' => $feed['permit'] ? 'Permit' : 'Deny'];
+				}
 			}
-		}
-		foreach (mb_strlen($term) > 2 ? pfb_asn_search($term) : [] as $asn) {
-			if (preg_match('/^(AS\d+)\b\s*(.*)$/Du', trim($asn), $m) === 1) {
-				$name = trim($m[2], "[] |\t");
-				$found[] = ['value' => "asn|{$m[1]}", 'name' => $m[1], 'label' => pfb_text('group.entry.asn', ['asn' => $m[1], 'name' => $name]),
-					'kind' => pfb_text('group.kind.asn'), 'ref' => trim("{$m[1]} {$name}")];
+			break;
+		case 'category':
+			$providers_on = pfb_category_providers_on(PfbConfig::readSection('installedpackages/pfblockerngblacklist'));
+			foreach (pfb_category_providers((string) config_get_path('installedpackages/pfblockerngblacklist/blacklist_lang', 'EN')) as $id => $provider) {
+				$off = in_array($id, $providers_on, TRUE) ? [] : ['warning' => pfb_text('group.entry.provider_off')];
+				foreach ($provider['categories'] as $code => $category) {
+					if ($has($category['name'], "{$provider['title']}_{$code}", $category['info'])) {
+						$found[] = ['value' => "category|{$id}/{$code}", 'name' => $category['name'], 'kind' => pfb_text('group.kind.category', ['provider' => $provider['title']]),
+							'tag' => $provider['title'], 'info' => $category['info']] + $off;
+					}
+				}
 			}
-		}
+			break;
+		case 'country':
+			foreach (pfb_geoip_countries() as $code => $name) {
+				if ($has($code, $name)) {
+					[$what, $ref] = pfb_geoip_shown($code, $name);
+					$found[] = ['value' => "country|{$code}", 'name' => $code, 'kind' => $what, 'ref' => $ref];
+				}
+			}
+			break;
+		case 'asn':
+			foreach (mb_strlen($term) > 2 ? pfb_asn_search($term) : [] as $asn) {
+				if (preg_match('/^(AS\d+)\b\s*(.*)$/Du', trim($asn), $m) === 1) {
+					$found[] = ['value' => "asn|{$m[1]}", 'name' => $m[1], 'kind' => pfb_text('group.kind.asn'), 'ref' => trim("{$m[1]} " . trim($m[2], "[] |\t"))];
+				}
+			}
+			break;
 	}
 	return array_slice($found, 0, 100);
 }
 
-/** The cells of an entry's row in the group editor: `value` is `<kind>|<ref>`, and `new|<base64>` a Custom Source that the save makes. */
+/**
+ * The cells of an entry's row in the group editor: `value` is `<kind>|<ref>`, and `new|<content>|<base64>` a Custom List that the save makes
+ * (pfb_group_new_ref()).
+ */
 const PFB_ENTRY_ROW = ['value' => '', 'state' => 'Enabled', 'action' => 'Deny', 'name' => '', 'script_pre' => '', 'script_post' => ''];
+
+/** What the $ref of a new Custom List says: its content (`domains` also for an IP list), its text, and the start of it to show. @return array{content: string, text: string, shown: string}|null */
+function pfb_group_new_ref(string $ref): ?array {
+	[$content, $base64] = array_pad(explode('|', $ref, 2), 2, '');
+	$text = base64_decode($base64, TRUE);
+	if ($text === FALSE || !in_array($content, ['domains', ...PFB_FEED_CONTENTS], TRUE)) {
+		return NULL;
+	}
+	$lines = explode("\n", trim($text), 2);
+	return ['content' => $content, 'text' => $text, 'shown' => mb_strimwidth(trim($lines[0]), 0, 60, '…') . (isset($lines[1]) ? ' …' : '')];
+}
+
+/**
+ * The new Custom List that the group editor's panel posts (`name`, `text`, and `contentkind` in a DNSBL group), with the check that a save in the
+ * editor of Custom Lists makes. Nothing is stored: the save of the group does that.
+ *
+ * @param array<mixed> $post
+ * @return array{errors: list<string>, item?: array{value: string, name: string, kind: string, ref: string, noaaaa: bool}} plain texts, and the entry to add, as pfb_group_entry_search() has them
+ */
+function pfb_group_new_list(array $post, string $gtype): array {
+	[$feeds, $groups] = [pfb_shared_feeds_stored("feeds/{$gtype}", 0), pfb_shared_feeds_stored("feeds/{$gtype}", 1)];
+	[$feed, $errors] = pfb_feed_posted($post, $gtype, ['id' => pfb_feed_id_new(), 'text' => ''], ['catalog' => [], 'names' => array_column(array_filter($feeds, 'is_array'), 'name'), 'on' => FALSE,
+		'scripts' => ['pre' => [], 'post' => []], 'interfaces' => []]);
+	if (trim((string) base64_decode($feed['text'])) === '') {
+		$errors[] = pfb_text('group.add.error.empty');
+	}
+	$errors = $errors ?: pfb_feeds_faults($gtype, [...$feeds, $feed], $groups);
+	if ($errors !== []) {
+		return ['errors' => $errors];
+	}
+	$ref = ($feed['content'] ?? 'domains') . '|' . $feed['text'];
+	return ['errors' => [], 'item' => ['value' => "new|{$ref}", 'name' => $feed['name'], 'kind' => pfb_text('group.kind.new'), 'ref' => pfb_group_new_ref($ref)['shown'] ?? '', 'noaaaa' => pfb_feed_takes_no_aaaa($feed)]];
+}
 
 /** The rows of a stored group's $items. @return list<array<string, string>> */
 function pfb_group_rows_stored(array $items): array {
@@ -577,11 +645,11 @@ function pfb_group_entries(array $rows, string $gtype, array $items, array $feed
 	foreach ($rows as $row) {
 		$value = $row['value'];
 		[$kind, $ref] = array_pad(explode('|', $value, 2), 2, '');
-		if ($kind === 'new' && ($text = base64_decode($ref, TRUE)) !== FALSE) {
+		if ($kind === 'new' && ($new = pfb_group_new_ref($ref)) !== NULL) {
 			$errors = [...$errors, ...pfb_feed_name_errors($row['name'])];
 			$ref = pfb_feed_id_new();
-			$by_id[$ref] = $feeds[] = ['id' => $ref, 'name' => pfb_feed_free_name($row['name'], array_column($by_id, 'name')), 'text' => base64_encode(pfb_sanitize_text_area($text)),
-				'state' => 'Enabled'] + ($gtype === 'dnsbl' ? [] : ['cron' => 'Weekly']);
+			$by_id[$ref] = $feeds[] = ['id' => $ref, 'name' => pfb_feed_free_name($row['name'], array_column($by_id, 'name')), 'text' => base64_encode(pfb_sanitize_text_area($new['text'])),
+				'state' => 'Enabled'] + ($gtype === 'dnsbl' ? array_intersect_key($new, $new['content'] === 'domains' ? [] : ['content' => '']) : ['cron' => 'Weekly']);
 			$kind = 'feed';
 		}
 		$kinds = $gtype === 'dnsbl' ? ['feed', 'category'] : ['feed', 'country', 'asn'];
@@ -673,7 +741,7 @@ function pfb_group_prefill(string $gtype, string $action, string $what, array $g
 	if ($action === 'addgroup' && str_starts_with($what, 'Whitelist|')) {
 		[, $address, $note] = array_pad(explode('|', (string) preg_replace('/[\x00-\x1f\x7f]+/', ' ', $what), 3), 3, '');	// one line, whatever the link says
 		return [count($groups), ['aliasname' => pfb_feed_free_name('Whitelist', $names), 'description' => 'pfBlockerNG Whitelist', 'action' => 'Permit_Outbound'],
-			[['value' => 'new|' . base64_encode($note === '' ? $address : "{$address} # {$note}"), 'name' => 'Whitelist_custom'] + PFB_ENTRY_ROW]];
+			[['value' => 'new|domains|' . base64_encode($note === '' ? $address : "{$address} # {$note}"), 'name' => 'Whitelist_custom'] + PFB_ENTRY_ROW]];
 	}
 	$feed = array_column(pfb_catalog_offers($gtype), NULL, 'id')[$what] ?? NULL;
 	if ($action !== 'add' || $feed === NULL) {
@@ -750,9 +818,11 @@ function pfb_group_row_html(string $gtype, string $n, array $row, array $with, b
 	if ($which === '' && in_array($kind, ['country', 'asn'], TRUE) && $ref !== $name) {
 		$which = $ref;
 	}
+	$new = $kind === 'new' ? pfb_group_new_ref($ref) : NULL;
+	$which = $new['shown'] ?? $which;
 	$what = match (TRUE) {
 		$row['value'] === ''                    => '',
-		$kind === 'new'                         => pfb_text_html('group.kind.new', ['text' => (string) base64_decode($ref)]),
+		$kind === 'new'                         => pfb_text_html('group.kind.new'),
 		$kind === 'country'                     => htmlspecialchars($country),
 		$kind === 'asn'                         => pfb_text_html('group.kind.asn'),
 		$kind === 'category'                    => pfb_text_html('group.kind.category', ['provider' => (string) ($with['providers'][strtok($ref, '/')]['title'] ?? strtok($ref, '/'))])
@@ -776,8 +846,47 @@ function pfb_group_row_html(string $gtype, string $n, array $row, array $with, b
 	return "<tr class=\"pfb-entry\"><td>{$shown}<input type=\"hidden\" name=\"entry-{$n}\" value=\"" . htmlspecialchars($row['value']) . "\" /></td><td class=\"pfb-entry-kind\">{$what}</td><td>"
 		. $select('state', pfb_text_html('group.state.label'), $row['state'], ['Enabled' => pfb_text('common.on'), 'Disabled' => pfb_text('common.off')]) . '</td>'
 		. ($gtype === 'dnsbl' ? '<td>' . $select('action', pfb_text_html('group.action.label'), $row['action'], ['Deny' => pfb_text('group.action.deny'), 'Permit' => pfb_text('group.action.permit')]
-			+ ($row['value'] === '' || $row['action'] === 'NoAAAA' || $kind === 'new' || $feed !== NULL && pfb_feed_takes_no_aaaa($feed) ? ['NoAAAA' => pfb_text('group.action.no_aaaa')] : [])) . '</td>' : $scripts)
+			+ ($row['value'] === '' || $row['action'] === 'NoAAAA' || $new !== NULL && $new['content'] !== 'regex' || $feed !== NULL && pfb_feed_takes_no_aaaa($feed) ? ['NoAAAA' => pfb_text('group.action.no_aaaa')] : [])) . '</td>' : $scripts)
 		. '<td>' . pfb_row_icon('fa-trash-can no-confirm pfb-entry-remove', pfb_text_html('group.remove'), 'type="button"') . '</td></tr>';
+}
+
+/**
+ * The control below the group editor's table that adds an entry (issue #6714): a button, and the panel that it opens. The panel has a button for each
+ * kind of entry, and for each a search field or, for a new Custom List, a small form. Its fields have no names: the group's form does not post them.
+ */
+function pfb_group_add_panel(string $gtype): string {
+	$button = static fn(string $kind, string $label): string => "<button type=\"button\" class=\"btn btn-sm btn-default\" data-add=\"{$kind}\" aria-pressed=\"false\">{$label}</button>";
+	$field = static fn(string $id, string $label, string $control, string $class = ''): string => "<div class=\"pfb-add-field{$class}\"><label for=\"{$id}\">{$label}</label>{$control}</div>";
+	$buttons = $fields = '';
+	foreach (pfb_group_entry_kinds($gtype) as $kind) {
+		[$name, $label, $help] = match ($kind) {
+			'feed'     => [pfb_text_html('group.kind.feed'), pfb_text_html('group.add.feed.label'), pfb_text_html('group.add.feed.help')],
+			'country'  => [pfb_text_html('group.add.country'), pfb_text_html('group.add.country.label'), pfb_text_html('group.add.country.help')],
+			'asn'      => [pfb_text_html('group.kind.asn'), pfb_text_html('group.add.asn.label'), pfb_text_html('group.add.asn.help')],
+			'category' => [pfb_text_html('tab.dnsbl_category'), pfb_text_html('group.add.category.label'), pfb_text_html('group.add.category.help')],
+			'list'     => [pfb_text_html('group.add.list'), pfb_text_html('group.add.list.label'), pfb_text_html('group.add.list.help')],
+		};
+		$buttons .= $button($kind, $name);
+		$fields .= "<div data-kind=\"{$kind}\" hidden>" . $field("pfb_add_{$kind}", $label, "<input type=\"search\" class=\"form-control\" id=\"pfb_add_{$kind}\" autocomplete=\"off\" placeholder=\"" . pfb_text_html('group.add.placeholder') . '" />')
+			. "<span class=\"help-block\">{$help}</span></div>";
+	}
+	$contents = '';
+	foreach ($gtype === 'dnsbl' ? pfb_feed_contents() : [] as $content => $label) {
+		$contents .= "<option value=\"{$content}\">" . htmlspecialchars($label) . '</option>';
+	}
+	$text_help = pfb_feed_text_help($gtype);
+	return '<button type="button" class="btn btn-sm btn-success" id="addsource" aria-expanded="false" aria-controls="pfb_add_panel"><i class="fa-solid fa-plus icon-embed-btn" aria-hidden="true"></i>' . pfb_text_html('group.add.button') . '</button>'
+		. '<div id="pfb_add_panel" class="well well-sm" role="group" aria-labelledby="pfb_add_title" hidden>'
+		. '<div class="pfb-add-head"><strong id="pfb_add_title">' . pfb_text_html('group.add.button') . '</strong><button type="button" class="btn btn-xs btn-default" id="pfb_add_close">' . pfb_text_html('common.close') . '</button></div>'
+		. "<div class=\"pfb-add-kinds\">{$buttons}" . $button('new', pfb_text_html('group.add.new')) . "</div>{$fields}"
+		. '<div data-kind="new" hidden><div class="pfb-add-row">' . $field('pfb_new_name', pfb_text_html('feed.name.label'), '<input type="text" class="form-control" id="pfb_new_name" autocomplete="off" />')
+		. ($contents === '' ? '' : $field('pfb_new_content', pfb_text_html('feed.content.label'), "<select class=\"form-control\" id=\"pfb_new_content\">{$contents}</select>")) . '</div>'
+		. $field('pfb_new_text', pfb_text_html('group.add.entries.label'), '<textarea class="form-control" id="pfb_new_text" rows="5" wrap="off" spellcheck="false"></textarea>')
+		. '<span class="help-block">' . ($gtype === 'dnsbl' ? "<div class=\"infoblock\">{$text_help}</div>" : "{$text_help}<br />") . pfb_text_html('group.add.new.help') . '</span>'
+		. '<div id="pfb_new_errors" class="alert alert-danger" role="alert" hidden></div>'
+		. '<div class="pfb-add-foot"><button type="button" class="btn btn-sm btn-success" id="pfb_new_add"><i class="fa-solid fa-plus icon-embed-btn" aria-hidden="true"></i>' . pfb_text_html('group.add.submit') . '</button>'
+		. '<a target="_blank" rel="noopener noreferrer" id="pfb_new_editor" href="' . htmlspecialchars(pfb_feed_url($gtype, '', PFB_FEED_TYPED)) . '">' . pfb_text_html('group.add.editor') . ' <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i></a></div></div>'
+		. '<small class="text-muted">' . pfb_text_html('group.add.save', ['button' => pfb_text('group.save', ['type' => pfb_list_type_name($gtype)])]) . '</small></div>';
 }
 
 /** Why a DNSBL group cannot be called $name: DNSBL Category gives a provider's title to the group it makes of an older configuration (issue #6102). '' when it can. */

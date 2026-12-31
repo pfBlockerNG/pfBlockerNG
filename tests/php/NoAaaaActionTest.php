@@ -121,7 +121,7 @@ final class NoAaaaActionTest extends TestCase
 		$post = ['entry-0' => 'feed|' . self::NAMES, 'state-0' => 'Enabled', 'action-0' => 'NoAAAA', 'entry-1' => 'feed|' . self::TLDS, 'action-1' => 'other'];
 		$this->assertSame(['NoAAAA', 'Deny'], array_column(pfb_group_rows_posted($post), 'action'));
 		$this->assertSame(['Names' => TRUE, 'Tlds' => TRUE, 'Regex' => FALSE, 'List' => FALSE],
-			array_column(array_filter(pfb_group_entry_search('dnsbl', ''), static fn(array $f): bool => in_array($f['name'], ['Names', 'Tlds', 'Regex', 'List'], TRUE)), 'noaaaa', 'name'));
+			array_column([...pfb_group_entry_search('dnsbl', 'list', ''), ...pfb_group_entry_search('dnsbl', 'feed', 'List')], 'noaaaa', 'name'));
 	}
 
 	public function testCoresRefusalsAreSaid(): void

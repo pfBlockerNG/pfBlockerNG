@@ -103,17 +103,10 @@ if ($locked) {
 if ($typed) {
 	if ($gtype === 'dnsbl') {
 		$section->addInput(new Form_Select('contentkind', pfb_text('feed.content.label'), $shown['contentkind'],
-			array('domains' => pfb_text('feed.content.domains'), 'regex' => pfb_text('feed.content.regex'), 'tlds' => pfb_text('feed.content.tlds'))));
+			pfb_feed_contents()));
 	}
-	$help = match ($gtype) {
-		'ipv4'  => pfb_text_html('feed.text.help.ipv4'),
-		'ipv6'  => pfb_text_html('feed.text.help.ipv6'),
-		'dnsbl' => '<span data-content="domains">' . pfb_text_html('feed.text.help.dnsbl') . '</span><span data-content="regex">' . pfb_text_html('feed.text.help.regex', array(),
-			array('link' => '<a target="_blank" rel="noopener noreferrer" href="https://github.com/google/re2/wiki/Syntax">' . pfb_text_html('feed.text.help.regex.link') . '</a>'))
-			. ' ' . pfb_text_html('feed.text.help.regex_limits') . '</span><span data-content="tlds">' . pfb_text_html('feed.text.help.tlds') . '</span>',
-	};
 	$section->addInput(new Form_Textarea('text', pfb_text('feed.text.label'), $input_errors ? $shown['text'] : (string) base64_decode($shown['text'])))
-		->setHelp($help . '<br />' . pfb_text_html('feed.text.help.comment') . ($gtype === 'dnsbl' ? '' : ' ' . pfb_text_html('feed.text.help.asn') . '<br />' . pfb_text_html('feed.text.help.reserved')))
+		->setHelp(pfb_feed_text_help($gtype) . ($gtype === 'dnsbl' ? '' : '<br />' . pfb_text_html('feed.text.help.reserved')))
 		->setAttribute('rows', '20')->setAttribute('wrap', 'off')->setAttribute('spellcheck', 'false');
 } else {
 	$url_input = new Form_Input('url', '*' . pfb_text('feed.address.label'), 'text', $shown['url']);

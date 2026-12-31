@@ -120,7 +120,7 @@ def _save_feed(
 
 def new_source(text: str, name: str, *, row: int = 0, state: str = "Enabled") -> dict[str, str]:
     """The cells of a group form's row ``row`` that add a Custom Source with ``text``, stored with the group."""
-    value = "new|" + base64.b64encode(text.encode()).decode()
+    value = "new|domains|" + base64.b64encode(text.encode()).decode()
     return {f"entry-{row}": value, f"name-{row}": name, f"state-{row}": state}
 
 

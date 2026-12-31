@@ -6,6 +6,7 @@ without a browser in :mod:`test_category_edit`, whose helpers seed the box here.
 
 from __future__ import annotations
 
+import base64
 import re
 from typing import TYPE_CHECKING
 
@@ -60,6 +61,23 @@ def _save(page: Page) -> None:
 
 def _names(rows: Locator) -> list[str]:
     return [text.strip() for text in rows.locator(".pfb-entry-name").all_inner_texts()]
+
+
+def _add_panel(page: Page, kind: str) -> Locator:
+    """Open the panel that adds an entry, choose what to add, and return its part of the panel."""
+    if page.locator("#addsource").is_visible():
+        page.locator("#addsource").click()
+    page.locator(f"#pfb_add_panel [data-add={kind}]").click()
+    return page.locator(f"#pfb_add_panel [data-kind={kind}]")
+
+
+def _add_found(page: Page, kind: str, term: str) -> None:
+    """Add the first entry that the panel finds for ``term``."""
+    field = _add_panel(page, kind).locator("input[type=search]")
+    field.click()
+    field.press_sequentially(term)
+    page.locator(".ui-autocomplete:visible .ui-menu-item", has_text=term).first.click()
+    expect(field).to_have_value("")
 
 
 def _no_sideways_scroll(page: Page) -> None:
@@ -129,10 +147,7 @@ def test_entries_are_found_added_moved_and_removed(
         state = rows.nth(1).locator("[name^=state-]").bounding_box()
         assert state is not None and state["width"] >= 70, f"the state of an entry cannot be read: {state}"
         for _ in range(2):
-            page.locator("#addentry").click()
-            page.locator("#addentry").press_sequentially("smkthree")
-            page.locator(".ui-autocomplete .ui-menu-item", has_text="smkthree").first.click()
-            expect(page.locator("#addentry")).to_have_value("")
+            _add_found(page, "list", "smkthree")
             expect(rows).to_have_count(3, timeout=JS_TIMEOUT_MS)
 
         rows.nth(2).locator(".pfb-reorder-chk").check()
@@ -140,6 +155,7 @@ def test_entries_are_found_added_moved_and_removed(
         assert _names(rows) == ["smkthree", "smkone", "smktwo"]
         page.locator("#enableall").click()
         expect(rows.nth(2).locator("[name^=state-]")).to_have_value("Enabled")
+        expect(page.locator("#enableall")).to_be_hidden()  # there is nothing left to turn on
 
         grip, end = rows.nth(0).locator("td").first.bounding_box(), rows.nth(2).bounding_box()
         assert grip is not None and end is not None
@@ -191,9 +207,9 @@ def test_the_form_of_a_group_has_a_label_for_each_field_and_a_table_as_wide_as_i
     panel, table = page.locator("#groupentries").bounding_box(), page.locator("#pfb_entries").bounding_box()
     assert panel is not None and table is not None
     assert table["width"] > panel["width"] - 40, f"the table takes {table['width']}px of {panel['width']}px"
-    guide = page.locator("#groupentries [id^=showinfo]")
+    guide = page.locator("#groupentries [id^=showinfo]:visible")
     expect(guide).to_have_count(1)
-    beside, icon = page.locator("#enableall").bounding_box(), guide.bounding_box()
+    beside, icon = page.locator("#addsource").bounding_box(), guide.bounding_box()
     assert beside is not None and icon is not None
     assert abs(beside["y"] - icon["y"]) < 15, "the info button is not in the row of the other buttons"
     guide.click()
@@ -211,7 +227,7 @@ def test_the_script_columns_are_there_only_for_a_country_or_an_as_number(browser
     expect(script).to_be_hidden()
     page.evaluate(
         "() => ['feed|smk', 'country|NL'].forEach(value =>"
-        " pfb_group_entry_add(document, {value: value, name: 'smk', label: 'smk', action: ''}))"
+        " pfb_group_entry_add(document, {value: value, name: 'smk', kind: 'smk', action: ''}))"
     )
     expect(script).to_be_visible()
     expect(page.locator("#script_pre-1")).to_be_visible()
@@ -232,7 +248,7 @@ def test_the_entries_of_a_group_fit_a_phone(
     page, vm = browser_page, smoke_vm
     config, payload = (CFG_IPV4, _ipv4_payload) if gtype == "ipv4" else (CFG_DNSBL, _dnsbl_payload)
     rowid = _free_rowid(vm, config)
-    entries = ["feed|smk_a_feed_with_a_rather_long_name_of_48_letters", "new|MjAyNg=="]
+    entries = ["feed|smk_a_feed_with_a_rather_long_name_of_48_letters", "new|domains|MjAyNg=="]
     try:
         _post_form(webui, payload(rowid, "smkphone", sort="no-sort"))
         page.set_viewport_size(PHONE)
@@ -242,7 +258,7 @@ def test_the_entries_of_a_group_fit_a_phone(
         page.evaluate(
             """values => values.forEach(value => pfb_group_entry_add(document, {
                 value: value, name: value.split('|')[1], action: '',
-                label: 'Predefined feed, added with this group'}))""",
+                kind: 'Predefined feed, added with this group'}))""",
             entries + (["country|NL"] if gtype == "ipv4" else []),
         )
         page.evaluate("() => pfb_reorder_init('#pfb_entries > tbody', '.pfb-entry', null, false, {})")
@@ -310,9 +326,7 @@ def test_only_a_custom_source_offers_no_aaaa(
         _open(page, webui, f"{CATEGORY_PAGE}?type=dnsbl&rowid={rowid}")
         rows = page.locator("#pfb_entries tr.pfb-entry")
         for count, name in enumerate(("smkv4only", "smkpattern"), start=1):
-            page.locator("#addentry").click()
-            page.locator("#addentry").press_sequentially(name)
-            page.locator(".ui-autocomplete .ui-menu-item", has_text=name).first.click()
+            _add_found(page, "list", name)
             expect(rows).to_have_count(count, timeout=JS_TIMEOUT_MS)
         actions = page.locator("#pfb_entries [name^=action-]")
         expect(actions.nth(0).locator("option")).to_have_text(["Deny", "Permit", "No AAAA"])
@@ -355,22 +369,135 @@ def test_a_found_feed_starts_with_its_action(browser_page: Page, webui: WebUI) -
     rows = page.locator("#pfb_entries > tbody > tr")
     before = rows.count()
     for n, (term, action) in enumerate([("OISD", "Deny"), ("AdGuard_DNS_Filter", "Permit")]):
-        page.locator("#addentry").click()
-        page.locator("#addentry").press_sequentially(term)
-        page.locator(".ui-autocomplete .ui-menu-item", has_text=term).first.click()
+        _add_found(page, "feed", term)
         expect(rows).to_have_count(before + n + 1, timeout=JS_TIMEOUT_MS)
         expect(rows.last.locator("[name^=action-]")).to_have_value(action)
     assert served == {"OISD": "Deny", "AdGuard_DNS_Filter": "Deny"}, "what the server itself said"
 
 
-def test_enter_in_the_search_field_does_not_save(browser_page: Page, webui: WebUI) -> None:
+def test_enter_in_the_panel_does_not_save(browser_page: Page, webui: WebUI) -> None:
     page = browser_page
     _open(page, webui, f"{CATEGORY_PAGE}?type=dnsbl&rowid=9999")
     page.locator("#aliasname").fill("smknotsaved")
-    page.locator("#addentry").fill("no such entry")
-    page.locator("#addentry").press("Enter")
-    page.wait_for_load_state("networkidle", timeout=JS_TIMEOUT_MS)
-    expect(page.locator("#aliasname")).to_have_value("smknotsaved")
+    for kind, field in (("feed", "#pfb_add_feed"), ("new", "#pfb_new_name")):
+        _add_panel(page, kind)
+        page.locator(field).fill("no such entry")
+        page.locator(field).press("Enter")
+        page.wait_for_load_state("networkidle", timeout=JS_TIMEOUT_MS)
+        expect(page.locator("#aliasname")).to_have_value("smknotsaved")
+    # in the form of a new list, it adds: here a list that cannot be one
+    expect(page.locator("#pfb_new_errors")).to_contain_text("Name can only have letters")
+
+
+@pytest.mark.parametrize(
+    ("gtype", "kinds"),
+    [
+        ("ipv4", ["Feed", "Country (GeoIP)", "AS number", "Existing Custom List", "New Custom List"]),
+        ("dnsbl", ["Feed", "DNSBL Category", "Existing Custom List", "New Custom List"]),
+    ],
+)
+def test_the_panel_says_what_can_be_added_and_fits_a_phone(
+    browser_page: Page, webui: WebUI, screenshot_dir: Path, gtype: str, kinds: list[str]
+) -> None:
+    """Issue #6714: one control adds everything that a group of the type can have.
+
+    Given: the editor of a new group
+    When:  Add Source is pressed, and each kind is chosen, on a desktop and on a phone
+    Then:  each kind shows its own fields alone, each field has a label, no control is cut off, and Close brings the
+           button back
+    """
+    page = browser_page
+    for viewport, name in ((None, "desktop"), (PHONE, "phone")):
+        if viewport:
+            page.set_viewport_size(viewport)
+        _open(page, webui, f"{CATEGORY_PAGE}?type={gtype}&rowid=9999")
+        panel = page.locator("#pfb_add_panel")
+        expect(panel).to_be_hidden()
+        page.locator("#addsource").click()
+        expect(page.locator("#addsource")).to_be_hidden()
+        buttons = panel.locator("[data-add]")
+        expect(buttons).to_have_text(kinds)
+        for button in buttons.all():
+            button.click()
+            expect(button).to_have_attribute("aria-pressed", "true")
+            shown = panel.locator("[data-kind]:visible")
+            expect(shown).to_have_count(1)
+            fields = shown.locator("input, select, textarea")
+            for field in fields.all():
+                assert field.evaluate("el => el.labels.length") == 1, field.get_attribute("id")
+            cut = panel.evaluate(
+                """panel => {
+                    const box = panel.getBoundingClientRect();
+                    return [...panel.querySelectorAll('button, input, select, textarea, a')]
+                        .filter(el => el.offsetParent && el.getBoundingClientRect().right > box.right)
+                        .map(el => el.id || el.textContent);
+                }"""
+            )
+            assert cut == [], cut
+            _no_sideways_scroll(page)
+            _shot(page, screenshot_dir, f"add_source_{gtype}_{button.get_attribute('data-add')}_{name}")
+        expect(panel.locator("#pfb_new_editor")).to_have_text(re.compile("Need schedule or scripts"))
+        expect(panel.locator("#pfb_new_editor")).to_have_attribute(
+            "href", f"/pfblockerng/pfblockerng_feed_edit.php?type={gtype}&new=typed"
+        )
+        page.locator("#pfb_add_close").click()
+        expect(panel).to_be_hidden()
+        expect(page.locator("#addsource")).to_be_focused()
+
+
+@pytest.mark.parametrize("gtype", ["ipv4", "dnsbl"])
+def test_a_new_custom_list_is_checked_then_added_and_saved_with_the_group(
+    browser_page: Page, webui: WebUI, smoke_vm: helpers.SmokeVM, screenshot_dir: Path, gtype: str
+) -> None:
+    """Issue #6714: a Custom List is typed in the group's own page.
+
+    Given: the editor of a group, with a change that is not saved
+    When:  a new Custom List with a wrong line is added, then the line is corrected and the list added again, and the
+           group is saved
+    Then:  the panel names the wrong line and nothing joins the table; the corrected list does, and is stored with the
+           group, with its content and its text
+    """
+    page, vm = browser_page, smoke_vm
+    config, payload = (CFG_IPV4, _ipv4_payload) if gtype == "ipv4" else (CFG_DNSBL, _dnsbl_payload)
+    wrong, right, what = (
+        ("192.0.2.1\nx y", "192.0.2.1 # réseau\n198.51.100.0/24", "line 2: x y is no address")
+        if gtype == "ipv4"
+        else ("^ads\n(", "^smk-ads\\. # réseau", "line 2 is not a regular expression")
+    )
+    rowid = _free_rowid(vm, config)
+    try:
+        _post_form(webui, payload(rowid, "smkpanel", sort="no-sort"))
+        _open(page, webui, f"{CATEGORY_PAGE}?type={gtype}&rowid={rowid}")
+        page.locator("#description").fill("not saved yet")
+        rows = page.locator("#pfb_entries tr.pfb-entry")
+        form = _add_panel(page, "new")
+        form.locator("#pfb_new_name").fill("smktyped")
+        if gtype == "dnsbl":
+            form.locator("#pfb_new_content").select_option("regex")
+        form.locator("#pfb_new_text").fill(wrong)
+        form.locator("#pfb_new_add").click()
+        expect(form.locator("#pfb_new_errors")).to_contain_text(what, timeout=JS_TIMEOUT_MS)
+        expect(rows).to_have_count(0)
+        _shot(page, screenshot_dir, f"add_source_{gtype}_error")
+
+        form.locator("#pfb_new_text").fill(right)
+        form.locator("#pfb_new_add").click()
+        expect(rows).to_have_count(1, timeout=JS_TIMEOUT_MS)
+        expect(form.locator("#pfb_new_errors")).to_be_hidden()
+        expect(form.locator("#pfb_new_text")).to_have_value("")
+        expect(rows.locator("[name^=name-]")).to_have_value("smktyped")
+        expect(rows).to_contain_text("New Custom List, saved with this group")
+        _shot(page, screenshot_dir, f"add_source_{gtype}_added")
+
+        _save(page)
+        assert _names(rows) == ["smktyped"]
+        expect(page.locator("#description")).to_have_value("not saved yet")
+        feed = helpers.stored_feed(vm, "v4" if gtype == "ipv4" else "dnsbl", "smktyped")
+        assert base64.b64decode(feed["text"]).decode().replace("\r\n", "\n") == right
+        assert feed.get("content") == (None if gtype == "ipv4" else "regex")
+    finally:
+        _del_rowid(vm, config, rowid)
+        _drop_feeds(vm, gtype, "smktyped")
 
 
 def test_the_time_of_a_feed_is_open_as_its_frequency_needs(
