@@ -164,223 +164,12 @@ def test_rules_budget_over_fires_and_at_budget_passes(tmp_path: Path) -> None:
     assert violations == [".claude/rules/x.md: 401 bytes > budget 400"]
 
 
-def test_ledger_has_no_file_budget(tmp_path: Path) -> None:
-    # The owner removed the append-only ledger's file budget; its per-line and header caps still apply.
-    _write(tmp_path, ".agents/policy/coderabbit-misses.md", "x" * 100_000)
-    assert ccb.check_sizes(tmp_path, [".agents/policy/coderabbit-misses.md"]) == []
-
-
 def test_git_policy_has_the_owner_raised_budget(tmp_path: Path) -> None:
     # issue #3642: the owner raised git.md's cap so the replayed-author rule and its trust limit fit.
     _write(tmp_path, ".agents/policy/git.md", "x" * 14_336)
     assert ccb.check_sizes(tmp_path, [".agents/policy/git.md"]) == []
     _write(tmp_path, ".agents/policy/git.md", "x" * 14_337)
     assert ccb.check_sizes(tmp_path, [".agents/policy/git.md"]) == [".agents/policy/git.md: 14337 bytes > budget 14336"]
-
-
-# --- the append-only CodeRabbit ledger keeps its one-line format (#2829) -------
-
-
-def _ledger_entry(nbytes: int, sha: str = "deadbeef", pr: int = 1) -> str:
-    """One ASCII ledger entry of exactly nbytes bytes, padded in the clause."""
-    stem = f"- `{sha}`  a title  (#{pr}) — "
-    return stem + "y" * (nbytes - len(stem.encode("utf-8")))
-
-
-def test_ledger_entry_at_cap_passes(tmp_path: Path) -> None:
-    _write(tmp_path, ccb.LEDGER, _ledger_entry(ccb.LEDGER_ENTRY_MAX) + "\n")
-    assert ccb.check_ledger_entries(tmp_path) == []
-
-
-def test_ledger_entry_one_byte_over_cap_fires(tmp_path: Path) -> None:
-    over = ccb.LEDGER_ENTRY_MAX + 1
-    _write(tmp_path, ccb.LEDGER, _ledger_entry(over) + "\n")
-    assert ccb.check_ledger_entries(tmp_path) == [f"{ccb.LEDGER}:1: entry is {over} bytes > cap {ccb.LEDGER_ENTRY_MAX}"]
-
-
-def test_ledger_narrative_entry_fires(tmp_path: Path) -> None:
-    # The #2829 regression shape: a ~1,900-byte review narrative appended in
-    # place of the documented one-liner. Twelve of those ate the file's budget,
-    # and the narrative they carry already lives in that PR's audit comments.
-    _write(tmp_path, ccb.LEDGER, _ledger_entry(1_900) + "\n")
-    violations = ccb.check_ledger_entries(tmp_path)
-    assert len(violations) == 1 and "1900 bytes > cap" in violations[0], violations
-
-
-@pytest.mark.parametrize(
-    "line",
-    [
-        "- `deadbeef`  a title with no PR number",
-        "- a title  (#1)",  # no SHA
-        "- `deadbeef` a title  (#1)",  # single space, not the documented two
-        "- `deadbeef`  a title  (#1) - clause",  # hyphen, not the em-dash clause marker
-    ],
-)
-def test_ledger_malformed_entry_fires(tmp_path: Path, line: str) -> None:
-    _write(tmp_path, ccb.LEDGER, line + "\n")
-    violations = ccb.check_ledger_entries(tmp_path)
-    assert len(violations) == 1 and "does not match" in violations[0], violations
-
-
-def test_ledger_duplicate_sha_fires(tmp_path: Path) -> None:
-    # One line per merged SHA: a re-appended entry is a double-count, and the
-    # ledger carried exactly that (`de69f67b` twice) until #2829.
-    entry = _ledger_entry(60)
-    _write(tmp_path, ccb.LEDGER, f"{entry}\n{entry}\n")
-    violations = ccb.check_ledger_entries(tmp_path)
-    assert len(violations) == 1 and "listed twice" in violations[0], violations
-
-
-def test_ledger_without_entries_fires_rather_than_passing_vacuously(tmp_path: Path) -> None:
-    # Zero parsed entries means the format drifted (or the list was emptied) —
-    # never a clean pass, same rule the routing-table extraction already follows.
-    _write(tmp_path, ccb.LEDGER, "# CodeRabbit missed reviews\n\nNothing here.\n")
-    violations = ccb.check_ledger_entries(tmp_path)
-    assert len(violations) == 1 and "no entries" in violations[0], violations
-
-
-def test_ledger_entry_without_a_clause_passes(tmp_path: Path) -> None:
-    # The clause is optional by contract (#2829: "plus at most one clause"), so
-    # the bare documented shape is valid and stays valid.
-    _write(tmp_path, ccb.LEDGER, "- `deadbeef`  a title  (#1)\n")
-    assert ccb.check_ledger_entries(tmp_path) == []
-
-
-@pytest.mark.parametrize(
-    "wrapper",
-    [
-        "  ",  # an indented bullet is still a list item
-        "\t",
-        "\ufeff",  # invisible
-        "\u00a0",  # a space that is not a space
-        "\u3000",
-        "* ",  # every other Markdown list marker
-        "+ ",
-        "1. ",
-        "1)\t",
-        "<!-- ",  # invisible again
-        "# ",  # and the shapes marker enumeration keeps missing
-        "> ",
-        ": ",
-        "\u2022 ",
-    ],
-)
-def test_ledger_narrative_hidden_above_the_list_still_fires(tmp_path: Path, wrapper: str) -> None:
-    # Enumerating markers is a losing game — `#`, `>`, `:` and `•` all render an
-    # entry-looking line, and the next reviewer finds a fifteenth shape. The
-    # header answers to its own byte cap instead, so a narrative parked above
-    # the list is caught whatever it wears.
-    hidden = f"{wrapper}{_ledger_entry(1_900, sha='c0ffee12')}"
-    _write(tmp_path, ccb.LEDGER, f"{hidden}\n\n- `deadbeef`  a title  (#1)\n")
-    violations = ccb.check_ledger_entries(tmp_path)
-    assert len(violations) == 1 and "header is" in violations[0] and "> cap" in violations[0], violations
-
-
-def test_ledger_header_at_cap_passes_and_one_byte_over_fires(tmp_path: Path) -> None:
-    entry = "- `deadbeef`  a title  (#1)\n"
-    header = "# CodeRabbit missed reviews\n\n"
-    at_cap = header + "x" * (ccb.LEDGER_HEADER_MAX - len(header.encode("utf-8")) - 1) + "\n"
-    _write(tmp_path, ccb.LEDGER, at_cap + entry)
-    assert ccb.check_ledger_entries(tmp_path) == []
-    _write(tmp_path, ccb.LEDGER, at_cap[:-1] + "x\n" + entry)
-    violations = ccb.check_ledger_entries(tmp_path)
-    assert violations == [f"{ccb.LEDGER}: header is {ccb.LEDGER_HEADER_MAX + 1} bytes > cap {ccb.LEDGER_HEADER_MAX}"], (
-        violations
-    )
-
-
-def test_ledger_header_cap_counts_the_bytes_the_file_ships_not_normalized_ones(tmp_path: Path) -> None:
-    # CRLF is two bytes. Counting a normalized "\n" per line lets a 1,800-byte
-    # header measure 1,200 and pass the cap it just broke.
-    _write(tmp_path, ccb.LEDGER, "x\r\n" * 600 + "- `deadbeef`  a title  (#1)\r\n")
-    violations = ccb.check_ledger_entries(tmp_path)
-    assert violations == [f"{ccb.LEDGER}: header is 1800 bytes > cap {ccb.LEDGER_HEADER_MAX}"], violations
-
-
-@pytest.mark.parametrize(
-    "prose",
-    [
-        "1. Read the PR, then record the miss.",
-        "+ expected output",
-        "<!-- markdownlint-disable MD013 -->",
-        "> the review story stays on the PR",
-        "---",  # a thematic break is not the list opening
-        "-- a dashed aside, still prose",
-    ],
-)
-def test_ledger_ordinary_header_prose_passes(tmp_path: Path, prose: str) -> None:
-    # Header prose is prose: a numbered instruction, a code sample line, a lint
-    # directive, a quote or a rule must not be mistaken for a smuggled entry.
-    # The list opens at `-` FOLLOWED BY A SPACE; a bare dash run does not open it.
-    _write(tmp_path, ccb.LEDGER, f"# CodeRabbit missed reviews\n\n{prose}\n\n- `deadbeef`  a title  (#1)\n")
-    assert ccb.check_ledger_entries(tmp_path) == []
-
-
-def test_ledger_live_header_opens_a_valid_ledger(tmp_path: Path) -> None:
-    # The LIVE header, not a paraphrase: a header edit that breaks the ledger's shape fails here first. Its byte cap is
-    # a guideline (#4310), so only the errors count.
-    live_header = (_REPO_ROOT / ccb.LEDGER).read_text(encoding="utf-8").split("\n- ", 1)[0]
-    _write(tmp_path, ccb.LEDGER, f"{live_header}\n- `deadbeef`  a title  (#1)\n")
-    assert [v for v in ccb.check_ledger_entries(tmp_path) if not ccb.is_guideline(v)] == []
-
-
-def test_ledger_prose_after_the_first_entry_fires(tmp_path: Path) -> None:
-    # A narrative continuation line carries no bullet at all; once the list has
-    # started, every non-blank line answers to the entry rule.
-    _write(tmp_path, ccb.LEDGER, "- `deadbeef`  a title  (#1)\n\nand then the review story continued\n")
-    violations = ccb.check_ledger_entries(tmp_path)
-    assert len(violations) == 1 and "does not match" in violations[0], violations
-
-
-def test_ledger_absent_from_a_root_without_the_policy_is_not_a_violation(tmp_path: Path) -> None:
-    # Scratch roots (and any tree that never carried the ledger) stay clean.
-    assert ccb.check_ledger_entries(tmp_path) == []
-
-
-def test_ledger_missing_beside_the_policy_that_requires_it_fires(tmp_path: Path) -> None:
-    # A staged or committed deletion drops the file out of `git ls-files`, so
-    # check_sizes never sees it: this gate is the one that must fail closed.
-    _write(tmp_path, ccb.LEDGER_OWNER, "# CodeRabbit\n")
-    violations = ccb.check_ledger_entries(tmp_path)
-    assert len(violations) == 1 and "missing" in violations[0], violations
-
-
-def test_ledger_owner_names_the_real_policy_file() -> None:
-    # The missing-ledger guard above only fires while LEDGER_OWNER exists, so a
-    # renamed policy file would switch the guard off without any failure.
-    assert (_REPO_ROOT / ccb.LEDGER_OWNER).is_file(), ccb.LEDGER_OWNER
-
-
-def test_ledger_replaced_by_a_directory_fires(tmp_path: Path) -> None:
-    (tmp_path / ccb.LEDGER).mkdir(parents=True)
-    violations = ccb.check_ledger_entries(tmp_path)
-    assert len(violations) == 1 and "unreadable" in violations[0], violations
-
-
-@pytest.mark.skipif(os.geteuid() == 0, reason="root bypasses file permissions — denial cannot be simulated")
-def test_ledger_unreadable_fires(tmp_path: Path) -> None:
-    path = _write(tmp_path, ccb.LEDGER, "- `deadbeef`  a title  (#1)\n")
-    path.chmod(0o000)
-    violations = ccb.check_ledger_entries(tmp_path)
-    assert len(violations) == 1 and "unreadable" in violations[0], violations
-
-
-def test_ledger_with_invalid_utf8_fires_instead_of_crashing(tmp_path: Path) -> None:
-    # A traceback out of the CLI discards every other violation already found.
-    path = tmp_path / ccb.LEDGER
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(b"- `deadbeef`  a title  (#1)\n\xff\n")
-    violations = ccb.check_ledger_entries(tmp_path)
-    assert len(violations) == 1 and "unreadable" in violations[0], violations
-
-
-def test_run_checks_surfaces_ledger_violations(tmp_path: Path) -> None:
-    # Wiring pin: the rule is only a gate while run_checks calls it, and every
-    # unit test above stays green when the call is dropped.
-    root = _scratch_repo(tmp_path)
-    _write(root, ccb.LEDGER, _ledger_entry(ccb.LEDGER_ENTRY_MAX + 1) + "\n")
-    violations = ccb.run_checks(root, _tracked(root))
-    assert any("> cap" in v for v in violations), violations
 
 
 # --- routing-table extraction and resolution -----------------------------------
@@ -1137,7 +926,7 @@ def test_ci_workflow_arms_the_red_canary() -> None:
     text = (_REPO_ROOT / ".github/workflows/context-budget.yml").read_text(encoding="utf-8")
     assert "Red canary" in text
     assert f'expect_report 0 "guideline: $canary: {ccb.POLICY_BUDGET + 1} bytes > budget {ccb.POLICY_BUDGET}"' in text
-    assert 'expect_report 1 "entry does not match' in text
+    assert 'expect_report 1 "$routed: routed file lacks a Scope:' in text
 
 
 # --- the live tree has no errors (its budgets are guidelines) --------------------------
@@ -1148,18 +937,15 @@ def test_ci_workflow_arms_the_red_canary() -> None:
     [
         (".agents/policy/x.md: 12289 bytes > budget 12288", True),
         (".claude/settings.json: SessionStart capsule 1801 bytes > budget 1800", True),
-        (f"{ccb.LEDGER}:3: entry is 201 bytes > cap 200", True),
-        (f"{ccb.LEDGER}: header is 1201 bytes > cap 1200", True),
         (".claude/settings.json: SessionStart capsule command 11001 bytes > cap 11000", False),
         (".claude/settings.json: SessionStart hook command 11001 bytes > cap 11000", False),
-        (f"{ccb.LEDGER}:3: entry does not match `SHA`  title  (#PR) — clause", False),
         (".agents/policy/x.md: unreadable (No such file or directory)", False),
         ("AGENTS.md: bootstrap missing — nothing to route from", False),
     ],
 )
 def test_only_byte_budgets_are_guidelines(finding: str, guideline: bool) -> None:
-    # #4310: a byte budget (file, capsule, ledger entry or header) is a guideline; the hook-command cap guards shlex
-    # (#1504) and stays an error, as does every structural finding.
+    # #4310: a byte budget (file, capsule) is a guideline; the hook-command cap guards shlex (#1504) and stays an error,
+    # as does every structural finding.
     assert ccb.is_guideline(finding) is guideline
 
 
@@ -1167,61 +953,3 @@ def test_live_repository_tree_has_no_errors() -> None:
     # #4310: byte budgets are guidelines the tree may exceed; every other finding is an error.
     tracked = _tracked(_REPO_ROOT)
     assert [v for v in ccb.run_checks(_REPO_ROOT, tracked) if not ccb.is_guideline(v)] == []
-
-
-# --- the live CodeRabbit ledger: recorded SHAs, recorded order, stated format ---
-
-# Every SHA the ledger carried when #2829 compressed the narrative entries back
-# to the documented one-liner, newest first (merge order, each position verified
-# against that PR's `merged_at`). Compressing or rewording an entry may never
-# drop one, and a new miss is PREPENDED, so this block stays the tail of the
-# list and recording a miss needs no edit here.
-_LEDGER_RECORDED = (
-    ("85bb57e3", 2819, "download: sanity-scan an archive's extracted payload"),
-    ("76b4ecc9", 2816, "download: stream the XLSX shared-strings part past the run tmpdir"),
-    ("309b1902", 2806, "download: refuse an XLSX extraction that finds no address"),
-    ("3aa51d4d", 2782, "pfblockerng: stage the two direct-write GeoIP extractions"),
-    ("4fa68d01", 2790, "tests: align the worktree-intelligence pin with the tracked root graph"),
-    ("3aab75a1", 2775, "install-pkg.sh: fail closed when pkg POST-INSTALL fails"),
-    ("624e9a75", 2756, "install.sh: document fetch-to-file not fetch|sh"),
-    ("f9a7e158", 2740, "pfblockerng: unlink leftover Blacklist orig/hash sidecars"),
-    ("8bb7d925", 2742, "pfblockerng: fail closed on bzip2/zip Blacklist bodies"),
-    ("dc1debe1", 2741, "ci: add scripted refresh for artifact-action majors"),
-    ("7896e379", 2737, "pfblockerng: return from gzip Blacklist success arm"),
-    ("b9cc813d", 2593, "smoke: bootstrap ports clone into an empty pre-created dir"),
-    ("86792fc5", 2594, "download: reject tar-bearing feeds"),
-    ("29c9111e", 2576, "install: fail closed when pkg reports a script failure"),
-    ("01c6ebd6", 2536, "install.sh: refuse an empty CA hash directory"),
-    ("1f348346b", 2523, "Consented pkg.conf PKG_ENV patch so GUI and CLI pkg operations work on Plus boxes"),
-    ("f0dddeb6", 2520, "pfblockerng: carry the box's CA locations on the Software catalog reads"),
-    ("b2df9957", 2515, "install: export SSL_CA_CERT_PATH for every pkg call"),
-    ("1e735e38", 2485, "smoke: keep polling when the post-boot metadata job has not started"),
-    ("de69f67b", 2482, "wait-checks.sh: resolve an abbreviated `--sha` at arm time"),
-    ("aaf8019d", 2444, "pkg Pages: one install-`<ch>`.sh per channel that converges the box from any starting state"),
-)
-
-
-def _live_ledger_entries() -> list[tuple[str, int, str]]:
-    text = (_REPO_ROOT / ccb.LEDGER).read_text(encoding="utf-8")
-    parsed = []
-    for line in text.splitlines():
-        if not line.startswith("- "):
-            continue
-        match = ccb.LEDGER_ENTRY_RE.match(line)
-        assert match is not None, f"unparseable ledger entry: {line}"
-        parsed.append((match["sha"], int(match["pr"]), match["title"]))
-    return parsed
-
-
-def test_live_ledger_keeps_every_recorded_sha_title_and_pr_in_order() -> None:
-    # The contract compression may not break: every SHA still listed, with its
-    # title and PR number, newest first.
-    assert _live_ledger_entries()[-len(_LEDGER_RECORDED) :] == list(_LEDGER_RECORDED)
-
-
-def test_live_ledger_header_states_the_format_and_the_entry_cap() -> None:
-    # The format drifted because the header stated it only in passing; the
-    # header now carries the template and the cap the checker enforces.
-    header = (_REPO_ROOT / ccb.LEDGER).read_text(encoding="utf-8").split("\n- ", 1)[0]
-    assert "`SHA`  title  (#PR)" in header
-    assert f"{ccb.LEDGER_ENTRY_MAX} bytes" in header

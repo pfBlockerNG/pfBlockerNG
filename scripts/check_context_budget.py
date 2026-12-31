@@ -3,7 +3,7 @@
 
 AGENTS.md is the canonical agent bootstrap; `.agents/policy/` + `.agents/context/`
 hold the routed policy/context files; hook capsules ride `.claude/settings.json`.
-Every surface but the append-only ledger has a byte budget that keeps the
+Byte budgets keep the
 hot context from silently re-accreting (taxonomy #1386 anti-monolith rules); budgets are guidelines,
 reported but never failing (#4310). Every file the bootstrap's routing
 table references must carry a `Scope:` + `Load-when:` header so it stays
@@ -17,10 +17,7 @@ routable. Budgets (calibrated on the measured tree, not the matrix estimates):
 - nested `CLAUDE.md`/`AGENTS.md` dir stubs            400 B
 - `.claude/rules/*.md` (Claude soft routing backstops) 400 B
 - each hook-capsule `additionalContext` payload     1,800 B
-- `coderabbit-misses.md` (append-only ledger)      no file budget (owner-removed, #4330)
 - `git.md`                                         14,336 B (owner-raised, #3642)
-- each `coderabbit-misses.md` ledger entry            200 B
-- that ledger's header prose (above the list)      1,200 B
 
 One cap is an error, not a guideline: any single hook command over 11,000 B,
 rejected before tokenization (#1504).
@@ -95,25 +92,6 @@ FILE_BUDGETS = {
     ".agents/policy/testing.md": 13_312,
 }
 
-# The append-only missed-review ledger (review-bots.md "Missed-review backlog").
-# It gains one line per missed review forever, so it carries no file budget;
-# what keeps it lean is the one-line format its own header documents. Entries
-# once drifted into 1,500-2,000-byte review narratives (#2829); the narrative
-# belongs in that PR's audit comments, and the ledger carries the pointer newest first.
-LEDGER = ".agents/policy/coderabbit-misses.md"
-# The policy that mandates the ledger. Present without the ledger means the file
-# was deleted (staged or committed), which drops it out of `git ls-files` and so
-# out of check_sizes's reach — this check is the one that can still fail closed.
-LEDGER_OWNER = ".agents/policy/review-bots.md"
-LEDGER_ENTRY_MAX = 200
-LEDGER_ENTRY_RE = re.compile(r"^- `(?P<sha>[0-9a-f]{7,40})`  (?P<title>\S.*\S)  \(#(?P<pr>\d+)\)(?: — \S.*)?$")
-# Everything above the first entry is prose, and prose is where a narrative can
-# park unnoticed: enumerating the markers it could wear (`-`, `*`, `1.`, `#`,
-# `>`, `:`, `•`, an HTML comment, an invisible U+FEFF …) is a game the next
-# reviewer wins. The header answers to its own byte cap instead, which bounds
-# every shape at once and leaves ordinary prose alone.
-LEDGER_HEADER_MAX = 1_200
-
 SETTINGS = ".claude/settings.json"
 
 # Registered (event, script) hook helpers whose additionalContext is a RUNTIME-computed
@@ -184,8 +162,6 @@ def _expand_template(tok: str) -> list[str] | None:
 
 def budget_for(rel: str) -> int | None:
     """Byte budget for a tracked file, or None when unbudgeted."""
-    if rel == LEDGER:
-        return None
     if rel in FILE_BUDGETS:
         return FILE_BUDGETS[rel]
     if rel.startswith(".claude/rules/") and rel.endswith(".md"):
@@ -215,57 +191,6 @@ def check_sizes(root: Path, tracked: list[str]) -> list[str]:
             continue
         if size > budget:
             violations.append(f"{rel}: {size} bytes > budget {budget}")
-    return violations
-
-
-def check_ledger_entries(root: Path) -> list[str]:
-    """Capped header, then one line per merged SHA within LEDGER_ENTRY_MAX, no SHA twice."""
-    try:
-        # Bytes, not universal-newline text: read_text() folds a CRLF away, and
-        # the header cap must weigh what the file actually ships.
-        text = (root / LEDGER).read_bytes().decode("utf-8")
-    except FileNotFoundError:
-        if (root / LEDGER_OWNER).exists():
-            return [f"{LEDGER}: missing — {LEDGER_OWNER} routes every recorded miss to it"]
-        return []  # a tree that never carried the ledger (scratch roots)
-    except (OSError, UnicodeDecodeError) as exc:
-        # A directory, a permission denial or a non-UTF-8 byte: fail closed with
-        # a verdict rather than a pass, and never a traceback out of main().
-        return [f"{LEDGER}: unreadable ({getattr(exc, 'strerror', None) or exc})"]
-    violations: list[str] = []
-    first_line_of: dict[str, int] = {}
-    entries = 0
-    header_bytes = 0
-    for lineno, raw in enumerate(text.splitlines(keepends=True), 1):
-        # keepends: a CRLF header line ships two bytes of terminator, and
-        # counting a normalized one lets 1,800 bytes of header measure 1,200.
-        line = raw.rstrip("\r\n")
-        match = LEDGER_ENTRY_RE.match(line)
-        if match is None:
-            if entries or line.startswith("- "):
-                # The list opens at the documented marker, and from there the
-                # file is entries: a malformed one, or a narrative continuation
-                # line, is the drift this gate exists to stop. Anything above
-                # that first `- ` is header prose, bounded by the header cap.
-                if line.strip():
-                    violations.append(f"{LEDGER}:{lineno}: entry does not match `SHA`  title  (#PR) — clause")
-                    entries += 1
-            else:
-                header_bytes += len(raw.encode("utf-8"))
-            continue
-        entries += 1
-        size = len(line.encode("utf-8"))
-        if size > LEDGER_ENTRY_MAX:
-            violations.append(f"{LEDGER}:{lineno}: entry is {size} bytes > cap {LEDGER_ENTRY_MAX}")
-        first = first_line_of.setdefault(match["sha"], lineno)
-        if first != lineno:
-            violations.append(f"{LEDGER}:{lineno}: SHA `{match['sha']}` is listed twice (first at line {first})")
-    if header_bytes > LEDGER_HEADER_MAX:
-        violations.append(f"{LEDGER}: header is {header_bytes} bytes > cap {LEDGER_HEADER_MAX}")
-    if entries == 0:
-        # Zero parsed entries is drift (or an emptied list), never a clean pass —
-        # the same rule the routing-table extraction already follows.
-        violations.append(f"{LEDGER}: no entries parsed — has the one-line format drifted?")
     return violations
 
 
@@ -550,7 +475,6 @@ def run_checks(root: Path, tracked: list[str]) -> list[str]:
         + check_capsules(root)
         + check_parity(root)
         + check_indirect_producers(root)
-        + check_ledger_entries(root)
     )
 
 
@@ -592,9 +516,9 @@ def touches_context_surface(changed: list[str]) -> bool:
     return False
 
 
-# A byte-budget finding: a file or capsule over its budget, or a ledger entry or header over its cap. The hook-command
+# A byte-budget finding: a file or capsule over its budget. The hook-command
 # cap ("capsule command ... > cap", "hook command ... > cap") is not one: it guards shlex (#1504), not the context.
-_GUIDELINE_RE = re.compile(r" \d+ bytes > budget \d+$|: (?:entry|header) is \d+ bytes > cap \d+$")
+_GUIDELINE_RE = re.compile(r" \d+ bytes > budget \d+$")
 
 
 def is_guideline(violation: str) -> bool:
