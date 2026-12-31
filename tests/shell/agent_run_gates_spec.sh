@@ -1191,10 +1191,17 @@ Describe 'run-gates.sh Go gate selection'
     End
   End
 
-  It 'selects the Go gate for the script that starts its test binaries'
-    Data 'scripts/agent/private-net.sh'
-    When call gates_for
-    The output should include "$go_gate"
+  Describe 'a script that the Go gate runs'
+    Parameters
+      scripts/agent/private-net.sh
+      scripts/staticcheck.sh
+    End
+
+    It "selects the Go gate for $1"
+      Data "$1"
+      When call gates_for
+      The output should include "$go_gate"
+    End
   End
 
   It 'emits the Go gate exactly once for several go/ files'

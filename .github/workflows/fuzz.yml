@@ -1,8 +1,8 @@
 name: Go fuzzing
 
-# Explores from every Go fuzz target for a minute each, once a week on devel (scripts/fuzz.sh). A pull request runs the targets only over
-# their committed inputs, in the Go gate. A failing input is in the log and in the `fuzz-crashers` artifact: put the file at the same path,
-# in the package's testdata/fuzz/<target>/, and it is a regression test. The nightly alert (nightly-failure-alert.yml) files a failed run.
+# Explores from every Go fuzz target for 90 seconds each, once a week on devel (scripts/fuzz.sh), and on a pull request that changes this file
+# or the script. Any other pull request runs the targets only over their committed inputs, in the Go gate. A new failing input is in the log and in the `fuzz-crashers` artifact: put the file at the same path,
+# in the package's testdata/fuzz/<target>/, and it is a regression test. The nightly alert (nightly-failure-alert.yml) files a failed weekly run.
 on:
   schedule:
     - cron: "0 9 * * 0"
@@ -17,7 +17,7 @@ permissions:
   packages: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -42,7 +42,8 @@ jobs:
           persist-credentials: false
 
       - name: Fuzz every target
-        run: sh scripts/fuzz.sh 60s
+        timeout-minutes: 75 # less than the job's, which would cancel the run, and the alert files only a failed one
+        run: sh scripts/fuzz.sh 90s
 
       - name: Keep the failing inputs
         if: failure()

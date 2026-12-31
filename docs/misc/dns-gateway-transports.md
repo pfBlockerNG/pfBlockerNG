@@ -380,7 +380,7 @@ config rows (`FuzzACLRow`) and the DoH GET parameter and POST body
 (`FuzzDoHGet`, `FuzzDoHPost`). `go test` runs the corpus as ordinary tests, as the Go step of `scripts/agent/run-gates.sh`
 does; `go test -fuzz=FuzzACLRow -fuzztime=30s` (and the others) explores from it, and what it finds is minimised into the
 same directory. Every fuzz target of the module, these and the
-readers of DNS messages, feeds and SPOE frames, is explored for a minute each week by `.github/workflows/fuzz.yml` (`scripts/fuzz.sh`).
+readers of DNS messages, feeds, SPOE frames and netlink messages, is explored for 90 seconds each week by `.github/workflows/fuzz.yml` (`scripts/fuzz.sh`).
 
 ## DoQ details (RFC 9250)
 

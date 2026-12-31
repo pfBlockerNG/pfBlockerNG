@@ -132,10 +132,12 @@ func FuzzOwnAnswers(f *testing.F) {
 	})
 }
 
-// The keepalive option is found exactly where another reader of the options finds it.
+// The keepalive option is found exactly where another reader of the options finds it, when each option ends within its record.
 func FuzzTCPKeepalive(f *testing.F) {
 	f.Add(ddrQuery(f, 7, "a.example.", dnsmessage.TypeA, 1232), []byte("\x00\x0b\x00\x00"))
 	f.Add(ddrQuery(f, 7, "a.example.", dnsmessage.TypeA, 1232), []byte("\x00\x0c\x00\x04\x00\x0b\x00\x00"))
+	cut := ddrQuery(f, 7, "a.example.", dnsmessage.TypeA, 1232)
+	f.Add(append(cut[:len(cut)-1], "\x02\x00\x0b\x00\x00"...), []byte(nil)) // the record ends within the option, and the message does not
 	f.Fuzz(func(t *testing.T, wire, options []byte) {
 		if len(options) > 0 && len(options) < 1024 && len(wire) > 12 && bytes.HasSuffix(wire, []byte{0, 0}) { // the OPT record of a seed, still empty
 			wire = append(binary.BigEndian.AppendUint16(bytes.Clone(wire[:len(wire)-2]), uint16(len(options))), options...)
@@ -154,7 +156,7 @@ func FuzzTCPKeepalive(f *testing.F) {
 			}
 			whole = len(data) == 0
 		}
-		if found && !want || want && whole && !found && new(dnsmessage.Message).Unpack(wire) == nil {
+		if whole && (found && !want || want && !found && new(dnsmessage.Message).Unpack(wire) == nil) {
 			t.Fatalf("keepalive in %x: %t, want %t", wire, found, want)
 		}
 	})

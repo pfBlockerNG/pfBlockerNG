@@ -357,8 +357,8 @@ def test_the_go_quality_canary_declares_the_baked_go() -> None:
     workflow = (_WORKFLOWS / "test.yml").read_text(encoding="utf-8")
     directives = re.findall(r"module canary\\n\\ngo (\d+\.\d+\.\d+)\\n", workflow)
 
-    # Floor: one go.mod printf per canary module (gofmt, failing test); fewer means the printf moved.
-    assert len(directives) >= 2, f"test.yml's go-quality canary go.mod printfs moved: found {directives}"
+    # Floor: one go.mod printf per canary module (gofmt, staticcheck, failing test); fewer means the printf moved.
+    assert len(directives) >= 3, f"test.yml's go-quality canary go.mod printfs moved: found {directives}"
     assert set(directives) == {_image_pin("GO_VERSION")}, (
         f"test.yml's go-quality canary declares go {directives}, the ci image bakes {_image_pin('GO_VERSION')}"
     )

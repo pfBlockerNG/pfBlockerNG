@@ -19,13 +19,13 @@ func fuzzIP(t *testing.T, input, entry string, v6 bool) {
 	if err != nil || a.Is6() != v6 {
 		t.Fatalf("%q gave the entry %q, which is no address of its list's family", input, entry)
 	}
-	if bits, err := strconv.ParseUint(length, 10, 0); network && (err != nil || int(bits) > a.BitLen()) {
+	if bits, err := strconv.ParseUint(length, 10, 8); network && (err != nil || int(bits) > a.BitLen()) {
 		t.Fatalf("%q gave the entry %q, which is no network", input, entry)
 	}
 }
 
-// Whatever a feed holds, each staged row is one line of JSON with a domain or a rule, and each address it gives is one, once, in its
-// family's list.
+// Whatever a feed holds, each staged row is one line of JSON with a domain or a rule, and each address it gives is one, in its
+// family's list, no spelling twice.
 func FuzzDNSBLFeed(f *testing.F) {
 	for _, feed := range []string{
 		"0.0.0.0 ads.example\n# a comment\n192.0.2.1\n2001:db8::1\nhttps://a.example/x?y\n", "||ads.example^$important\n@@||ok.example^\n/ads[0-9]/\n",

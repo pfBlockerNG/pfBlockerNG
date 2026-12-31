@@ -76,6 +76,12 @@ func FuzzParse(f *testing.F) {
 		}
 		f.Add(wire)
 	}
+	// a record's name behind 12 pointers, which stand in the data of the record before it
+	far := []byte("\x00\x07\x80\x00\x00\x01\x00\x02\x00\x00\x00\x00\x01a\x00\x00\x01\x00\x01\x00\xff\x00\x00\x01\x00\x00\x00\x00\x00\x18\xc0\x0c")
+	for range 11 {
+		far = append(far, 0xc0, byte(len(far)-2))
+	}
+	f.Add(append(far, 0xc0, byte(len(far)-2), 0, 1, 0, 1, 0, 0, 0, 0, 0, 4, 192, 0, 2, 1))
 	f.Fuzz(func(t *testing.T, wire []byte) {
 		if len(wire) > 0xFFFF {
 			return // no transport carries it
@@ -88,7 +94,7 @@ func FuzzParse(f *testing.F) {
 			}
 			return
 		}
-		if errWalk != nil && !strings.Contains(errWalk.Error(), "invalid dns name") && !strings.Contains(errWalk.Error(), "too many compression pointers") {
+		if errWalk != nil && !strings.Contains(errWalk.Error(), "invalid dns name") && !strings.Contains(errWalk.Error(), "too many pointers") {
 			t.Fatalf("dnswire reads %x, and dnsmessage does not: %v", wire, errWalk)
 		}
 		out, err := Encode(m)

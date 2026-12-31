@@ -16,6 +16,7 @@ import (
 // An access-control or implicit-allow row either parses to a netblock with no host bits and no zone, and to an action
 // in Core's vocabulary, or it is ignored; and Core's ACL set from what parsed answers every address with a known action.
 func FuzzACLRow(f *testing.F) {
+	f.Add("access-control-view:10.0.0.0/8 my%view")
 	f.Fuzz(func(t *testing.T, row string) {
 		s := platform.ACLs{Section: platform.Section{State: platform.Loaded}}
 		if prefix, action, ok := parseACLLine(row); ok {
@@ -45,7 +46,8 @@ func FuzzACLRow(f *testing.F) {
 // carry the zone, so it shows only as a row that parsed at all.
 func requireNoZone(t *testing.T, row string) {
 	t.Helper()
-	if words, _ := aclWords(row); len(words) > 1 && strings.Contains(unquote(words[1]), "%") {
+	words, _ := aclWords(row)
+	if _, netblock, _, _ := ruleHead(words); strings.Contains(unquote(netblock), "%") {
 		t.Fatalf("%q parsed although its netblock has a zone", row)
 	}
 }

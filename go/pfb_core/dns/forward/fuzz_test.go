@@ -40,6 +40,17 @@ func sameRecords(a, b *dnswire.Message, ttl bool) bool {
 	})
 }
 
+// rcodeOf is the whole error code of a reply that may have an OPT record.
+func rcodeOf(reply []byte) int {
+	code := int(reply[3] & 0x0f)
+	if m, err := dnswire.Parse(reply); err == nil {
+		for _, rr := range m.Additional {
+			code |= int(rr.TTL>>24) << 4
+		}
+	}
+	return code
+}
+
 // requirePadded requires that out, padded from in, has a multiple of block bytes or is in as it was, and is a message still.
 func requirePadded(t *testing.T, in, out []byte, block int) {
 	t.Helper()
@@ -72,7 +83,7 @@ func FuzzForwardQuery(f *testing.F) {
 		}
 		reply, refused := refuse(query)
 		if refused {
-			if len(reply) < 12 || !bytes.Equal(reply[:2], query[:2]) || reply[2]&0x80 == 0 || reply[3]&0x0f == 0 && len(reply) < 23 {
+			if len(reply) < 12 || !bytes.Equal(reply[:2], query[:2]) || reply[2]&0x80 == 0 || rcodeOf(reply) == 0 {
 				t.Fatalf("%x was refused with %x", query, reply)
 			}
 			return
@@ -120,6 +131,8 @@ func FuzzForwardReply(f *testing.F) {
 	upper.Header.Name = dnsmessage.MustNewName("A.example.")
 	f.Add(fuzzMessage(f, h, "a.example.", nil), fuzzMessage(f, r, "A.example.", nil, upper)) // the record's name points into the question
 	f.Add([]byte("\x00\x07\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x03a.b\x07example\x00\x00\x01\x00\x01"), []byte("\x00\x07\x81\x80\x00\x01\x00\x00\x00\x00\x00\x00\x03a.b\x07example\x00\x00\x01\x00\x01"))
+	f.Add([]byte("\x00\x07\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x01"), // an alias that points at the count of additional records
+		[]byte("\x00\x07\x81\x80\x00\x01\x00\x01\x00\x00\x00\x01\x00\x00\x01\x00\x01\xc0\x0c\x00\x05\x00\x01\x00\x00\x01\x2c\x00\x02\xc0\x0b\x00\x00\x29\x10\x00\x00\x00\x00\x00\x00\x00"))
 	clock := newClock()
 	c := newCache(16, time.Hour, clock)
 	f.Fuzz(func(t *testing.T, query, reply []byte) {
@@ -146,7 +159,11 @@ func FuzzForwardReply(f *testing.F) {
 		}
 		if o, ok := findOPT(reply); ok && err == nil && o.end == o.last {
 			m, err := dnswire.Parse(bare)
-			if err != nil || !sameRecords(whole, m, true) {
+			same := err == nil && sameRecords(whole, m, true)
+			if binary.BigEndian.Uint16(query[10:]) == 0 && o.start != 0 { // by its bytes: a name may point at the count of records, which changes
+				same = bytes.Equal(bare[:10], reply[:10]) && int(binary.BigEndian.Uint16(bare[10:])) == o.before && bytes.Equal(bare[12:], reply[12:o.start])
+			}
+			if !same {
 				t.Fatalf("without its padding, the reply %x is %x: %v", reply, bare, err)
 			}
 			if o, _ := findOPT(bare); o.start != 0 && binary.BigEndian.Uint16(query[10:]) == 0 {
@@ -160,7 +177,11 @@ func FuzzForwardReply(f *testing.F) {
 			c.put(key, reply)
 		}
 		clock.advance(10 * time.Second)
-		if hit := c.get(key, query); ok && hit != nil {
+		hit := c.get(key, query)
+		if ttl, may := cacheTTL(reply); ok && hit == nil && may && ttl > 10*time.Second && len(reply) <= maxCached {
+			t.Fatalf("the cache does not have the reply %x to %x after 10 of %v", reply, query, ttl)
+		}
+		if ok && hit != nil {
 			if len(hit) != len(reply) || !matches(query, hit) || !bytes.Equal(hit[12:questionEnd(query)], query[12:questionEnd(query)]) {
 				t.Fatalf("the cached reply %x answers %x with %x", reply, query, hit)
 			}
@@ -176,7 +197,7 @@ func FuzzForwardReply(f *testing.F) {
 					least = min(least, rr.TTL)
 				}
 				for _, rr := range fuzzRecords(served) {
-					if rr.TTL > least-10 {
+					if uint64(rr.TTL)+10 > uint64(least) {
 						t.Fatalf("10 s after it was stored, the reply %x, whose least TTL is %d, has the record %+v", reply, least, rr)
 					}
 				}

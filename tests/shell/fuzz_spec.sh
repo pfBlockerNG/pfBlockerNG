@@ -34,6 +34,19 @@ test -run ^$ -fuzz ^FuzzTwo$ -fuzztime 5s -fuzzminimizetime 10x ./b/deep'
     The lines of contents of file "$workdir/calls" should equal 3
   End
 
+  It 'selects by the name of the target alone, for 90 seconds unless told'
+    When call fuzz none '' '^FuzzTwo$'
+    The status should be success
+    The output should equal '== ./b/deep FuzzTwo'
+    The contents of file "$workdir/calls" should equal 'test -run ^$ -fuzz ^FuzzTwo$ -fuzztime 90s -fuzzminimizetime 10x ./b/deep'
+  End
+
+  It 'does not take the name of a package for one of a target'
+    When call fuzz none 5s deep
+    The status should be failure
+    The output should include "no such fuzz target"
+  End
+
   It 'fails when no target is found'
     When call fuzz none 5s NoSuchTarget
     The status should be failure
