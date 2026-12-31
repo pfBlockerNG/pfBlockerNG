@@ -158,7 +158,7 @@ function pfb_test_released_plugin_xmlrpc_recv($new_sections) {
  * registry default alone never sends: only the stored leaf counts.
  *
  * The real pfblockerng_sync_on_changes() drives the manual path through the recording
- * pfsense_xmlrpc_client double, so the assertions compare what a real client would be asked to
+ * XML_RPC2_Client double (issue #6625), so the assertions compare what a real client would be asked to
  * send with the expected method, payload and timeout.
  */
 #[CoversFunction('pfblockerng_plugin_xmlrpc_send')]
@@ -660,6 +660,7 @@ final class SyncPolicyTransportTest extends TestCase
 		$GLOBALS['pfb_test_xmlrpc_fail'][$peer] = 'A communications error occurred while attempting to call XMLRPC method restore_config_section: Request timed out after 150 second(s)';
 		$GLOBALS['pfb_test_xmlrpc_attempts'] = 0;
 		$GLOBALS['pfb_test_sleeps'] = [];
+		$GLOBALS['pfb_test_logger_calls'] = [];
 		$_SERVER['REQUEST_URI'] = '/pfblockerng/pfblockerng_sync.php';
 
 		$sent = pfblockerng_do_xmlrpc_sync($peer, '443', 'https', 'admin', 'secret', '150', $error);
@@ -670,12 +671,28 @@ final class SyncPolicyTransportTest extends TestCase
 		$this->assertSame('timeout', $error);
 		$this->assertSame(4, $GLOBALS['pfb_test_xmlrpc_attempts']);
 		$this->assertSame([1, 1, 1], $GLOBALS['pfb_test_sleeps'], 'a second between the attempts, none after the last');
+		$text = 'A communications error occurred while attempting to call XMLRPC method restore_config_section: Request timed out after 150 second(s)';
+		$this->assertSame([...array_fill(0, 3, [LOG_NOTICE, "Retrying XMLRPC Request due to error: {$text}"]), [LOG_ERR, $text]],
+			array_map(static fn(array $call): array => [$call['priority'], $call['message']], $GLOBALS['pfb_test_logger_calls']), 'the system log has each retry and the last error');
 		$this->assertCount(1, $GLOBALS['pfb_test_file_notices'] ?? [], 'one notice, as from pfSense\'s client');
 		$this->assertSame('A communications error occurred while attempting to call XMLRPC method restore_config_section: Request timed out after 150 second(s)',
 			$GLOBALS['pfb_test_file_notices'][0]['notice'], 'the message of the failed connection without its file and line');
 		$this->assertSame(['sync_settings', 'XMLRPC Error'], [$GLOBALS['pfb_test_file_notices'][0]['id'], $GLOBALS['pfb_test_file_notices'][0]['category']]);
 		$this->assertSame([NULL, NULL, NULL, NULL], $GLOBALS['pfb_test_xmlrpc_request_uris'], "as pfSense's client: no REQUEST_URI during a call");
 		$this->assertSame('/pfblockerng/pfblockerng_sync.php', $uri, 'and the page has it back');
+	}
+
+	/** The request goes to the stored address, port and protocol with the stored login, as a call of pfSense's XMLRPC methods to a peer whose certificate is its own. */
+	public function testTheRequestGoesToTheStoredTargetWithItsLoginAndTheOptionsOfPfSensesClient(): void
+	{
+		$this->seed(self::node()['sections'], PFB_SYNC_POLICY, 'manual');
+		config_set_path('system/webgui/protocol', 'http');
+
+		$this->assertTrue(pfblockerng_do_xmlrpc_sync('192.0.2.7', '8443', 'https', 'ad min', 'p@ss/w:rd', '150'));
+
+		$this->assertSame(['ip' => '192.0.2.7', 'port' => '8443', 'username' => 'ad min', 'password' => 'p@ss/w:rd', 'protocol' => 'https'], $GLOBALS['pfb_test_xmlrpc_connection'],
+			'the stored protocol, not the one the port and the GUI would give');
+		$this->assertSame(['prefix' => 'pfsense.', 'sslverify' => FALSE, 'connectionTimeout' => 150000], $GLOBALS['pfb_test_xmlrpc_options']);
 	}
 
 	/** A request that fails once and then works is a send. */

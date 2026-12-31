@@ -2009,8 +2009,7 @@ if (!function_exists('install_cron_job')) {
 // Until issue #6625 pfblockerng_do_xmlrpc_sync() made its request with this client; the copy of the released code in SyncPolicyTransportTest
 // still does. The send itself now uses the double of XML_RPC2_Client below, which keeps the same records.
 // pfblockerng_do_xmlrpc_sync() require_once()s 'xmlrpc_client.inc' (empty shim,
-// tests/php/shims/) and instantiates pfSense's pfsense_xmlrpc_client to dial the
-// sync peer. This double captures setConnectionData()'s arguments into
+// tests/php/shims/). This double captures setConnectionData()'s arguments into
 // $GLOBALS['pfb_test_xmlrpc_connection'] instead of making a real network call,
 // so XmlrpcSyncIdnTargetTest can call the REAL pfblockerng_sync_on_changes() end
 // to end and assert exactly what reaches the connection -- no eval-extraction of
@@ -2019,16 +2018,11 @@ if (!function_exists('install_cron_job')) {
 // timeout]; tests reset both) so a transport test can assert exactly what a real client
 // would be asked to send. xmlrpc_method() returns a truthy stub response so the
 // caller's isset($resp) success branch runs (pfb_logger " done." vs " Failed!").
-// Opt-in failure (issue #3453): $GLOBALS['pfb_test_xmlrpc_fail'][<ip as passed to
-// setConnectionData>] = '<error text>' makes xmlrpc_method() return NULL (the real
-// client's failure result) and get_error() return that text; the call is still recorded.
+// The opt-in failure of issue #3453 is with the XML_RPC2_Client double below.
 
 if (!class_exists('pfsense_xmlrpc_client')) {
 	class pfsense_xmlrpc_client {
-		private $ip = null;
-
 		public function setConnectionData($ip, $port, $username, $password, $protocol) {
-			$this->ip = $ip;
 			$GLOBALS['pfb_test_xmlrpc_connection'] = $GLOBALS['pfb_test_xmlrpc_connections'][] = [
 				'ip'       => $ip,
 				'port'     => $port,
@@ -2040,11 +2034,7 @@ if (!class_exists('pfsense_xmlrpc_client')) {
 
 		public function xmlrpc_method($method, $params, $timeout = null) {
 			$GLOBALS['pfb_test_xmlrpc_calls'][] = [$method, $params, $timeout];
-			return isset($GLOBALS['pfb_test_xmlrpc_fail'][$this->ip]) ? null : ['status' => 'ok'];
-		}
-
-		public function get_error() {
-			return (string) ($GLOBALS['pfb_test_xmlrpc_fail'][$this->ip] ?? '');
+			return ['status' => 'ok'];
 		}
 	}
 }
@@ -2077,6 +2067,7 @@ if (!class_exists('XML_RPC2_Client')) {
 			$GLOBALS['pfb_test_xmlrpc_connection'] = $GLOBALS['pfb_test_xmlrpc_connections'][] = [
 				'ip' => $m[4], 'port' => $m[5], 'username' => rawurldecode($m[2]), 'password' => rawurldecode($m[3]), 'protocol' => $m[1],
 			];
+			$GLOBALS['pfb_test_xmlrpc_options'] = $options;
 			return new self($m[4], $options);
 		}
 

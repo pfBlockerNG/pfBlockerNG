@@ -20504,7 +20504,7 @@ function pfblockerng_sync_dnsblip_mismatch(string $scope, mixed $synconchanges, 
  * One XMLRPC request to a sync peer, after pfsense_xmlrpc_client (setConnectionData() and xmlrpc_internal(), pfSense CE 2.8 and 2.9): the same
  * address, up to four attempts a second apart, the same error texts, the notice of the last error. The one wanted difference is why it exists
  * (issue #6625); besides it, an attempt that fails is judged by its own error (pfSense's client lets an earlier reply "Authentication failed"
- * replace it), and a fault of the peer is logged and noticed once, not at each attempt.
+ * replace it), and a fault of the peer is noticed once, with the last error, not at each attempt.
  * pfSense's client takes one number as its own limit in milliseconds and hands that number to the peer, whose handler makes it the limit of
  * the sockets of its request, in seconds: 150 seconds became 150000 there. When the peer's event daemon (check_reload_status) hangs, the
  * peer's web worker then waits for it for days, and each attempt holds one more. Here the peer gets $seconds, and the client $seconds * 1000.
@@ -20524,7 +20524,7 @@ function pfb_sync_xmlrpc_request(mixed $syncip, mixed $port, mixed $username, mi
 		$error = '';
 		$resp  = NULL;
 		$uri   = $_SERVER['REQUEST_URI'] ?? NULL;
-		unset($_SERVER['REQUEST_URI']);	// as pfSense's client: the exception of a failed connection then has its message as plain text
+		unset($_SERVER['REQUEST_URI']);	// as pfSense's client does around its call
 		try {
 			$resp = $client->$method($xml, $seconds);
 		} catch (XML_RPC2_FaultException $e) {
