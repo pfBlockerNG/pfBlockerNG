@@ -127,6 +127,7 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 			'top1m'          => [['top1m_token_missing' => TRUE], ['TOP1M: provider token missing']],
 			'reserved'       => [['reserved_headers' => ['pfB_Top (pfblockerngfeedsv4)']], ['Header skipped as reserved: pfB_Top (pfblockerngfeedsv4)']],
 			'blacklist'      => [['blacklist_missing' => ['regprov']], ['Blacklist regprov: username or password missing']],
+			'open permit'    => [['open_permits' => ['IPv4 group G', 'GeoIP Europe']], ['Inbound permit without a protocol, or without a port or a destination: GeoIP Europe', 'Inbound permit without a protocol, or without a port or a destination: IPv4 group G']],
 			'nothing'        => [[], []],
 			'all falsy'      => [['maxmind_missing' => [], 'asn_token_missing' => '', 'top1m_token_missing' => FALSE, 'reserved_headers' => [], 'blacklist_missing' => []], []],
 		];
@@ -313,6 +314,28 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 		$this->groupWith(self::COUNTRY);
 		$GLOBALS['pfb']['enable'] = PfbToggle::Off;
 		$this->assertSame([], $this->gather()['maxmind_missing'], 'pfBlockerNG disabled');
+	}
+
+	/** Issue #6595: a received policy is stored without the editor's check, so the receiver says which inbound permits that check would refuse. */
+	public function testAStoredInboundPermitTheEditorWouldRefuseIsAFact(): void
+	{
+		$entry = ['kind' => 'feed', 'ref' => 'f1'];
+		$this->groupWith($entry, 'Permit_Inbound');
+		$this->assertSame(['IPv4 group G'], $this->gather()['open_permits'], 'no protocol, no port, no destination');
+
+		$this->groupWith($entry, 'Permit_Both', 'ipv6');
+		$this->assertSame(['IPv4 group G', 'IPv6 group G'], $this->gather()['open_permits']);
+
+		$ported = ['aliasname' => 'G', 'action' => 'Permit_Inbound', 'autoproto_in' => 'tcp', 'autoports_in' => 'on', 'aliasports_in' => 'Ports', 'item' => [$entry + ['state' => 'Enabled']]];
+		config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS['ipv4'] . '/config', [$ported]);
+		config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS['ipv6'] . '/config', [['action' => 'Deny_Inbound'] + $ported]);
+		$this->assertSame([], $this->gather()['open_permits'], 'a permit with a port and a Deny are none');
+
+		config_set_path('installedpackages/pfblockerngeurope/config/0', ['action' => 'Permit_Both', 'countries4' => 'DE']);
+		$this->assertSame(['GeoIP Europe'], $this->gather()['open_permits']);
+
+		$GLOBALS['pfb']['enable'] = PfbToggle::Off;
+		$this->assertSame([], $this->gather()['open_permits'], 'a disabled package writes no rule');
 	}
 
 	public function testEnabledContinentNeedsMaxmind(): void

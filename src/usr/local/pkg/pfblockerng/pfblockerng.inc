@@ -20582,7 +20582,7 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 	global $pfb;
 
 	// What the enabled entries of the enabled groups need (and the enabled continents, which are country lists too).
-	$kinds = $providers = $reserved = array();
+	$kinds = $providers = $reserved = $open = array();
 	if (($pfb['enable'] ?? NULL) === PfbToggle::On) {
 		foreach (array_keys(PFB_GROUPS_SECTIONS) as $gtype) {
 			$used = array();
@@ -20590,6 +20590,10 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 				if (!is_array($group) || !pfb_group_action_valid($group['action'] ?? NULL, $gtype) || $group['action'] === 'Disabled'
 				    || !is_array($group['item'] ?? NULL)) {
 					continue;
+				}
+				// issue #6595: a receive stores a policy without the editor's check, so the permits that check would refuse are said here
+				if (pfb_permit_inbound_errors($group['action'], $group) !== array()) {
+					$open[] = ($gtype === 'ipv6' ? 'IPv6' : 'IPv4') . ' group ' . ($group['aliasname'] ?? '');
 				}
 				foreach ($group['item'] as $entry) {
 					$ref = pfb_entry_ref($entry);
@@ -20611,9 +20615,13 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 			}
 		}
 		foreach (array_keys($pfb['continents'] ?? array()) as $continent) {
-			$action = config_get_path('installedpackages/pfblockerng' . strtolower(str_replace(' ', '', $continent)) . '/config/0/action', 'Disabled');
+			$row    = config_get_path('installedpackages/pfblockerng' . strtolower(str_replace(' ', '', $continent)) . '/config/0', array());
+			$action = is_array($row) ? ($row['action'] ?? 'Disabled') : 'Disabled';
 			if ($action !== 'Disabled' && pfb_group_action_valid($action, 'geoip')) {
 				$kinds['country'] = TRUE;
+				if (pfb_permit_inbound_errors($action, $row) !== array()) {
+					$open[] = "GeoIP {$continent}";
+				}
 			}
 		}
 	}
@@ -20651,6 +20659,7 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 					&& (string) PfbConfig::read('dnsbl/top1m_token') === '',
 		'reserved_headers'    => $reserved,
 		'blacklist_missing'   => $blacklist_missing,
+		'open_permits'        => $open,
 		'drift'               => pfb_sync_receive_drift($pfb['outpostdir']) === TRUE,
 	);
 }
@@ -20680,6 +20689,9 @@ function pfb_sync_effective_findings(array $facts): array {
 	}
 	foreach (($facts['blacklist_missing'] ?? array()) as $xml) {
 		$findings[] = "Blacklist {$xml}: username or password missing";
+	}
+	foreach (($facts['open_permits'] ?? array()) as $entry) {
+		$findings[] = "Inbound permit without a protocol, or without a port or a destination: {$entry}";
 	}
 	if (!empty($facts['drift'])) {
 		$findings[] = 'Policy changed locally since the last accepted receive';
