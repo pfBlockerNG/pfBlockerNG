@@ -309,15 +309,14 @@ type moduleQstate struct {
 	// later event reuses it, so a swap between two events never tears one query across two generations.
 	snap *snapshot
 	// layers are the client's DNS Policy Layers in snap, taken with it: the query keeps them when a Schedule or an Update changes
-	// which apply. by is what a policy decided, its action "" while Baseline or nothing did.
+	// which apply. by is what decided, its action "" while nothing did, and for a block, which has its own log.
 	layers []queryLayer
 	by     decidedBy
 	over   *outranked // nil where the reply is not that of an allowed name which DNSBL would block
-	noAAAA bool       // a layer's noAAAA answered it
-	logged bool       // its dns_reply.log row is written
+	logged bool       // getDetailsReply took its reply: counted unless the firewall itself asked, and in dns_reply.log where that is on
 }
 
-// decidedBy is the Group Policy that decided a query whose reply is not a block's, what it did and by which of its rules.
+// decidedBy is the Group Policy that decided a query whose reply is not a block's ("" for Baseline), what it did and by which of its rules.
 type decidedBy struct{ policyID, action, rule string }
 
 // outranked is a block and the allow that beat it.

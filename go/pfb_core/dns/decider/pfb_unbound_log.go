@@ -21,6 +21,9 @@ const (
 	dnsReplyLogName = "dns_reply.log"
 )
 
+// replyOfFirewall is the type of a dns_reply.log row whose query came from the firewall itself, in place of the callback's name.
+const replyOfFirewall = "resolver"
+
 // logKwargs is the kwargs dict the row writers read: pfb_addr from operate(), repinfo (the client's address) and the
 // listener from a reply callback, pfb_transport and the listener from a caller that has no qstate. nil is Python's None.
 type logKwargs struct {
@@ -395,8 +398,8 @@ func withPolicy(row []string, policyID string, more ...string) []string {
 }
 
 // getDetailsReply logs the reply the client is about to get as a dns_reply.log row. mType is reply (the module's own
-// MODDONE), or the callback that fired: reply-x (only python_control names, noAAAA AAAA queries and what a Group Policy
-// answered pass), cache, local, servfail.
+// MODDONE), or the callback that fired: reply-x (only python_control names, noAAAA AAAA queries and what a layer answered
+// itself pass), cache, local, servfail. A query of the firewall itself has one row, which says resolver instead.
 func (m *pfbUnbound) getDetailsReply(mType string, qinfo *queryInfo, qstate *moduleQstate, rep *replyInfo, kwargs *logKwargs) {
 	if m.trace != nil { // nothing to log or count, nor an error in what the row would say
 		return
@@ -412,9 +415,8 @@ func (m *pfbUnbound) getDetailsReply(mType string, qinfo *queryInfo, qstate *mod
 	}
 
 	qIP := getQIpComm(kwargs)
-	if qIP == "Unknown" || qIP == "127.0.0.1" {
+	if qIP == "Unknown" {
 		qIP = "127.0.0.1"
-		mType = "resolver"
 	}
 
 	oType := getQType(qstate, qinfo)
@@ -429,21 +431,35 @@ func (m *pfbUnbound) getDetailsReply(mType string, qinfo *queryInfo, qstate *mod
 	var by decidedBy
 	var noAAAA bool
 	if qstate != nil && qstate.snap != nil {
-		by, noAAAA = qstate.by, qstate.noAAAA // what the layers decided, for the name in any spelling
+		by, noAAAA = qstate.by, qstate.by.action == actionNoAAAA // what the layers decided, for the name in any spelling
 	} else {
 		noAAAA = oType == "AAAA" && evaluateNoaaaa(qName, snap.noAAAADB)
 	}
-	// Collect 'python_control' and 'noAAAA' events from inplace_cb_reply.
+	firewall := fromFirewall(qIP, transport)
+	// Collect 'python_control' and 'noAAAA' events, and what a layer answered itself, from inplace_cb_reply.
 	if mType == "reply-x" {
-		isReply := strings.HasPrefix(qName, "python_control.") || noAAAA || by.policyID != "" && !qstate.logged
+		name := qName
+		if firewall { // whose control command counts in any spelling
+			name = pysem.Lower(qName)
+		}
+		isReply := strings.HasPrefix(name, "python_control.") || noAAAA || by.action != "" && !qstate.logged
 		if !isReply {
 			return
 		}
 		mType = "reply"
 	}
+	if firewall {
+		if qstate != nil && qstate.logged { // reply_servfail follows the reply, and reply-x takes a python_control name again
+			return
+		}
+		mType = replyOfFirewall
+	}
+	if qstate != nil {
+		qstate.logged = true
+	}
 
 	// Increment the totalqueries counter (the Resolver's own DNS requests are not included).
-	if m.sqlite3ResolverCon.Load() && qIP != "127.0.0.1" {
+	if m.sqlite3ResolverCon.Load() && mType != replyOfFirewall {
 		client, clientEpoch := m.metricClient(dbResolver, qIP)
 		m.dbEnqueue(dbEvent{
 			qtype: metricQtype(qstate, qinfo, oType), transport: metricTransport(transport), listenerIP: listenerIP, listenerInterface: listenerInterface,

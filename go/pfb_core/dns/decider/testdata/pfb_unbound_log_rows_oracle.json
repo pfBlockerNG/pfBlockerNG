@@ -2833,10 +2833,6 @@
       [
        "dnsbl.log",
        "DNSBL-python,2026-10-18 12:00:00,lf1.example,127.0.0.1,Python,DNSBL,G1,lf1.example,F1,+,A,UDP,,"
-      ],
-      [
-       "dns_reply.log",
-       "DNS-reply,2026-10-18 12:00:00,resolver,A,A,3600,lf1.example,127.0.0.1,0.0.0.0,unk,UDP,,"
       ]
      ]
     },
@@ -2854,10 +2850,6 @@
       [
        "dnsbl.log",
        "DNSBL-python,2026-10-18 12:00:00,lf1.example,127.0.0.1,Python,DNSBL,G1,lf1.example,F1,+,A,UDP,,"
-      ],
-      [
-       "dns_reply.log",
-       "DNS-reply,2026-10-18 12:00:00,resolver,A,A,3600,lf1.example,127.0.0.1,0.0.0.0,unk,UDP,,"
       ]
      ]
     },
@@ -3342,10 +3334,6 @@
       [
        "dnsbl.log",
        "DNSBL-python,2026-10-18 12:00:00,lf1.example,127.0.0.1,Python,DNSBL,G1,lf1.example,F1,+,A,UDP,,"
-      ],
-      [
-       "dns_reply.log",
-       "DNS-reply,2026-10-18 12:00:00,resolver,A,A,3600,lf1.example,127.0.0.1,0.0.0.0,unk,UDP,,"
       ]
      ]
     },
@@ -3363,10 +3351,6 @@
       [
        "dnsbl.log",
        "DNSBL-python,2026-10-18 12:00:00,lf1.example,127.0.0.1,Python,DNSBL,G1,lf1.example,F1,+,A,UDP,,"
-      ],
-      [
-       "dns_reply.log",
-       "DNS-reply,2026-10-18 12:00:00,resolver,A,A,3600,lf1.example,127.0.0.1,0.0.0.0,unk,UDP,,"
       ]
      ]
     },
@@ -3384,10 +3368,6 @@
       [
        "dnsbl.log",
        "DNSBL-python,2026-10-18 12:00:00,lf1.example,127.0.0.1,Python,DNSBL,G1,lf1.example,F1,+,A,UDP,,"
-      ],
-      [
-       "dns_reply.log",
-       "DNS-reply,2026-10-18 12:00:00,resolver,A,A,3600,lf1.example,127.0.0.1,0.0.0.0,unk,UDP,,"
       ]
      ]
     }
@@ -3929,10 +3909,6 @@
       [
        "dns_reply.log",
        "DNS-reply,2026-10-18 12:00:00,resolver,A,A,300,allowed.example,127.0.0.1,192.0.2.77,unk,UDP,,"
-      ],
-      [
-       "dns_reply.log",
-       "DNS-reply,2026-10-18 12:00:00,resolver,A,A,300,allowed.example,127.0.0.1,192.0.2.77,unk,UDP,,"
       ]
      ]
     },
@@ -3949,10 +3925,6 @@
       "12348180000100010000000007616c6c6f776564076578616d706c650000010001c00c000100010000012c0004c000024d"
      ],
      "rows": [
-      [
-       "dns_reply.log",
-       "DNS-reply,2026-10-18 12:00:00,resolver,A,A,300,allowed.example,127.0.0.1,192.0.2.77,unk,UDP,,"
-      ],
       [
        "dns_reply.log",
        "DNS-reply,2026-10-18 12:00:00,resolver,A,A,300,allowed.example,127.0.0.1,192.0.2.77,unk,UDP,,"
@@ -3974,7 +3946,7 @@
      "rows": [
       [
        "dns_reply.log",
-       "DNS-reply,2026-10-18 12:00:00,reply,A,A,300,allowed.example,::1,192.0.2.77,unk,UDP,,"
+       "DNS-reply,2026-10-18 12:00:00,resolver,A,A,300,allowed.example,::1,192.0.2.77,unk,UDP,,"
       ]
      ]
     },
@@ -4341,10 +4313,6 @@
       "1234818000010001000000000b584e2d2d424e4b2d31434503636f6d0000010001c00c000100010000012c0004c000020a"
      ],
      "rows": [
-      [
-       "dns_reply.log",
-       "DNS-reply,2026-10-18 12:00:00,resolver,A,A,300,XN--BNK-1CE.com,127.0.0.1,192.0.2.10,unk,UDP,,"
-      ],
       [
        "dns_reply.log",
        "DNS-reply,2026-10-18 12:00:00,resolver,A,A,300,XN--BNK-1CE.com,127.0.0.1,192.0.2.10,unk,UDP,,"
@@ -4978,7 +4946,12 @@
       "123481830001000000000000046475636b076578616d706c650000010001",
       "1234818000010001000000000473616665046475636b076578616d706c650000010001c00c000100010000012c0004c0000263"
      ],
-     "rows": []
+     "rows": [
+      [
+       "dns_reply.log",
+       "DNS-reply,2026-10-18 12:00:00,reply,A,CNAME,300,duck.example,192.0.2.10,192.0.2.99,unk,UDP,,"
+      ]
+     ]
     },
     {
      "op": "resolve",
@@ -5030,7 +5003,12 @@
      "lip": "",
      "lif": "",
      "forwards": [],
-     "rows": []
+     "rows": [
+      [
+       "dns_reply.log",
+       "DNS-reply,2026-10-18 12:00:00,reply,A,A,300,google.example,192.0.2.10,198.51.100.8,unk,UDP,,"
+      ]
+     ]
     },
     {
      "op": "resolve",
@@ -5042,7 +5020,12 @@
      "lip": "",
      "lif": "",
      "forwards": [],
-     "rows": []
+     "rows": [
+      [
+       "dns_reply.log",
+       "DNS-reply,2026-10-18 12:00:00,reply,AAAA,AAAA,300,google.example,192.0.2.10,2001:db8::8,unk,UDP,,"
+      ]
+     ]
     },
     {
      "op": "resolve",
@@ -5054,7 +5037,12 @@
      "lip": "",
      "lif": "",
      "forwards": [],
-     "rows": []
+     "rows": [
+      [
+       "dns_reply.log",
+       "DNS-reply,2026-10-18 12:00:00,reply,A,A,Unk,nx.example,192.0.2.10,NXDOMAIN,unk,UDP,,"
+      ]
+     ]
     },
     {
      "op": "resolve",
@@ -14469,7 +14457,7 @@
      "rows": [
       [
        "dns_reply.log",
-       "DNS-reply,2026-10-18 12:00:00,reply,A,A,300,python_control.x,::1,192.0.2.1,unk,Unknown,,"
+       "DNS-reply,2026-10-18 12:00:00,resolver,A,A,300,python_control.x,::1,192.0.2.1,unk,Unknown,,"
       ]
      ]
     },
@@ -14499,7 +14487,7 @@
      "rows": [
       [
        "dns_reply.log",
-       "DNS-reply,2026-10-18 12:00:00,cache,A,A,,python_control.x,::1,192.0.2.1,unk,Unknown,,"
+       "DNS-reply,2026-10-18 12:00:00,resolver,A,A,300,python_control.x,::1,192.0.2.1,unk,Unknown,,"
       ]
      ]
     },
@@ -14529,7 +14517,7 @@
      "rows": [
       [
        "dns_reply.log",
-       "DNS-reply,2026-10-18 12:00:00,local,A,A,300,python_control.x,::1,192.0.2.1,unk,Unknown,,"
+       "DNS-reply,2026-10-18 12:00:00,resolver,A,A,300,python_control.x,::1,192.0.2.1,unk,Unknown,,"
       ]
      ]
     },
@@ -14559,7 +14547,7 @@
      "rows": [
       [
        "dns_reply.log",
-       "DNS-reply,2026-10-18 12:00:00,servfail,A,A,300,python_control.x,::1,192.0.2.1,unk,Unknown,,"
+       "DNS-reply,2026-10-18 12:00:00,resolver,A,A,300,python_control.x,::1,192.0.2.1,unk,Unknown,,"
       ]
      ]
     },
@@ -14589,7 +14577,7 @@
      "rows": [
       [
        "dns_reply.log",
-       "DNS-reply,2026-10-18 12:00:00,reply,A,A,300,python_control.x,::1,192.0.2.1,unk,Unknown,,"
+       "DNS-reply,2026-10-18 12:00:00,resolver,A,A,300,python_control.x,::1,192.0.2.1,unk,Unknown,,"
       ]
      ]
     },

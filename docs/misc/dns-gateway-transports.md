@@ -340,6 +340,11 @@ argument can match locally although Unbound refuses to load that configuration.
 | DoH, peer not in `--doh-trusted` | the TCP peer. PROXY bytes are not parsed (the TLS handshake fails) and `X-Forwarded-For` is ignored |
 | DoH, peer in `--doh-trusted` | the source of its PROXY header when that header names one (a non-LOCAL header with an IP address; a source at the peer's own IP counts); otherwise the TCP peer, and then, if the request has `X-Forwarded-For`, the rightmost entry of the **last** such header when it parses as an IP address, else unchanged |
 
+A loopback address is the firewall itself only over plain DNS (`fromFirewall()` in the decider). Over DoT, DoH or DoQ it is a client of
+a proxy on the firewall that did not pass on the client's address: its replies are logged and counted as a client's, and the legacy
+control transport takes no command from it. A relay on the firewall that sends plain DNS from a loopback address cannot be told from the
+firewall.
+
 A `--doh-trusted` value is a prefix (host bits masked) or a bare address (/32, /128). One that is neither is logged and
 ignored; it never stops the gateway.
 
