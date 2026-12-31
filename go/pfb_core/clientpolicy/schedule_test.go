@@ -56,9 +56,8 @@ func TestAPlatformSchedule(t *testing.T) {
 		{"east of Greenwich it is its second", "Europe/Amsterdam", []PlatformRange{{Hour: "2:15-2:45"}}, map[string]bool{
 			"2026-10-25 02:15 +0200": false, "2026-10-25 02:15 +0100": true, "2026-10-25 02:45 +0100": false}},
 	} {
-		s := platformSchedule(c.ranges)
 		for when, want := range c.want {
-			if got := s.active(at(t, when), zone(t, c.zone)); got != want {
+			if got := ScheduleActive(c.ranges, at(t, when), zone(t, c.zone)); got != want {
 				t.Errorf("%s: at %s active is %v, want %v", c.why, when, got, want)
 			}
 		}
@@ -69,7 +68,7 @@ func TestAPlatformRangeThatCannotBeReadNeverMatches(t *testing.T) {
 	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
 	for _, r := range []PlatformRange{{Hour: "12:00"}, {Hour: "x-y"}, {Hour: "11:60-13:00"}, {Hour: "11:00-25:00"}, {Hour: "11:00-24:01"},
 		{Hour: "-1:00-13:00"}, {Month: "twelve"}, {Day: ","}, {Position: "5;6"}} {
-		if platformSchedule([]PlatformRange{r}).active(now, time.UTC) {
+		if ScheduleActive([]PlatformRange{r}, now, time.UTC) {
 			t.Errorf("%+v matches", r)
 		}
 	}
