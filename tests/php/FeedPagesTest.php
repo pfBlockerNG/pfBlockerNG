@@ -232,7 +232,7 @@ final class FeedPagesTest extends TestCase
 		$this->assertContains('SettingsChanged', array_column($this->calls, 0));
 	}
 
-	/** Issue #6571: in a DNSBL group that only allows, or only hides IPv6 addresses, the new feed must not block. */
+	/** Issue #6571: in a DNSBL group that only allows, or only hides IPv6 addresses, the new feed does the same, or blocks if it cannot have that action. */
 	#[TestWith([[], 'Deny'])]
 	#[TestWith([['Permit'], 'Permit'])]
 	#[TestWith([['Permit', 'Permit'], 'Permit'])]
@@ -251,7 +251,7 @@ final class FeedPagesTest extends TestCase
 		foreach ($actions as $n => $action) {
 			$entries[] = self::use($ids[$n], ['state' => $n === 0 ? 'Disabled' : 'Enabled'] + ($action === NULL ? [] : ['action' => $action]));	// one that is off counts too
 		}
-		self::store([self::typed('a.example', ['id' => self::OWN, 'name' => 'Mine']), self::typed('b.example')], ['A' => $entries, 'B' => []], 'dnsbl');
+		self::store([self::typed('a.example', ['id' => self::OWN, 'name' => 'Mine']), self::typed('b.example')], ['B' => [], 'A' => $entries], 'dnsbl');
 		$saved = pfb_feed_save(self::post($post + ['new' => 'typed', 'text' => 'ads.example', 'groups' => ['A', 'B']]), 'dnsbl');
 		$this->assertSame([], $saved['errors']);
 		$items = array_column(config_get_path('installedpackages/' . PFB_GROUPS_SECTIONS['dnsbl'] . '/config'), 'item', 'aliasname');

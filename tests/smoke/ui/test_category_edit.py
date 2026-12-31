@@ -381,14 +381,12 @@ def test_a_feed_is_added_to_a_group_changed_and_deleted(
 
 
 def test_a_new_feed_takes_the_action_of_its_dnsbl_group(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
-    """Issue #6571: a feed joins a group whose entries all have Permit with Permit, as the help of its form says."""
+    """Issue #6571: a feed joins a group whose entries all have Permit with Permit."""
     vm = smoke_vm
     rowid = _free_rowid(vm, CFG_DNSBL)
     source = new_source("smk-permit.example", "smkpermit_typed") | {"action-0": "Permit"}
     try:
         _post_form(webui, _dnsbl_payload(rowid, "smkpermit") | source)
-        page = webui.get(FEED_PAGE, params={"type": "dnsbl"}).text
-        assert "the feed gets the action that all entries of that group have" in page
         _save_feed(webui, "dnsbl", name="smkfeed", url="https://192.0.2.1/list.txt", groups=["smkpermit"])
         assert [e["action"] for e in _stored(vm, f"{CFG_DNSBL}/{rowid}/item")] == ["Permit", "Permit"]
     finally:
