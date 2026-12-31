@@ -795,7 +795,7 @@ apply at the next schedule check, normally within 15 minutes, or when you
 - [ ] **General → Scheduling** — master **Scheduled Feed Updates**, default
       time
 - [ ] **General → Block Downloads from Private Addresses** — stop feeds that resolve to
-      private/internal IPs; exceptions list is for an internal mirror
+      private/internal IPs; **Allowed Private Hosts** is for an internal mirror
 - [ ] **General → Advanced Text Editor** — line numbers and highlighting on
       list and script fields; regex and hook scripts can show errors in the
       gutter before you save
