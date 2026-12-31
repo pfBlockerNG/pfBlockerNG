@@ -105,6 +105,7 @@ markers = [
     "tick: live-VM due-ledger trigger-tick (ADR-43); ALSO marked smoke; focused dispatch via -m tick",
     "apply_on_change: live-VM apply-on-change (ADR-43 P5); ALSO marked smoke; focused dispatch via -m apply_on_change",
     "two_vm: live-VM test that boots the civm LAN client (two-VM topology); AUTO-applied at collection from the client_vm/lan_interface fixture dependency — never hand-applied. The lane orchestrator partitions civm-needing vs civm-less lanes via -m two_vm / -m 'not two_vm'.",
+    "release_3_3: live-VM test of a package built from release/3.3 (issue #6761); run by release-line-smoke.yml only",
     "timeout: per-test budget override (pytest-timeout); the plugin is installed in the smoke env only, so register the mark here to keep off-appliance imports of smoke modules (unit pins, the shard union oracle) warning-free",
 ]
 

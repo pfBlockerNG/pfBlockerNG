@@ -20,6 +20,7 @@ _WORKFLOW_ITEM_RE = re.compile(r"^      -\s*(?P<value>.+?)\s*$")
 
 EXEMPT_SCHEDULED_WORKFLOWS: dict[str, str] = {
     "Top1M Provider Health Check": ("top1m-healthcheck.yml owns its alert and recovery issue lifecycle."),
+    "Release line live tests": ("release-line-smoke.yml opens and closes one issue per release line itself."),
 }
 
 

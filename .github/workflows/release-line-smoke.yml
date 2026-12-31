@@ -1,0 +1,240 @@
+name: Release line live tests
+
+# Live tests of the release lines on the newest pfSense image only (issue #6761): release/4.0's own smoke and UI
+# suites, and one small test of a release/3.3 package (tests/smoke/test_release_3_3.py). GitHub fires a schedule only
+# from the default branch, so this file lives on devel:
+#
+# - Sunday: always.
+# - The other days: only when the newest image was pushed after the last scheduled run began. That is how a new
+#   pfSense build is tested without a wait for Sunday, whichever way the image was refreshed.
+#
+# A failure of a line opens one issue that names the branch and the pfSense version, and the line's next pass closes
+# it. nightly-failure-alert.yml cannot do that: it knows the workflow, not the line or the version, and a day with
+# nothing to test would look like a recovery to it.
+
+on:
+  schedule:
+    - cron: "0 10 * * 0"
+    - cron: "0 10 * * 1-6"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Find the newest image and whether to test it
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+      actions: read
+    outputs:
+      row: ${{ steps.newest.outputs.row }}
+      version: ${{ steps.newest.outputs.version }}
+      due: ${{ steps.due.outputs.due }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Read the newest pfSense version of the CI matrix
+        id: newest
+        run: |
+          set -euo pipefail
+          ROW="$(sh scripts/read-version-matrix.sh --print-ci \
+            | jq -ce 'max_by(.pfsense_version | split(".") | map(tonumber))')"
+          {
+            printf 'row=%s\n' "$ROW"
+            printf 'version=%s\n' "$(jq -r '.pfsense_version' <<<"$ROW")"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Decide whether the tests are due
+        id: due
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          CRON: ${{ github.event.schedule }}
+          IMAGE: ${{ vars.SMOKE_IMAGE_REPO || 'ghcr.io/pfblockerng' }}/${{ fromJson(steps.newest.outputs.row).image_name }}:${{ steps.newest.outputs.version }}
+          SMOKE_GHCR_USER: ${{ secrets.SMOKE_GHCR_USER != '' && secrets.SMOKE_GHCR_TOKEN != '' && secrets.SMOKE_GHCR_USER || github.actor }}
+          SMOKE_GHCR_TOKEN: ${{ secrets.SMOKE_GHCR_USER != '' && secrets.SMOKE_GHCR_TOKEN != '' && secrets.SMOKE_GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          DUE=true
+          if [ "$CRON" = "0 10 * * 1-6" ]; then
+            printf '%s' "$SMOKE_GHCR_TOKEN" | docker login ghcr.io --username "$SMOKE_GHCR_USER" --password-stdin
+            PUSHED="$(docker buildx imagetools inspect --raw "$IMAGE" \
+              | jq -er '.annotations["org.opencontainers.image.created"] | fromdate')"
+            LAST="$(gh run list --repo "$REPO" --workflow release-line-smoke.yml --event schedule --limit 5 \
+              --json databaseId,createdAt \
+              | jq -r --argjson me "$RUN_ID" '[.[] | select(.databaseId < $me) | .createdAt | fromdate] | max // 0')"
+            [ "$PUSHED" -gt "$LAST" ] || DUE=false
+            echo "${IMAGE} pushed at ${PUSHED}, last scheduled run at ${LAST}"
+          fi
+          echo "due=${DUE}" | tee -a "$GITHUB_OUTPUT"
+
+  release-4-0:
+    # The branch has its own copy of both workflows, so its suites run with its own harness and package.
+    name: release/4.0 smoke and UI suites
+    needs: prepare
+    if: needs.prepare.outputs.due == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    permissions:
+      actions: write
+      checks: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - name: Start both suites on release/4.0 and wait for them
+        run: |
+          set -euo pipefail
+          start() {
+            gh workflow run "$@" --repo "$REPO" --ref release/4.0 -f scope=full -f version="$VERSION" \
+              | sed -n 's|.*/actions/runs/\([0-9][0-9]*\).*|\1|p' | grep .
+          }
+          RUNS="$(start smoke.yml)"
+          RUNS="$RUNS $(start ui-tests.yml -f tier=all)"
+          FAILED=0
+          for RUN in $RUNS; do
+            echo "https://github.com/${REPO}/actions/runs/${RUN}" | tee -a "$GITHUB_STEP_SUMMARY"
+            # A run can be named before GitHub's read API knows it (#5127, #6720).
+            for _ in $(seq 1 30); do
+              gh run view "$RUN" --repo "$REPO" --json status >/dev/null 2>&1 && break
+              sleep 5
+            done
+            gh run watch "$RUN" --repo "$REPO" --exit-status --interval 60 || FAILED=1
+          done
+          exit "$FAILED"
+
+  ci-image:
+    needs: prepare
+    if: needs.prepare.outputs.due == 'true'
+    uses: ./.github/workflows/ci-image.yml
+    permissions:
+      contents: read
+      packages: write
+
+  build-3-3:
+    # build-pkg-linux.yml needs a tree with a uv.lock, which release/3.3 lacks: use the line's own builder.
+    name: release/3.3 package
+    needs: [prepare, ci-image]
+    runs-on: ubuntu-latest
+    container:
+      image: ${{ needs.ci-image.outputs.ci }}
+      options: --init
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: release/3.3
+          persist-credentials: false
+
+      - name: Build the package
+        env:
+          ROW: ${{ needs.prepare.outputs.row }}
+        run: |
+          set -euo pipefail
+          sh scripts/build-leg.sh --channel stable \
+            --abi "FreeBSD:$(jq -r '.freebsd_major' <<<"$ROW"):amd64" \
+            --php "$(jq -r '.php_version' <<<"$ROW")" \
+            --py-flavor "$(jq -r '.py_flavor' <<<"$ROW")" \
+            --out-dir "$PWD/out"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pfBlockerNG-pkg-release-3-3
+          path: out/*.pkg
+          if-no-files-found: error
+          retention-days: 7
+
+  release-3-3:
+    name: release/3.3 live test
+    needs: [prepare, build-3-3]
+    uses: ./.github/workflows/smoke-single.yml
+    permissions:
+      contents: read
+      packages: write
+    secrets: inherit
+    with:
+      pkg_artifact: pfBlockerNG-pkg-release-3-3
+      pytest_marker: release_3_3
+      concurrency_key: release-3-3
+      pfsense_version: ${{ needs.prepare.outputs.version }}
+      image_name: ${{ fromJson(needs.prepare.outputs.row).image_name }}
+      mac: ${{ fromJson(needs.prepare.outputs.row).mac }}
+      abi: FreeBSD:${{ fromJson(needs.prepare.outputs.row).freebsd_major }}:amd64
+      php_version: ${{ fromJson(needs.prepare.outputs.row).php_version }}
+      py_flavor: ${{ fromJson(needs.prepare.outputs.row).py_flavor }}
+
+  report:
+    # A failed prepare leaves `due` empty and the lines skipped: neither was tested, so both are reported.
+    name: Open, update or close the issue of ${{ matrix.line }}
+    needs: [prepare, release-4-0, ci-image, build-3-3, release-3-3]
+    if: ${{ !cancelled() && needs.prepare.outputs.due != 'false' }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - line: release/4.0
+            result: ${{ needs.release-4-0.result }}
+          - line: release/3.3
+            result: ${{ needs.release-3-3.result }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      LINE: ${{ matrix.line }}
+      RESULT: ${{ matrix.result }}
+      VERSION: ${{ needs.prepare.outputs.version || 'version unknown' }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Reconcile the tracking issue
+        run: |
+          set -euo pipefail
+          # One open issue per line, found by its exact title. The version moves with the image, so the body names it.
+          TITLE="[nightly-red] Live tests on the newest pfSense image failing on ${LINE}"
+          MATCH=$(gh issue list --repo "$REPO" --state open \
+            --label "nightly-red" --limit 500 --json number,title,state \
+            | jq -r --arg t "$TITLE" \
+                '[.[] | select(.title == $t)] | sort_by(.number)
+                 | .[0].number // empty')
+
+          if [ "$RESULT" = success ]; then
+            if [ -n "$MATCH" ]; then
+              gh issue close "$MATCH" --repo "$REPO" --reason completed \
+                --comment "The live tests of ${LINE} passed on pfSense ${VERSION}: ${RUN_URL}"
+            fi
+            exit 0
+          fi
+
+          BODY="$(printf '%s\n' \
+            "The live tests of \`${LINE}\` did not pass on pfSense ${VERSION} (result: ${RESULT})." \
+            "" \
+            "- Run: ${RUN_URL}" \
+            "" \
+            "For \`release/4.0\`, the log and the summary of the run link the two suites that it started." \
+            "" \
+            "_Opened by release-line-smoke.yml. The next failure updates this issue, the next pass closes it._")"
+          if [ -n "$MATCH" ]; then
+            gh issue edit "$MATCH" --repo "$REPO" --body "$BODY"
+          else
+            gh issue create \
+              --repo "$REPO" \
+              --title "$TITLE" \
+              --body "$BODY" \
+              --label "nightly-red" \
+              --type Bug
+          fi
