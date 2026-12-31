@@ -802,17 +802,19 @@ print ($section);
 
 				<td>
 					<?php
-								if (strpos($row['url'], 'http') !== FALSE) {
-									print ("<a target=\"_blank\" href=\"{$row['url']}\">{$row['url']}</a>");
+								// Issue #6770: source and header can be stored unchecked. The group editor stores an ASN source and a header already encoded.
+								$url = htmlspecialchars($row['url'], double_encode: FALSE);
+								if (str_starts_with($url, 'http://') || str_starts_with($url, 'https://')) {
+									print ("<a target=\"_blank\" href=\"{$url}\">{$url}</a>");
 								} else {
-									print ("{$row['url']}");
+									print ($url);
 								}
 					?>
 				</td>
 
 				<td>
 					<?php
-								print ($row['header']);
+								print (htmlspecialchars($row['header'], double_encode: FALSE));
 					?>
 				</td>
 			</tr>
