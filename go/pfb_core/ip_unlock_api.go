@@ -49,7 +49,7 @@ var (
 	// blocking it, as it does an exempt address.
 	errIPKept = errors.New("an Unlock covers the entries of feeds only")
 
-	ipUnlockNotBlocked = reason.New("ip_unlock_not_blocked", "nothing to unlock: no feed of a Deny table blocks the address")
+	ipUnlockNotBlocked = reason.New("ip_unlock_not_blocked", "nothing to unlock: the address has no block that an Unlock lifts")
 	ipUnlockKept       = reason.New("ip_unlock_kept", "an Unlock covers the entries of feeds only: GeoIP or a Custom Source blocks the address")
 )
 
@@ -711,7 +711,12 @@ func ipUnlockMethods(h *ipHoles) map[string]method {
 				return nil, newError(codeConflict, err.Error()).because(ipUnlockNotBlocked)
 			}
 			if errors.Is(err, errIPKept) {
-				return nil, newError(codeConflict, err.Error()).because(ipUnlockKept)
+				refused := newError(codeConflict, err.Error())
+				var causes interface{ Unwrap() []error }
+				if errors.As(err, &causes) && slices.ContainsFunc(causes.Unwrap(), func(e error) bool { return !errors.Is(e, errIPKept) }) {
+					return nil, refused // a page shows the message, which names the other failure too
+				}
+				return nil, refused.because(ipUnlockKept)
 			}
 			if err != nil {
 				return nil, newError(codeUnavailable, err.Error())

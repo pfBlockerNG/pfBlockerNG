@@ -2080,7 +2080,7 @@ def test_ip_unlock_not_currently_blocked_records_nothing(
     Then: the unlock store gains no entry for it and is otherwise BYTE-FOR-BYTE
         unchanged (the primary oracle -- pre-fix it gains an entry); the
         table's actual member is unchanged (still matches); the response is
-        not the login page and its savemsg names the "no feed blocks it"
+        not the login page and its savemsg names the "nothing to unlock"
         case (the same resp.text savemsg idiom the covered-host addexempt
         test above uses).
     """
@@ -2135,10 +2135,10 @@ def test_ip_unlock_not_currently_blocked_records_nothing(
             f"{target} unexpectedly matches pf table {table} after the not-currently-blocked unlock POST; "
             f"pfctl said: {raw!r}"
         )
-        # THEN: the savemsg names the "no feed blocks it" case, not a claimed unlock.
-        assert "no feed blocks it at the moment" in resp.text, (
-            "expected the 'no feed blocks it at the moment' savemsg after an unlock POST for a host nothing live "
-            "blocks; response body did not contain it"
+        # THEN: the savemsg names the "nothing to unlock" case, not a claimed unlock.
+        assert "there is nothing to unlock at the moment" in resp.text, (
+            "expected the 'there is nothing to unlock at the moment' savemsg after an unlock POST for a host "
+            "nothing live blocks; response body did not contain it"
         )
     finally:
         helpers.reset(vm)

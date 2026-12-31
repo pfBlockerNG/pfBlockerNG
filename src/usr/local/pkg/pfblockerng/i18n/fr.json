@@ -103,7 +103,7 @@
 	"core.reason.invalid_identifier": "ne peut pas être l'adresse d'un client. Saisissez une adresse IPv4 sous la forme 192.0.2.1 et non en IPv6. Une adresse MAC doit être celle d'un seul appareil.",
 	"core.reason.invalid_network": "est une adresse ou un réseau IPv4 écrit en IPv6. Saisissez-le sous la forme 192.0.2.1 ou 192.0.2.0/24.",
 	"core.reason.ip_unlock_kept": "elle est bloquée par GeoIP ou par une source personnalisée, et le déblocage n'y change rien",
-	"core.reason.ip_unlock_not_blocked": "aucune liste ne la bloque en ce moment",
+	"core.reason.ip_unlock_not_blocked": "il n'y a rien à débloquer en ce moment",
 	"core.reason.local_feed_unreadable": "ce fichier ne peut pas être lu. Il doit s'agir d'un fichier ordinaire placé directement dans un dossier autorisé par pfBlockerNG, par exemple /var/db/pfblockerng.",
 	"core.reason.name_taken": "est déjà utilisé",
 	"core.reason.no_dnsbl_build": "DNSBL n'a pas encore de listes. Lancez d'abord une mise à jour.",
