@@ -677,7 +677,8 @@ final class FeedPagesTest extends TestCase
 		$this->assertSame([['Alpha', 'Predefined', 'https://open.example/l', 'Once a day', 'A, B (Off)', 'Edit'], ['Beta', 'Predefined', 'https://keyed.example/{token}', 'Once a day', 'Not used', 'Edit Delete'], ['Typed', 'Custom Source', '', 'Weekly', 'Not used', 'Edit Delete'],
 			['zeta<i>', 'Own feed', 'javascript:alert(1)', 'Once a day', 'Not used', 'Edit Delete']], $rows);
 		$this->assertNull($dom->querySelector('a[href^=javascript]'));
-		$this->assertNull($dom->querySelector('a[href^="https://keyed"]'), 'the browser would ask for it without the account');
+		$this->assertSame(['https://keyed.example/{token}', 'https://paid.example/'], array_map(static fn($a): string => $a->getAttribute('href'),
+			iterator_to_array($dom->querySelectorAll('tr:nth-child(2) td:nth-child(3) a'))), 'the address without the token, and where to get an account');
 		$this->assertSame([self::KEYED, self::TYPED, self::OWN], array_map(static fn($b): string => $b->getAttribute('value'), iterator_to_array($dom->querySelectorAll('button[name=delete]'))));
 	}
 
