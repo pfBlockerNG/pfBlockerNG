@@ -2006,6 +2006,8 @@ if (!function_exists('install_cron_job')) {
 
 // --- xmlrpc_client.inc double (issue #1778) ---
 //
+// Until issue #6625 pfblockerng_do_xmlrpc_sync() made its request with this client; the copy of the released code in SyncPolicyTransportTest
+// still does. The send itself now uses the double of XML_RPC2_Client below, which keeps the same records.
 // pfblockerng_do_xmlrpc_sync() require_once()s 'xmlrpc_client.inc' (empty shim,
 // tests/php/shims/) and instantiates pfSense's pfsense_xmlrpc_client to dial the
 // sync peer. This double captures setConnectionData()'s arguments into
@@ -2052,11 +2054,13 @@ if (!class_exists('pfsense_xmlrpc_client')) {
 // URL), the first call of a client records [method, params, the number handed to the peer, the client's own limit in milliseconds], and every
 // call counts in $GLOBALS['pfb_test_xmlrpc_attempts']. $GLOBALS['pfb_test_xmlrpc_fail'][<ip>] is still the error text of pfSense's client: the
 // double throws, or answers, what makes pfSense's code build that text (a text of no known form is the message of a plain exception; '' is a
-// reply of NULL). $GLOBALS['pfb_test_xmlrpc_fail_times'][<ip>] limits the failure to that many calls.
-// The second between two attempts is not slept under PHPUnit: it is recorded in $GLOBALS['pfb_test_sleeps'].
-$GLOBALS['pfb_test_sleep'] ??= static function (int $seconds): void {
+// reply of NULL). $GLOBALS['pfb_test_xmlrpc_fail_times'][<ip>] limits the failure to that many calls. $GLOBALS['pfb_test_xmlrpc_request_uris']
+// holds what $_SERVER['REQUEST_URI'] was at each call.
+// The second between two attempts is not slept under PHPUnit: it is recorded in $GLOBALS['pfb_test_sleeps']. A function, as some tests
+// put back the globals of before them, which would take a global seam away.
+function pfb_test_sleep(int $seconds): void {
 	$GLOBALS['pfb_test_sleeps'][] = $seconds;
-};
+}
 if (!class_exists('XML_RPC2_Client')) {
 	class XML_RPC2_FaultException extends Exception {
 		public function getFaultCode() { return $this->getCode(); }
@@ -2081,6 +2085,7 @@ if (!class_exists('XML_RPC2_Client')) {
 				$GLOBALS['pfb_test_xmlrpc_calls'][] = [$method, $args[0], $args[1], $this->options['connectionTimeout']];
 			}
 			$GLOBALS['pfb_test_xmlrpc_attempts'] = ($GLOBALS['pfb_test_xmlrpc_attempts'] ?? 0) + 1;
+			$GLOBALS['pfb_test_xmlrpc_request_uris'][] = $_SERVER['REQUEST_URI'] ?? NULL;
 			$text = $GLOBALS['pfb_test_xmlrpc_fail'][$this->ip] ?? NULL;
 			if ($text === NULL || $this->calls > ($GLOBALS['pfb_test_xmlrpc_fail_times'][$this->ip] ?? PHP_INT_MAX)) {
 				return ['status' => 'ok'];

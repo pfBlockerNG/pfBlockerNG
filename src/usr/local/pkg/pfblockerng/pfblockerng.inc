@@ -20502,7 +20502,9 @@ function pfblockerng_sync_dnsblip_mismatch(string $scope, mixed $synconchanges, 
 
 /**
  * One XMLRPC request to a sync peer, after pfsense_xmlrpc_client (setConnectionData() and xmlrpc_internal(), pfSense CE 2.8 and 2.9): the same
- * address, up to four attempts a second apart, the same error texts, the same notice. The one difference is why it exists (issue #6625).
+ * address, up to four attempts a second apart, the same error texts, the notice of the last error. The one wanted difference is why it exists
+ * (issue #6625); besides it, an attempt that fails is judged by its own error (pfSense's client lets an earlier reply "Authentication failed"
+ * replace it), and a fault of the peer is logged and noticed once, not at each attempt.
  * pfSense's client takes one number as its own limit in milliseconds and hands that number to the peer, whose handler makes it the limit of
  * the sockets of its request, in seconds: 150 seconds became 150000 there. When the peer's event daemon (check_reload_status) hangs, the
  * peer's web worker then waits for it for days, and each attempt holds one more. Here the peer gets $seconds, and the client $seconds * 1000.
@@ -20514,9 +20516,8 @@ function pfb_sync_xmlrpc_request(mixed $syncip, mixed $port, mixed $username, mi
 	if ((string) $scheme === '') {
 		$scheme = $port == '443' || config_get_path('system/webgui/protocol') == 'https' ? 'https' : 'http';
 	}
-	$host   = is_ipaddrv6($syncip) ? "[{$syncip}]" : $syncip;
-	$logurl = "{$scheme}://{$host}:{$port}/xmlrpc.php";
-	$client = XML_RPC2_Client::create("{$scheme}://" . rawurlencode((string) $username) . ':' . rawurlencode((string) $password) . "@{$host}:{$port}/xmlrpc.php",
+	$logurl = "{$scheme}://{$syncip}:{$port}/xmlrpc.php";	// the caller has put an IPv6 literal in brackets
+	$client = XML_RPC2_Client::create("{$scheme}://" . rawurlencode((string) $username) . ':' . rawurlencode((string) $password) . "@{$syncip}:{$port}/xmlrpc.php",
 		array('prefix' => 'pfsense.', 'sslverify' => FALSE, 'connectionTimeout' => $seconds * 1000));
 	$error = '';
 	for ($attempt = 1; $attempt <= 4; $attempt++) {
@@ -20547,7 +20548,7 @@ function pfb_sync_xmlrpc_request(mixed $syncip, mixed $port, mixed $username, mi
 		}
 		if ($attempt < 4) {
 			logger(LOG_NOTICE, "Retrying XMLRPC Request due to error: {$error}", LOG_PREFIX_PKG_PFBLOCKERNG);
-			($GLOBALS['pfb_test_sleep'] ?? 'sleep')(1);
+			(function_exists('pfb_test_sleep') ? 'pfb_test_sleep' : 'sleep')(1);	// PHPUnit records the second and does not wait
 		}
 	}
 	logger(LOG_ERR, $error, LOG_PREFIX_PKG_PFBLOCKERNG);
@@ -20628,7 +20629,7 @@ function pfblockerng_do_xmlrpc_sync($sync_to_ip, $port, $protocol, $username, $p
 	[$resp, $text] = pfb_sync_xmlrpc_request($sync_to_ip, $port, $username, $password, $protocol, $method, $xml, min(600, max(0, intval($synctimeout))) ?: 150);
 
 	if (!isset($resp)) {
-		// The client's own message (peer-controlled for a fault) stays in the system log where pfSense writes it; the state keeps only its class.
+		// The message (peer-controlled for a fault) stays in the system log, where pfb_sync_xmlrpc_request() wrote it; the state keeps only its class.
 		// The target host is echoed (tls://<host>, getaddrinfo for <host>) and may contain class words (ssl.lan, timeout.lan); remove it there only.
 		if ((string) $sync_to_ip !== '') {
 			$text = preg_replace('/(?:(?<=:\/\/)|(?<=getaddrinfo for ))' . preg_quote((string) $sync_to_ip, '/') . '(?![\w.\-])/i', '', $text) ?? $text;

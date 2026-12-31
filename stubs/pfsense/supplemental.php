@@ -65,23 +65,6 @@ class XML_RPC2_FaultException extends Exception
 class XML_RPC2_CurlException extends Exception {}
 
 /**
- * HA/XMLRPC config-sync client (etc/inc/xmlrpc_client.inc; stable CE 2.8.0..master,
- * dated commit ed6c2eb8 2025-05-28 — mirror carries no RELENG_2_8_0 ref). Upstream
- * has more members (xmlrpc_exec_php/getUrl); only what pfBlockerNG
- * calls is declared.
- */
-class pfsense_xmlrpc_client
-{
-    public function __construct() {}
-
-    public function setConnectionData(mixed $syncip, mixed $port, mixed $username, mixed $password, mixed $scheme = ''): void {}
-
-    public function xmlrpc_method(string $method, mixed $parameter = '', int $timeout = 240): mixed {}
-
-    public function get_error(): ?string { return null; }
-}
-
-/**
  * Begin/end a buffered PHP session (etc/inc/phpsessionmanager.inc; stable
  * CE 2.8.0..master, dated commit ed6c2eb8 2025-05-28).
  */

@@ -213,6 +213,7 @@ final class SyncPolicyTransportTest extends TestCase
 			$GLOBALS['pfb_test_xmlrpc_fail_times'],
 			$GLOBALS['pfb_test_xmlrpc_attempts'],
 			$GLOBALS['pfb_test_sleeps'],
+			$GLOBALS['pfb_test_xmlrpc_request_uris'],
 			$GLOBALS['pfb_test_file_notices']
 		);
 	}
@@ -659,16 +660,22 @@ final class SyncPolicyTransportTest extends TestCase
 		$GLOBALS['pfb_test_xmlrpc_fail'][$peer] = 'A communications error occurred while attempting to call XMLRPC method restore_config_section: Request timed out after 150 second(s)';
 		$GLOBALS['pfb_test_xmlrpc_attempts'] = 0;
 		$GLOBALS['pfb_test_sleeps'] = [];
+		$_SERVER['REQUEST_URI'] = '/pfblockerng/pfblockerng_sync.php';
 
 		$sent = pfblockerng_do_xmlrpc_sync($peer, '443', 'https', 'admin', 'secret', '150', $error);
+		$uri = $_SERVER['REQUEST_URI'] ?? NULL;
+		unset($_SERVER['REQUEST_URI']);
 
 		$this->assertFalse($sent);
 		$this->assertSame('timeout', $error);
 		$this->assertSame(4, $GLOBALS['pfb_test_xmlrpc_attempts']);
 		$this->assertSame([1, 1, 1], $GLOBALS['pfb_test_sleeps'], 'a second between the attempts, none after the last');
 		$this->assertCount(1, $GLOBALS['pfb_test_file_notices'] ?? [], 'one notice, as from pfSense\'s client');
-		$this->assertStringContainsString('Request timed out after 150 second(s)', $GLOBALS['pfb_test_file_notices'][0]['notice']);
-		$this->assertStringNotContainsString('secret', $GLOBALS['pfb_test_file_notices'][0]['notice']);
+		$this->assertSame('A communications error occurred while attempting to call XMLRPC method restore_config_section: Request timed out after 150 second(s)',
+			$GLOBALS['pfb_test_file_notices'][0]['notice'], 'the message of the failed connection without its file and line');
+		$this->assertSame(['sync_settings', 'XMLRPC Error'], [$GLOBALS['pfb_test_file_notices'][0]['id'], $GLOBALS['pfb_test_file_notices'][0]['category']]);
+		$this->assertSame([NULL, NULL, NULL, NULL], $GLOBALS['pfb_test_xmlrpc_request_uris'], "as pfSense's client: no REQUEST_URI during a call");
+		$this->assertSame('/pfblockerng/pfblockerng_sync.php', $uri, 'and the page has it back');
 	}
 
 	/** A request that fails once and then works is a send. */
@@ -682,5 +689,18 @@ final class SyncPolicyTransportTest extends TestCase
 
 		$this->assertTrue(pfblockerng_do_xmlrpc_sync($peer, '443', 'https', 'admin', 'secret', '150', $error));
 		$this->assertSame(2, $GLOBALS['pfb_test_xmlrpc_attempts']);
+	}
+
+	/** As pfSense's client: a target without a stored protocol is https on port 443 or when this node's GUI is https, else http. */
+	#[TestWith(['443', 'http', 'https'])]
+	#[TestWith(['8443', 'https', 'https'])]
+	#[TestWith(['8080', 'http', 'http'])]
+	public function testATargetWithoutAProtocolTakesTheOneOfPfSense(string $port, string $gui, string $scheme): void
+	{
+		$this->seed(self::node()['sections'], PFB_SYNC_POLICY, 'manual');
+		config_set_path('system/webgui/protocol', $gui);
+
+		$this->assertTrue(pfblockerng_do_xmlrpc_sync(self::targets()[0]['varsyncipaddress'], $port, '', 'admin', 'secret', '150'));
+		$this->assertSame($scheme, $GLOBALS['pfb_test_xmlrpc_connection']['protocol']);
 	}
 }
