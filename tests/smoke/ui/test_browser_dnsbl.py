@@ -1052,6 +1052,11 @@ _CFG_SETTINGS = "installedpackages/pfblockerngdnsblsettings/config/0"
 _PHONE = {"width": 390, "height": 844}
 
 
+def _open_block_response_help(page: Page) -> None:
+    group = page.locator(".form-group", has=page.locator("[name=block_response], [name=blockResponse]"))
+    group.get_by_title("More information", exact=True).click()
+
+
 def test_block_response_and_log_blocks_in_a_browser(
     browser_page: Page,
     webui: WebUI,
@@ -1087,6 +1092,10 @@ def test_block_response_and_log_blocks_in_a_browser(
         expect(response).to_have_value("null", timeout=JS_TIMEOUT_MS)
         expect(log).to_be_checked()
         assert [_form_group_label_text(control) for control in (response, log)] == ["Block Response", "Log blocks"]
+        told = page.get_by_text("A client that supports extended DNS errors is also told that the name was blocked.")
+        expect(told).to_be_hidden()
+        _open_block_response_help(page)
+        expect(told).to_be_visible(timeout=JS_TIMEOUT_MS)
         _shot(page, screenshot_dir, "block_settings_dnsbl")
         _open(page, webui, pages["groups"])
         expect(page.locator("[name=block_response-1]")).to_have_value("nxdomain")
@@ -1120,6 +1129,9 @@ def test_block_response_and_log_blocks_in_a_browser(
         page.set_viewport_size(_PHONE)
         for name, path in pages.items():
             _open(page, webui, path)
+            if name != "groups":
+                _open_block_response_help(page)
+                expect(told).to_be_visible(timeout=JS_TIMEOUT_MS)
             _shot(page, screenshot_dir, f"block_settings_{name}_phone")
     finally:
         if size is not None:

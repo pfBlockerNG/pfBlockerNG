@@ -94,6 +94,30 @@ func errorReply(query *dnswire.Message, rcode int) []byte {
 	return wire
 }
 
+// The extended DNS errors of a blocked name (RFC 8914 4).
+const (
+	edeForged  = 4  // the block gave an address: "when an answer is still provided"
+	edeBlocked = 15 // it gave none: "on a blocklist due to an internal security policy imposed by the operator"
+)
+
+// The option that carries the error (RFC 8914 2), in an OPT record (RFC 6891 6.1.2).
+const (
+	optExtendedError = 15 // OPTION-CODE
+	extendedErrorLen = 2  // OPTION-LENGTH: the code alone, without a text
+	optionHeaderLen  = 4  // OPTION-CODE and OPTION-LENGTH
+)
+
+// explained is a reply built here with the extended DNS error why, for a client with EDNS. The reply ends with an OPT record without
+// options then. The error has no text, which would tell the client's software about the lists and policies. A block's reply stays below the
+// 512 bytes that every UDP client takes.
+func explained(query *dnswire.Message, wire []byte, why uint16) []byte {
+	if why == 0 || wire == nil || optOf(query) == nil {
+		return wire
+	}
+	wire[len(wire)-1] = optionHeaderLen + extendedErrorLen // RDLENGTH, the end of an OPT record without options
+	return append(wire, 0, optExtendedError, 0, extendedErrorLen, byte(why>>8), byte(why))
+}
+
 // rendered is the module's replacement message, addressed to this client, with its rcode, and whether it was replaced
 // by a bare SERVFAIL. AD is not kept: the data is no longer the one Unbound validated. Over `limit` bytes (a UDP
 // client's) it becomes the question alone with TC set, so the client asks again over TCP; that keeps the module rcode,
@@ -407,8 +431,8 @@ func (f *Frontend) send(query *dnswire.Message, qstate *moduleQstate, relay []by
 	if relay != nil {
 		return relay, nil
 	}
-	if wire != nil {
-		return wire, nil
+	if wire == nil {
+		wire = errorReply(query, rcode)
 	}
-	return errorReply(query, rcode), nil
+	return explained(query, wire, qstate.why), nil
 }

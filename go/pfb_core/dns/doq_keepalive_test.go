@@ -14,6 +14,7 @@ const (
 	ednsCookie       = 10 // RFC 7873
 	ednsTCPKeepalive = 11 // RFC 7828
 	ednsPadding      = 12 // RFC 7830
+	ednsError        = 15 // RFC 8914
 )
 
 // ednsQuery is a DoQ query (Message ID 0) with an OPT record carrying one option of the given code.

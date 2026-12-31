@@ -16537,7 +16537,7 @@ function pfb_dnsbl_block_response_help(): string {
 		pfb_text_html('dnsbl.block_response.help.null', ['label' => $labels['null']]),
 		pfb_text_html('dnsbl.block_response.help.nxdomain', ['label' => $labels['nxdomain']]),
 		pfb_text_html('dnsbl.block_response.help.nodata', ['label' => $labels['nodata']]),
-	]) . '</li></ul>';
+	]) . '</li></ul><p>' . pfb_text_html('dnsbl.block_response.help.told') . '</p>';
 }
 
 /** The choices of a DNSBL group: the global one first, named with what it is now, or with Override the choice that counts for every group marked. @return array{block_response: array<string, string>, block_log: array<string, string>} */

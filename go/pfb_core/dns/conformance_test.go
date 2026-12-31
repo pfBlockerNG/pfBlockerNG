@@ -14,6 +14,7 @@ import (
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/local"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 )
 
 // The rules that hold for every reply, whichever way it takes (#4401): each path has tests of its own, and a rule that only one of them
@@ -60,6 +61,9 @@ func newConformRig(t *testing.T) *conformRig {
 	}()
 	tr := newTraceRig(t, func(r *traceRig) {
 		r.config.Unbound = ""
+		r.set.Feeds = append(r.set.Feeds, dnsbl.Feed{Name: "NX", Group: "DNSBL_NX", LogFlag: "3", Rows: []string{"nx.example"}},
+			dnsbl.Feed{Name: "Empty", Group: "DNSBL_Empty", LogFlag: "5", Rows: []string{"empty.example", strings.TrimSuffix(conformLongest, ".")}})
+		r.set.SafeSearch = append(r.set.SafeSearch, dnsbl.SafeSearch{Host: "doh.example", A: "nxdomain", AAAA: "nxdomain", List: "doh"})
 		r.config.Forward = forward.Config{CacheMax: time.Hour, CacheSize: 1000, LocalDomain: "lan.example",
 			Servers: []forward.Server{{Transport: forward.UDP, Addr: server.LocalAddr().(*net.UDPAddr).AddrPort()}}}
 	})
@@ -116,7 +120,7 @@ func newConformRig(t *testing.T) *conformRig {
 }
 
 // conformAnswer is the server's reply: 1000 bytes of text below big.example and 1250 below huge.example, NXDOMAIN with an SOA record below
-// gone.example, SERVFAIL below broken.example, and one address for any other name. It has the OPT record of the query, with an option of the server's own.
+// gone.example, SERVFAIL below broken.example, an alias of the blocked tracker.example below alias.example, and one address for any other name. It has the OPT record of the query, with an option of the server's own.
 func conformAnswer(t *testing.T, wire []byte) []byte {
 	var m dnsmessage.Message
 	if err := m.Unpack(wire); err != nil {
@@ -135,6 +139,9 @@ func conformAnswer(t *testing.T, wire []byte) []byte {
 	case "gone.example.":
 		m.RCode = dnsmessage.RCodeNameError
 		m.Authorities = []dnsmessage.Resource{local.SOA(dnsmessage.MustNewName("example."), 60)}
+	case "alias.example.":
+		m.Answers = []dnsmessage.Resource{{Header: head, Body: &dnsmessage.CNAMEResource{CNAME: dnsmessage.MustNewName("tracker.example.")}},
+			{Header: dnsmessage.ResourceHeader{Name: dnsmessage.MustNewName("tracker.example."), Class: head.Class, TTL: head.TTL}, Body: &dnsmessage.AResource{A: [4]byte{203, 0, 113, 9}}}}
 	case "broken.example.":
 		m.RCode = dnsmessage.RCodeServerFailure
 	default:
@@ -187,6 +194,15 @@ func (s conformShape) query(t *testing.T, id uint16, name string, typ dnsmessage
 	return wire
 }
 
+// conformLongest is a blocked name as long as one can be.
+var conformLongest = strings.Repeat(strings.Repeat("x", 63)+".", 3) + strings.Repeat("x", 47) + ".empty.example."
+
+// The extended DNS errors of a blocked name (RFC 8914 4).
+const (
+	edeForged  = 4
+	edeBlocked = 15
+)
+
 // conformPaths are the ways to an answer. The question of the reply must keep the capitals of the name.
 var conformPaths = []struct {
 	what, source, name string
@@ -195,30 +211,39 @@ var conformPaths = []struct {
 	empty              bool // no answer, so an SOA record (RFC 2308 3)
 	upstream           bool // a server is asked, for a name of each transport's own below this one
 	size               int  // of the text in the answer
+	why                int  // the extended DNS error (RFC 8914); 0: none
 }{
-	{"a client that the ACL refuses", clientRefused, "Www.example.", dnsmessage.TypeA, dnsmessage.RCodeRefused, false, false, 0},
-	{"discovery", clientAllowed, "_dns.Resolver.arpa.", dnsmessage.TypeSVCB, dnsmessage.RCodeSuccess, true, false, 0},
-	{"the DNS name", clientAllowed, "Fw.example.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, false, false, 0},
-	{"the DNS name, no data", clientAllowed, "Fw.example.", dnsmessage.TypeAAAA, dnsmessage.RCodeSuccess, true, false, 0},
-	{"a local record", clientAllowed, "Nas.example.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, false, false, 0},
-	{"a local record, no data", clientAllowed, "Nas.example.", dnsmessage.TypeMX, dnsmessage.RCodeSuccess, true, false, 0},
-	{"a name that means nothing outside", clientAllowed, "Printer.home.arpa.", dnsmessage.TypeA, dnsmessage.RCodeNameError, true, false, 0},
-	{"an unknown name of the system's domain", clientAllowed, "Printer.lan.example.", dnsmessage.TypeA, dnsmessage.RCodeNameError, true, false, 0},
-	{"the reverse of a private address", clientAllowed, "1.2.168.192.In-addr.arpa.", dnsmessage.TypePTR, dnsmessage.RCodeNameError, true, false, 0},
-	{"localhost", clientAllowed, "Localhost.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, false, false, 0},
-	{"a blocked name", clientAllowed, "Ads.example.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, false, false, 0},
-	{"a blocked name, no data", clientAllowed, "Ads.example.", dnsmessage.TypeMX, dnsmessage.RCodeSuccess, true, false, 0},
-	{"a relayed answer", clientAllowed, "Www.example.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, false, true, 0},
-	{"a relayed answer of 1000 bytes", clientAllowed, "Big.example.", dnsmessage.TypeTXT, dnsmessage.RCodeSuccess, false, true, 1000},
-	{"a relayed answer above 1232 bytes", clientAllowed, "Huge.example.", dnsmessage.TypeTXT, dnsmessage.RCodeSuccess, false, true, 1250},
-	{"a relayed NXDOMAIN", clientAllowed, "Gone.example.", dnsmessage.TypeA, dnsmessage.RCodeNameError, true, true, 0},
-	{"a relayed SERVFAIL", clientAllowed, "Broken.example.", dnsmessage.TypeA, dnsmessage.RCodeServerFailure, false, true, 0},
-	{"a zone transfer", clientAllowed, "Www.example.", 252, dnsmessage.RCodeRefused, false, false, 0},
+	{"a client that the ACL refuses", clientRefused, "Www.example.", dnsmessage.TypeA, dnsmessage.RCodeRefused, false, false, 0, 0},
+	{"discovery", clientAllowed, "_dns.Resolver.arpa.", dnsmessage.TypeSVCB, dnsmessage.RCodeSuccess, true, false, 0, 0},
+	{"the DNS name", clientAllowed, "Fw.example.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, false, false, 0, 0},
+	{"the DNS name, no data", clientAllowed, "Fw.example.", dnsmessage.TypeAAAA, dnsmessage.RCodeSuccess, true, false, 0, 0},
+	{"a local record", clientAllowed, "Nas.example.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, false, false, 0, 0},
+	{"a local record, no data", clientAllowed, "Nas.example.", dnsmessage.TypeMX, dnsmessage.RCodeSuccess, true, false, 0, 0},
+	{"a name that means nothing outside", clientAllowed, "Printer.home.arpa.", dnsmessage.TypeA, dnsmessage.RCodeNameError, true, false, 0, 0},
+	{"an unknown name of the system's domain", clientAllowed, "Printer.lan.example.", dnsmessage.TypeA, dnsmessage.RCodeNameError, true, false, 0, 0},
+	{"the reverse of a private address", clientAllowed, "1.2.168.192.In-addr.arpa.", dnsmessage.TypePTR, dnsmessage.RCodeNameError, true, false, 0, 0},
+	{"localhost", clientAllowed, "Localhost.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, false, false, 0, 0},
+	{"a blocked name", clientAllowed, "Ads.example.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, false, false, 0, edeForged},
+	{"a blocked name, no data", clientAllowed, "Ads.example.", dnsmessage.TypeMX, dnsmessage.RCodeSuccess, true, false, 0, edeBlocked},
+	{"a blocked name, IPv6", clientAllowed, "Ads.example.", dnsmessage.TypeAAAA, dnsmessage.RCodeSuccess, false, false, 0, edeForged},
+	{"a name blocked with NXDOMAIN", clientAllowed, "Nx.example.", dnsmessage.TypeA, dnsmessage.RCodeNameError, false, false, 0, edeBlocked},
+	{"a name blocked with NODATA", clientAllowed, "Empty.example.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, true, false, 0, edeBlocked},
+	{"a blocked name of 255 bytes", clientAllowed, conformLongest, dnsmessage.TypeA, dnsmessage.RCodeSuccess, true, false, 0, edeBlocked},
+	{"a name with a blocked CNAME target", clientAllowed, "Alias.example.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, false, true, 0, edeForged},
+	{"a blocked server for DNS over HTTPS", clientAllowed, "Doh.example.", dnsmessage.TypeA, dnsmessage.RCodeNameError, false, false, 0, edeBlocked},
+	{"No AAAA", clientAllowed, "V4.example.", dnsmessage.TypeAAAA, dnsmessage.RCodeSuccess, true, false, 0, 0},
+	{"SafeSearch", clientAllowed, "Search.example.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, false, false, 0, 0},
+	{"a relayed answer", clientAllowed, "Www.example.", dnsmessage.TypeA, dnsmessage.RCodeSuccess, false, true, 0, 0},
+	{"a relayed answer of 1000 bytes", clientAllowed, "Big.example.", dnsmessage.TypeTXT, dnsmessage.RCodeSuccess, false, true, 1000, 0},
+	{"a relayed answer above 1232 bytes", clientAllowed, "Huge.example.", dnsmessage.TypeTXT, dnsmessage.RCodeSuccess, false, true, 1250, 0},
+	{"a relayed NXDOMAIN", clientAllowed, "Gone.example.", dnsmessage.TypeA, dnsmessage.RCodeNameError, true, true, 0, 0},
+	{"a relayed SERVFAIL", clientAllowed, "Broken.example.", dnsmessage.TypeA, dnsmessage.RCodeServerFailure, false, true, 0, 0},
+	{"a zone transfer", clientAllowed, "Www.example.", 252, dnsmessage.RCodeRefused, false, false, 0, 0},
 }
 
 // Scenario (#4401): each query shape, over each transport, to each way that a query can be answered. Every reply keeps the same rules: its
 // header and question, its EDNS (RFC 6891, RFC 3225), its SOA record (RFC 2308), its size (RFC 6891, RFC 9715) and its padding (RFC 7830,
-// RFC 8467, RFC 9250). A name that stays here is asked of no server, and a relayed answer but SERVFAIL comes from the cache the second time. The unit tests
+// RFC 8467, RFC 9250), and says why a name is blocked (RFC 8914, #6550). A name that stays here is asked of no server, and a relayed answer but SERVFAIL comes from the cache the second time. The unit tests
 // of forward have the rest of #4401: the TTL that counts down, the lifetime of a negative answer, and the padding towards a server.
 func TestEveryReplyKeepsTheRulesOnEveryPathAndTransport(t *testing.T) {
 	r, id := newConformRig(t), uint16(0x4401)
@@ -288,6 +313,18 @@ func TestEveryReplyKeepsTheRulesOnEveryPathAndTransport(t *testing.T) {
 					if len(opts) != 1 || opts[0].Header.DNSSECAllowed() != s.do {
 						t.Errorf("%s: OPT records %+v, want one with DO %t", what, opts, s.do)
 						continue
+					}
+					var why, wantWhy []byte
+					for _, o := range opts[0].Body.(*dnsmessage.OPTResource).Options {
+						if o.Code == ednsError {
+							why = append(why, o.Data...)
+						}
+					}
+					if p.why != 0 {
+						wantWhy = []byte{0, byte(p.why)} // the code alone: the reply names no list, policy or user
+					}
+					if !bytes.Equal(why, wantWhy) {
+						t.Errorf("%s: extended DNS error %x, want %x", what, why, wantWhy)
 					}
 					padded := slices.ContainsFunc(opts[0].Body.(*dnsmessage.OPTResource).Options, func(o dnsmessage.Option) bool { return o.Code == ednsPadding })
 					if padded != encrypted || encrypted && len(wire)%468 != 0 {

@@ -386,6 +386,12 @@ EDNS is between two neighbours (RFC 6891 section 6.1.1), so pfB-DNS has an OPT r
 
 Unbound gets the client's query as it is.
 
+The reply to a blocked name says so to a client with EDNS, in an extended DNS error (RFC 8914, issue #6550): 4 (Forged Answer) when the
+reply has the null address, and 15 (Blocked) when it has no address, which includes the servers of **Block DNS over HTTPS Servers**. It has
+no text, because the client's software would learn the list or the policy from it. Codes 16 to 18 are not used: the administrator, who
+runs the resolver, chooses the lists, and a client that may not ask is a matter of the access lists. **No AAAA** and SafeSearch give an answer for a name that is not blocked,
+so they have no code. The extended error of a server that pfB-DNS asks goes on to the client when the server's reply does.
+
 ## Hostile messages and fuzzing
 
 The same messages get the same result on every listener (`hostile_transports_test.go`, UDP, TCP, DoT, DoH and DoQ). The

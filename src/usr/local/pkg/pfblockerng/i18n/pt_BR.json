@@ -976,6 +976,7 @@
 	"dnsbl.block_response.help.nodata": "**{label}**: uma resposta vazia sem erro.",
 	"dnsbl.block_response.help.null": "**{label}**: o endereço `0.0.0.0` para A e `::` para AAAA. A resposta para outros tipos de registro é vazia.",
 	"dnsbl.block_response.help.nxdomain": "**{label}**: informa ao cliente que o nome não existe.",
+	"dnsbl.block_response.help.told": "Um cliente compatível com erros DNS estendidos também é informado de que o nome foi bloqueado.",
 	"dnsbl.block_response.label": "Resposta de bloqueio",
 	"dnsbl.block_response.nodata": "NODATA",
 	"dnsbl.block_response.null": "Endereço nulo",

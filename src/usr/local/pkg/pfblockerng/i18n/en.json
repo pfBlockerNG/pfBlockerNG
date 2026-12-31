@@ -976,6 +976,7 @@
 	"dnsbl.block_response.help.nodata": "**{label}**: an empty answer without an error.",
 	"dnsbl.block_response.help.null": "**{label}**: the address `0.0.0.0` for A and `::` for AAAA. The answer for other record types is empty.",
 	"dnsbl.block_response.help.nxdomain": "**{label}**: tells the client that the name does not exist.",
+	"dnsbl.block_response.help.told": "A client that supports extended DNS errors is also told that the name was blocked.",
 	"dnsbl.block_response.label": "Block Response",
 	"dnsbl.block_response.nodata": "NODATA",
 	"dnsbl.block_response.null": "Null address",

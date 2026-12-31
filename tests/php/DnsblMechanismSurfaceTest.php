@@ -45,6 +45,7 @@ final class DnsblMechanismSurfaceTest extends TestCase
 		foreach (self::LABELS as $label) {
 			$this->assertStringContainsString("<strong>{$label}</strong>", pfb_dnsbl_block_response_help());
 		}
+		$this->assertStringEndsWith('<p>A client that supports extended DNS errors is also told that the name was blocked.</p>', pfb_dnsbl_block_response_help());
 	}
 
 	public function testTheDnsblPageOffersTheSharedAnswers(): void

@@ -976,6 +976,7 @@
 	"dnsbl.block_response.help.nodata": "**{label}** : une réponse vide sans erreur.",
 	"dnsbl.block_response.help.null": "**{label}** : l'adresse `0.0.0.0` pour A et `::` pour AAAA. La réponse pour les autres types d'enregistrement est vide.",
 	"dnsbl.block_response.help.nxdomain": "**{label}** : indique au client que le nom n'existe pas.",
+	"dnsbl.block_response.help.told": "Un client qui prend en charge les erreurs DNS étendues est aussi informé que le nom a été bloqué.",
 	"dnsbl.block_response.label": "Réponse de blocage",
 	"dnsbl.block_response.nodata": "NODATA",
 	"dnsbl.block_response.null": "Adresse nulle",
