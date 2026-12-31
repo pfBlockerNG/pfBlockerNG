@@ -94,7 +94,7 @@ jobs:
           set -eu
           code=true
           case "$EVENT_NAME" in pull_request|merge_group)
-            files="$(git diff --no-renames --name-only "$BASE" HEAD -- '.' \
+            files="$(git diff --name-only "$BASE" HEAD -- '.' \
               ':(top,exclude,glob)**/*.md' ':(top,exclude,glob)*.md' ':(top,exclude,glob)docs/**' ':(top,exclude,glob)legacy/**')"
             [ -n "$files" ] || code=false ;;
           esac

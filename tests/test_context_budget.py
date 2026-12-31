@@ -896,8 +896,8 @@ def test_cli_all_missing_git_exits_two(tmp_path: Path) -> None:
 
 
 def test_ci_workflow_paths_match_checker_triggers() -> None:
-    # The gate rides its own path-filtered workflow (test.yml's global
-    # `paths-ignore: '**/*.md'` would skip an md-only change — the exact class
+    # The gate rides its own path-filtered workflow (test.yml's paths-ignore and
+    # docs-only rule skip its code jobs for an md-only change — the exact class
     # this gate polices). Both trigger blocks must mirror the checker's surfaces.
     text = (_REPO_ROOT / ".github/workflows/context-budget.yml").read_text(encoding="utf-8")
     expected = (
