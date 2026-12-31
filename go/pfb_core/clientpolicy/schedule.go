@@ -85,6 +85,12 @@ func instant(year int, month time.Month, date, minute int, loc *time.Location) t
 
 func has(bits uint32, n int) bool { return bits == 0 || bits&(1<<n) != 0 }
 
+// ScheduleActive is whether a Schedule covers now on the wall clock of loc, as the policies that name it take it. Andaru's
+// firewall rules ask it too (#6756), so that they switch when the policies do.
+func ScheduleActive(ranges []PlatformRange, now time.Time, loc *time.Location) bool {
+	return platformSchedule(ranges).active(now, loc)
+}
+
 // active is whether the schedule covers now.
 func (s schedule) active(now time.Time, loc *time.Location) bool {
 	now = now.In(loc)
