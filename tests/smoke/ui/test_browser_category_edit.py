@@ -218,6 +218,56 @@ def test_the_script_columns_are_there_only_for_a_country_or_an_as_number(browser
     expect(script).to_be_hidden()
 
 
+@pytest.mark.parametrize("gtype", ["ipv4", "dnsbl"])
+def test_the_entries_of_a_group_fit_a_phone(
+    browser_page: Page, webui: WebUI, smoke_vm: helpers.SmokeVM, screenshot_dir: Path, gtype: str
+) -> None:
+    """Issue #6700: a table cut off at the edge hides the remove icon, and nothing says that it scrolls.
+
+    Given: a group in the user's own order, so that its rows have the controls to move them too
+    When:  its editor is opened on a phone, with entries of each shape
+    Then:  every control of every row is inside the table's panel, and the table does not scroll
+    """
+    page, vm = browser_page, smoke_vm
+    config, payload = (CFG_IPV4, _ipv4_payload) if gtype == "ipv4" else (CFG_DNSBL, _dnsbl_payload)
+    rowid = _free_rowid(vm, config)
+    entries = ["feed|smk_a_feed_with_a_rather_long_name_of_48_letters", "new|MjAyNg=="]
+    try:
+        _post_form(webui, payload(rowid, "smkphone", sort="no-sort"))
+        page.set_viewport_size(PHONE)
+        _open(page, webui, f"{CATEGORY_PAGE}?type={gtype}&rowid={rowid}")
+        page.evaluate(
+            """values => values.forEach(value => pfb_group_entry_add(document, {
+                value: value, name: value.split('|')[1], action: '',
+                label: 'Predefined feed, added with this group'}))""",
+            entries + (["country|NL"] if gtype == "ipv4" else []),
+        )
+        page.evaluate("() => pfb_reorder_init('#pfb_entries > tbody', 'tr', null, false, {})")
+        _shot(page, screenshot_dir, f"group_editor_phone_{gtype}")
+        rows = page.locator("#pfb_entries tr.pfb-entry")
+        expect(rows).to_have_count(3 if gtype == "ipv4" else 2)
+        cut = page.locator("#pfb_entries").evaluate(
+            """table => {
+                const panel = table.parentElement.getBoundingClientRect();
+                return [...table.querySelectorAll('select, button, input:not([type=hidden]), .pfb-entry-remove')]
+                    .filter(control => {
+                        const box = control.getBoundingClientRect();
+                        return box.width === 0 || box.left < panel.left || box.right > panel.right;
+                    }).map(control => control.id || control.className);
+            }"""
+        )
+        assert cut == [], cut
+        assert (
+            page.locator("#pfb_entries").evaluate("t => t.parentElement.scrollWidth - t.parentElement.clientWidth") == 0
+        )
+        if gtype == "ipv4":
+            assert "Pre-process Script" in rows.last.locator(".pfb-entry-script").first.evaluate(
+                "cell => getComputedStyle(cell, '::before').content"
+            )
+    finally:
+        _del_rowid(vm, config, rowid)
+
+
 def test_only_a_custom_source_offers_no_aaaa(
     browser_page: Page, webui: WebUI, smoke_vm: helpers.SmokeVM, screenshot_dir: Path
 ) -> None:
