@@ -33,17 +33,9 @@ use PHPUnit\Framework\TestCase;
  *     below). '' is chosen because ltrim(NULL, '.') === ltrim('', '.') ===
  *     '', so it reproduces the pre-fix NULL read exactly and never enters
  *     the walk.
- *   - key 8 (Feed Name) is read only inside the `$fields[6] != 'Unknown'`
- *     branch (dnsbl_whitelist_type :2023), which the caller's own hardcoded
- *     `'6' => 'Unknown'` provably never enters -- no reply-log analogue
- *     exists and none is needed; '' is inert by construction, not a guess.
- *
- * Note: the $isExclusion branch (dnsbl_whitelist_type :1978, the OTHER
- * reachable consumer of key 7) needs pfSense's array_get_path() to run --
- * no test double exists for it and this fix's file scope does not extend to
- * adding one to pfsense_doubles.php, so that branch is exercised live (the
- * functional-UI sweep), not here; the diagnostic-elimination proof below
- * covers the actual bug (undefined keys 5/7/8), independent of that branch.
+ *   - key 8 (Feed Name) is read for every row, but shown only inside the
+ *     `$fields[6] != 'Unknown'` branch, which the caller's own hardcoded
+ *     `'6' => 'Unknown'` never enters; '' is therefore enough.
  *
  * AlertsPageLoader.php (already used by AlertsRowOutputEncodingTest for the
  * sibling convert_dnsbl_log() callers) defines both functions off-appliance
@@ -81,7 +73,6 @@ final class AlertsDnsReplyWhitelistTypeTest extends TestCase
 		$GLOBALS['clists'] = [
 			'dnsbl'          => ['options' => []],
 			'dnsblwhitelist' => ['data' => []],
-			'tld_wildcard_exclusion' => ['data' => []],
 		];
 		$GLOBALS['counter'] = ['DNS' => 0, 'Unified' => 0];
 		$GLOBALS['pfbentries'] = 1000;

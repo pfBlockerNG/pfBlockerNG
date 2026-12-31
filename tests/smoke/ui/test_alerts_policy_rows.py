@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import csv
 import io
 import re
@@ -81,6 +82,31 @@ def test_a_row_names_the_policy_that_decided_it(smoke_vm: helpers.SmokeVM, webui
         try:
             for path, state in original.items():
                 helpers.config_restore_state(vm, path, state)
+        finally:
+            errors = _restore_seeded_files(vm, backups)
+            assert not errors, errors
+
+
+def test_a_reply_row_has_no_trash_of_a_tld_exclusion(smoke_vm: helpers.SmokeVM, webui: WebUI) -> None:
+    """A reply row offers no TLD Exclusion to remove, with its name and its client's address in that list (#6619)."""
+    vm = smoke_vm
+    listed = "installedpackages/pfblockerngdnsblsettings/config/0/tld_wildcard_exclusion"
+    original = helpers.config_get_state(vm, listed)
+    backups = _backup_seeded_files(vm, (DNS_REPLY_LOG,))
+    try:
+        name = helpers.unique_domain()
+        helpers.config_set(vm, listed, base64.b64encode(f"{name}\r\n10.0.0.5\r\n".encode()).decode())
+        reply = ["DNS-reply", "Jan 01 00:00:00", "reply", "A", "A", "123", name, "10.0.0.5", "1.2.3.4", "US"]
+        _append(vm, DNS_REPLY_LOG, _line([*reply, "UDP", "192.0.2.53", "LAN"]))
+
+        replies = webui.get(f"{PAGE}?view=reply")
+        assert replies.status_code == 200
+        row = row_containing(replies.text, name)
+        assert "DNSBLWT|dnsbl_add|" in row, row
+        assert "delete_exclusion" not in row, row
+    finally:
+        try:
+            helpers.config_restore_state(vm, listed, original)
         finally:
             errors = _restore_seeded_files(vm, backups)
             assert not errors, errors

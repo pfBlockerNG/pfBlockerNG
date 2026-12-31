@@ -254,6 +254,17 @@ final class AlertsActionIconOperandsTest extends TestCase
 		$this->assertSame([['dnsbl_add', self::NAME]], self::iconOperands($html, 'DNSBLWT'), $html);
 	}
 
+	/** Issue #6619: only Wildcard Blocking reads the TLD Exclusion List, and a reply says nothing of it: neither its name nor its client is looked for there. */
+	public function testADnsReplyRowHasNoTrashOfATldExclusion(): void
+	{
+		$GLOBALS['clists']['tld_wildcard_exclusion']['data'] = [self::NAME => self::NAME . "\r\n", '10.0.0.9' => "10.0.0.9\r\n"];
+		ob_start();
+		convert_dns_reply_log('Reports', ['DNS-reply', '2026-01-01 00:00:00', 'reply', 'A', 'A', '300', self::NAME, '10.0.0.9', '198.51.100.9', 'US']);
+		$html = (string) ob_get_clean();
+
+		$this->assertSame([['dnsbl_add', self::NAME]], self::iconOperands($html, 'DNSBLWT'), $html);
+	}
+
 	public function testUnlockedPanelIconsCarryTheWholeStoredValues(): void
 	{
 		$domain = pfb_alerts_unlocked_entry_actions('dnsbl', self::NAME, 'DNSBL_TLD', []);
