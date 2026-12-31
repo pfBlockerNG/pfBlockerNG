@@ -620,11 +620,18 @@ def test_the_nightly_waits_for_a_dispatched_run_to_become_readable_before_watchi
     )
 
     assert (status != 0) == fails, (status, calls)
+    views = [call for call in calls if call.startswith("run view ")]
+    assert len(views) == 3, calls
+    for view in views:
+        assert view.split()[2] == "44", view
+        assert "--repo o/r" in view, view
     (watch,) = _watched(calls)
     assert watch.split()[2] == "44", watch
+    assert calls.index(watch) > calls.index(views[-1]), calls
 
 
 def test_the_nightly_fails_bounded_when_a_dispatched_run_never_becomes_readable(tmp_path: Path) -> None:
+    """If the dispatched run stays unreadable past the retry budget, fail closed after a bounded wait."""
     status, calls = _wait_for_release_4_0_scan(
         tmp_path,
         _RUNS_BEFORE,
@@ -637,6 +644,9 @@ def test_the_nightly_fails_bounded_when_a_dispatched_run_never_becomes_readable(
     assert status != 0, calls
     read_checks = [call for call in calls if call.startswith(("run view ", "run watch "))]
     assert 2 < len(read_checks) <= 35, f"readiness wait must retry a bounded number of times: {len(read_checks)}"
+    for check in read_checks:
+        assert check.split()[2] == "44", check
+        assert "--repo o/r" in check, check
 
 
 def test_the_nightly_fails_when_the_release_4_0_run_never_appears(tmp_path: Path) -> None:
