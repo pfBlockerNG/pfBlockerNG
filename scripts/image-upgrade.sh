@@ -36,7 +36,8 @@
 # or pfctl live ruleset; confirms it boots and works on the NEW version) ->
 # wait for pfSense's boot verification to make the new boot environment
 # permanent on disk (fall back to an explicit bectl activate; fail closed —
-# issue #1858) -> power off cleanly -> compress on Proxmox -> stream back ->
+# issue #1858) -> read the installed build (--if-newer stops here when the
+# published image already holds it or a newer one) -> power off cleanly -> compress on Proxmox -> stream back ->
 # boot the exported artifact once and refuse to publish it under a tag whose
 # family it does not come up with, or whose pkg ABI disagrees with its own
 # kernel or the caller's --expect-freebsd-major (issues #1858, #2242) -> push

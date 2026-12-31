@@ -132,6 +132,16 @@ Describe 'image-upgrade.sh --if-newer'
     The output should not include 'PUBLISHES'
   End
 
+  # Read any earlier, the box would still report the build of the old version
+  It 'reads the build after the upgrade and the last reboot, before the box shuts down'
+    order() {
+      sed -n -e 's/^    pfb_wait_upgraded_box .*/upgraded/p' -e 's/^pfb_promote_be$/permanent/p' \
+        -e 's/^# pfb_installed_build BEGIN$/read/p' -e 's/^log "shutting the box down"$/shutdown/p' "$SCRIPT" | tr '\n' ' '
+    }
+    When call order
+    The output should equal 'upgraded permanent read shutdown '
+  End
+
   It 'takes the option'
     When call grep -c '^        --if-newer)  *FORCE=1; IF_NEWER=1; shift ;;$' "$SCRIPT"
     The output should equal 1

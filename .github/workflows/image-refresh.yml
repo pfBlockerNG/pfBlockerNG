@@ -25,6 +25,8 @@ name: Upgrade pfSense smoke images
 #   6. Boot-environment promotion: wait for pfSense's own boot verification to
 #      make the new BE permanent on disk (fallback: explicit bectl activate);
 #      die if the disk would still boot the pre-upgrade system (issue #1858).
+#      With --if-newer, stop here when the published image already holds the
+#      installed build or a newer one (issue #4491).
 #   7. Clean shutdown → compress to qcow2 (zstd) → stream back.
 #   8. Artifact verification: boot the exported qcow2 once and refuse to push
 #      it under a tag whose family it does not come up with (issue #1858).

@@ -217,9 +217,10 @@ After `supported-versions.json` is updated on `ci-metadata`, the next
    leg runs `scripts/image-upgrade.sh --type ce|plus` (with `--branch <name>` for branch
    switches — every pfSense version move is one), applies the health gate, and publishes
    to GHCR **only on gate pass** (fail-closed). A `self_refresh=true` dispatch is the
-   manual operator re-publish; a bare dispatch plans nothing. Published images carry the
-   full `/etc/version` as the `io.github.pfblockerng.pfsense-version` OCI annotation and
-   the exact installed build as `io.github.pfblockerng.pfsense-build`.
+   manual operator re-publish; a bare dispatch plans nothing. Images that this
+   script publishes carry the full `/etc/version` as the
+   `io.github.pfblockerng.pfsense-version` OCI annotation and, when it could be read, the
+   exact installed build as `io.github.pfblockerng.pfsense-build`.
 3. **`smoke.yml`** — runs the ADR-04 live-VM smoke suite across **all** `ci: true`
    entries — **CE and Plus** (ADR-24) — in parallel (`fail-fast: false`). The
    **`all-smoke-passed` AND-gate** fails if any single leg fails — one failed leg makes the
