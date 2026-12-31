@@ -88,6 +88,11 @@ test("auto-grow fields hide the scroller until content exceeds the cap", () => {
     src.includes('overflowY = n > maxLines ? "auto" : "hidden"'),
     "expected overflow:auto only once the auto-grow field is past maxLines",
   );
+  assert.doesNotMatch(
+    src,
+    /overflowX\s*=\s*["']hidden["']/,
+    "setting overflowX='hidden' disables CodeMirror 6.44+ horizontal scrollRectIntoView",
+  );
   assert.match(src, /requestAnimationFrame\(\(\) => fitAutoGrow/);
 });
 
