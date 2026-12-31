@@ -701,7 +701,7 @@ final class AlertsDomainListsTest extends TestCase
 		$this->assertSame([['delete_domain|ads.shop.example'], TRUE], array_slice(self::icons($row), 0, 2), "Baseline's lifts the block of a feed");
 	}
 
-	/** The operands of the icons of a dns_reply.log row, decoded. @param list<string> $said its columns after the listener's */
+	/** The operands of the icons of a dns_reply.log row, as the page has them. @param list<string> $said its columns after the listener's */
 	private static function replyIcons(string $domain, array $said): array
 	{
 		$globals = ['local_hosts' => ['192.0.2.5' => ''], 'filterfieldsarray' => [], 'counter' => ['DNS' => 0, 'Unified' => 0], 'pfbentries' => 10, 'skipcount' => 0, 'dnsfilterlimit' => FALSE, 'dnsfilterlimitentries' => 0,
