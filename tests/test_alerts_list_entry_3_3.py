@@ -1,7 +1,7 @@
 """release/3.3 Alerts: the list entry of an IP address (issue #6759).
 
 The entry was printed without escaping, and the search for it had no end: 203.0.113.4 also found
-203.0.113.40. The rows run the PRODUCTION PHP (tests/php/run_alerts_list_entry_3_3.php) over real list files.
+203.0.113.40. The comments of the custom lists and the client host name were not escaped either. The rows run the PRODUCTION PHP (tests/php/run_alerts_list_entry_3_3.php) over real list files.
 
 NOT covered: a browser, and the click handlers of the icons.
 """
@@ -65,11 +65,19 @@ class Page(HTMLParser):
         self.text += data
 
 
-def alerts_row(files: dict[str, list[str]], *, entry: str, feed: str, mode: str = "non_unified") -> Page:
-    """Show a blocked inbound event of HOST that was logged with this entry and feed."""
+def alerts_row(
+    files: dict[str, list[str]],
+    *,
+    entry: str,
+    feed: str,
+    mode: str = "non_unified",
+    client: str = "Unknown",
+    clists: dict | None = None,
+) -> Page:
+    """Show a blocked inbound event of HOST that was logged with this entry, feed and client host name."""
     fields = ["Dec 31 10:00:00", "1770000001", "em0", "WAN", "block", "4", "6", "TCP-S", HOST, "192.0.2.1", "40000", "443"]
-    fields += ["in", "US", ALIAS, entry, feed, "Unknown", "Unknown", "null"]
-    return Page(run({"files": files, "fields": fields, "mode": mode})["html"])
+    fields += ["in", "US", ALIAS, entry, feed, "Unknown", client, "null"]
+    return Page(run({"files": files, "fields": fields, "mode": mode, "clists": clists or {}})["html"])
 
 
 # The lookup.
@@ -80,11 +88,13 @@ def alerts_row(files: dict[str, list[str]], *, entry: str, feed: str, mode: str 
     [
         ("203.0.113.4", "203.0.113.40"),
         ("203.0.113.4", "203.0.113.41/32"),
+        ("203.0.113.4", "203.0.113.4/320"),
         ("2001:db8::1", "2001:db8::1f"),
         ("2001:db8::1", "2001:db8::1F"),
         ("2001:db8::1", "2001:db8::1:2"),
         ("2001:db8::", "2001:db8::1"),
         ("2001:db8::1", "2001:db8::1f/128"),
+        ("2001:db8::1", "2001:db8::1/1280"),
         ("3.0.113.4", "203.0.113.4"),
         ("1.2.3.4", "1.213.4"),
     ],
@@ -107,6 +117,18 @@ def test_a_row_that_only_contains_the_address_is_not_the_entry(ip: str, longer: 
 )
 def test_the_network_that_holds_the_address_is_the_entry(ip: str, longer: str, network: str) -> None:
     assert lookup(ip, [longer], [network]) == ["List_2", network]
+
+
+@pytest.mark.parametrize(
+    ("ip", "network", "row"),
+    [
+        ("203.0.113.4", "203.0.113.0/24", "203.0.113.4/32"),
+        ("203.0.113.4", "203.0.113.0/24", "203.0.113.4/32 # note"),
+        ("2001:db8::1", "2001:db8::/32", "2001:db8::1/128"),
+    ],
+)
+def test_a_full_prefix_length_is_the_exact_entry(ip: str, network: str, row: str) -> None:
+    assert lookup(ip, [network], [row]) == ["List_2", row]
 
 
 @pytest.mark.parametrize("after", ["", "\r", " ", "\t", " # note", "#note", ",1,2", ";note"])
@@ -183,12 +205,15 @@ def test_an_entry_cannot_name_the_table_to_unlock() -> None:
     assert "IPULCK" not in alerts_row(files, entry="203.0.113.9", feed="ET_v4:ET_Bot").icons
 
 
-@pytest.mark.parametrize("entry", [HOST, "203.0.113.0/24"])
-def test_a_listed_entry_keeps_its_unlock_icon(entry: str) -> None:
-    page = alerts_row({"denydir/Feed_v4": [entry]}, entry=entry, feed="Feed_v4")
+@pytest.mark.parametrize(
+    ("row", "entry"), [(HOST, HOST), ("203.0.113.0/24", "203.0.113.0/24"), (f"{HOST}/32", HOST), (f"{HOST}/32", f"{HOST}/32")]
+)
+def test_a_listed_entry_keeps_its_unlock_icon(row: str, entry: str) -> None:
+    page = alerts_row({"denydir/Feed_v4": [row]}, entry=entry, feed="Feed_v4")
 
     assert entry in page.text
-    assert "Not listed!" not in page.text
+    # An entry that is no longer listed is struck through.
+    assert "s" not in [tag for tag, _ in page.elements]
     assert page.icons["IPULCK"]["id"] == f"IPULCK|{entry}|{ALIAS}"
     assert f"Unlock IP: [ {entry} ]" in (page.icons["IPULCK"]["title"] or "")
 
@@ -223,3 +248,53 @@ def test_the_alias_of_a_longer_address_is_not_named() -> None:
 
     assert page.icons["IPULCK"]["id"] == f"IPULCK|{HOST}|pfB_New_v4"
     assert "pfB_Other_v4" not in page.text
+
+
+@pytest.mark.parametrize("after", ["#*0", "#*[0]", "\\|^198.51.100.7"])
+def test_an_entry_is_not_read_as_a_pattern(after: str) -> None:
+    files = {
+        "etdir/ET_Cnc": [HOST + after],
+        "etdir/ET_Bot": [],
+        "aliasdir/pfB_New_v4": [HOST + after],
+        "aliasdir/pfB_Other_v4": ["203.0.113.40", "198.51.100.7"],
+    }
+    page = alerts_row(files, entry="203.0.113.9", feed="ET_v4:ET_Bot")
+
+    assert page.icons["PFBIPSUP"]["id"] == f"PFBIPSUP|add|{HOST}|pfB_New_v4|Permit"
+
+
+# The custom lists and the client host name.
+
+
+@pytest.mark.parametrize(
+    ("custom_list", "address", "entry"),
+    [
+        ("suppression", f"{HOST}/32", HOST),
+        ("suppression", "203.0.113.0/24", HOST),
+        ("permit", HOST, HOST),
+        ("permit", HOST, "203.0.113.0/25"),
+    ],
+)
+def test_html_in_the_comment_of_a_custom_list_is_shown_as_text(custom_list: str, address: str, entry: str) -> None:
+    def row(comment: str) -> Page:
+        data = {"data": {address: f"{address} {comment}\r\n"}}
+        clists = {"ipsuppression": data} if custom_list == "suppression" else {"ipwhitelist4": {"Permit": data, "options": ["Permit"]}}
+        return alerts_row({"denydir/Feed_v4": [entry]}, entry=entry, feed="Feed_v4", clists=clists)
+
+    comment = '# R&D &lt; "><img src=x onerror=alert(6759)>'
+    page = row(comment)
+
+    assert f"[ {address} {comment} ]" in (page.icons["DNSBLWT"]["title"] or "")
+    assert page.elements == row("# note").elements
+
+
+@pytest.mark.parametrize("mode", ["non_unified", "Unified"])
+def test_html_in_the_client_host_name_is_shown_as_text(mode: str) -> None:
+    def row(client: str) -> Page:
+        return alerts_row({"denydir/Feed_v4": [HOST]}, entry=HOST, feed="Feed_v4", mode=mode, client=client)
+
+    client = "r&d &lt; <img src=x onerror=alert(6759)>"
+    page = row(client)
+
+    assert client in page.text
+    assert page.elements == row("nas").elements

@@ -2787,6 +2787,8 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 		$host		= $fields[8];
 		$hostname	= array( 'src' => $fields[17], 'dst' => $fields[16] );
 	}
+	// The client hostname can be the description of a NAT rule, host override or virtual IP
+	$hostname = array_map('htmlspecialchars', $hostname);
 
 	// Determine folder type
 	$query_prefix	= "|";
@@ -2936,7 +2938,7 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 				// Host found in a Permit Whitelist Alias
 				if ($pfb_found) {
 					$supp_ip_txt = "Note:&emsp;The following IPv{$vtype} addresss is in a Permit Alias:\n\n"
-							. "Permitted IP:&emsp;[ {$w_line} ]\n"
+							. "Permitted IP:&emsp;[ " . htmlspecialchars($w_line) . " ]\n"
 							. "Evaluated IP:&emsp;[ {$eval_ip} ]\n"
 							. "IP Aliasname:&emsp;[ {$atype} ]\n\n"
 
@@ -2977,7 +2979,7 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 		}
 		else {
 			$supp_ip_txt = "Note:&emsp;The following IPv{$vtype} addresss is in a IP Suppression list:\n\n"
-					. "Suppressed IP:&emsp;[ {$w_line} ]\n"
+					. "Suppressed IP:&emsp;[ " . htmlspecialchars($w_line) . " ]\n"
 					. "Evaluated IP:&emsp;[ {$eval_ip} ]\n\n"
 
 					. "To remove this IP from the Suppression list, press 'OK'";
@@ -3019,7 +3021,7 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 
 			if ($pfb_found) {
 				$supp_ip_txt = "Note:&emsp;The following IPv{$vtype} addresss is in a Permit Alias:\n\n"
-						. "Permitted IP:&emsp;[ {$w_line} ]\n"
+						. "Permitted IP:&emsp;[ " . htmlspecialchars($w_line) . " ]\n"
 						. "Evaluated IP:&emsp;[ {$eval_ip} ]\n"
 						. "IP Aliasname:&emsp;[ {$atype} ]\n\n"
 

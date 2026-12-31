@@ -4154,7 +4154,9 @@ function ip_explode($ip) {
 
 // Return the grep arguments that find the list row of an IP address or network, and not one that only starts the same
 function pfb_ip_entry_grep_args($ip) {
-	$ip = '^' . str_replace('.', '\.', $ip);
+	// A list can hold a single address with its full prefix length. A list row can hold anything, so none of it is a pattern.
+	$full	= strpos($ip, ':') !== FALSE ? '128' : '32';
+	$ip	= '^' . addcslashes($ip, '\\.[*^$') . "\\(/{$full}\\)\\{0,1\\}";
 	return '-e ' . escapeshellarg("{$ip}\$") . ' -e ' . escapeshellarg("{$ip}[^0-9A-Fa-f.:/]");
 }
 

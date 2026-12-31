@@ -7,7 +7,8 @@ declare(strict_types=1);
  * files with the real find, xargs and grep. release/3.3 ships no PHPUnit and no UI tier.
  *
  * stdin: JSON {files: {"<folder>/<list>": [row...]}, ip: <address>}                    -> {result}
- *        JSON {files: {...}, fields: [log column...], mode: "Unified"|"non_unified"}   -> {html}
+ *        JSON {files: {...}, fields: [log column...], mode: "Unified"|"non_unified",
+ *              clists: {<custom list>: ...}}                                         -> {html}
  * A thrown error is reported as {error}.
  */
 
@@ -16,7 +17,6 @@ $sources = [
 	(string) file_get_contents("{$root}/pkg/pfblockerng/pfblockerng.inc"),
 	(string) file_get_contents("{$root}/www/pfblockerng/pfblockerng_alerts.php"),
 ];
-// The last name exists only after the fix.
 $names = ['pfb_parse_query', 'find_reported_header', 'ip_explode', 'validate_ip', 'convert_ip_log', 'pfb_ip_entry_grep_args'];
 foreach ($names as $name) {
 	foreach ($sources as $source) {
@@ -67,7 +67,7 @@ try {
 		$output = ['result' => find_reported_header($input['ip'], "{$pfb['denydir']}/*")];
 	} else {
 		$continents = $filterfieldsarray = $ip_unlock = $skipcount = [];
-		$clists = ['ipwhitelist4' => ['Permit' => ['data' => []], 'options' => ['Permit']], 'ipwhitelist6' => []];
+		$clists = $input['clists'] + ['ipwhitelist4' => ['Permit' => ['data' => []], 'options' => ['Permit']], 'ipwhitelist6' => []];
 		$counter = ['Unified' => 0, 'Block' => 0];
 		$dup = ['Block' => 0];
 		$pfbentries = 10;
