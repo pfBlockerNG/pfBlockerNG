@@ -13218,7 +13218,7 @@ function pfb_canonical_alias_set(string $member_content): array {
  */
 function pfb_write_canonical_alias(string $path, array $canonical_set): bool {
 	$content = empty($canonical_set) ? '' : implode("\n", $canonical_set) . "\n";
-	// issue #4191: replaced whole -- pfctl -T replace -f and the alias URL read the mirror without a lock
+	// issue #4191: replaced whole -- pfctl -T replace -f reads the mirror without a lock
 	if (!pfb_stage_publish($path, static fn (string $staged): int => @file_put_contents($staged, $content) === strlen($content) ? 0 : 1)) {
 		return FALSE;
 	}

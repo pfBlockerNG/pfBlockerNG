@@ -384,10 +384,9 @@ def test_a_refresh_by_pfsense_keeps_an_alias_that_nobody_can_read(deployed_vm: S
     page = vm.ssh("/usr/local/bin/curl", "-sk", "-w", "[%{http_code}]", url[0])
     assert page.stdout == "[200]", page.stdout
 
-    refresh = vm.ssh(
-        "/usr/local/bin/php", "-q", "/etc/rc.update_urltables", "now", "forceupdate", spec.alias, timeout=120.0
-    )
-    assert refresh.returncode == 0, refresh.stderr
+    vm.ssh("/usr/bin/touch", "-t", "202001010000", mirror)
+    vm.ssh("/usr/local/bin/php", "-q", "/etc/rc.update_urltables", "now", "forceupdate", spec.alias, timeout=120.0)
+    assert vm.ssh("/usr/bin/find", mirror, "-mmin", "-10").stdout.strip() == mirror, "pfSense did not refresh the alias"
     assert vm.ssh("/bin/cat", mirror).stdout == before
     assert h.member_present(h.pfctl_table_members(vm, spec.alias), fed_ip)
 
