@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/SyncPolicyFixtureTrait.php';
@@ -414,7 +415,7 @@ final class SyncPolicyTransportTest extends TestCase
 
 		$payload = self::expectedPayload([self::GATE => PFB_SYNC_POLICY] + $fx['policy']);
 		$this->assertSame(
-			[['restore_config_section', $payload, 37], ['restore_config_section', $payload, 37]],
+			[['restore_config_section', $payload, 37000], ['restore_config_section', $payload, 37000]],
 			$calls,
 			'one restore_config_section per enabled target, the payload itself, the configured timeout'
 		);
@@ -445,7 +446,7 @@ final class SyncPolicyTransportTest extends TestCase
 				$t['varsyncprotocol'],
 				$t['varsyncusername'],
 				$t['varsyncpassword'],
-				self::TIMEOUT,
+				(int) self::TIMEOUT * 1000,	// issue #6556: the send hands the stored seconds over in milliseconds
 				$scope === 'lists' ? PfbToggle::On : PfbToggle::Off
 			);
 		}
@@ -453,7 +454,7 @@ final class SyncPolicyTransportTest extends TestCase
 		$this->assertSame($this->calls(), $actual, 'identical method, payload and timeout per target');
 		$this->assertSame($this->dialled(), $actualDialled);
 		$this->assertSame('merge_installedpackages_section', $actual[0][0]);
-		$this->assertSame(37, $actual[0][2]);
+		$this->assertSame(37000, $actual[0][2]);
 		$this->assertCount($scope === 'lists' ? 19 : 22, $actual[0][1], 'the 19 or 22 whole sections');
 		foreach ($actual[0][1] as $section => $blob) {
 			$this->assertSame($GLOBALS['config']['installedpackages'][$section], $blob, "{$section} is sent whole");
@@ -619,5 +620,27 @@ final class SyncPolicyTransportTest extends TestCase
 		$this->assertTrue($live['xmlrpc_recv_result'] ?? NULL, 'vacuity guard: the released hook applies a legacy auto payload');
 
 		$this->assertSame([], pfb_test_released_plugin_xmlrpc_recv($payload));
+	}
+
+	/**
+	 * Issue #6556: pfSense's client reads its time limit in milliseconds. The field is in seconds and at most 600; a higher
+	 * stored value counts as 600 and stays as it is stored. Nothing, 0 and what is no positive number are the default of 150 seconds:
+	 * 0 milliseconds would be no time limit at all.
+	 */
+	#[TestWith(['37', 37000])]
+	#[TestWith(['600', 600000])]
+	#[TestWith(['5000', 600000])]
+	#[TestWith(['', 150000])]
+	#[TestWith(['0', 150000])]
+	#[TestWith(['00', 150000])]
+	#[TestWith(['abc', 150000])]
+	#[TestWith(['-5', 150000])]
+	public function testTheStoredSecondsReachTheClientInMilliseconds(string $stored, int $sent): void
+	{
+		$this->seed(self::node()['sections'], PFB_SYNC_POLICY, 'manual');
+		config_set_path(self::SYNC_ROOT . '/varsynctimeout', $stored);
+
+		$this->assertSame([$sent, $sent], array_column($this->manualCalls(), 2));
+		$this->assertSame($stored, config_get_path(self::SYNC_ROOT . '/varsynctimeout'));
 	}
 }

@@ -32,6 +32,9 @@ $pfb['sconfig'] = PfbConfig::readSection('installedpackages/pfblockerngsync/conf
 $pconfig = array();
 $pconfig['varsynconchanges']	= ($pfb['sconfig']['varsynconchanges'] ?? '') ?: '';
 $pconfig['varsynctimeout']	= ($pfb['sconfig']['varsynctimeout'] ?? 150) ?: 150;
+if ((int) $pconfig['varsynctimeout'] > 600) {
+	$pconfig['varsynctimeout'] = '600';	// issue #6556: a browser submits no value above the field's maximum
+}
 // issue #3452: the registry owns the default; the page stores one of the three scope tokens.
 $pconfig['syncscope']	= PfbConfig::read('sync/syncscope');
 
@@ -57,8 +60,8 @@ if ($_POST) {
 	}
 	elseif (isset($_POST['save'])) {
 
-		// Validate varsynctimeout. Default 150 and max at 5000
-		$_POST['varsynctimeout'] = min(5000, pfb_filter($_POST['varsynctimeout'], PFB_FILTER_NUM, 'Sync', 150));
+		// Validate varsynctimeout. Default 150 and max at 600 (seconds)
+		$_POST['varsynctimeout'] = (string) min(600, (int) pfb_filter($_POST['varsynctimeout'], PFB_FILTER_NUM, 'Sync', 150));
 
 		// Validate Select field options
 		$select_options = array(	'varsynconchanges'	=> ''
@@ -246,7 +249,7 @@ $section->addInput(new Form_Input(
 	pfb_text('sync.timeout.label'),
 	'number',
 	$pconfig['varsynctimeout'],
-	[ 'min' => 0, 'max' => 5000, 'step' => 50, 'placeholder' => pfb_text('sync.timeout.placeholder') ]
+	[ 'min' => 0, 'max' => 600, 'step' => 50, 'placeholder' => pfb_text('sync.timeout.placeholder') ]
 ))->setHelp(pfb_text_html('sync.timeout.help'));
 
 $section->addInput(new Form_Select(

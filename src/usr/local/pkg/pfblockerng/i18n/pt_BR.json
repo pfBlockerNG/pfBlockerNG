@@ -3152,7 +3152,7 @@
 	"sync.targets.help.password": "Senhas armazenadas não são mostradas. Deixe uma senha em branco para manter a armazenada para o mesmo protocolo, IP/nome de host, porta e usuário.",
 	"sync.targets.help.user": "Usar um usuário dedicado no grupo `admins` no destino (em vez da conta admin principal) é recomendado, para que a conta principal não fique exposta na sincronização.",
 	"sync.targets.notes": "Notas",
-	"sync.timeout.help": "Tempo limite de cada solicitação de replicação. Padrão: **150 segundos**. Em branco ou `0` usa o padrão.",
+	"sync.timeout.help": "Tempo limite, em segundos, de cada tentativa de contato com um destino (no máximo **600**). Padrão: **150**. Deixe o campo em branco ou digite `0` para usar o padrão. O pfSense faz até quatro tentativas. Por isso, um destino que não responde pode atrasar um envio em cerca de quatro vezes esse valor.",
 	"sync.timeout.label": "Tempo limite XMLRPC",
 	"sync.timeout.placeholder": "Informe o tempo limite em segundos",
 	"sync.when": "**Sincronizar com o servidor de backup do sistema configurado** envia com as alterações de configuração. **Sincronizar com os hosts definidos abaixo** envia depois de cada atualização.",
