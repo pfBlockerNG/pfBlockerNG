@@ -269,10 +269,15 @@ function pfb_simulate(array $params, array $traffic, callable $call, callable $r
 		$steps[] = pfb_simulator_step($segment, (string) $answer['input']['target']);
 	}
 	$incoming = ($params['direction'] ?? '') === 'ingress';
+	$given = array_column($answer['segments'], NULL, 'id')['answer'] ?? NULL;
+	if ($given !== NULL && ($lists['details'] ?? []) !== [] && empty($given['details']['addresses'])) {
+		$at = array_search('ip_lists', array_column($steps, 'id'), TRUE);
+		$steps[$at]['text'] = ltrim("{$steps[$at]['text']} " . pfb_text('diagnostics.simulator.step.ip_lists.hidden'));
+	}
 	if ($incoming) { // the lists looked at the client
 		$lists['details'] = [['address' => $answer['input']['target']]];
 	}
-	[$firewall, $finalTuple] = pfb_simulator_firewall($lists, $params['client'] ?? '', $traffic, $call, $rules);
+	[$firewall, $finalTuple] = pfb_simulator_firewall($lists, (string) $answer['input']['target'], $params['client'] ?? '', $traffic, $call, $rules);
 	[$status, $verdict] = pfb_simulator_verdict($answer['diagnosis'], array_column($firewall, 'status'), $params['qtype'],
 	    (array_column($answer['segments'], 'details', 'id')['answer']['rcode'] ?? '') !== 'NXDOMAIN');
 
@@ -471,7 +476,7 @@ function pfb_simulator_step(array $segment, string $target): array {
 		'tables' => array_values(array_filter(match ($id) {
 			'clients'         => pfb_simulator_client($details, $code !== 'policies'),
 			'layers', 'cname' => [pfb_simulator_layers($details, $target, $code)],
-			'resolution'      => pfb_simulator_resolution($details, $target),
+			'resolution'      => pfb_simulator_resolution($details, $target, $code === 'answered' ? 'NOERROR' : ($code === 'rcode' ? $rcode : $code)),
 			'answer'          => [pfb_simulator_rows(array_map(static fn (array $r): array => [
 				pfb_text('diagnostics.simulator.col.name') => (string) $r['name'],
 				pfb_text('diagnostics.simulator.col.type') => (string) $r['type'],
@@ -567,8 +572,12 @@ function pfb_simulator_layers(array $layers, string $target, string $code): arra
 	return in_array($code, ['no_match', 'bypass'], TRUE) && array_diff_key($rows[0] ?? [], $said) === [] ? [] : $rows;
 }
 
-/** Each server that was asked and what came back, and the chain of CNAME targets. @return list<list<array<string, string>>> */
-function pfb_simulator_resolution(array $resolution, string $target): array {
+/**
+ * Each server that was asked, what came back if that is not $said by the step already, and the chain of CNAME targets.
+ *
+ * @return list<list<array<string, string>>>
+ */
+function pfb_simulator_resolution(array $resolution, string $target, string $said = 'NOERROR'): array {
 	$rows = [];
 	foreach ($resolution['exchanges'] ?? [] as $exchange) {
 		foreach (($exchange['servers'] ?? []) ?: [['server' => '', 'rcode' => $exchange['rcode'] ?? '']] as $server) {
@@ -581,7 +590,7 @@ function pfb_simulator_resolution(array $resolution, string $target): array {
 		}
 	}
 	$chain = [pfb_text('diagnostics.simulator.step.cname.title') => implode(' → ', $resolution['chain'] ?? [])];
-	return [pfb_simulator_rows($rows, $target), pfb_simulator_rows([$chain])];
+	return [pfb_simulator_rows($rows, $target, $said), pfb_simulator_rows([$chain])];
 }
 
 /**
@@ -649,13 +658,14 @@ function pfb_simulator_addresses(array $addresses, string $target): array {
  * address was translated.
  *
  * @param array<string, mixed> $lists Core's ip_lists segment, with the addresses to connect to
+ * @param string $target what the header shows, so that no step names it again
  * @return array{list<array{phase: string, id: string, title: string, status: string, text: string, tables: list<list<array<string, string>>>}>, string}
  */
-function pfb_simulator_firewall(array $lists, string $client, array $traffic, callable $call, callable $rules): array {
+function pfb_simulator_firewall(array $lists, string $target, string $client, array $traffic, callable $call, callable $rules): array {
 	$step = static fn (string $address, string $status, string $text, array $rows = []): array => [
 		'phase' => 'firewall',
 		'id' => 'firewall',
-		'title' => pfb_text('diagnostics.simulator.firewall.title') . ($address === '' ? '' : ": {$address}"),
+		'title' => pfb_text('diagnostics.simulator.firewall.title') . (in_array($address, ['', $target], TRUE) ? '' : ": {$address}"),
 		'status' => $status,
 		'text' => $text,
 		'tables' => $rows === [] ? [] : [$rows],
@@ -841,7 +851,7 @@ function pfb_simulator_path(array $result, array $names, array $packet): array {
 			$translated = $afterAt;
 		}
 	}
-	return [$status, $text, pfb_simulator_rows($rows), $translated];
+	return [$status, $text, pfb_simulator_rows($rows, (string) $packet['Dst']['Addr']), $translated];
 }
 
 /**

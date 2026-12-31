@@ -184,9 +184,15 @@ if ($pfb_sim_linked) {
 	.pfb-sim-table > tbody > tr > td:empty {
 		display: none;
 	}
+	.pfb-sim-table {
+		width: 100%;
+	}
 	.pfb-sim-table > tbody > tr {
 		display: block;
 		padding: 4px 0;
+	}
+	.pfb-sim-table > tbody > tr + tr,
+	.pfb-sim-table + .pfb-sim-table > tbody > tr {
 		border-top: 1px solid rgba(127, 127, 127, 0.25);
 	}
 	.pfb-sim-table > tbody > tr > td {
