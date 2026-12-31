@@ -1039,7 +1039,7 @@ function pfb_group_rule_errors(array $new): array {
 		if (($on("autoports_{$dir}") || $on("autoaddr_{$dir}")) && in_array($new["autoproto_{$dir}"] ?? '', ['', 'any'], TRUE)) {
 			$errors[] = $protocol;
 		}
-		if (!in_array($action, ['Disabled', 'Alias_Native', 'Exempt'], TRUE) && $on("autoaddrnot_{$dir}")) {	// deduplication and reputation would change what the inverted list means
+		if (in_array($dir, pfb_group_inverted_sides($action, $new), TRUE)) {
 			$errors[] = $invert;
 		}
 	}
