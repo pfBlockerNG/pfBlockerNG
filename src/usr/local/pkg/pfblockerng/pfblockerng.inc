@@ -20666,6 +20666,9 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 	);
 }
 
+// issue #6595: the start of the finding for an inbound permit the editor would refuse; the panel marks these lines, as the rule is in effect
+const PFB_SYNC_OPEN_PERMIT = 'Inbound permit is open (no protocol, or no port and no destination); fix it on the sender: ';
+
 /*
  * Maps the facts to fixed, value-free finding strings: sorted, unique.
  *
@@ -20693,7 +20696,7 @@ function pfb_sync_effective_findings(array $facts): array {
 		$findings[] = "Blacklist {$xml}: username or password missing";
 	}
 	foreach (($facts['open_permits'] ?? array()) as $entry) {
-		$findings[] = "Inbound permit without a protocol, or without a port or a destination: {$entry}";
+		$findings[] = PFB_SYNC_OPEN_PERMIT . $entry;
 	}
 	if (!empty($facts['drift'])) {
 		$findings[] = 'Policy changed locally since the last accepted receive';
@@ -20882,7 +20885,8 @@ function pfb_sync_receiver_panel(array $receive, ?bool $drift, array $findings, 
 			FALSE   => pfb_text_html('sync.receiver.drift.none'),
 			NULL    => pfb_text_html('sync.receiver.drift.unknown'),
 		}),
-		'findings' => array(pfb_text_html('sync.receiver.findings.label'), $found === array() ? pfb_text_html('sync.receiver.findings.none') : $ul(array_map($e, $found))),
+		'findings' => array(pfb_text_html('sync.receiver.findings.label'), $found === array() ? pfb_text_html('sync.receiver.findings.none') : $ul(array_map(
+			static fn (string $line): string => (str_starts_with($line, PFB_SYNC_OPEN_PERMIT) ? '<span class="text-danger">' . pfb_text_html('common.warning') . '</span> ' : '') . $e($line), $found))),
 		'copied'   => array(pfb_text_html('sync.receiver.copied.label'), $objects === array() ? pfb_text_html('sync.receiver.copied.none') : $ul($objects)),
 	);
 
