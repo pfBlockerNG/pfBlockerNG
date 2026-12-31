@@ -310,6 +310,8 @@ enum PfbForceDownload: string
 
 // Core's refusal of an Update while another runs. It also refuses one (`conflict`) while it finishes work of its own, and says so (issue #6328).
 const PFB_UPDATE_RUNNING = 'conflict: an Update is running';
+// issue #6595: the start of the finding for an inbound permit the editor would refuse; the panel marks these lines, as the rule is in effect
+const PFB_SYNC_OPEN_PERMIT = 'Inbound permit is open (no protocol, or no port and no destination); fix it on the sender: ';
 
 /**
  * Run Now and the Wizard reload (issue #3941): ask Core for a `manual` Update of $scope, with a forced parse and a forced download
@@ -20665,9 +20667,6 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 		'drift'               => pfb_sync_receive_drift($pfb['outpostdir']) === TRUE,
 	);
 }
-
-// issue #6595: the start of the finding for an inbound permit the editor would refuse; the panel marks these lines, as the rule is in effect
-const PFB_SYNC_OPEN_PERMIT = 'Inbound permit is open (no protocol, or no port and no destination); fix it on the sender: ';
 
 /*
  * Maps the facts to fixed, value-free finding strings: sorted, unique.

@@ -316,6 +316,16 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 		$this->assertSame([], $this->gather()['maxmind_missing'], 'pfBlockerNG disabled');
 	}
 
+	/** An Update runs `php -f pfblockerng.inc core_update` and exits at that line of the file, so a constant below it does not exist for the Update (issue #6595). */
+	public function testEveryConstantOfTheFileIsAboveItsCommandLineEntries(): void
+	{
+		$lines = (array) file(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng.inc');
+		$entry = array_key_first(preg_grep('/^if \(isset\(\$argv\[1\]\)/', $lines));
+		$this->assertIsInt($entry);
+		$this->assertSame([], preg_grep('/^(const |define\()/', array_slice($lines, $entry)));
+		$this->assertNotSame([], preg_grep('/^const PFB_SYNC_OPEN_PERMIT /', array_slice($lines, 0, $entry)));
+	}
+
 	/** Issue #6595: a received policy is stored without the editor's check, so the receiver says which inbound permits that check would refuse. */
 	public function testAStoredInboundPermitTheEditorWouldRefuseIsAFact(): void
 	{
@@ -323,7 +333,7 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 		$this->groupWith($entry, 'Permit_Inbound');
 		$this->assertSame(['IPv4 group G'], $this->gather()['open_permits'], 'no protocol, no port, no destination');
 
-		config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS['ipv6'] . '/config', [['aliasname' => 'H', 'action' => 'Permit_Both'], ['aliasname' => 'I', 'action' => 'Permit_Inbound', 'autoproto_in' => ['tcp']],
+		config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS['ipv6'] . '/config', [['aliasname' => 'H', 'action' => 'Permit_Both'], ['aliasname' => 'I', 'action' => 'Permit_Inbound', 'autoproto_in' => ['tcp'], 'autoports_in' => 'on', 'aliasports_in' => 'Ports'],
 			['aliasname' => 'J', 'action' => 'Permit_Inbound', 'autoproto_in' => 'tcp']]);
 		$this->assertSame(['IPv4 group G', 'IPv6 group H', 'IPv6 group I', 'IPv6 group J'], $this->gather()['open_permits'], 'also a group without a feed, one whose protocol is no text, and one with a protocol alone');
 
