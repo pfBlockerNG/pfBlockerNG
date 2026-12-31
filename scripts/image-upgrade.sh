@@ -148,6 +148,8 @@
 #                    only the ABI-vs-kernel self-consistency check applies.
 #   --keep           keep the work dirs (image copies, console log) afterwards
 #   --force          overwrite the target tag if it already exists
+#   --if-newer       like --force, but exit 0 without publishing when the target tag
+#                    already records the pfSense build that is on offer
 #
 # Auth: as in image-publish.sh (local oras login, or SMOKE_GHCR_USER/SMOKE_GHCR_TOKEN).
 
@@ -207,6 +209,7 @@ FACTS_OUT=""
 EXPECT_FREEBSD_MAJOR=""
 KEEP=0
 FORCE=0
+IF_NEWER=0
 
 # Proxmox SSH coordinates (env fallbacks; --proxmox overrides).
 image_px_defaults
@@ -259,6 +262,7 @@ while [ $# -gt 0 ]; do
             shift 2 ;;
         --keep)            KEEP=1; shift ;;
         --force)           FORCE=1; shift ;;
+        --if-newer)        FORCE=1; IF_NEWER=1; shift ;;
         -h|--help)         sed -n '2,/^# Auth:/p' "$0"; exit 0 ;;
         *)                 die "unknown option: $1" ;;
     esac
@@ -1157,6 +1161,7 @@ fi
 # or /etc/version already moved by pkg (BETA->RC), -> publish without
 # pfSense-upgrade or the version-change poll.
 _post_pkg_ver=""
+UPGRADE_CHECK=""
 if [ "$PKG_WAS_UPGRADED" -eq 1 ]; then
     _post_pkg_ver=$(ssh_guest 'cat /etc/version' 2>/dev/null | tr -d '\r' || true)
 fi
@@ -1175,10 +1180,21 @@ NEW_VER=""
 if [ "$_decision" = fail-closed ]; then
     die "post-apply version probe empty; not publishing a guess at '${OLD_VER}'"
 fi
+# pfb_nothing_new BEGIN
+# The offered build is the only name of a prerelease build: /etc/version stays the same (issue #4491).
+OFFERED_BUILD=$(printf '%s\n' "$UPGRADE_CHECK" | tr -d '\r' | sed -n 's/^\([0-9A-Za-z._-]*\) version of pfSense is available.*/\1/p' | tail -1)
+if [ "$IF_NEWER" -eq 1 ] && [ -n "$OFFERED_BUILD" ] && [ "$OFFERED_BUILD" = "$(image_published_build "${IMAGE}:${TO}")" ]; then
+    log "${IMAGE}:${TO} already holds build ${OFFERED_BUILD}; nothing to publish."
+    exit 0
+fi
 if [ "$_decision" = nothing-to-publish ]; then
+    # "Up to date" cannot be true on the way to another version: success here would leave the old image in place.
+    [ -z "$TO" ] || [ "$TO" = "$(image_version_tag "$OLD_VER")" ] ||
+        die "box at '${OLD_VER}' reports no upgrade to ${TO} (branch '${BRANCH}')"
     log "no OS upgrade available — box is current at '${OLD_VER}'; nothing to publish."
     exit 0
 fi
+# pfb_nothing_new END
 if [ "$_decision" = skip-os ]; then
     NEW_VER="${_post_pkg_ver:-$OLD_VER}"
     SKIP_OS_UPGRADE=1
@@ -1313,7 +1329,8 @@ pfb_verify_artifact "$REMOTE_DIR/out.qcow2" "$TAG"
 log "pushing ${IMAGE}:${TAG} (local oras)"
 # Shared push — identical to image-publish.sh --type ${TYPE} ${TAG} (same image
 # ref, qcow2 title, description and artifact-type). NEW_VER stamps the full
-# pfSense version annotation the tracker's patch/GA detection compares against.
-image_oci_push "$OUT" "$IMAGE" "$TAG" "$ARTIFACT_TYPE" "$DESCRIPTION" "$QCOW_NAME" "$NEW_VER"
+# pfSense version annotation the tracker's patch/GA detection compares against;
+# OFFERED_BUILD the exact build, empty for a refresh of packages only.
+image_oci_push "$OUT" "$IMAGE" "$TAG" "$ARTIFACT_TYPE" "$DESCRIPTION" "$QCOW_NAME" "$NEW_VER" "$OFFERED_BUILD"
 
 log "done. ${IMAGE}:${TAG} published; ${IMAGE}:${FROM} kept."

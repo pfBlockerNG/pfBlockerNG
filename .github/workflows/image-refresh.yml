@@ -165,7 +165,7 @@ jobs:
                  and ([.variant, .label, .pfsense_version, .freebsd_version, .php_version,
                        .py_flavor, .image_name, .branch, .target, .from]
                       | all(test("[^0-9A-Za-z._@:-]") | not))
-                 and (.force_flag == "" or .force_flag == "--force")
+                 and (.force_flag == "" or .force_flag == "--force" or .force_flag == "--if-newer")
               then [.] else [] end' 2>/dev/null || printf '[]')"
             if [ "$(printf '%s' "$INCLUDE" | jq 'length')" -eq 0 ]; then
               echo "::warning::direct_leg rejected (malformed or missing fields)"

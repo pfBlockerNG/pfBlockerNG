@@ -258,8 +258,8 @@ jobs:
   #     (the ONLY human gate; the reconcile NEVER pushes ci-metadata itself)
   #   - republish / publish_new → image-refresh.yml direct legs
   # No Netgate page scraping, no tracking issues, no upgrade.available curation.
-  # Best-effort: any failure degrades to fewer facts → fewer actions; react is
-  # never blocked.
+  # Best-effort: any failure degrades to fewer facts → fewer actions, and the last
+  # step then fails the job; react is never blocked.
   #
   # DISABLING: set skip_probe='true' on workflow_dispatch, or add the repo label
   # 'tracker-probe-disabled', or remove this job entirely.
@@ -380,6 +380,10 @@ jobs:
                 && mv "facts/${CHANNEL}-published.json.tmp" "facts/${CHANNEL}-published.json"
             done
 
+            # Netgate refuses the device ID of a unified image, so its boot could not look for
+            # updates; the plan step uses the CE boot instead (issue #4491).
+            [ "$CHANNEL" = "pfSense" ] && continue
+
             # Boot set: newest PUBLISHED non-beta + published beta entries.
             # (Review F1: a freshly-merged newer stable entry has no image yet —
             # booting only its nonexistent tag would blind the whole channel.)
@@ -397,9 +401,6 @@ jobs:
               i=$((i + 1))
               FAMILY=$(printf '%s\n' "$B" | jq -r '.pfsense_version')
               IMAGE_NAME=$(printf '%s\n' "$B" | jq -r '.image_name // (if .channel == "Plus" then "pfsense-plus" else "pfsense-ce" end)')
-              if [ "$CHANNEL" = "pfSense" ]; then
-                VARIANT=${IMAGE_NAME#pfsense-}
-              fi
               IMG_REF="${REPO_NS%/}/${IMAGE_NAME}"
               echo "==> facts for ${CHANNEL} ${FAMILY} (${IMG_REF}:${FAMILY})"
               if [ "$VARIANT" = "plus" ]; then
@@ -433,7 +434,10 @@ jobs:
             set -- --channel "$CHANNEL" \
               --matrix-json "$ROUTE_MATRIX" \
               --published-json "$(cat "facts/${CHANNEL}-published.json")"
-            for D in "facts/${CHANNEL}"/*/; do
+            # Unified pfSense is built from the CE image, whose box lists its branches (issue #4491).
+            BOOTED=$CHANNEL
+            [ "$CHANNEL" != "pfSense" ] || BOOTED=CE
+            for D in "facts/${BOOTED}"/*/; do
               [ -f "${D}status" ] || continue
               [ "$(cat "${D}status")" = "ok" ] || continue
               FAMILY=$(basename "$D")
@@ -478,7 +482,8 @@ jobs:
                     branch: ($a.branch // ""),
                     target: $a.family,
                     from: (if ($a.from // "") != "" then $a.from else $a.family end),
-                    force_flag: (if (if ($a.from // "") != "" then $a.from else $a.family end) == $a.family then "--force" else "" end) }
+                    force_flag: (if (if ($a.from // "") != "" then $a.from else $a.family end) == $a.family then "--force"
+                                 elif $a.type == "republish" then "--if-newer" else "" end) }
               ]' "$PLAN")
             # Annotations first — the zero-legs continue below must not swallow
             # them. error = mislabeled image (issue #1857): loud, and the planner
@@ -681,3 +686,36 @@ jobs:
           done
 
           echo "Invariant confirmed: matrix changes proposed as PRs only — no ci-metadata push."
+
+      # Every step above is best-effort, so the job must say when an image may be behind: a failed
+      # scheduled run opens a tracking issue (nightly-failure-alert.yml). image-refresh.yml runs are
+      # dispatched, which that alert ignores, so this run reports those since the previous one.
+      - name: Fail when an image may be behind
+        if: "!cancelled() && steps.probe_gate.outputs.probe_disabled != 'true'"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref_name }}
+          FACTS_OUTCOME: ${{ steps.facts.outcome }}
+          PLAN_OUTCOME: ${{ steps.plan.outcome }}
+        run: |
+          set -eu
+          BAD=0
+          if [ "$FACTS_OUTCOME" != success ] || [ "$PLAN_OUTCOME" != success ]; then
+            echo "::error::reconcile incomplete: facts=${FACTS_OUTCOME} plan=${PLAN_OUTCOME}"
+            BAD=1
+          fi
+          for S in facts/*/*/status; do
+            [ -f "$S" ] || continue
+            [ "$(cat "$S")" = ok ] || { echo "::error::${S%/status}: could not look for a newer pfSense build"; BAD=1; }
+          done
+          for PLAN in facts/plan-*.json; do
+            [ -f "$PLAN" ] || continue
+            jq -e 'all(.actions[]; .type != "error")' "$PLAN" > /dev/null || BAD=1   # annotated by the dispatch step
+          done
+          # 30 hours: scheduled runs start up to a few hours late.
+          FAILED=$(gh run list --repo "$REPO" --workflow image-refresh.yml --branch "$REF" \
+            --created ">=$(date -u -d '30 hours ago' +%Y-%m-%dT%H:%M:%SZ)" --limit 100 --json url,conclusion \
+            --jq '[.[] | select(.conclusion != "" and .conclusion != "success") | .url] | join(" ")')
+          [ -z "$FAILED" ] || { echo "::error::image refresh failed: ${FAILED}"; BAD=1; }
+          exit "$BAD"

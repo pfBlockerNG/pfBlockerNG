@@ -5,7 +5,9 @@ scripts/box-facts.sh from booted smoke images) and the supported-version matrix
 go in; a list of actions comes out. The workflow executes them:
 
   republish       — switch (optionally) + pfSense-upgrade + republish the family
-                    tag (image-refresh.yml direct leg, from == family)
+                    tag (image-refresh.yml direct leg, from == family; a unified
+                    pfSense image is rebuilt from the CE image named in "from",
+                    and only when a newer build is offered)
   publish_new     — first publish of a merged-but-unbuilt matrix entry (direct
                     leg, from = newest published stable family, to = family)
   matrix_pr_add   — propose a matrix entry for a repo branch whose family the
@@ -15,7 +17,8 @@ go in; a list of actions comes out. The workflow executes them:
   error           — the booted /etc/version belongs to a DIFFERENT family than
                     the image tag claims (issue #1857): the image is mislabeled,
                     none of that boot's facts drive any rule, and the workflow
-                    surfaces the fact as a ::error:: annotation
+                    surfaces the fact as a ::error:: annotation. Also a branch
+                    row in a format this script does not know
 
 Sources of truth, in order (owner decisions, 2026-07-28):
   1. `pfSense-upgrade -c` on the booted image's own configured branch — the
@@ -24,6 +27,9 @@ Sources of truth, in order (owner decisions, 2026-07-28):
   2. `pfSense-repoc -p` branch list — drives every branch move: patches, betas,
      GA finals are ALL separate branches (probed live; `-c` is branch-scoped and
      never surfaces them).
+Unified pfSense (channel "pfSense", 26.10 and later) is planned from the CE boot:
+Netgate refuses the device ID of a unified image, which then gets neither answer
+(issue #4491). An image follows its family's newest version, prereleases included.
 The Netgate versions page is not consulted (retired with #1823).
 
 Usage:
@@ -32,7 +38,7 @@ Usage:
 
   --matrix-json     the channel's entries from supported-versions.json (array)
   --published-json  {"<family>": true|false} — does the GHCR tag exist?
-  --boot            one per booted image: FACTS_DIR holds etc-version,
+  --boot            one per booted image (for channel pfSense: the CE images): FACTS_DIR holds etc-version,
                     repoc.txt, upgrade-check.txt (box-facts.sh output)
 
 Output (stdout): {"actions": [...]} — deduped, deterministic order.
@@ -77,6 +83,11 @@ def version_key(version: str) -> tuple[int, ...]:
         m = re.match(r"(\d+)", part)
         key.append(int(m.group(1)) if m else 0)
     return tuple(key)
+
+
+def _rank(version: str, prerelease: bool) -> tuple[tuple[int, ...], bool]:
+    """Sort key of a version: by number, a final release above its prereleases."""
+    return version_key(version), not prerelease
 
 
 def parse_repoc(text: str) -> list[dict[str, str]]:
@@ -162,32 +173,62 @@ def plan(
             )
             continue
 
+        parsed = parse_repoc(boot.get("repoc", ""))
+        rows = [line for line in boot.get("repoc", "").splitlines() if "\t" in line]
+        if len(parsed) != len(rows):
+            add(
+                {
+                    "type": "error",
+                    "family": family,
+                    "message": f"read {len(parsed)} of {len(rows)} update branch rows, "
+                    f"a newer build may be missed: {rows}",
+                }
+            )
         branches = [
-            branch
-            for branch in parse_repoc(boot.get("repoc", ""))
+            branch | {"from": family}
+            for branch in parsed
             if (channel == "pfSense") == (version_key(branch["family"]) >= (26, 10))
         ]
         all_branches.extend(branches)
 
         # Rule: -c second source — an update on the image's OWN branch always
         # fires a republish, independent of branch parsing.
-        if _UPGRADE_AVAILABLE_RE.search(boot.get("upgrade_check", "")):
+        if channel != "pfSense" and _UPGRADE_AVAILABLE_RE.search(boot.get("upgrade_check", "")):
             add({"type": "republish", "family": family, "branch": "", "reason": "upgrade-check"})
 
         for br in branches:
             if (
                 booted_version  # CR5: an unestablished box version compares as (0,) — never act on it
                 and br["family"] == family
-                and br["kind"] == "stable"
-                and version_key(br["version"]) > version_key(booted_version)
+                and _rank(br["version"], br["kind"] == "beta")
+                > _rank(booted_version, bool(_PRERELEASE_RE.search(booted_version)))
             ):
-                # Newer patch (or the GA final of this very family) on a new
-                # pinned branch — probed live: patches are branch switches.
+                # Newer patch, prerelease or not (or the GA final of this very family),
+                # on a new pinned branch — probed live: patches are branch switches.
                 add({"type": "republish", "family": family, "branch": br["name"], "reason": "newer-branch"})
 
         # Rule: a booted beta image reporting a FINAL build → GA status flip.
         if family in beta_families and booted_version and not _PRERELEASE_RE.search(booted_version):
             add({"type": "matrix_pr_ga_flip", "family": family})
+
+    # Rule: the branch list names no build, so a prerelease that moved on looks the same. Offer every
+    # published unified image for a rebuild each day; image-upgrade.sh --if-newer compares the builds.
+    if channel == "pfSense":
+        for fam in sorted(f for f in matrix_families if published.get(f, False)):
+            offered = [b for b in all_branches if b["family"] == fam]
+            if not offered:
+                add({"type": "warn", "family": fam, "message": "no repo branch found for published image"})
+                continue
+            br = max(offered, key=lambda b: _rank(b["version"], b["kind"] == "beta"))
+            add(
+                {
+                    "type": "republish",
+                    "family": fam,
+                    "branch": br["name"],
+                    "from": br["from"],
+                    "reason": "rebuild-if-newer",
+                }
+            )
 
     # Branch-driven rules over the union of everything any booted box reported.
     for br in all_branches:
@@ -216,6 +257,8 @@ def plan(
         for e in entries
         if e.get("status") != "beta" and published.get(e["pfsense_version"], False)
     ]
+    if channel == "pfSense":
+        published_stable = [b["from"] for b in all_branches]
     newest_published = max(published_stable, key=version_key, default="")
     for entry in entries:
         fam = entry["pfsense_version"]

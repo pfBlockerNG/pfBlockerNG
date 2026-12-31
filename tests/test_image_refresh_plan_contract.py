@@ -184,7 +184,11 @@ class TestDirectLeg:
         matrix = _run_plan(tmp_path, [_entry()], direct_leg=json.dumps(leg))
         assert matrix["include"] == []
 
-    def test_force_flag_must_be_empty_or_force(self, tmp_path: Path) -> None:
+    def test_if_newer_leg_passes_through(self, tmp_path: Path) -> None:
+        leg = dict(self.LEG, force_flag="--if-newer")
+        assert _run_plan(tmp_path, [_entry()], direct_leg=json.dumps(leg))["include"] == [leg]
+
+    def test_force_flag_must_be_a_known_flag(self, tmp_path: Path) -> None:
         leg = dict(self.LEG, force_flag="--rm-everything")
         matrix = _run_plan(tmp_path, [_entry()], direct_leg=json.dumps(leg))
         assert matrix["include"] == []

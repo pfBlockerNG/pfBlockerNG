@@ -222,11 +222,18 @@ exit 0
         )
         return _log(tmp_path, "facts.log"), proc.stdout + proc.stderr
 
-    def test_unified_beta_boot_uses_the_ce_image_identity(self, tmp_path: Path) -> None:
-        row = {key: value for key, value in UNIFIED_BETA.items() if key != "image_name"}
-        facts_log, _ = self._run(tmp_path, [row], "ghcr.io/pfblockerng/pfsense-ce:26.10")
-        assert "--variant ce --image ghcr.io/pfblockerng/pfsense-ce --tag 26.10" in facts_log
-        assert (tmp_path / "facts" / "pfSense" / "26.10" / "status").read_text().strip() == "ok"
+    def test_unified_image_is_not_booted(self, tmp_path: Path) -> None:
+        # Netgate refuses its device ID, so a boot can never tell whether it is current (issue #4491)
+        facts_log, _ = self._run(
+            tmp_path,
+            BUILD_MATRIX + [UNIFIED_BETA],
+            "ghcr.io/pfblockerng/pfsense-ce:2.8 ghcr.io/pfblockerng/pfsense-ce:26.10",
+        )
+        assert "--tag 2.8" in facts_log
+        assert "--tag 26.10" not in facts_log
+        assert json.loads((tmp_path / "facts" / "pfSense-published.json").read_text(encoding="utf-8")) == {
+            "26.10": True
+        }
 
     def test_boots_newest_stable_per_channel(self, tmp_path: Path) -> None:
         facts_log, _ = self._run(
@@ -311,6 +318,20 @@ class TestPlanStep:
         assert {"type": "matrix_pr_add", "family": "26.07", "branch": "26.07", "status": "beta"} in plan["actions"]
         assert all(a.get("family") != "26.99" for a in plan["actions"])
 
+    def test_unified_channel_is_planned_from_the_ce_box(self, tmp_path: Path) -> None:
+        (tmp_path / "scripts").mkdir()
+        (tmp_path / "scripts" / "reconcile-plan.py").write_text(
+            (ROOT / "scripts" / "reconcile-plan.py").read_text(encoding="utf-8"), encoding="utf-8"
+        )
+        (tmp_path / "facts").mkdir()
+        (tmp_path / "facts" / "CE-published.json").write_text('{"2.8": true}', encoding="utf-8")
+        (tmp_path / "facts" / "pfSense-published.json").write_text('{"26.10": true}', encoding="utf-8")
+        self._facts(tmp_path, "CE", "2.8", "ok", "26.10\t\tpfSense 26.10 (RC)\n", "2.8.1-RELEASE")
+        _run_step(tmp_path, PLAN_STEP, {"ROUTE_MATRIX": json.dumps([BUILD_MATRIX[0], UNIFIED_BETA])})
+        plan = json.loads((tmp_path / "facts" / "plan-pfSense.json").read_text(encoding="utf-8"))
+        assert [(a["type"], a["family"], a["from"]) for a in plan["actions"]] == [("republish", "26.10", "2.8")]
+        assert json.loads((tmp_path / "facts" / "plan-CE.json").read_text(encoding="utf-8")) == {"actions": []}
+
 
 class TestDispatchStep:
     """Scenario: planned image actions become image-refresh direct legs."""
@@ -356,6 +377,13 @@ class TestDispatchStep:
         assert leg["php_version"] == "8.5"
         assert leg["py_flavor"] == "py311"
 
+    def test_republish_from_another_version_replaces_only_an_older_build(self, tmp_path: Path) -> None:
+        _, fields = self._run(
+            tmp_path, [{"type": "republish", "family": "26.07", "branch": "26.07", "from": "26.03", "reason": "x"}]
+        )
+        leg = json.loads(fields.strip().removeprefix("direct_leg="))
+        assert (leg["from"], leg["target"], leg["force_flag"]) == ("26.03", "26.07", "--if-newer")
+
     def test_publish_new_leg_builds_from_stable_without_force(self, tmp_path: Path) -> None:
         _, fields = self._run(
             tmp_path, [{"type": "publish_new", "family": "26.07", "branch": "26.07", "from": "26.03"}]
@@ -394,6 +422,64 @@ class TestDispatchStep:
             dry_run="true",
         )
         assert "workflow run" not in gh_log
+
+
+class TestBehindStep:
+    """Scenario (issue #4491): the daily run fails when an image may be behind, because only a failed
+    scheduled run opens a tracking issue (nightly-failure-alert.yml)."""
+
+    def _run(
+        self,
+        tmp_path: Path,
+        *,
+        status: str = "ok",
+        actions: str = "[]",
+        plan_outcome: str = "success",
+        refreshes: str = "[]",
+    ) -> subprocess.CompletedProcess[str]:
+        env = os.environ | _write_fakes(tmp_path)
+        # `gh run list ... --json url,conclusion --jq EXPR`: apply the step's own jq expression
+        (tmp_path / "gh").write_text(
+            '#!/bin/sh\nfor a in "$@"; do last=$a; done\nprintf "%s" "$REFRESHES" | jq -r "$last"\n', encoding="utf-8"
+        )
+        (tmp_path / "facts" / "CE" / "2.8").mkdir(parents=True)
+        (tmp_path / "facts" / "CE" / "2.8" / "status").write_text(status + "\n", encoding="utf-8")
+        (tmp_path / "facts" / "plan-CE.json").write_text('{"actions": ' + actions + "}", encoding="utf-8")
+        env |= {"FACTS_OUTCOME": "success", "PLAN_OUTCOME": plan_outcome, "REFRESHES": refreshes}
+        return subprocess.run(
+            ["bash", "-c", _step_script("Fail when an image may be behind")],
+            cwd=tmp_path,
+            env=env,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+
+    def test_passes_when_every_image_was_checked(self, tmp_path: Path) -> None:
+        proc = self._run(
+            tmp_path,
+            actions='[{"type": "warn", "family": "2.7", "message": "m"}]',
+            refreshes='[{"url": "u1", "conclusion": "success"}, {"url": "u2", "conclusion": ""}]',
+        )
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+
+    def test_fails_when_an_image_could_not_be_checked(self, tmp_path: Path) -> None:
+        proc = self._run(tmp_path, status="unavailable")
+        assert proc.returncode == 1
+        assert "::error::facts/CE/2.8" in proc.stdout
+
+    def test_fails_on_a_plan_error(self, tmp_path: Path) -> None:
+        proc = self._run(tmp_path, actions='[{"type": "error", "family": "2.8", "message": "m"}]')
+        assert proc.returncode == 1
+
+    def test_fails_when_the_plan_step_failed(self, tmp_path: Path) -> None:
+        proc = self._run(tmp_path, plan_outcome="failure")
+        assert proc.returncode == 1
+
+    def test_fails_when_a_refresh_failed_since_yesterday(self, tmp_path: Path) -> None:
+        proc = self._run(tmp_path, refreshes='[{"url": "https://example.invalid/run/1", "conclusion": "failure"}]')
+        assert proc.returncode == 1
+        assert "https://example.invalid/run/1" in proc.stdout
 
 
 class TestMatrixPrStep:
