@@ -63,7 +63,7 @@ backtracking `re`.) A rule over a cap on its own compiled program is not served,
 refusal lines plus one summary line. User regex (Custom Lists of regular expressions, and the `/re/` and `@@/re/` rows of those of
 domains) live in their own containers (`userRegexDB` /
 `userAllowRegexDB`, apart from the feed ones) and every scan visits them first. The opt-in
-"Limit regex length to 200 characters" setting caps pattern length. Since the 2026-12-13 amendment below, a rule's compiled program and a feed's regex count are capped too, so a list scan costs the sum of the rules it serves, and an uncached numeric-precedence query scans the
+"Limit Regex Length to 200 Characters" setting caps pattern length. Since the 2026-12-13 amendment below, a rule's compiled program and a feed's regex count are capped too, so a list scan costs the sum of the rules it serves, and an uncached numeric-precedence query scans the
 block lists twice and the allow lists once, or twice for a blocked CNAME target: for the target and for the name asked. The always-on runtime guard times every match: it
 logs one warning per slow rule per list (user/feed, block/allow) and one line per list whose scan sums over the warn ceiling
 (`REGEX_WARN_MS_DEFAULT`, 10 ms; the ini's `regex_warn_ms`, which nothing wrote, is no longer read), and never removes a rule from the live databases. Pinned by
@@ -434,9 +434,9 @@ DNS server inside the network that pfB-DNS forwards to is not asked for these na
 **Standalone**: pfB-DNS forwards to the System defaults or the custom servers, and the Outpost stops Unbound through the adapter's `unbound`
 op; Unbound comes back as config.xml has it when pfB-DNS stops or is turned off. The
 forwarder (`go/pfb_core/dns/forward`) speaks UDP/TCP, DoT, DoH (HTTP/3, then HTTP/2) and DoQ, keeps per-route health with failover,
-resolves a server's host name over plain DNS (bootstrap), and asks the fallback servers over the System transport too.
-Its reply cache is `github.com/maypok86/otter/v2`, bounded by Cache size and by `min(least TTL of the reply's records, Maximum cache time)`, and by the MINIMUM of an SOA in its authority section, keyed by the question, the route and the query's RD, AD, CD and DO; replies from
-Unbound are not cached, and Clear cache on DNS > Status calls `ClearDNSCache`. In both modes pfB-DNS answers local names itself
+resolves a server's host name over plain DNS (bootstrap), and asks the fallback servers over the System Transport too.
+Its reply cache is `github.com/maypok86/otter/v2`, bounded by Cache Size and by `min(least TTL of the reply's records, Maximum Cache Time)`, and by the MINIMUM of an SOA in its authority section, keyed by the question, the route and the query's RD, AD, CD and DO; replies from
+Unbound are not cached, and Clear Cache on DNS > Status calls `ClearDNSCache`. In both modes pfB-DNS answers local names itself
 (`go/pfb_core/dns/local`): host overrides, static DHCP mappings, Kea leases (through Kea's control socket when its `lease_cmds` hook is
 loaded, else its lease CSV, read from every file Kea itself loads so that Kea's lease file cleanup drops no valid lease, #4538), the firewall's own name and their PTRs; domain overrides become forwarding routes to their own servers.*
 
@@ -652,7 +652,7 @@ without starting while the `unbound` section exists and is not enabled, for the 
 Resolver restarts as before, pinned by
 `DnsProxyMovedResolverTest::testADnsblReloadWithPfbDnsOffRestartsAnEnabledResolverAndLeavesADisabledOneStopped`.
 
-The one **Save DNS settings** save on **DNS > General** (issue #3856) writes the pfB-DNS leaves (the toggle, the twelve listener settings, the DNS Name and the DDR settings), the DNS Reply Logging preference in the DNSBL section and the Resolver address settings, in one `write_config()`; only after that write succeeds does it run `pfb_dns_listen_vips_apply()` (Resolver VIPs and their advertisements), so config.xml always holds what the page reports: an apply write that fails leaves the settings saved, and the quarter-hour maintenance (`pfb_dns_listen_vips_upkeep()`) or the next save retries it. pfB-DNS is a service apart from the Update (issue #4798): after the write the save re-reads `pfb_global()` and runs `pfb_dns_proxy_ensure_running()` while pfB-DNS serves (rc script, certificate file, Core told, its reconfigure awaited and the startup notice filed), else writes the rc script (`pfb_core_service()`) and tells Core. A save that changes a setting an Update applies (`pfb_dns_update_settings()`: the pfB-DNS switch, which DNSBL, the Unbound integration, the DNS-redirect NAT rules and the DoT/DoQ block rules follow; the mode, the plain DNS interfaces and the Resolver VIP settings `pfb_dns_redirect_target6()` reads; the Protected interfaces; or a synced setting the apply sends to the HA peers, see "Other entry points") marks the change pending. Only a change of the switch also starts the apply Update, with `pfb_apply_update_start()`, as the General page's save does, and renders its message when Core did not start it (the change stays pending; "What waits for an Update" below). Any other save marks nothing pending. Every pfBlockerNG writer of config.xml (that save, the DNSBL page's save, the wizard's reset, the registration a removal's recovery writes, Core's settings adapter and the background writers) does what pfSense's own pages do (issue #5330): it changes the copy its process read at start and calls `write_config()`, which writes that whole copy back. It takes no lock of its own, makes no fresh read before writing and does not retry, so the last writer wins, with the whole file: a write another process makes between this one's read and its write is replaced by this copy. A GUI save reads config.xml when its own request starts, so it keeps a change made while the form was open to a setting the form does not submit. The settings the form submits take the posted values, so a change another session made to one of them while this form was open is replaced. A write that config.xml does not take (pfSense's `write_config()` answers FALSE when it refuses one and -1 when it did not write) makes `pfb_dns_config_write_failed()` read the process's copy of the configuration again (`config-gateway.md`), so nothing that reads it takes the change for made; a page reports it as an input error and a background writer logs it. The wizard's reset deletes the package files only after its write (issue #3558), and a write that fails stops it before it clears the lists (#4818). Pinned by `DnsSettingsSaveTest`, `DnsblSettingsSaveTest` and `ConfigWritesTakeNoLockTest`.
+The one **Save DNS Settings** save on **DNS > General** (issue #3856) writes the pfB-DNS leaves (the toggle, the twelve listener settings, the DNS Name and the DDR settings), the DNS Reply Logging preference in the DNSBL section and the Resolver address settings, in one `write_config()`; only after that write succeeds does it run `pfb_dns_listen_vips_apply()` (Resolver VIPs and their advertisements), so config.xml always holds what the page reports: an apply write that fails leaves the settings saved, and the quarter-hour maintenance (`pfb_dns_listen_vips_upkeep()`) or the next save retries it. pfB-DNS is a service apart from the Update (issue #4798): after the write the save re-reads `pfb_global()` and runs `pfb_dns_proxy_ensure_running()` while pfB-DNS serves (rc script, certificate file, Core told, its reconfigure awaited and the startup notice filed), else writes the rc script (`pfb_core_service()`) and tells Core. A save that changes a setting an Update applies (`pfb_dns_update_settings()`: the pfB-DNS switch, which DNSBL, the Unbound integration, the DNS-redirect NAT rules and the DoT/DoQ block rules follow; the mode, the plain DNS interfaces and the Resolver VIP settings `pfb_dns_redirect_target6()` reads; the Protected Interfaces; or a synced setting the apply sends to the HA peers, see "Other entry points") marks the change pending. Only a change of the switch also starts the apply Update, with `pfb_apply_update_start()`, as the General page's save does, and renders its message when Core did not start it (the change stays pending; "What waits for an Update" below). Any other save marks nothing pending. Every pfBlockerNG writer of config.xml (that save, the DNSBL page's save, the wizard's reset, the registration a removal's recovery writes, Core's settings adapter and the background writers) does what pfSense's own pages do (issue #5330): it changes the copy its process read at start and calls `write_config()`, which writes that whole copy back. It takes no lock of its own, makes no fresh read before writing and does not retry, so the last writer wins, with the whole file: a write another process makes between this one's read and its write is replaced by this copy. A GUI save reads config.xml when its own request starts, so it keeps a change made while the form was open to a setting the form does not submit. The settings the form submits take the posted values, so a change another session made to one of them while this form was open is replaced. A write that config.xml does not take (pfSense's `write_config()` answers FALSE when it refuses one and -1 when it did not write) makes `pfb_dns_config_write_failed()` read the process's copy of the configuration again (`config-gateway.md`), so nothing that reads it takes the change for made; a page reports it as an input error and a background writer logs it. The wizard's reset deletes the package files only after its write (issue #3558), and a write that fails stops it before it clears the lists (#4818). Pinned by `DnsSettingsSaveTest`, `DnsblSettingsSaveTest` and `ConfigWritesTakeNoLockTest`.
 
 pfB-DNS is a parent switch of DNSBL exactly as the pfBlockerNG enable is (issue #3770): `pfb_dnsbl_active()` is true only while the
 pfBlockerNG enable, the pfB-DNS enable and DNSBL are all on, and every site that gated on the enable together with DNSBL (the apply's
@@ -689,14 +689,14 @@ four interface selectors, including stored-token recovery; administrator-managed
 The opt-in `gen/pfb_dns_listen_vip_only` policy, off by default, restricts pfB-DNS's client-facing listeners to the selected Resolver VIPs,
 without interface fallback for a missing VIP or family. Internal loopback remains. Its DNS Name answers use the available VIP pair,
 including queries on loopback. The mode is dormant with pfB-DNS off and does not restrict standalone Unbound. While pfB-DNS is off,
-a save refuses only a VIP-only mode newly turned on and stores an already stored one with its VIP settings unchecked; every check runs again once pfB-DNS is on (#3856).
+a save refuses only a VIP-Only Mode newly turned on and stores an already stored one with its VIP settings unchecked; every check runs again once pfB-DNS is on (#3856).
 Activation checks only the basic pfB-DNS, Resolver-address and selected-family prerequisites. VIP-only is a listener policy,
 not certification of DHCP/RA advertisements: native defaults, pool/reservation overrides and custom DHCP configuration remain
 the administrator's responsibility. Existing Resolver VIP advertisement and ownership handling remain; custom DNS lists do not
 block activation. Clients still using non-VIP DNS addresses may lose plain DNS and DDR until DHCP renewal,
 RA DNS refresh or manual reconfiguration. An empty core DNS list is not necessarily silent.
 The DNS-list updater remains append-only in both listener modes: it preserves pre-existing interface DNS addresses and records
-only the VIPs it adds. Disabling VIP-only mode never removes those original addresses; disabling Resolver addresses removes only recorded VIPs.
+only the VIPs it adds. Disabling VIP-Only Mode never removes those original addresses; disabling Resolver Addresses removes only recorded VIPs.
 Static DNS can use DDR, but those clients must be reconfigured by their administrator. No leases are deleted.
 DNS redirection remains independent opt-in bypass prevention, not compatibility machinery, and is not enabled by this mode.
 DDR designates the receiving address where that address has bound encrypted listeners. Certificate warnings follow those sets and
@@ -1005,7 +1005,7 @@ collides), a DoT, DoH or DoQ
 group appears only while its toggle is on, its stored port is a whole number 1-65535 (else the group is left out with
 one warning), and the trusted entries (IPs or CIDRs without zero-padded prefixes, a bare
 address passed as a host prefix) are validated again when Core's configuration is derived, so a hand-edited `config.xml` cannot
-hand the gateway a value it rejects. The Save DNS settings save validates with `pfb_validate_dns_proxy_listeners_post()`
+hand the gateway a value it rejects. The Save DNS Settings save validates with `pfb_validate_dns_proxy_listeners_post()`
 (ports 1-65535, a non-empty list of offered entries (`all`, `lo0`, configured interfaces) for each of the DNS, DoT, DoH and DoQ
 interface lists, IP/CIDR entries, and an offered SSL/TLS Certificate (`cert_build_list('cert', 'IPsec')`, the Resolver's own
 list), required while DoT, DoH or DoQ is on). Pinned by
@@ -1013,7 +1013,7 @@ list), required while DoT, DoH or DoQ is on). Pinned by
 
 **DDR flags and the DNS Name (issues #3583, #3649, #3694).** The DDR section of the pfB-DNS settings on **DNS > General** has the toggle
 `dns_shared/pfb_dns_ddr`, included only in **All settings (legacy)** and excluded from **Policy and lists** and
-**Lists and global settings only (legacy)**, and the multi-select `dns/pfb_dns_ddr_doh_443_interfaces` ("Advertise DoH on port 443", node-local,
+**Lists and global settings only (legacy)**, and the multi-select `dns/pfb_dns_ddr_doh_443_interfaces` ("Advertise DoH on Port 443", node-local,
 never synced: it is drawn from the node's own DoH interface list). They are saved by the same save as the listener settings
 (`pfb_dns_proxy_listeners_stored()`; the toggle is on only for a posted `on`, the selection a deduplicated list that must be options of the
 posted DoH list, `pfb_dns_proxy_ddr_doh_443_options()`: those interfaces without Localhost and each Resolver VIP the operator chose, never
@@ -1030,9 +1030,9 @@ the DDR DoH 443 addresses (a selected Resolver VIP, and the addresses a selected
 them; each leaves the port out of that address's DDR DoH record; alone they add nothing, DDR being off) and the name answers for each address the gateway
 listens on (plain DNS plus each enabled encrypted group): by default an active Resolver VIP is answered
 with itself and the other family's VIP, and an ordinary address with its interface's IPv4/IPv6 pair. Unknown addresses and loopback
-have no entry in the default mode. VIP-only mode instead supplies the available VIP pair, including on internal loopback.
+have no entry in the default mode. VIP-Only Mode instead supplies the available VIP pair, including on internal loopback.
 For a known table entry, a missing requested family returns local NOERROR/NODATA with an SOA, never a public/upstream address.
-VIP-only mode retains explicit entries for internal loopback when all selected VIPs disappear; an empty whole table
+VIP-Only Mode retains explicit entries for internal loopback when all selected VIPs disappear; an empty whole table
 still means no locally owned Name entries. Unknown local addresses without an entry continue through the decider.
 No name produces no name or DDR configuration. Core applies a changed name, DDR toggle or answer table with the listeners, in its own process (issue #4303).
 Automatically created Resolver VIPs (`pfb_dns_listen_auto_vips()`: a family selected as `auto`) use only fixed standard endpoints
@@ -2169,7 +2169,7 @@ A floating rule matches on the interface a packet **enters**, so every floating 
 LAN never saw that traffic, and one left at `any` over-matches (a `from <alias>` rule on WAN also
 sees post-NAT egress). Interface (non-floating) rules carry no `direction` key: pfSense forces `in`.
 
-The opt-in **Apply outbound rules to firewall traffic** toggle (`ip/fw_self_outbound`, default off)
+The opt-in **Apply Outbound Rules to Firewall Traffic** toggle (`ip/fw_self_outbound`, default off)
 covers the firewall's own connections, which never enter an interface. Every outbound auto-rule
 (Deny/Permit/Match Outbound and the outbound leg of the Both actions) gets a twin,
 `<action> out quick on <each Inbound interface> from (self) to <alias>` (Match: no `quick`), always
@@ -2492,7 +2492,7 @@ Every Update is Core's (issue #3941, #3977): `StartUpdate` takes a `{trigger, sc
 
 **What waits for an Update (issue #6100, owner 2026-12-26).** A saved setting waits for an Update. Few take effect when saved:
 
-- how a service runs, which no Update builds: pfB-DNS's DoT, DoH, DoQ and DDR listeners, its Resolver addresses, DNS Name, certificate,
+- how a service runs, which no Update builds: pfB-DNS's DoT, DoH, DoQ and DDR listeners, its Resolver Addresses, DNS Name, certificate,
   limits, DNS servers, Transport, reply cache and decision cache size; DNSBL Control; the DNS Reply and other log settings; the SPOA switch
   with its alias filter;
 - CrowdSec, which is independent of Updates: its save applies it, marks nothing pending, and with a manual XMLRPC sync of scope `policy`
@@ -2533,7 +2533,7 @@ of config.xml's in memory and takes them out again before anything is written, s
 keeps every setting the user saved. A change saved meanwhile stays stored and pending, for the next Update. A new
 setting that the apply reads belongs in the export. These follow config.xml as it is now:
 
-- what takes effect without an Update: whether pfB-DNS runs, its Resolver addresses (the IPv6 target of the DNS redirect), the Resolver
+- what takes effect without an Update: whether pfB-DNS runs, its Resolver Addresses (the IPv6 target of the DNS redirect), the Resolver
   integration and the SPOA switch. The DNS redirect and DoT/DoQ rules need the pfBlockerNG, pfB-DNS and DNSBL switches on at the
   start and now, so an Update that writes them (any scope but `ip`) leaves none for a switch turned off meanwhile;
 - the addresses Kill States spares (the Exempt groups and the Permit groups' Custom Lists: the export holds no list text), the
@@ -2648,8 +2648,8 @@ alone, or stores a setting for the next Update:
   to the HA peers (manual mode, scope `policy` or `all`), a policy-synced one marks the change pending
   (`pfb_general_apply_settings()`, issue #4800).
 - The DNS > General save applies how pfB-DNS runs itself (issue #4798) and marks the change pending when it changes a setting that
-  waits (`pfb_dns_update_settings()`: Mode, the plain DNS interfaces, Protected interfaces, and for the redirect's IPv6 target the
-  Resolver addresses switch, the IPv6 VIP and VIP-only mode) or one the apply sends to the HA peers: in manual
+  waits (`pfb_dns_update_settings()`: Mode, the plain DNS interfaces, Protected Interfaces, and for the redirect's IPv6 target the
+  Resolver Addresses switch, the IPv6 VIP and VIP-Only Mode) or one the apply sends to the HA peers: in manual
   mode, the Resolver VIP settings (`PFB_DNS_POLICY_FIELDS`) with scope `policy` or `all`, and the shared DoT, DoH, DoQ and DDR
   settings (`PFB_DNS_SHARED_FIELDS`) with scope `all`.
 - The DNSBL page's save and the Alerts page's settings edits (entries of Exempt groups and Custom Lists, TLD Exclusion
@@ -2830,11 +2830,11 @@ or when it ends, if an Update runs).
 ### Operator surface — the Update page & the knobs
 
 The **Update page** (`www/pfblockerng/pfblockerng_update.php`) starts and views the one Update through Core (issue #3941): an explicit
-**Run Scope** selector (`pfb_scope`: ip/dnsbl/both), a **Process Again** checkbox (`pfb_force_parse`) and a **Force download** radio group
+**Run Scope** selector (`pfb_scope`: ip/dnsbl/both), a **Process Again** checkbox (`pfb_force_parse`) and a **Force Download** radio group
 (`pfb_force_download`: none/scheduled/feeds/all) feeding one **Run now**, which is `StartUpdate {trigger: manual, scope, forceParse,
 forceDownload}` (`pfb_update_start()`, issue #5906). An Update already running is Core's `conflict`: the page says "An Update is running."
 and views it. With nothing forced, the Update is a plain detector-respecting one. **Process Again** parses every list again, a cached one
-without downloading it. **Force download** downloads unconditionally, whether a feed is due or not: **Scheduled feeds** leaves out a feed
+without downloading it. **Force Download** downloads unconditionally, whether a feed is due or not: **Scheduled feeds** leaves out a feed
 that has a saved download and is on **Download once** or has its Update Frequency on Never; **All feeds** takes those too (issue #5857), and **Process Again** parses them from their saved download; **All
 downloadable data** also takes the MaxMind, ASN, TOP1M and Blacklist data of the scope. A
 downloaded feed whose body is unchanged is not parsed again unless **Process Again** is on as well, it has a list script, or a setting that its parse reads changed. The log is polled, not streamed: the client calls

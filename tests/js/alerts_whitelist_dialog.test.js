@@ -120,7 +120,7 @@ test('TLD dialog on a fresh page is labelled and whitelists the domain', () => {
 	assert.deepEqual(page.submits, [], 'nothing is submitted before the description step is answered');
 
 	const described = page.press('2. Whitelist');
-	assert.equal(described.opts.title, 'Whitelist description:');
+	assert.equal(described.opts.title, 'Whitelist Description:');
 	page.press('No');
 
 	assert.equal(page.submits.length, 1);
@@ -208,10 +208,10 @@ test('opening a dialog stops the automatic refresh that the browser has schedule
 // Issue #6441: an IP address added to a Permit alias is whitelisted, not blocked.
 test('the description of a whitelisted IP address is a Whitelist description', () => {
 	const page = loadPage();
-	assert.equal(page.describe('ip').opts.title, 'Whitelist description:');
+	assert.equal(page.describe('ip').opts.title, 'Whitelist Description:');
 	assert.equal(pageTexts(SOURCE).describe.ip.prompt, 'Please enter Whitelist description');
-	assert.equal(page.describe('exempt').opts.title, 'Exempt description:');
-	assert.equal(page.describe('customlist').opts.title, 'Block description:');
+	assert.equal(page.describe('exempt').opts.title, 'Exempt Description:');
+	assert.equal(page.describe('customlist').opts.title, 'Block Description:');
 });
 
 for (const [who, policy, list] of [['Group Policy Kids', 'kids', ['DNSBL_K:K', 'DNSBL_K:+']], ['Everyone', 'everyone', ['DNSBL_W:W', 'DNSBL_W:+']]]) {

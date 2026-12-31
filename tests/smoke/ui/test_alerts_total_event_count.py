@@ -2,7 +2,7 @@
 count (issue #1261: ``$alert_log_total_count`` moves from ``exec("grep -c ^
 ... 2>&1")`` to ``pfb_count_lines()``).
 
-``pfblockerng_alerts.php?view=dnsbl_stat`` renders ``Total event(s): [ N ]``
+``pfblockerng_alerts.php?view=dnsbl_stat`` renders ``Total Event(s): [ N ]``
 from ``$alert_stats['count'][$alert_view]`` (pfblockerng_alerts.php:4860),
 fed by the exec()-replaced line at :1829/1831. This module seeds ``dnsbl.log``
 with an EXACT, controlled line count (never appended to an unknown baseline,
@@ -79,7 +79,7 @@ def _write_log(vm: SmokeVM, content: str) -> None:
 
 
 def test_alerts_total_event_count_matches_exact_seeded_line_count(webui: WebUI, _dnsbl_log_backup: SmokeVM) -> None:
-    """The displayed "Total event(s): [ N ]" is the EXACT line count, including a dangling final line.
+    """The displayed "Total Event(s): [ N ]" is the EXACT line count, including a dangling final line.
 
     Scenario: three newline-terminated rows.
       Given dnsbl.log holds exactly 3 complete rows,
@@ -114,7 +114,7 @@ def test_alerts_total_event_count_matches_exact_seeded_line_count(webui: WebUI, 
 
 
 def test_alerts_total_event_count_is_zero_when_log_absent(webui: WebUI, _dnsbl_log_backup: SmokeVM) -> None:
-    """A missing dnsbl.log renders "Total event(s): [ 0 ]", never a PHP warning or a wrong number.
+    """A missing dnsbl.log renders "Total Event(s): [ 0 ]", never a PHP warning or a wrong number.
 
     Given dnsbl.log does not exist (the fixture removed it),
     When  GET the DNSBL Block Stats view,

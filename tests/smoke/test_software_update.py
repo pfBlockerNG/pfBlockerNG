@@ -142,7 +142,7 @@ SOFTWARE_PANEL_MARKER = "pfb-software-panel"
 
 # The single "Check for new versions" boolean the page writes + the orchestrator reads. It
 # gates the BACKGROUND (cron) check + notifications equally on every channel (default ENABLED);
-# a manual "Check now" (force) always runs. Persisted as 'on'/'off' ('off' = the user opting
+# a manual "Check Now" (force) always runs. Persisted as 'on'/'off' ('off' = the user opting
 # out; unset reads as enabled).
 SOFTWARE_CHECK_PATH = "installedpackages/pfblockerng/config/0/pfb_software_check"
 
@@ -491,7 +491,7 @@ def test_file_notice_is_idempotent_per_version(repo_vm: SmokeVM) -> None:
 @pytest.mark.timeout(600)  # forge 2 builds + install lower + a real pkg upgrade transition > the 30s cap.
 def test_same_channel_upgrade_advances_from_our_repo(repo_vm: SmokeVM, tmp_path: Path) -> None:
     """KILL-GATE §1 premise 3 (GO-or-DEGRADE): a same-channel ``pkg upgrade <ourpkg>`` advances
-    the installed version from OUR repo — the "Update now" path the Software page will wrap.
+    the installed version from OUR repo — the "Update Now" path the Software page will wrap.
 
     This re-confirms ADR-17 Phase-5's in-repo upgrade precedence for THIS package name combined
     with the ADR-19 read step, on one image. DEGRADE (not REJECT) to a documented CLI step if an
@@ -928,7 +928,7 @@ def test_software_positive_journey_on_our_repo_install(repo_vm: SmokeVM, tmp_pat
 
 @pytest.mark.timeout(600)
 def test_software_check_picks_newest_retained_catalog_version(repo_vm: SmokeVM, tmp_path: Path) -> None:
-    """issue #2379: Check now stores the newest rquery version, not ``$out[0]``.
+    """issue #2379: Check Now stores the newest rquery version, not ``$out[0]``.
 
     Channel catalogues retain older builds. Stable's live shape is ``3.3.0`` then
     ``3.3.2``. The shipped picker must take the newest line via ``pkg_version_compare()``.

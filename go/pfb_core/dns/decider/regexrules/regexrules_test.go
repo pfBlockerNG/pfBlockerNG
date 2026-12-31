@@ -89,7 +89,7 @@ func TestCheckReportsEachRefusedLine(t *testing.T) {
 		t.Fatalf("Check = %v, %v; want a refusal", ok, err)
 	}
 	want := "line 4: '^(?=x)y$': RE2 refuses it: error parsing regexp: invalid or unsupported Perl syntax: `(?=`\n" +
-		"line 6: '" + rep("a", 32) + "' ... (201 chars): over the 200-character length cap (\"Limit regex length to 200 characters\")\n"
+		"line 6: '" + rep("a", 32) + "' ... (201 chars): over the 200-character length cap (\"Limit Regex Length to 200 Characters\")\n"
 	if out.String() != want {
 		t.Fatalf("Check wrote\n%s\nwant\n%s", out.String(), want)
 	}

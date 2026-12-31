@@ -6,7 +6,7 @@ use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\TestCase;
 
 /**
- * issue #4410: an encrypted System transport leaves out the servers learned from DHCP, PPP or OpenVPN (Core forwards to none of
+ * issue #4410: an encrypted System Transport leaves out the servers learned from DHCP, PPP or OpenVPN (Core forwards to none of
  * them), so with only learned servers Standalone mode has none to forward to: the save refuses it, and the package does not count on
  * Core serving it.
  */
@@ -43,7 +43,7 @@ final class PfbDnsEncryptedLearnedServersTest extends TestCase
 		$this->assertTrue(pfb_dns_proxy_standalone_serves(), 'before: Core serves Standalone over Normal');
 
 		foreach (['auto', 'doq', 'doh', 'dot'] as $transport) {
-			// When the System transport is encrypted: the learned server is left out, so there is none to forward to
+			// When the System Transport is encrypted: the learned server is left out, so there is none to forward to
 			$this->assertCount(1, pfb_validate_dns_forwarding_post(['pfb_dns_transport' => $transport] + self::POST), "a save with {$transport}");
 			PfbConfig::write('dns/pfb_dns_transport', $transport);
 			$this->assertFalse(pfb_dns_proxy_standalone_serves(), "Core does not serve Standalone with {$transport} stored");

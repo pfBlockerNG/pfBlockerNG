@@ -88,7 +88,7 @@ final class DnsProxyDdrDoh443AutoVipSelectionTest extends TestCase
 	{
 		$post = $this->post(['_vipauto4']);
 		$this->assertSame(
-			['Advertise DoH on port 443: Invalid selection: _vipauto4'],
+			['Advertise DoH on Port 443: Invalid selection: _vipauto4'],
 			pfb_validate_dns_proxy_listeners_post($post, ['lan', '_vipauto4', '_vipuser6'], [])
 		);
 	}

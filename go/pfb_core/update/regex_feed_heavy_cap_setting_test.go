@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// The warning counts the rules the decider serves, under the length cap when "Limit regex length to 200 characters" is
+// The warning counts the rules the decider serves, under the length cap when "Limit Regex Length to 200 Characters" is
 // on: a feed of 1,001 rules of more than 200 characters (and few instructions, within the feed's ceiling) is warned of
 // with the cap off, and not with it on, which serves none of them.
 func TestTheRegexCostWarningFollowsTheLengthCapSetting(t *testing.T) {

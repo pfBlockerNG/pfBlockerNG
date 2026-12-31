@@ -521,7 +521,7 @@ final class CoreSettingsBackendTest extends TestCase
 
 		// Then the metrics error is the refusal, and the other field was not written either
 		$this->assertSame('unavailable', $reply['error']['code']);
-		$this->assertStringContainsString('Client IP metrics could not be changed', $reply['error']['message']);
+		$this->assertStringContainsString('Client IP Metrics could not be changed', $reply['error']['message']);
 		$this->assertNothingWritten($before, 'a failed privacy step');
 	}
 

@@ -65,8 +65,8 @@ Open **Firewall > pfBlockerNG > IP > CrowdSec > Settings**.
 | --- | --- | --- |
 | **CrowdSec** (Enable) | off | Turns the bouncer on. |
 | **Remote LAPI URL** | empty | The LAPI's address, for example `http://192.0.2.10:8080`. It must start with `http://` or `https://`, name a host, and carry no user name, password, query or fragment. Required when the bouncer is enabled. |
-| **Bouncer API key** | empty | The key from `cscli bouncers add`. Required when the bouncer is enabled. Up to 256 printable ASCII characters, without spaces. |
-| **Log level** | `info` | The lowest level the bouncer logs: `debug`, `info`, `warning` or `error`. See [Logs](#logs). |
+| **Bouncer API Key** | empty | The key from `cscli bouncers add`. Required when the bouncer is enabled. Up to 256 printable ASCII characters, without spaces. |
+| **Log Level** | `info` | The lowest level the bouncer logs: `debug`, `info`, `warning` or `error`. See [Logs](#logs). |
 
 The key is never shown again after you save it, and it is never written to a log, page, status or metrics file.
 When a key is stored, the field says so; leave it empty on a later save to keep the stored key, or enter a new one to
@@ -80,12 +80,12 @@ point at the LAPI itself.
 
 | Setting | Default | Description |
 | --- | --- | --- |
-| **All interfaces** | on | Applies the rules on every interface. |
-| **Interface(s)** | none | The interfaces the rules apply on when **All interfaces** is off. Select at least one. |
-| **Log blocked packets** | off | Adds `log` to the rules, so dropped packets appear in the firewall log. |
+| **All Interfaces** | on | Applies the rules on every interface. |
+| **Interface(s)** | none | The interfaces the rules apply on when **All Interfaces** is off. Select at least one. |
+| **Log Blocked Packets** | off | Adds `log` to the rules, so dropped packets appear in the firewall log. |
 | **Tag** | empty | An optional pf tag added to the rules: up to 63 letters, digits, `_` or `-`. |
-| **IPv4 rules** | on | Generates the IPv4 rules. |
-| **IPv6 rules** | on | Generates the IPv6 rules. |
+| **IPv4 Rules** | on | Generates the IPv4 rules. |
+| **IPv6 Rules** | on | Generates the IPv6 rules. |
 
 Click **Save**. The change takes effect at once: the bouncer starts, restarts or stops, and the filter is reloaded when
 the bouncer was turned on or off or a rule setting changed.
@@ -117,9 +117,9 @@ The rules drop packets silently (`block drop`) and use `quick`, so no later rule
 - The rules do not appear under **Firewall > Rules**; pfSense adds them when it loads its ruleset. To see them, use
   **Diagnostics > Command Prompt** with `pfctl -sr | grep CrowdSec`.
 - The trackers are fixed and never change across reloads or upgrades. pfSense's firewall log shows the tracker and the
-  rule name, so with **Log blocked packets** on, **Status > System Logs > Firewall** names the CrowdSec rule that dropped
+  rule name, so with **Log Blocked Packets** on, **Status > System Logs > Firewall** names the CrowdSec rule that dropped
   each packet.
-- With **All interfaces** off, the rules apply only on the selected interfaces. A family for which none of the selected
+- With **All Interfaces** off, the rules apply only on the selected interfaces. A family for which none of the selected
   interfaces exists gets no rules.
 - The tables are not pfSense aliases and do not appear under **Firewall > Aliases**. They hold only what the bouncer puts
   in them, and turning the bouncer off empties them, as does Core starting with it off. Stopping or restarting Core
@@ -141,9 +141,9 @@ it loads.
   and when it last published its status. **(stale)** next to that time means the bouncer has not published its status
   for more than three pull intervals: it is stuck. **Stopped** means pfBlockerNG Core runs no bouncer (it could not
   start; Core tries again every 30 seconds) or Core does not answer.
-- **LAPI**: the LAPI URL (never the key), the last successful pull, the last failed pull (**Last error**) with its time
+- **LAPI**: the LAPI URL (never the key), the last successful pull, the last failed pull (**Last Error**) with its time
   and error, and the number of LAPI requests and failed requests since the bouncer started. A failed usage report
-  counts as a failed request, but shows only in the log, not under **Last error**.
+  counts as a failed request, but shows only in the log, not under **Last Error**.
 - **Decisions**: the number of banned values (addresses and ranges) per address family and per origin, with a total
   per family. Origins are reported by the LAPI as they are, for example `crowdsec` (the engine's own scenarios), `cscli`
   (added by hand), `cscli-import`, `CAPI` (the community blocklist), `lists` (blocklists subscribed through the CrowdSec
@@ -165,7 +165,7 @@ Status subtab, and each packet count to the table's drops in **Reports > Alerts*
 
 ### Alerts and Reports
 
-With **Log blocked packets** on, each drop by a CrowdSec rule is listed in **Firewall > pfBlockerNG > Reports > Alerts**
+With **Log Blocked Packets** on, each drop by a CrowdSec rule is listed in **Firewall > pfBlockerNG > Reports > Alerts**
 (the Block table and the Unified view), counted in the IP statistics, and sent with the remote syslog events:
 
 - The alias is the table, `crowdsec_v4` or `crowdsec_v6`. The rule column shows the rule's tracker; hover over it for
@@ -200,7 +200,7 @@ The bouncer writes to the system log with the tag `pfb_crowdsec`. Each of its li
 and is sent at the matching syslog severity: `debug`, `info`, `warning` or `err`. When the bouncer cannot start, or
 stops, pfBlockerNG Core says so in its own log, once per reason: `CrowdSec: the bouncer could not start, and is tried again
 every 30s: ...`, or `CrowdSec: the bouncer's settings are refused, and it stays off until they change: ...`. The bouncer's
-**Log level** decides which lines it sends; pfSense then decides which of them it keeps.
+**Log Level** decides which lines it sends; pfSense then decides which of them it keeps.
 
 pfSense keeps only lines at or above **Default Log Level** under **Status > System Logs > Settings**. On pfSense CE 2.9
 and pfSense Plus, **Default** means `notice`, so only `warning` and error lines from the bouncer reach the system
@@ -210,7 +210,7 @@ system log keeps `info` and above.
 
 ## Metrics
 
-pfBlockerNG's metrics export (**Firewall > pfBlockerNG > General**, **Metrics export**) publishes Prometheus metrics
+pfBlockerNG's metrics export (**Firewall > pfBlockerNG > General**, **Metrics Export**) publishes Prometheus metrics
 through the node_exporter package's textfile collector, in `/var/tmp/node_exporter/pfblockerng.prom`. While the bouncer
 should run, the file includes these families:
 
@@ -250,9 +250,9 @@ per firewall). The firewall sends its key only to the engine: XMLRPC sync never 
 With the **Sync** tab's scope set to **Policy and lists (local settings stay local)**, XMLRPC sync copies these
 CrowdSec settings to the peers:
 
-- synced: **CrowdSec** (Enable), **Remote LAPI URL**, **Log blocked packets**, **Tag**, **IPv4 rules**, **IPv6 rules**,
-  **AppSec Engine URL**, **AppSec Failure Action**, **Captcha provider**, **Captcha site key**;
-- kept on each firewall: **Bouncer API key**, **Captcha secret**, **Log level**, **All interfaces**, **Interface(s)**, **AppSec Timeout**, and the
+- synced: **CrowdSec** (Enable), **Remote LAPI URL**, **Log Blocked Packets**, **Tag**, **IPv4 Rules**, **IPv6 Rules**,
+  **AppSec Engine URL**, **AppSec Failure Action**, **Captcha Provider**, **Captcha Site Key**;
+- kept on each firewall: **Bouncer API Key**, **Captcha Secret**, **Log Level**, **All Interfaces**, **Interface(s)**, **AppSec Timeout**, and the
   **HAProxy SPOA** switch and listen address of the IP page.
 
 The HAProxy snippets are not synced either. After a change that the help of the AppSec settings names, copy them again on
@@ -337,7 +337,7 @@ The official package keeps its rules on its own, now empty, tables while it is i
 
 ## Troubleshooting
 
-Start with the Status subtab: the service state, the **Last error** in the LAPI panel, and the **Log** panel. The
+Start with the Status subtab: the service state, the **Last Error** in the LAPI panel, and the **Log** panel. The
 Status subtab's log shows only what pfSense keeps (see [Logs](#logs)); errors are always kept.
 
 | Symptom | Cause and fix |
@@ -346,12 +346,12 @@ Status subtab's log shows only what pfSense keeps (see [Logs](#logs)); errors ar
 | **Not running: CrowdSec is disabled** | Enable **CrowdSec** on the Settings subtab. On an HA peer, the enable may have been synced off. |
 | **Not running: no bouncer API key is stored on this node** | Enter this firewall's own key. Keys are never synced. |
 | **Stopped** | The **Log** panel (`not started: ...`) names the reason, for example a URL the bouncer refuses. Core tries again every 30 seconds; after a refused URL it waits for the Settings to change, and the tables are emptied meanwhile. If Core itself is not running, start **pfBlockerNG service** (`pfb_core`) under **Status > Services**. |
-| Last error `GET /v1/decisions/stream: HTTP 403 Forbidden: {"message":"access forbidden"}` (in the log, after `LAPI pull failed:`) | The LAPI does not accept the key: it was mistyped, or the bouncer was deleted on the engine. Create a new key with `cscli bouncers add` and save it. |
-| Last error with `connection refused`, `no such host`, `i/o timeout` or `Client.Timeout exceeded` | pfSense cannot reach the LAPI. Check the URL, that the LAPI listens on an address pfSense can reach, and the firewalls between them. |
-| Last error with `x509:` or `tls:` | The LAPI's certificate is not trusted by pfSense, or does not match the host name in the URL. |
-| Last error `HTTP 404` | The URL points at the wrong service or path. Use the LAPI's base URL, for example `http://192.0.2.10:8080`, without `/v1/...`. |
-| Last error `HTTP 301` or `HTTP 302` | The URL redirects. The bouncer does not follow redirects; use the address the redirect points to. |
-| **(stale)** next to **Last updated** | The bouncer is stuck. Restart **pfBlockerNG service** (`pfb_core`) under **Status > Services** (its tables stay enforced meanwhile) and check the log. |
+| Last Error `GET /v1/decisions/stream: HTTP 403 Forbidden: {"message":"access forbidden"}` (in the log, after `LAPI pull failed:`) | The LAPI does not accept the key: it was mistyped, or the bouncer was deleted on the engine. Create a new key with `cscli bouncers add` and save it. |
+| Last Error with `connection refused`, `no such host`, `i/o timeout` or `Client.Timeout exceeded` | pfSense cannot reach the LAPI. Check the URL, that the LAPI listens on an address pfSense can reach, and the firewalls between them. |
+| Last Error with `x509:` or `tls:` | The LAPI's certificate is not trusted by pfSense, or does not match the host name in the URL. |
+| Last Error `HTTP 404` | The URL points at the wrong service or path. Use the LAPI's base URL, for example `http://192.0.2.10:8080`, without `/v1/...`. |
+| Last Error `HTTP 301` or `HTTP 302` | The URL redirects. The bouncer does not follow redirects; use the address the redirect points to. |
+| **(stale)** next to **Last Updated** | The bouncer is stuck. Restart **pfBlockerNG service** (`pfb_core`) under **Status > Services** (its tables stay enforced meanwhile) and check the log. |
 | **The table does not exist** | The bouncer is not running, or has not finished starting. |
 | Tables are filled, but traffic passes | Check that the rules exist (`pfctl -sr \| grep CrowdSec`), that the right interfaces are selected, and that the address family's rules are enabled. |
 | The log shows only warnings and errors | pfSense's system log level filters the rest; see [Logs](#logs). |

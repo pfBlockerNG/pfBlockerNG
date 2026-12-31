@@ -229,8 +229,8 @@ final class PfbDnsPageWiringTest extends TestCase
 
 		// Given the select that replaced the two per-family checkboxes (issue #3694): its options are the options function's, on the DoH list of the form
 		$this->assertSame(1, preg_match('/\$options_ddr_doh_443 = pfb_dns_proxy_ddr_doh_443_options\(\$pconfig\[\'pfb_dns_doh_interface\'\] \?\? array\(\)\);/', $page), 'the options come from the options function, on the DoH list as posted');
-		$this->assertSame(1, preg_match('/new Form_Select\(\s*\'pfb_dns_ddr_doh_443_interfaces\',\s*\'Advertise DoH on port 443\',\s*\$pconfig\[\'pfb_dns_ddr_doh_443_interfaces\'\] \?\? \[\],\s*\$options_ddr_doh_443,\s*TRUE\s*\)\)([^;]*);/', $page, $select, PREG_OFFSET_CAPTURE), 'a multiple Form_Select of those options');
-		$this->assertStringContainsString("setAttribute('aria-label', 'Advertise DoH on port 443')", $select[1][0] ?? '', 'named for assistive technology, as the interface lists are');
+		$this->assertSame(1, preg_match('/new Form_Select\(\s*\'pfb_dns_ddr_doh_443_interfaces\',\s*\'Advertise DoH on Port 443\',\s*\$pconfig\[\'pfb_dns_ddr_doh_443_interfaces\'\] \?\? \[\],\s*\$options_ddr_doh_443,\s*TRUE\s*\)\)([^;]*);/', $page, $select, PREG_OFFSET_CAPTURE), 'a multiple Form_Select of those options');
+		$this->assertStringContainsString("setAttribute('aria-label', 'Advertise DoH on Port 443')", $select[1][0] ?? '', 'named for assistive technology, as the interface lists are');
 		$this->assertSame(1, preg_match('/new Form_Checkbox\(\s*\'pfb_dns_ddr\',/', $page, $ddr, PREG_OFFSET_CAPTURE), 'the DDR checkbox');
 		$this->assertGreaterThan($ddr[0][1], $select[0][1] ?? 0, 'the select is below the DDR checkbox');
 

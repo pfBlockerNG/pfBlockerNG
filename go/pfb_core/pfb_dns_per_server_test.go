@@ -8,12 +8,12 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
 )
 
-// systemTransports is how the System transport setting names each option, and the transport the forwarder asks over.
+// systemTransports is how the System Transport setting names each option, and the transport the forwarder asks over.
 var systemTransports = map[string]forward.Transport{
 	"normal": forward.UDP, "auto": forward.Transport("auto"), "doq": forward.DoQ, "doh": forward.Transport("doh"), "dot": forward.DoT,
 }
 
-// Scenario (#4410): the System transport, one of five, applies to the System servers and to the public resolvers of the Unbound
+// Scenario (#4410): the System Transport, one of five, applies to the System servers and to the public resolvers of the Unbound
 // fallback chain alike; an encrypted one asks the public resolvers under the name their certificates carry, Normal in plain DNS.
 // A domain override keeps the transport the DNS Resolver gives it.
 func TestTheSystemTransportAppliesToTheSystemServersAndThePublicFallback(t *testing.T) {
@@ -64,7 +64,7 @@ func TestEachCustomServerRowIsAskedOverItsOwnTransport(t *testing.T) {
 	}
 }
 
-// Scenario (#4410): while the System transport is encrypted, the servers learned from DHCP, PPP or OpenVPN (no TLS name) are left
+// Scenario (#4410): while the System Transport is encrypted, the servers learned from DHCP, PPP or OpenVPN (no TLS name) are left
 // out; with Normal they are kept when the DNS server list may be overridden.
 func TestAnEncryptedSystemTransportLeavesOutTheLearnedServers(t *testing.T) {
 	f := factsOf(t, lanFacts)

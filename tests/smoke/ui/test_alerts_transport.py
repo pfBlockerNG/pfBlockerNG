@@ -96,7 +96,7 @@ def test_transport_columns_filter_and_reset(smoke_vm: helpers.SmokeVM, webui: We
             for suffix in ("listenerip", "listenerinterface"):
                 assert f'name="filterlogentries_{prefix}{suffix}"' in response.text
             assert ">Receiving IP</th>" in response.text
-            assert ">Receiving interface</th>" in response.text
+            assert ">Receiving Interface</th>" in response.text
             for name, value in zip(tokens[reply], ("TCP", "UDP", "DoT", "DoH", "DoQ", "—"), strict=True):
                 rendered = row_containing(response.text, name)
                 assert f"<td>{value}</td>" in rendered, (view, name, value, rendered)

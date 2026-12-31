@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 /**
  * Child process for DnsSettingsSaveTest, DnsblSaveWithPfbDnsOffTest and DnsGeneralPfbDnsFoldTest: executes the real POST save of
- * DNS > General (issue #3856: ONE form, ONE "Save DNS settings" button carrying the pfB-DNS settings and the DNS General ones) over the
+ * DNS > General (issue #3856: ONE form, ONE "Save DNS Settings" button carrying the pfB-DNS settings and the DNS General ones) over the
  * PHPUnit doubles. The page cannot be included
  * whole (it renders and exits), so its save code is extracted from the shipped pfblockerng_dns_general.php: the whole POST region, from
  * `$input_errors = array();` to `$pgtitle =` (the handler, its gate and validation included). argv: scenario name, result file, case.
@@ -144,7 +144,7 @@ $options_zta_interfaces = ['lan' => 'LAN', 'opt1' => 'GUEST'];
 $options_dns_listen_vip4 = $options_dns_listen_vip6 = ['none' => '', 'auto' => 'Create VIP automatically'];
 $options_dns_listen_interface = ['lo0' => 'Localhost'];
 $_POST = [
-	'save' => 'Save DNS settings',
+	'save' => 'Save DNS Settings',
 	// the pfB-DNS settings: pfB-DNS On, DoT, DoH and DDR on, DoQ off
 	'pfb_dns' => 'on', 'pfb_dns_interface' => ['lo0'], 'pfb_dns_sslcertref' => 'cert1', 'pfb_dns_name' => 'fw.example.lan',
 	'pfb_dns_dot' => 'on', 'pfb_dns_dot_port' => '853', 'pfb_dns_dot_port6' => '', 'pfb_dns_dot_interface' => ['lo0'],
@@ -158,7 +158,7 @@ $_POST = [
 	'pfb_dns_max_udp_queries' => '512', 'pfb_dns_max_tcp_queries' => '512', 'pfb_dns_max_doh_doq_queries' => '512',
 	'pfb_dns_max_tcp_conns' => '128', 'pfb_dns_max_doh_conns' => '128', 'pfb_dns_max_doq_conns' => '128',
 	'pfb_dns_max_conn_queries' => '32', 'pfb_dns_idle_timeout' => '30',
-	// the DNS General settings: DNS Reply Logging unticked, no Resolver addresses
+	// the DNS General settings: DNS Reply Logging unticked, no Resolver Addresses
 	'pfb_dns_listen_vip4' => 'none', 'pfb_dns_listen_vip6' => 'none', 'pfb_dns_listen_interface' => 'lo0',
 ];
 foreach ($case['post'] ?? [] as $field => $value) {

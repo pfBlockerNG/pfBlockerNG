@@ -196,7 +196,7 @@ def test_log_settings_grouped_layout(
     """Log Settings section renders with aligned per-category grouped rows in the live DOM.
 
     Scenario: Log Settings grouped into aligned per-log rows with category headers (issue #489),
-      each row exposing the two per-log caps -- Max lines and Max days. (The Max-days column
+      each row exposing the two per-log caps -- Max Lines and Max Days. (The Max-days column
       replaced the earlier scheduled-reset controls, so the columns are no longer the retired
       "Schedule"/"Keep lines" pair -- ADR-60.)
       Background: pfBlockerNG deployed; General page authenticated and settled.
@@ -205,7 +205,7 @@ def test_log_settings_grouped_layout(
 
     When the DOM is inspected for the grouped-column structure,
 
-    Then the two column-header texts are visible on the page ("Max lines", "Max days") --
+    Then the two column-header texts are visible on the page ("Max Lines", "Max Days") --
       emitted once by the ``.pfb-logcolhdr`` row, not once per category;
     And the ``log_max_log`` control is present and its enclosing ``.form-group`` left label
       (``col-sm-2.control-label``) shows the log name "pfBlockerNG" -- proving per-log rows
@@ -227,14 +227,14 @@ def test_log_settings_grouped_layout(
     _shot(page, screenshot_dir, "log_settings_grouped_layout")
 
     # Column headers live on the single .pfb-logcolhdr row, NOT the intro bullets (which also
-    # wrap "Max lines"/"Max days" in <strong>) and NOT the category dividers. One cell each.
+    # wrap "Max Lines"/"Max Days" in <strong>) and NOT the category dividers. One cell each.
     colhdr = page.locator(".pfb-logcolhdr")
     expect(colhdr).to_have_count(1, timeout=JS_TIMEOUT_MS)
-    for col_header in ("Max lines", "Max days"):
+    for col_header in ("Max Lines", "Max Days"):
         cells = colhdr.get_by_text(col_header, exact=True)
         expect(cells).to_have_count(1, timeout=JS_TIMEOUT_MS)
         expect(cells.first).to_be_visible(timeout=JS_TIMEOUT_MS)
-    expect(page.locator(".pfb-loghdr").get_by_text("Max lines", exact=True)).to_have_count(0)
+    expect(page.locator(".pfb-loghdr").get_by_text("Max Lines", exact=True)).to_have_count(0)
 
     # The log_max_log control's enclosing form-group carries the per-log label "pfBlockerNG".
     log_max_log = page.locator('select[name="log_max_log"]')
@@ -363,7 +363,7 @@ def test_nested_pass_timeout_section_and_save_roundtrip(
     smoke_vm: helpers.SmokeVM,
     screenshot_dir: Path,
 ) -> None:
-    """The Database download timeout control lives in a collapsible Advanced Settings section,
+    """The Database Download Timeout control lives in a collapsible Advanced Settings section,
     accepts the window's bounds through a real save, and rejects nothing silently.
 
     Scenario: issue #2851's single operator surface for issue #2016's nested-pass budget.

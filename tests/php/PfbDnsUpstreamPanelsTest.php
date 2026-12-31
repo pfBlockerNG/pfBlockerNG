@@ -57,7 +57,7 @@ final class PfbDnsUpstreamPanelsTest extends TestCase
 		], self::rows($html), 'one row per address; an IP-only server is named by its IP');
 		$this->assertStringContainsString('doq: timeout<br>dot: x509', $html, 'each transport\'s reason on a line of its own');
 		$this->assertStringContainsString('class="table table-striped table-hover table-condensed"', $html, 'the page\'s table classes');
-		$this->assertStringContainsString('<caption class="sr-only">Server check</caption>', $html);
+		$this->assertStringContainsString('<caption class="sr-only">Server Check</caption>', $html);
 		$this->assertSame(5, substr_count($html, '<span class="sr-only">Works</span>') + substr_count($html, '<span class="sr-only">Does not work</span>'));
 	}
 

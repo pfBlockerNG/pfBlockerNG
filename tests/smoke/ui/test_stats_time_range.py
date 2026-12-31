@@ -179,7 +179,7 @@ def test_stats_time_range_is_one_shared_window_for_every_panel(
         # One labelled native control in its own pane of the page-level Statistics panel (owner, 2026-11-09),
         # outside any nested form, never a POST.
         select = page.locator("#Alert_Stats_Range")
-        _expect()(page.get_by_label("Time range", exact=True)).to_have_attribute("id", "Alert_Stats_Range")
+        _expect()(page.get_by_label("Time Range", exact=True)).to_have_attribute("id", "Alert_Stats_Range")
         assert select.get_attribute("name") == "range"
         assert select.evaluate("el => el.closest('form').id") == "iform_stats"
         assert page.locator("#iform_stats form").count() == 0

@@ -82,7 +82,7 @@ func TestAClientsEDNSOptionsStayBetweenItAndPfBDNS(t *testing.T) {
 	}
 }
 
-// Scenario (#6224): a reply that was asked for before Clear cache is not served after it.
+// Scenario (#6224): a reply that was asked for before Clear Cache is not served after it.
 //
 // Given a query whose reply is on its way, when the cache is cleared, the reply comes in, and the name is asked again, then the
 // server is asked again, and its new reply is the one that is cached, for clients and for a trace.
@@ -103,6 +103,6 @@ func TestAReplyOnItsWayAtClearCacheIsNotServedAfterIt(t *testing.T) {
 	tr := r.Tracer()
 	defer tr.Close()
 	if reply, hop := tr.Exchange(t.Context(), wire, nil); !hop.Cached || !bytes.HasSuffix(reply, []byte{192, 0, 2, 8}) {
-		t.Errorf("a trace after Clear cache got %x from %+v, want the cached reply with 192.0.2.8", reply, hop)
+		t.Errorf("a trace after Clear Cache got %x from %+v, want the cached reply with 192.0.2.8", reply, hop)
 	}
 }

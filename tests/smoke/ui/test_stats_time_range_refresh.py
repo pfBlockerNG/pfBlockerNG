@@ -53,7 +53,7 @@ def _refresh_query(webui: WebUI, path: str) -> dict[str, list[str]]:
 
 def _selected_range(page_html: str) -> str:
     picker = PICKER.search(page_html)
-    assert picker, "no Time range picker"
+    assert picker, "no Time Range picker"
     selected = SELECTED.findall(picker.group(0))
     assert len(selected) == 1, f"expected exactly one selected range, got {selected}"
     return selected[0]
@@ -78,7 +78,7 @@ def test_array_valued_range_falls_back_to_the_saved_default_without_error(
         guard.snapshot()
         for query in ("range[]=x", "range[a]=48&range[b]=max", "range[]=24&range[]=max"):
             response = webui.get(f"{ALERTS}?view={view}&{query}")
-            result = evaluate_render(f"{ALERTS}?view={view}", response.status_code, response.text, ("Time range",))
+            result = evaluate_render(f"{ALERTS}?view={view}", response.status_code, response.text, ("Time Range",))
             assert result.ok, f"{query}: {result.detail}"
             assert _selected_range(response.text) == "24", query
         if view in ("dnsbl_stat", "dnsbl_reply_stat"):

@@ -15,7 +15,7 @@ use PHPUnit\Framework\TestCase;
  * catalogue it had just refreshed or from a stale local DB — and a live read that produced
  * nothing left NO field on the cache document naming the failure. With the cron tick still
  * writing a good cache from a context where `pkg` works, the page rendered a version, an
- * "Up to date" verdict and a recent "Last checked" while its own forced check failed every
+ * "Up to date" verdict and a recent "Last Checked" while its own forced check failed every
  * time. Probe on the pre-fix tree: a failed forced check added zero keys to the cache and
  * the page's display expressions were byte-identical to the success case.
  *
@@ -358,7 +358,7 @@ final class SoftwareFailedCheckStateTest extends TestCase
 
 	/**
 	 * Scenario: the field report. A cron tick from a context where `pkg` works left a good
-	 * cache; the page's forced Check now runs in a context where it does not.
+	 * cache; the page's forced Check Now runs in a context where it does not.
 	 *
 	 * Given a cron-warmed cache with a known latest and a successful-check time,
 	 * When a forced check's live read fails,
@@ -509,7 +509,7 @@ final class SoftwareFailedCheckStateTest extends TestCase
 	}
 
 	/**
-	 * Check now's feedback describes THIS attempt, never the cache's history.
+	 * Check Now's feedback describes THIS attempt, never the cache's history.
 	 *
 	 * The cache deliberately keeps a standing failure across a deferral, so reading the
 	 * feedback off the cache made an identical deferral report "failed" or "fine" depending
@@ -518,7 +518,7 @@ final class SoftwareFailedCheckStateTest extends TestCase
 	 *
 	 * Given a cache that already records a failure,
 	 * When a forced check DEFERS (pkg locked — nothing failed now),
-	 * Then Check now redirects clean;
+	 * Then Check Now redirects clean;
 	 * And when a forced check actually fails,
 	 * Then it redirects carrying feedback.
 	 */
@@ -546,7 +546,7 @@ final class SoftwareFailedCheckStateTest extends TestCase
 		$this->assertSame(
 			'/pfblockerng/pfblockerng_software.php',
 			pfb_software_check_redirect($deferred_ok !== FALSE),
-			'so Check now must not claim the check failed'
+			'so Check Now must not claim the check failed'
 		);
 
 		// A real failure now: the same call reports it, and the redirect carries feedback.
@@ -557,7 +557,7 @@ final class SoftwareFailedCheckStateTest extends TestCase
 		$this->assertSame(
 			'/pfblockerng/pfblockerng_software.php?check=failed',
 			pfb_software_check_redirect($failed_ok !== FALSE),
-			'and Check now says so'
+			'and Check Now says so'
 		);
 	}
 
@@ -791,7 +791,7 @@ final class SoftwareFailedCheckStateTest extends TestCase
 	}
 
 	/**
-	 * Check now must not redirect an admin who explicitly asked for a fresh answer back to
+	 * Check Now must not redirect an admin who explicitly asked for a fresh answer back to
 	 * an unchanged page. Both branches, plus the round trip: the query the failure redirect
 	 * carries is the one the page's render arm reads, so a rename on either side is caught.
 	 */
@@ -842,12 +842,12 @@ final class SoftwareFailedCheckStateTest extends TestCase
 		$page = (string) file_get_contents(self::PAGE);
 
 		$handler = strpos($page, "if (\$pfb_sw_action === 'check') {");
-		$this->assertNotFalse($handler, 'the Check now handler must still be the page entry point');
+		$this->assertNotFalse($handler, 'the Check Now handler must still be the page entry point');
 		$block = substr($page, $handler, (int) strpos($page, 'exit;', $handler) - $handler);
 		$this->assertStringContainsString(
 			'pfb_software_update_check(TRUE',
 			$block,
-			'Check now still forces the check'
+			'Check Now still forces the check'
 		);
 		$this->assertStringContainsString(
 			'pfb_software_check_redirect(',
@@ -880,7 +880,7 @@ final class SoftwareFailedCheckStateTest extends TestCase
 		$this->assertMatchesRegularExpression(
 			'/print_info_box\(\s*pfb_text_html\(/',
 			$feedback,
-			'the Check now feedback renders through the house warning box'
+			'the Check Now feedback renders through the house warning box'
 		);
 		$this->assertStringContainsString(
 			"'warning'",

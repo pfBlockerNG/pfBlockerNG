@@ -8,7 +8,7 @@ for the probe's destination port — never from an application result.
   1. A v6 Deny Outbound alias (floating ON and OFF) and a v6 Deny Both alias (its outbound leg)
      drop civm's egress toward a listed victim; the same victim unlisted is forwarded, so the
      counter moving is the listing's doing. A rule rendered ``inet`` never sees an IPv6 packet.
-  2. 'Apply outbound rules to firewall traffic' adds the ``out`` twin (source ``(self)``) for a v6
+  2. 'Apply Outbound Rules to Firewall Traffic' adds the ``out`` twin (source ``(self)``) for a v6
      Deny Outbound alias: the firewall's own connection is forwarded with the toggle OFF and
      dropped with it ON.
 
@@ -231,7 +231,7 @@ def test_v6_deny_rule_drops_client_egress(
 
 
 # --------------------------------------------------------------------------- #
-# 2. 'Apply outbound rules to firewall traffic' adds a v6 twin for the firewall's own connections
+# 2. 'Apply Outbound Rules to Firewall Traffic' adds a v6 twin for the firewall's own connections
 # --------------------------------------------------------------------------- #
 
 

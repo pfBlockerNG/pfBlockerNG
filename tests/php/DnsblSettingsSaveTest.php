@@ -96,7 +96,7 @@ final class DnsblSettingsSaveTest extends TestCase
 			$this->assertTrue($result['pendingMarked'], "{$case}: it waits for an Update");
 		}
 		foreach (['no such mode' => ['lan', 'block', '', 'select a Mode'], 'a mode that is no text' => ['lan', ['tag'], '', 'select a Mode'],
-			'no protected interface' => ['', 'monitor', '', 'select Protected interfaces'],
+			'no protected interface' => ['', 'monitor', '', 'select Protected Interfaces'],
 			'an unknown alias' => ['lan', 'tag', 'Gone', 'select an alias from the list'], 'a port alias' => ['lan', 'tag', 'Web', 'select an alias from the list'],
 			'an alias of pfBlockerNG' => ['lan', 'tag', 'pfB_Top', 'select an alias from the list']] as $case => [$interfaces, $mode, $exempt, $error]) {
 			$result = $this->runScenario('plain', ['seed' => $seed($interfaces, ''), 'post' => ['pfb_zta_mode' => $mode, 'pfb_zta_exempt' => $exempt]]);

@@ -134,7 +134,7 @@ def test_a_shipped_list_script_is_shown_to_read_only(
     expect(editor).to_be_visible(timeout=JS_TIMEOUT_MS)
     expect(editor).to_have_value(re.compile(r"def transform\("), timeout=JS_TIMEOUT_MS)
     expect(editor).not_to_be_editable(timeout=JS_TIMEOUT_MS)
-    expect(page.get_by_text("Now viewing", exact=True)).to_be_visible(timeout=JS_TIMEOUT_MS)
+    expect(page.get_by_text("Now Viewing", exact=True)).to_be_visible(timeout=JS_TIMEOUT_MS)
     expect(page.locator("[name='pfb_els_save']")).to_have_count(0, timeout=JS_TIMEOUT_MS)
     page.screenshot(path=str(screenshot_dir / "edit_list_scripts_shipped.png"), full_page=True)
 

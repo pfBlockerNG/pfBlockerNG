@@ -252,7 +252,7 @@ may open the wizard itself until you finish or skip it.
 | Had TLD blacklist and whitelist together | **TLD Allow List**, and the Custom List `User_TLD_Blacklist` on **DNSBL** |
 | Had a DNSBL Whitelist or a Regex List | They are the Custom Lists `User_DNSBL_Whitelist`, set to **Permit**, and `User_Regex_Blacklist`, each in a group of its own on **DNSBL** |
 | Saw every feed on one Feeds page | Feeds has **IPv4 / IPv6 / DNSBL** sub-tabs. You add a feed with **+**, choose its group, and save that |
-| Used Force / Reload on Update | Update has **Run**, **Hooks**, and **Edit Hooks**. **Run Scope** is Both / IP / DNSBL. **Process Again** and **Force download** are separate (see below) |
+| Used Force / Reload on Update | Update has **Run**, **Hooks**, and **Edit Hooks**. **Run Scope** is Both / IP / DNSBL. **Process Again** and **Force Download** are separate (see below) |
 | Had an IPv4 Suppression list | It is the Custom List `User_IPv4_Whitelist` in a group of its own on **IPv4**, with the action **Exempt**. IPv6 has the same |
 | Looked at package logs only under Logs | You can also enable syslog and use **Status → System Logs → Packages → pfBlockerNG** |
 
@@ -265,7 +265,7 @@ On **Update**, before you press Run Now:
 - **Run Scope** — Both, IP only, or DNSBL only
 - **Process Again** — on = rebuild every list, from files already on disk
   unless they are downloaded too. Off = only lists that actually changed
-- **Force download** — **None** = everyday run. **Scheduled feeds** =
+- **Force Download** — **None** = everyday run. **Scheduled feeds** =
   re-fetch the feeds, but not one that has its saved download and is
   on **Download once** or has **Update Frequency** on **Never**.
   **All feeds** = re-fetch those too.
@@ -428,7 +428,7 @@ Three controls sit in the main **DNSBL** section of the DNSBL tab, just below
 - **NXDOMAIN** — answer “this name does not exist”
 - **NODATA** — answer “the name exists but has no address” (an empty reply)
 
-**Log blocks** — whether a blocked name appears in **Reports → Alerts**
+**Log Blocks** — whether a blocked name appears in **Reports → Alerts**
 
 **Global Application Mode** — how these two settings are applied:
 
@@ -439,14 +439,14 @@ Three controls sit in the main **DNSBL** section of the DNSBL tab, just below
 
 The categories of a provider on the **Blacklist** tab are entries of DNSBL groups, and take the choice of their group.
 
-New installs start on Default with **Null address** and **Log blocks** on. An
+New installs start on Default with **Null address** and **Log Blocks** on. An
 upgraded box keeps what it had, except that the removed DNSBL WebServer/VIP
-response becomes **Null address** with **Log blocks** on wherever it was used (globally, on a group or on the
+response becomes **Null address** with **Log Blocks** on wherever it was used (globally, on a group or on the
 Blacklist category); an active override stays as Override.
 After changing any of them, save and run a DNSBL update (**Update → Run
 Now**, Scope **DNSBL** or **Both**).
 
-Each DNSBL **group** has its own **Block Response** and **Log blocks** on the group
+Each DNSBL **group** has its own **Block Response** and **Log Blocks** on the group
 edit page (**DNSBL → DNSBL Groups**, then the pencil on a group). New groups
 start on Default. **Group Order** (Primary) on that page decides which group
 is considered first.
@@ -457,7 +457,7 @@ is considered first.
 pfB-DNS) records replies that were *not* blocked. Useful to prove a name was
 allowed; it can fill the log.
 
-- [ ] Note your current **Block Response**, **Log blocks** and **Global
+- [ ] Note your current **Block Response**, **Log Blocks** and **Global
       Application Mode** after the upgrade
 - [ ] Optional: set **Block Response** to **NXDOMAIN** and the
       application mode to **Override**, save, DNSBL update, resolve a
@@ -578,7 +578,7 @@ Under **DNS Bypass Prevention**:
 
 ### Decision cache (end of the DNSBL section)
 
-- **Decision cache max entries** — how many domain decisions DNSBL remembers
+- **Decision Cache Max Entries** — how many domain decisions DNSBL remembers
   (default 10 000, allowed 1 000 to 5 000 000). There is no unlimited setting:
   an upgrade resets a saved 0, or any other value outside the range, to 10 000
 
@@ -667,7 +667,7 @@ What that means in practice:
   list does not always win
 - Browser-only hiding rules do nothing here — this is DNS, not a browser
 
-**Public-suffix handling** (collapsed section on DNSBL) is for a feed that
+**Public-Suffix Handling** (collapsed section on DNSBL) is for a feed that
 lists a *suffix itself*, such as `github.io` or `co.uk`. That is dangerous
 because it can blanket every site under that suffix. The choices cover the
 allows of a feed too.
@@ -705,12 +705,12 @@ may be greyed — that is expected, not a bug.
       it should fail to resolve (0.0.0.0 / :: / NXDOMAIN)
 - [ ] If the list has allow exceptions, a name that should be allowed still
       resolves
-- [ ] Open **Public-suffix handling**, leave the defaults (or set each
+- [ ] Open **Public-Suffix Handling**, leave the defaults (or set each
       policy dropdown to **Block the suffix apex only**), update again
 - [ ] A name like `something.github.io` should **not** go dark just because
       a feed listed `github.io`, unless you chose Honor list rules *and* the
       list used an explicit wildcard
-- [ ] Turn **Limit regex length to 200 characters** on if you load large ABP regex
+- [ ] Turn **Limit Regex Length to 200 Characters** on if you load large ABP regex
       lists; dropped patterns are logged in **Logs → py_error.log** as
       `dropping ... (over the 200-character length cap ...)`, not on the Update page live log
 - [ ] Optional: with **Wildcard Blocking** on, untick **Recognize
@@ -770,13 +770,13 @@ apply at the next schedule check, normally within 15 minutes, or when you
 ## Other new screens to open once
 
 - [ ] **Software** — channel, installed version, latest, status, last
-      checked, **Check now**, **Update now**, Uninstall. A **Last check
+      checked, **Check Now**, **Update Now**, Uninstall. A **Last check
       failed** line means the box could not reach the repo (not “you are up
       to date”). The version is checked in the background at most once an
       hour, also with **Scheduled Feed Updates** off; a notice is raised
-      at most once per new version (**New version check** in the Updates
+      at most once per new version (**New Version Check** in the Updates
       section turns the whole background check off, not just the notice;
-      **Check now** still works)
+      **Check Now** still works)
 - [ ] **Update → Hooks** — run your own script before (`pre`) or after
       (`post`) each update. A hook can be a shell script or a Python
       script: name it `hook_pre_<name>.sh` / `hook_post_<name>.sh` or
@@ -799,7 +799,7 @@ apply at the next schedule check, normally within 15 minutes, or when you
 - [ ] **General → Advanced Text Editor** — line numbers and highlighting on
       list and script fields; regex and hook scripts can show errors in the
       gutter before you save
-- [ ] **General → Advanced Settings → Database download timeout** — how long
+- [ ] **General → Advanced Settings → Database Download Timeout** — how long
       one download pass may run (country data, TOP1M and ASN together, or the
       DNSBL categories). On expiry its remaining downloads stop, the log says
       `TIMED OUT`, and the **rest of the update continues**. The downloads are

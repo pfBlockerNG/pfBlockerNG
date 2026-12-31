@@ -140,7 +140,7 @@ func TestCheckSettingsAnswersACodeWithEachRefusal(t *testing.T) {
 		{`{}`, typedRegex("a(b # why"), typedText, "typed_regex", string(detail),
 			"line 1 is no regular expression that DNSBL can use: " + unserved.Error()},
 		{`{}`, typedRegex(strings.Repeat("a", 201)), typedText, "typed_regex_too_long", `{"line":1,"max":200}`,
-			`line 1 is over the 200-character length cap ("Limit regex length to 200 characters")`},
+			`line 1 is over the 200-character length cap ("Limit Regex Length to 200 Characters")`},
 	} {
 		t.Run(tc.code, func(t *testing.T) {
 			var code int

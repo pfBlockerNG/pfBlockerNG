@@ -445,7 +445,7 @@ def test_expand_all_opens_then_collapses_every_form_panel(
     screenshot_dir: Path,
 ) -> None:
     """``#pfb_expand_all`` expands every ``form .panel-body.collapse``, swaps the
-    label to Collapse all, and reverses on the second click.
+    label to Collapse All, and reverses on the second click.
 
     Source-string tests cannot prove the Bootstrap collapse() call or the label
     swap. Login form must be absent; the button must exist as ``type=button``.
@@ -456,23 +456,23 @@ def test_expand_all_opens_then_collapses_every_form_panel(
     btn = page.locator("#pfb_expand_all")
     expect(btn).to_be_attached(timeout=JS_TIMEOUT_MS)
     expect(btn).to_be_visible(timeout=JS_TIMEOUT_MS)
-    assert btn.get_attribute("type") == "button", "Expand all must be a button, not a heading link"
+    assert btn.get_attribute("type") == "button", "Expand All must be a button, not a heading link"
 
     bodies = page.locator("form .panel-body.collapse")
     n = bodies.count()
     assert n >= 2, f"expected several collapsible DNSBL panels, got {n}"
 
-    expect(btn).to_have_text("Expand all", timeout=JS_TIMEOUT_MS)
+    expect(btn).to_have_text("Expand All", timeout=JS_TIMEOUT_MS)
     _shot(page, screenshot_dir, "dnsbl_expand_all_before")
 
     btn.click()
-    expect(btn).to_have_text("Collapse all", timeout=JS_TIMEOUT_MS)
+    expect(btn).to_have_text("Collapse All", timeout=JS_TIMEOUT_MS)
     for i in range(n):
         expect(bodies.nth(i)).to_have_class(_IN_CLASS, timeout=JS_TIMEOUT_MS)
     _shot(page, screenshot_dir, "dnsbl_expand_all_open")
 
     btn.click()
-    expect(btn).to_have_text("Expand all", timeout=JS_TIMEOUT_MS)
+    expect(btn).to_have_text("Expand All", timeout=JS_TIMEOUT_MS)
     for i in range(n):
         expect(bodies.nth(i)).not_to_have_class(_IN_CLASS, timeout=JS_TIMEOUT_MS)
     _shot(page, screenshot_dir, "dnsbl_expand_all_closed")
@@ -1066,7 +1066,7 @@ def test_block_response_and_log_blocks_in_a_browser(
     """The answer to a blocked name and its logging are two controls on every page that has them (issue #6583).
 
     Given: a box with the null address, logged, and **Default**
-    When:  the user chooses NODATA, clears **Log blocks**, chooses **Override** and saves
+    When:  the user chooses NODATA, clears **Log Blocks**, chooses **Override** and saves
     Then:  all three are stored, and the group editor, the groups page and a Group Policy show the two controls; the
            editor and the groups page say what counts now
     """
@@ -1091,7 +1091,7 @@ def test_block_response_and_log_blocks_in_a_browser(
         response, log = page.locator("#block_response"), page.locator("#block_log")
         expect(response).to_have_value("null", timeout=JS_TIMEOUT_MS)
         expect(log).to_be_checked()
-        assert [_form_group_label_text(control) for control in (response, log)] == ["Block Response", "Log blocks"]
+        assert [_form_group_label_text(control) for control in (response, log)] == ["Block Response", "Log Blocks"]
         told = page.get_by_text("A client that supports extended DNS errors is also told that the name was blocked.")
         expect(told).to_be_hidden()
         _open_block_response_help(page)
@@ -1116,7 +1116,7 @@ def test_block_response_and_log_blocks_in_a_browser(
         expect(page.locator("#block_response option:checked")).to_have_text("Default")
         expect(page.locator("#block_response option[value=nodata]")).to_have_text("NODATA (Override)")
         expect(page.locator("#block_log option[value=off]")).to_have_text("Off (Override)")
-        notice = page.get_by_text("so for every group Block Response is NODATA and Log blocks is Off")
+        notice = page.get_by_text("so for every group Block Response is NODATA and Log Blocks is Off")
         expect(notice).to_have_count(1)
         expect(notice).to_be_visible()
         _shot(page, screenshot_dir, "block_settings_group_override")

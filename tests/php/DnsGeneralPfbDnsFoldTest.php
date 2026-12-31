@@ -11,10 +11,10 @@ require_once __DIR__ . '/support/ProcessRunner.php';
 /**
  * issue #3771 -- the pfB-DNS enable and all its settings (DoT, DoH, DoQ, DDR) moved from DNS > pfB-DNS onto DNS > General. The pfB-DNS
  * subtab is gone and pfblockerng_dns.php only redirects to DNS > General. Stored keys and save semantics did not change.
- * issue #3856 -- DNS > General is ONE form with ONE "Save DNS settings" button; the settings of the two forms it replaced are saved together.
+ * issue #3856 -- DNS > General is ONE form with ONE "Save DNS Settings" button; the settings of the two forms it replaced are saved together.
  *
  * Verification rows (the live UI half of each is tests/smoke/ui):
- *   V1 DNS > General shows the pfB-DNS enable, the DoT/DoH/DoQ/DDR sections, DNS Reply Logging and the Resolver addresses in one form with one
+ *   V1 DNS > General shows the pfB-DNS enable, the DoT/DoH/DoQ/DDR sections, DNS Reply Logging and the Resolver Addresses in one form with one
  *      submit button; one save writes the same keys the two old saves wrote, in one write_config(), or writes nothing when any field is invalid.
  *   V2 no page prints a pfB-DNS subtab; the old page's URL survives only in the privilege and the GeoIP navigation migration.
  *   V3 requesting pfblockerng_dns.php ends on DNS > General.
@@ -30,8 +30,8 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 	private const DNS_GENERAL = 'pfblockerng_dns_general.php';
 	private const DNS_STATUS = 'pfblockerng_dns_status.php';
 	private const SAVE = '[pfBlockerNG] save DNS settings';
-	private const VIP_ONLY_REFUSAL = 'VIP-only mode requires pfB-DNS and Resolver addresses enabled';
-	/** The DNS General fields a browser posts with VIP-only mode on: Resolver addresses on, a VIP created automatically. */
+	private const VIP_ONLY_REFUSAL = 'VIP-Only Mode requires pfB-DNS and Resolver Addresses enabled';
+	/** The DNS General fields a browser posts with VIP-Only Mode on: Resolver Addresses on, a VIP created automatically. */
 	private const VIP_ONLY_FORM = ['pfb_dns_listen_vip' => 'on', 'pfb_dns_listen_vip4' => 'auto', 'pfb_dns_listen_vip_only' => 'on'];
 
 	/** The only sources that may still name the old page's URL: the privilege and the legacy GeoIP rows (both MATCH old pages), and the redirect stub itself. */
@@ -164,7 +164,7 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 
 		$this->assertSame(1, preg_match_all('/new Form\(/', $page), 'one form');
 		self::inOrder($page, [
-			"/\\\$form = new Form\\('Save DNS settings'\\);/",
+			"/\\\$form = new Form\\('Save DNS Settings'\\);/",
 			"/new Form_Section\\('pfB-DNS Settings'\\)/",
 			"/new Form_Section\\('Forwarding'\\)/",
 			"/new Form_Section\\('DNS over TLS \\(DoT\\)'\\)/",
@@ -172,7 +172,7 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 			"/new Form_Section\\('DNS over QUIC \\(DoQ\\)'\\)/",
 			"/new Form_Section\\('Discovery of Designated Resolvers \\(DDR\\)'\\)/",
 			"/new Form_Section\\('DNS Reply Logging'\\)/",
-			"/new Form_Section\\('Resolver addresses'\\)/",
+			"/new Form_Section\\('Resolver Addresses'\\)/",
 			"/new Form_Section\\('Zero Trust \\(pfB-ZTA\\)'\\)/",
 			"/new Form_Section\\('Advanced Settings', 'dns_advanced', COLLAPSIBLE\\|SEC_CLOSED\\)/",
 			'/print \(\$form\);/',
@@ -241,7 +241,7 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 		$this->assertHas("\$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', 'DNS', 'General');", $page, 'the page is DNS > General');
 		$this->assertSame(1, preg_match(
 			'/pfb_print_pending_changes_box\(\);\s*foreach \(pfb_dns_proxy_ddr_warnings\(\) as (\$\w+)\) \{\s*print_info_box\(\1, \'warning\', FALSE\);\s*\}'
-			. '\s*foreach \(pfb_dns_listen_foreign_warnings\(\) as (\$\w+)\) \{\s*print_info_box\(\2, \'warning\', FALSE\);\s*\}\s*\$form = new Form\(\'Save DNS settings\'\);/',
+			. '\s*foreach \(pfb_dns_listen_foreign_warnings\(\) as (\$\w+)\) \{\s*print_info_box\(\2, \'warning\', FALSE\);\s*\}\s*\$form = new Form\(\'Save DNS Settings\'\);/',
 			$page
 		), 'pending changes box, the DDR certificate warnings, the foreign DNS server warnings, then the form');
 	}
@@ -415,8 +415,8 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 			$result = $this->runSave(['post' => $post]);
 
 			$this->assertCount(count(self::LIMITS), $result['inputErrors'], $case);
-			$this->assertStringContainsString('UDP queries at once must be a whole number from 16 to 4096', $result['inputErrors'][0], $case);
-			$this->assertStringContainsString('Idle connection timeout must be a whole number from 15 to 300', $result['inputErrors'][7], $case);
+			$this->assertStringContainsString('UDP Queries at Once must be a whole number from 16 to 4096', $result['inputErrors'][0], $case);
+			$this->assertStringContainsString('Idle Connection Timeout must be a whole number from 15 to 300', $result['inputErrors'][7], $case);
 			$this->assertNothingSaved($result);
 			foreach ($post as $key => $value) {
 				$this->assertSame(is_string($value) ? $value : '', $result['pconfig'][$key] ?? NULL, "{$case}: the form shows the posted {$key}");
@@ -424,7 +424,7 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 		}
 	}
 
-	/** Issues #5744, #6100: the Protected interfaces of pfB-ZTA are stored here; its Mode and exempt destinations are the DNSBL page's and stay as they are. */
+	/** Issues #5744, #6100: the Protected Interfaces of pfB-ZTA are stored here; its Mode and exempt destinations are the DNSBL page's and stay as they are. */
 	public function testTheProtectedInterfacesAreStored(): void
 	{
 		foreach ([['enforce', ['lan'], 'lan'], ['monitor', ['lan', 'opt1'], 'lan,opt1'], ['off', ['opt1'], 'opt1'], ['off', NULL, '']] as [$mode, $interfaces, $stored]) {
@@ -456,10 +456,10 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 
 	public function testASaveWithAnEncryptedServerReturnsToThePageWithALinkToTheServerCheckAndOneWithoutDoesNot(): void
 	{
-		// Given saves with no encrypted server, an encrypted System transport, and an encrypted custom row beside Normal System servers
+		// Given saves with no encrypted server, an encrypted System Transport, and an encrypted custom row beside Normal System servers
 		$row = ['pfb_dns_mode' => 'standalone', 'pfb_dns_servers' => 'custom', 'pfb_dns_server_transport-0' => 'dot',
 			'pfb_dns_server_host-0' => 'dns.quad9.net', 'pfb_dns_server_address-0' => '', 'pfb_dns_server_descr-0' => ''];
-		foreach (['no encrypted server' => [[], ''], 'an encrypted System transport' => [['pfb_dns_transport' => 'doh'], '?checkservers=1'],
+		foreach (['no encrypted server' => [[], ''], 'an encrypted System Transport' => [['pfb_dns_transport' => 'doh'], '?checkservers=1'],
 		    'an encrypted custom row' => [$row, '?checkservers=1']] as $case => [$post, $query]) {
 			// pfB-DNS stored On, so that only Core's serve changes and the save ends through its redirect (issue #4798)
 			$result = $this->runSave(['stored' => ['dns/pfb_dns' => 'on', 'dns/pfb_dns_interface' => 'lo0', 'dns/pfb_dns_mode' => $post['pfb_dns_mode'] ?? 'unbound'],
@@ -539,7 +539,7 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 
 		self::inOrder($status, ['/print pfb_dns_status_panel\(/', '/<form method="post" id="pfb-dns-clear-cache"/', '/name="pfb_dns_clear_cache"/', '/<\/form>/',
 			'/print pfb_dns_upstream_state_panel\(/', '/id="pfb-dns-servercheck"/'], 'DNS > Status');
-		$this->assertHas("pfb_core_call('ClearDNSCache'", $status, 'Clear cache asks Core');
+		$this->assertHas("pfb_core_call('ClearDNSCache'", $status, 'Clear Cache asks Core');
 		foreach (['pfb_dns_status_panel(', 'pfb_dns_upstream_panel(', 'pfb_dns_clear_cache', "'CheckUpstreamServers', []", "'ddr'"] as $gone) {
 			$this->assertLacks($gone, self::page(), 'DNS General keeps no status');
 		}
@@ -547,10 +547,10 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 
 	public function testVipOnlyModeTurnedOnTogetherWithPfbDnsIsAcceptedAndBothAreStoredOn(): void
 	{
-		// Given pfB-DNS and VIP-only mode both Off, and one POST that turns pfB-DNS, Resolver addresses and VIP-only mode On
+		// Given pfB-DNS and VIP-Only Mode both Off, and one POST that turns pfB-DNS, Resolver Addresses and VIP-Only Mode On
 		$result = $this->runSave(['post' => self::VIP_ONLY_FORM]);
 		$this->assertSame('', self::at($result['before'], self::path('dns/pfb_dns')), 'before: pfB-DNS is Off');
-		$this->assertNotSame('on', self::at($result['before'], self::path('gen/pfb_dns_listen_vip_only')), 'before: VIP-only mode is not On');
+		$this->assertNotSame('on', self::at($result['before'], self::path('gen/pfb_dns_listen_vip_only')), 'before: VIP-Only Mode is not On');
 		$this->assertSame('on', $result['posted']['pfb_dns'] ?? NULL);
 
 		// Then the save is accepted: the pfB-DNS enable it writes first is what the VIP-only check judges
@@ -558,56 +558,56 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 		$this->assertContains(self::SAVE, $result['writes']);
 		$this->assertStringContainsString('the Update that applies it did not start', (string) $result['savemsg'], 'the switch starts the apply Update (issue #4798); Core is down');
 		$this->assertSame('on', self::at($result['disk'], self::path('dns/pfb_dns')), 'pfB-DNS is stored On');
-		$this->assertSame('on', self::at($result['disk'], self::path('gen/pfb_dns_listen_vip_only')), 'VIP-only mode is stored On');
+		$this->assertSame('on', self::at($result['disk'], self::path('gen/pfb_dns_listen_vip_only')), 'VIP-Only Mode is stored On');
 	}
 
 	public function testPfbDnsTurnedOffWhileVipOnlyModeStaysOnIsAcceptedAndVipOnlyModeStaysStored(): void
 	{
-		// Given pfB-DNS and VIP-only mode On with Resolver addresses on a created VIP, and a POST that turns pfB-DNS Off and leaves VIP-only mode On
+		// Given pfB-DNS and VIP-Only Mode On with Resolver Addresses on a created VIP, and a POST that turns pfB-DNS Off and leaves VIP-Only Mode On
 		$stored = ['dns/pfb_dns' => 'on', 'gen/pfb_dns_listen_vip' => 'on', 'gen/pfb_dns_listen_vip4' => 'auto', 'gen/pfb_dns_listen_vip_only' => 'on'];
 		$result = $this->runSave(['stored' => $stored, 'post' => ['pfb_dns' => NULL] + self::VIP_ONLY_FORM]);
 		$this->assertSame('on', self::at($result['before'], self::path('dns/pfb_dns')), 'before: pfB-DNS is On');
-		$this->assertSame('on', self::at($result['before'], self::path('gen/pfb_dns_listen_vip_only')), 'before: VIP-only mode is On');
+		$this->assertSame('on', self::at($result['before'], self::path('gen/pfb_dns_listen_vip_only')), 'before: VIP-Only Mode is On');
 		$this->assertArrayNotHasKey('pfb_dns', $result['posted'], 'the form posts no pfB-DNS enable');
 
-		// Then the save is accepted: VIP-only mode stays stored (inactive) while pfB-DNS is Off
+		// Then the save is accepted: VIP-Only Mode stays stored (inactive) while pfB-DNS is Off
 		$this->assertSame([], $result['inputErrors']);
 		$this->assertContains(self::SAVE, $result['writes']);
 		$this->assertStringContainsString('the Update that applies it did not start', (string) $result['savemsg'], 'the switch starts the apply Update (issue #4798); Core is down');
 		$this->assertSame('', self::at($result['disk'], self::path('dns/pfb_dns')), 'pfB-DNS is stored Off');
-		$this->assertSame('on', self::at($result['disk'], self::path('gen/pfb_dns_listen_vip_only')), 'VIP-only mode stays stored On');
+		$this->assertSame('on', self::at($result['disk'], self::path('gen/pfb_dns_listen_vip_only')), 'VIP-Only Mode stays stored On');
 	}
 
 	public function testPfbDnsTurnedOffWithVipOnlyModeStoredOnAndNoVipFamilyIsAcceptedAndStoresTheVipSettingsAsPosted(): void
 	{
-		// Given pfB-DNS and VIP-only mode On, and a POST that turns pfB-DNS Off, keeps VIP-only mode On and selects no VIP family
+		// Given pfB-DNS and VIP-Only Mode On, and a POST that turns pfB-DNS Off, keeps VIP-Only Mode On and selects no VIP family
 		$stored = ['dns/pfb_dns' => 'on', 'gen/pfb_dns_listen_vip' => 'on', 'gen/pfb_dns_listen_vip4' => 'auto', 'gen/pfb_dns_listen_vip_only' => 'on'];
 		$post = ['pfb_dns' => NULL, 'pfb_dns_listen_vip' => NULL, 'pfb_dns_listen_vip4' => 'none', 'pfb_dns_listen_vip6' => 'none'] + self::VIP_ONLY_FORM;
 		$result = $this->runSave(['stored' => $stored, 'post' => $post]);
 		$this->assertSame('on', self::at($result['before'], self::path('dns/pfb_dns')), 'before: pfB-DNS is On');
-		$this->assertSame('on', self::at($result['before'], self::path('gen/pfb_dns_listen_vip_only')), 'before: VIP-only mode is On');
+		$this->assertSame('on', self::at($result['before'], self::path('gen/pfb_dns_listen_vip_only')), 'before: VIP-Only Mode is On');
 
-		// Then turning pfB-DNS Off is never refused: the VIP checks guard only an active VIP-only mode, and the posted VIP settings are stored as they are
+		// Then turning pfB-DNS Off is never refused: the VIP checks guard only an active VIP-Only Mode, and the posted VIP settings are stored as they are
 		$this->assertSame([], $result['inputErrors']);
 		$this->assertContains(self::SAVE, $result['writes']);
 		$this->assertSame('', self::at($result['disk'], self::path('dns/pfb_dns')), 'pfB-DNS is stored Off');
-		$this->assertSame('on', self::at($result['disk'], self::path('gen/pfb_dns_listen_vip_only')), 'VIP-only mode stays stored On');
-		$this->assertSame('', self::at($result['disk'], self::path('gen/pfb_dns_listen_vip')), 'Resolver addresses stored Off as posted');
+		$this->assertSame('on', self::at($result['disk'], self::path('gen/pfb_dns_listen_vip_only')), 'VIP-Only Mode stays stored On');
+		$this->assertSame('', self::at($result['disk'], self::path('gen/pfb_dns_listen_vip')), 'Resolver Addresses stored Off as posted');
 		$this->assertSame('', self::at($result['disk'], self::path('gen/pfb_dns_listen_vip4')), 'no IPv4 VIP stored, as posted');
 	}
 
 	public function testVipOnlyModeNewlyTurnedOnWhilePfbDnsStaysOffIsRefusedAndNothingIsWritten(): void
 	{
-		// Given pfB-DNS and VIP-only mode both Off, and a POST that turns VIP-only mode On and leaves pfB-DNS Off
+		// Given pfB-DNS and VIP-Only Mode both Off, and a POST that turns VIP-Only Mode On and leaves pfB-DNS Off
 		$result = $this->runSave(['post' => ['pfb_dns' => NULL] + self::VIP_ONLY_FORM]);
 		$this->assertSame('', self::at($result['before'], self::path('dns/pfb_dns')), 'before: pfB-DNS is Off');
-		$this->assertNotSame('on', self::at($result['before'], self::path('gen/pfb_dns_listen_vip_only')), 'before: VIP-only mode is not On');
+		$this->assertNotSame('on', self::at($result['before'], self::path('gen/pfb_dns_listen_vip_only')), 'before: VIP-Only Mode is not On');
 
-		// Then the save is refused whole with the VIP-only error, and the form shows VIP-only mode On again
+		// Then the save is refused whole with the VIP-only error, and the form shows VIP-Only Mode On again
 		$this->assertCount(1, $result['inputErrors']);
 		$this->assertStringContainsString(self::VIP_ONLY_REFUSAL, $result['inputErrors'][0]);
 		$this->assertNothingSaved($result);
-		$this->assertSame('on', $result['pconfig']['pfb_dns_listen_vip_only'] ?? NULL, 'the form shows the posted VIP-only mode');
+		$this->assertSame('on', $result['pconfig']['pfb_dns_listen_vip_only'] ?? NULL, 'the form shows the posted VIP-Only Mode');
 	}
 
 	// -----------------------------------------------------------------------

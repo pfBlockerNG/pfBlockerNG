@@ -396,7 +396,7 @@ def test_software_page_toggle_post_roundtrip(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
 ) -> None:
-    """Software-page "New version check" checkbox stores ``on``/``''`` tokens."""
+    """Software-page "New Version Check" checkbox stores ``on``/``''`` tokens."""
     _software_page_checkbox_roundtrip(
         webui,
         smoke_vm,
@@ -440,7 +440,7 @@ def test_reply_logging_off_survives_unrelated_dnsbl_save(
         # Reload: the stored Off must render an unchecked box on DNS General.
         page = webui.get(reply.page)
         assert not looks_like_login_page(page.text), "DNS General GET returned the login form (session lost)"
-        assert "Resolver addresses" in page.text, "DNS General did not render its settings section"
+        assert "Resolver Addresses" in page.text, "DNS General did not render its settings section"
         assert reply.field not in scrape_form_fields(page.text), (
             "DNS General renders DNS Reply Logging checked after the stored Off"
         )
@@ -1252,14 +1252,14 @@ def test_ip_inbound_interface_multiselect_comma_join_and_empty_clear(
 
 
 FW_SELF_CFG = "installedpackages/pfblockerngipsettings/config/0/fw_self_outbound"
-FW_SELF_NEEDS_INBOUND = "Apply outbound rules to firewall traffic requires at least one Inbound interface."
+FW_SELF_NEEDS_INBOUND = "Apply Outbound Rules to Firewall Traffic requires at least one Inbound interface."
 
 
 def test_ip_fw_self_outbound_requires_an_inbound_interface(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
 ) -> None:
-    """'Apply outbound rules to firewall traffic' needs an Inbound interface (issue #3382).
+    """'Apply Outbound Rules to Firewall Traffic' needs an Inbound interface (issue #3382).
 
     Given the toggle is stored Off and no Inbound interface is stored (before-state, seeded
       directly so it does not depend on the save path under test).
@@ -1818,7 +1818,7 @@ def test_pfb_dns_doh_443_interfaces_persist_and_a_choice_that_is_no_option_abort
     """issue #3694: the interfaces DDR advertises DoH on port 443 for persist; Localhost or an unknown one is refused.
 
     Given the stored DoH interface list `lan` and no choice (seeded directly),
-    When Save posts `lan` under "Advertise DoH on port 443", Then `dns/pfb_dns_ddr_doh_443_interfaces` is stored `lan`;
+    When Save posts `lan` under "Advertise DoH on Port 443", Then `dns/pfb_dns_ddr_doh_443_interfaces` is stored `lan`;
     When it posts `lo0` (Localhost) or `opt99` (no interface), Then the page names the entry and the stored choice
       is unchanged.
     """
@@ -1838,7 +1838,7 @@ def test_pfb_dns_doh_443_interfaces_persist_and_a_choice_that_is_no_option_abort
 
         for token in ("lo0", "opt99"):
             refused = webui.post(DNS_PAGE, {"pfb_dns_ddr_doh_443_interfaces[]": token}, timeout=SAVE_TIMEOUT)
-            error = f"Advertise DoH on port 443: Invalid selection: {token}"
+            error = f"Advertise DoH on Port 443: Invalid selection: {token}"
             assert error in refused.text, (
                 f"{token!r} must be refused with {error!r}: {_input_errors_text(refused.text)}"
             )

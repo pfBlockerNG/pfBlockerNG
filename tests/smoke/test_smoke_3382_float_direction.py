@@ -12,7 +12,7 @@ server, so "blocked" is a real reachable -> unreachable transition, not an inert
      behaviour change: the old ``out`` rule on WAN did).
   2. A Deny Inbound alias on WAN that holds the firewall's WAN (post-NAT) address must not
      touch the client's egress: only a floating rule left at direction ``any`` would.
-  3. 'Apply outbound rules to firewall traffic': with WAN as the Inbound interface, the
+  3. 'Apply Outbound Rules to Firewall Traffic': with WAN as the Inbound interface, the
      firewall's own ``fetch`` to a Deny Outbound address is blocked by the ``out`` twin
      (source ``(self)``); with the toggle OFF pfBlockerNG leaves it alone.
 
@@ -269,7 +269,7 @@ def test_deny_inbound_on_wan_does_not_match_client_egress(
 
 
 # --------------------------------------------------------------------------- #
-# 3. 'Apply outbound rules to firewall traffic' covers the firewall's own connections
+# 3. 'Apply Outbound Rules to Firewall Traffic' covers the firewall's own connections
 # --------------------------------------------------------------------------- #
 
 

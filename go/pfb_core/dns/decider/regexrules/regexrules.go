@@ -22,7 +22,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/pysem"
 )
 
-// REGEX_STATIC_LEN_CAP is the opt-in length cap: with "Limit regex length to 200 characters" on, a longer pattern is not
+// REGEX_STATIC_LEN_CAP is the opt-in length cap: with "Limit Regex Length to 200 Characters" on, a longer pattern is not
 // served. Length is a convenience cap, not a safety gate.
 const REGEX_STATIC_LEN_CAP = 200
 
@@ -138,7 +138,7 @@ func measure(pattern string, capped bool) (Program, *regexp.Regexp, error) {
 		return Program{}, nil, errors.New("empty pattern")
 	}
 	if capped && utf8.RuneCountInString(pattern) > REGEX_STATIC_LEN_CAP {
-		return Program{}, nil, overBound(`over the %d-character length cap ("Limit regex length to 200 characters")`, REGEX_STATIC_LEN_CAP)
+		return Program{}, nil, overBound(`over the %d-character length cap ("Limit Regex Length to 200 Characters")`, REGEX_STATIC_LEN_CAP)
 	}
 	if n := len(pattern); n > REGEX_MAX_PATTERN_BYTES {
 		return Program{}, nil, overProgram("is %d bytes long, over the %d-byte length cap", n, REGEX_MAX_PATTERN_BYTES)

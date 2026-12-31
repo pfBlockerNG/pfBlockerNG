@@ -98,7 +98,7 @@ if ($_POST && isset($_POST['save'])) {
 
 $pfb_sw_check	= $input_errors ? !empty($_POST['pfb_software_check']) : pfb_software_check_enabled();	// a refused save shows the form as it was posted
 
-// "Check now" — a manual, explicit cache refresh from the pfBlockerNG repo, then redisplay. $force=true
+// "Check Now" — a manual, explicit cache refresh from the pfBlockerNG repo, then redisplay. $force=true
 // bypasses the "Check for new versions" enable-gate so a one-off check always works. The outcome of
 // THIS read is captured out-of-band and routed through pfb_software_check_redirect(): a forced check
 // whose catalogue read failed redirects carrying feedback rather than silently re-serving the cached
@@ -222,7 +222,7 @@ $form->add($section);
 
 $section = new Form_Section(pfb_text('common.actions'));
 
-// Check now — a local cache refresh from the pfBlockerNG repo (no network mutation), POSTed below.
+// Check Now — a local cache refresh from the pfBlockerNG repo (no network mutation), POSTed below.
 $btn_check = new Form_Button(
 	'pfb_sw_check',
 	pfb_text('software.check_now.label'),
@@ -275,7 +275,7 @@ print($form);
 //<![CDATA[
 events.push(function() {
 
-	// Check now is the only in-page action — a cache refresh POSTed back to this page.
+	// Check Now is the only in-page action — a cache refresh POSTed back to this page.
 	// Update / Uninstall are plain links to the Package Manager (no JS, no POST).
 	$('#pfb_sw_check').click(function(e) {
 		e.preventDefault();

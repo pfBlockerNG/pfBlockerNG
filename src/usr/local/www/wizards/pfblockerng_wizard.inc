@@ -122,7 +122,7 @@ function pfb_wizard_texts(array $steps): array {
 	return $steps;
 }
 
-// Persist the 'Do not show this again' choice ('disable' only; 'skip' is
+// Persist the 'Do Not Show This Again' choice ('disable' only; 'skip' is
 // session-only) so the setup wizard never auto-launches again. Stored outside
 // config/0 so a fresh, unconfigured install still reads as unconfigured
 // (config/0 == null) for the upgrade-migration paths in pfblockerng_install.inc.
@@ -142,7 +142,7 @@ function pfb_wizard_persist_disable(?string $action): bool {
 }
 
 // Exit the wizard when the 'Skip' button is pressed on any step. If the
-// 'Do not show this again' checkbox is ticked, persist the choice HERE — in
+// 'Do Not Show This Again' checkbox is ticked, persist the choice HERE — in
 // the csrf-magic-validated POST — so the wizard never auto-launches again
 // ('disable'); otherwise skip for this session only ('skip'). The redirect is
 // a plain GET and stays state-free (issue #1651); pfblockerng_general.php

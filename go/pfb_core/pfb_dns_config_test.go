@@ -113,7 +113,7 @@ func TestTheForwardingFollowsTheModeTheServersAndTheTransport(t *testing.T) {
 		t.Errorf("Unbound mode, override not allowed: fallback %v", got)
 	}
 	f.System.AllowOverride = true
-	in.pfbdns["transport"] = "normal" // an encrypted System transport leaves the learned servers out (#4410)
+	in.pfbdns["transport"] = "normal" // an encrypted System Transport leaves the learned servers out (#4410)
 	c, _ = dnsConfigOf(in, f)
 	in.pfbdns["transport"] = "dot"
 	if got := names(c.Forward.Fallback); got[1] != "udp://198.51.100.53:53" {
@@ -264,7 +264,7 @@ func TestStandaloneNeedsAnUpstreamAndNeverForwardsToItself(t *testing.T) {
 }
 
 // Scenario (#3849): a description that is no safe label owns no address, so the next interface that carries it labels it; loopback
-// is Localhost; in VIP-only mode the DNS Name answers with the VIP pair on every served address, loopback included.
+// is Localhost; in VIP-Only Mode the DNS Name answers with the VIP pair on every served address, loopback included.
 func TestListenerLabelsSkipUnsafeDescriptionsAndVIPOnlyNamesAnswerWithTheVIPPair(t *testing.T) {
 	f := factsOf(t, `{"carriers":[{"description":"LAN\u0085x","addresses":["192.0.2.1"]},{"description":"日本","addresses":["192.0.2.1","198.51.100.1"]}],
 	 "resolverVips":[{"address":"192.0.2.53","id":"_vip1"},{"address":"2001:db8::53","id":"_vip2"}]}`)

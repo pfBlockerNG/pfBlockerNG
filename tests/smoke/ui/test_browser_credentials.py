@@ -1,6 +1,6 @@
 """Browser proof of the credential-set rows' JavaScript (issue #4983), on the smoke VM.
 
-* Feeds > Credentials: Add field gives an empty, editable row, whatever the row above holds.
+* Feeds > Credentials: Add Field gives an empty, editable row, whatever the row above holds.
 * Groups editor: the authentication and header columns show only beside a selected set, choosing none empties them, and
   each kind of authentication shows its own fields.
 """

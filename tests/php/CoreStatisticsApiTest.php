@@ -302,7 +302,7 @@ PHP;
 		$this->assertStringContainsString('var pfBlockerNG_ackText = "Clear the failed downloads?";', $page);
 		$this->assertMatchesRegularExpression('/<button type="button" class="fa-regular fa-trash-can no-confirm"[^>]*\bid="pfblockerngclearicon"[^>]*\btitle="Clear Packets"[^>]*\baria-label="Clear Packets"/', $page);
 		$this->assertStringNotContainsString('<i class="fa-regular fa-trash-can"', $page);
-		$this->assertMatchesRegularExpression('/<label id="pfb_sortdir_label"[^>]*>Select sort direction</', $page);
+		$this->assertMatchesRegularExpression('/<label id="pfb_sortdir_label"[^>]*>Select Sort Direction</', $page);
 		$this->assertStringContainsString('role="radiogroup" aria-labelledby="pfb_sortdir_label"', $page);
 	}
 

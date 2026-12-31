@@ -258,7 +258,7 @@ class DnsblCase:
                        on Deny, converted as ``whitelist`` is. User regex are sovereign
                        block patterns; they are entries of their group and do not count
                        toward GetDNSStatus's dnsbl.regex.
-      regex_cap     -> the opt-in "Limit regex length to 200 characters" static cap
+      regex_cap     -> the opt-in "Limit Regex Length to 200 Characters" static cap
                        (CFG_DNSBL_SETTINGS/pfb_regex_cap 'on', inc:2685 -> ini
                        regex_cap=on). When on, an over-length (>200) pattern is
                        DROPPED at load for FEED and USER regex (the inlined
@@ -5235,7 +5235,7 @@ def dnsbl_alert_lock_toggle(
 
     ``action`` is one of the four icon labels: ``'unlock'`` (temporarily allow a blocked domain), ``'relock'``
     (temporarily block a whitelisted one), or ``'lock'`` / ``'reunlock'`` (end either). On return pfB-DNS serves the
-    changed set. An unlock or a relock lasts ``seconds`` (issue #1508), as the page's Unlock duration does.
+    changed set. An unlock or a relock lasts ``seconds`` (issue #1508), as the page's Unlock Duration does.
     """
     if action not in ("unlock", "lock", "relock", "reunlock"):
         raise ValueError(f"action must be one of unlock/lock/relock/reunlock, got {action!r}")

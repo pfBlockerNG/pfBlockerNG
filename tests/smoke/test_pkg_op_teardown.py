@@ -5,7 +5,7 @@ uninstall AND an in-place package reinstall/upgrade, with no ``upgrade`` signal 
 argument it passes. #697 tells the two apart by reading the pkg/pkg-static ANCESTOR's
 argv (``pfb_pkg_operation`` -> ``pfb_pkg_op_tears_down``): a real uninstall (and a major
 OS upgrade's mass-removal) is ``pkg delete`` -> op ``delete`` -> TEAR DOWN; the GUI
-"Update now" / a ``pkg upgrade`` / a forced reinstall is ``pkg install -f`` /
+"Update Now" / a ``pkg upgrade`` / a forced reinstall is ``pkg install -f`` /
 ``pkg upgrade`` -> op ``install|reinstall|upgrade`` -> SKIP the teardown (keep
 pfBlockerNG live; the package's own post-install resync re-applies).
 
@@ -115,7 +115,7 @@ def _enable_dnsbl(vm: SmokeVM, *, dnsbl: bool = True) -> None:
 def pkg_reinstall_force(vm: SmokeVM, *, timeout: float = 600.0) -> subprocess.CompletedProcess[str]:
     """``pkg install -f -y <name>`` — force a reinstall of the installed build (op ``reinstall``).
 
-    The exact op the GUI "Update now" shortcut runs (``mode=reinstallpkg`` ->
+    The exact op the GUI "Update Now" shortcut runs (``mode=reinstallpkg`` ->
     ``pfSense-upgrade -i -f`` -> ``pkg install -f``). Returns the CompletedProcess so the
     caller can read the pre-deinstall's keep-live line off the combined output.
     """

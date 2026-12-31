@@ -1,4 +1,4 @@
-"""The Stats "Time range" pane is made of pfSense form rows (#3773 follow-up, owner request 2026-11-09).
+"""The Stats "Time Range" pane is made of pfSense form rows (#3773 follow-up, owner request 2026-11-09).
 
 Every other pfBlockerNG field ("Update Settings" -> Run Scope, "IP Configuration" -> Links) is a pfSense
 ``.form-group``: label in the left ``col-sm-2``, control in the columns to its right. The Stats pane must
@@ -79,7 +79,7 @@ def _metrics(row: Locator, control_id: str | None = None) -> dict[str, Any]:
 
 
 def _stats_pane(page: Page) -> tuple[Locator, Locator, Locator]:
-    """The top Statistics panel, its Time range row and its Showing row."""
+    """The top Statistics panel, its Time Range row and its Showing row."""
     top = page.locator("#iform_stats > .panel:has(#Alert_Stats_Total)").first
     body = top.locator(".panel-body")
     return (
@@ -127,14 +127,14 @@ def test_stats_range_pane_uses_pfsense_form_rows(
         top, range_row, window_row = _stats_pane(page)
         _shot(page, top, screenshot_dir, f"stats_range_pane_{view}")
 
-        # "Time range": a pfSense row -- label in col-sm-2, the select in a col-sm-4 column, like the
+        # "Time Range": a pfSense row -- label in col-sm-2, the select in a col-sm-4 column, like the
         # Alert Settings chart-range select.
         rng = _metrics(range_row, "Alert_Stats_Range")
         assert rng["labelTag"] == "label", rng
         assert {"col-sm-2", "control-label"} <= set(rng["labelClasses"]), rng["labelClasses"]
-        assert rng["labelText"] == "Time range"
+        assert rng["labelText"] == "Time Range"
         # pfSense omits <label for> unless the left-column-hyperlink user setting is on: the name must not depend on it.
-        _expect()(page.locator("#Alert_Stats_Range")).to_have_attribute("aria-label", "Time range")
+        _expect()(page.locator("#Alert_Stats_Range")).to_have_attribute("aria-label", "Time Range")
         assert rng["controlInColumn"], "the select is not in the column that follows the label"
         assert "col-sm-4" in rng["columnClasses"], rng["columnClasses"]
         assert "form-control" in rng["controlClasses"], rng["controlClasses"]
@@ -168,7 +168,7 @@ def test_stats_range_pane_uses_pfsense_form_rows(
         expect(page.locator("#Alert_Stats_Range")).to_have_value("48")
 
         for title, ref in _reference_rows(page, webui, screenshot_dir).items():
-            for row_name, row in (("Time range", rng), ("Showing", win)):
+            for row_name, row in (("Time Range", rng), ("Showing", win)):
                 for edge in ("labelRight", "columnLeft"):
                     assert abs(row[edge] - ref[edge]) <= REFERENCE_PX, (
                         f"{row_name} {edge}={row[edge]:.1f}px (panel {row['bodyWidth']:.0f}px) vs "

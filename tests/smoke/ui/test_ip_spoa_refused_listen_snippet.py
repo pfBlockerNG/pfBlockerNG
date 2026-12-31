@@ -1,4 +1,4 @@
-"""Tier-A ``ui_render`` coverage for #4777: the HAProxy backend snippet shows the saved SPOA listen address.
+"""Tier-A ``ui_render`` coverage for #4777: the HAProxy Backend snippet shows the saved SPOA listen address.
 
 A save that refuses ``spoa_listen`` renders the form again from the submission: the field keeps the refused value, the
 snippet shows the saved one. A saved value that is not valid shows as the default, which Core listens on instead. Both

@@ -54,7 +54,7 @@ def test_dnsbl_decision_cache_max_offers_1000_to_5000000_and_no_unlimited(webui:
     assert response.status_code == 200, f"DNSBL GET returned {response.status_code}"
     assert not looks_like_login_page(response.text), "DNSBL GET returned the login page"
     page = _Page(response.text)
-    assert page.field is not None, "Decision cache max entries input missing"
+    assert page.field is not None, "Decision Cache Max Entries input missing"
     bounds = (page.field.get("min"), page.field.get("max"))
     assert bounds == ("1000", "5000000"), f"expected min/max ('1000', '5000000'), got {bounds!r}"
     assert page.group_text, "the decision-cache input is not inside a form group"

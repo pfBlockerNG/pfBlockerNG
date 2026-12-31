@@ -9,7 +9,7 @@ it up themselves (documentation), or whether it does not apply. The investigatio
 questions, one verdict per candidate, and the follow-up work. It ships no `src/` or `tests/` change.
 
 Amended 2026-10-22 (owner decision): the optional "Advertised DoH URL" setting is replaced by one toggle,
-`dns/pfb_dns_ddr_doh_443` ("Advertise DoH on port 443"); see "DoH on port 443 (candidate 4)".
+`dns/pfb_dns_ddr_doh_443` ("Advertise DoH on Port 443"); see "DoH on port 443 (candidate 4)".
 
 Amended 2026-11-04 (owner decision, #3694): a Resolver VIP joins the interface addresses of every listener instead of
 replacing them (DoH keeps the replacement for a family whose DoH port is 443), the gateway still designates the address a
@@ -20,7 +20,7 @@ Amended 2026-11-04 (owner decision, #3694): DDR's target name is no longer the f
 `AAAA` for exactly that name, from the address the query arrived on, and the page warns when the certificate has no DNS SAN for
 it; see "DNS Name (#3694)". Where this text still says "the firewall FQDN" for the DDR record it means that name.
 
-Amended 2026-11-04 (owner decision, #3694): "Advertise DoH on port 443" is one multi-select of interfaces (`dns/pfb_dns_ddr_doh_443_interfaces`)
+Amended 2026-11-04 (owner decision, #3694): "Advertise DoH on Port 443" is one multi-select of interfaces (`dns/pfb_dns_ddr_doh_443_interfaces`)
 instead of the two per-family toggles `dns/pfb_dns_ddr_doh_443` and `dns/pfb_dns_ddr_doh_443_6`, and an automatically created Resolver VIP
 serves DoH on port 443 itself; see "DoH on port 443 (candidate 4)". Where this text still says "the toggle" or "the option" for it, it
 means the selection.
@@ -234,9 +234,9 @@ radvd 2.20 (S1, S1s), P1 has `radvd-2.20`, and radvd's `DNR` block exists only o
 | 1 | DNR in DHCPv4/DHCPv6 as a pfB-DNS toggle | Not applicable (owner decision, 2026-10-22) | No hook exists; owning entries in user-owned Kea JSON risks an untested Kea start (global JSON) or the loss of all user custom JSON (interface JSON), spreads through HA sync, and touches a surface pfSense treats as privileged (Q6). Few clients read DNR: opt-in Windows builds and systemd-networkd v257+ (Q4, [systemd v257 NEWS](https://github.com/systemd/systemd/blob/v257/NEWS)). Candidate 2 is the DNR route. |
 | 2 | DNR as documentation | Documentation | Kea 2.6.2 and later, on every supported pfSense, build DNR from the string syntax (Q5); users paste a known-good snippet into their own JSON. |
 | 3 | DNR in Router Advertisements | Not applicable now | No released radvd supports DNR; pfSense ships radvd 2.20 and generates `radvd.conf` with no custom field (Q7). Revisit only if pfSense ships a DNR-capable radvd and exposes it. |
-| 4 | DDR toggle on the pfB-DNS page | Toggle | The gateway can answer per queried address and the answer disappears with pfB-DNS (Q3). It can help only verified-discovery clients (Apple; Windows with DDR on) that query a public listener address (candidate 7); for private addresses no current client uses it (Q2). Whether Apple and Windows accept DoH on a port other than 443 is [UNVERIFIED]. An optional "Advertise DoH on port 443" toggle omits the DoH `port` for clients that reject one, for DoH behind a reverse proxy on 443. |
+| 4 | DDR toggle on the pfB-DNS page | Toggle | The gateway can answer per queried address and the answer disappears with pfB-DNS (Q3). It can help only verified-discovery clients (Apple; Windows with DDR on) that query a public listener address (candidate 7); for private addresses no current client uses it (Q2). Whether Apple and Windows accept DoH on a port other than 443 is [UNVERIFIED]. An optional "Advertise DoH on Port 443" toggle omits the DoH `port` for clients that reject one, for DoH behind a reverse proxy on 443. |
 | 5 | Opportunistic DoT | Documentation | Works with no pfB-DNS change: Android's default "Automatic" mode upgrades to DoT if the network's DNS server supports it ([Android, 2018](https://android-developers.googleblog.com/2018/04/dns-over-tls-support-in-android-p.html)), connects to port 853 of each DHCP- or RA-provided server ([DnsTlsServer.h:39](https://android.googlesource.com/platform/packages/modules/DnsResolver/+/4d70e9efa5ae4b5eae682e5267fa09a2d694d23e/DnsTlsServer.h#39), [PrivateDnsCommon.h:22](https://android.googlesource.com/platform/packages/modules/DnsResolver/+/4d70e9efa5ae4b5eae682e5267fa09a2d694d23e/PrivateDnsCommon.h#22)) and verifies no certificate when no hostname is set ([DnsTlsSocket.cpp:238-251](https://android.googlesource.com/platform/packages/modules/DnsResolver/+/4d70e9efa5ae4b5eae682e5267fa09a2d694d23e/DnsTlsSocket.cpp#238)). Verified from source, not on a device [UNVERIFIED on a device]. |
-| 6 | Certificate guidance and warning | Documentation and page warning for public addresses | Verified DDR needs a trusted chain and the queried address as an `iPAddress` SAN (RFC 9462 §4.2); DNR needs the ADN as a name in the certificate (RFC 9463 §3.3). The page warns, only with the DDR toggle on and only for public listener addresses missing from the certificate's `iPAddress` SANs, and not for the DoH listener on an address advertised under "Advertise DoH on port 443" while DoH does not listen on 443 there itself (clients then reach the reverse proxy's certificate). Loopback, private, CGNAT, link-local, ULA and reserved addresses never warn (RFC 9462 §4.3 names the private ones; the rest are not globally routable). It says nothing about CA trust, and nothing about DNR ADNs, which pfB-DNS cannot see in the user's Kea JSON. See "Certificate warning". |
+| 6 | Certificate guidance and warning | Documentation and page warning for public addresses | Verified DDR needs a trusted chain and the queried address as an `iPAddress` SAN (RFC 9462 §4.2); DNR needs the ADN as a name in the certificate (RFC 9463 §3.3). The page warns, only with the DDR toggle on and only for public listener addresses missing from the certificate's `iPAddress` SANs, and not for the DoH listener on an address advertised under "Advertise DoH on Port 443" while DoH does not listen on 443 there itself (clients then reach the reverse proxy's certificate). Loopback, private, CGNAT, link-local, ULA and reserved addresses never warn (RFC 9462 §4.3 names the private ones; the rest are not globally routable). It says nothing about CA trust, and nothing about DNR ADNs, which pfB-DNS cannot see in the user's Kea JSON. See "Certificate warning". |
 | 7 | Public resolver address | Documentation | The only route to verified DDR that Apple accepts (Q2). An IP certificate from Let's Encrypt needs ACME package 1.3.2 (CE 2.8.1 baseline, Plus 26.07; Q1). With a reverse proxy such as HAProxy on 443, the certificate it serves must carry the queried resolver address as an `iPAddress` SAN ("DoH on port 443"). Costs and failure cases stay as listed in #3554. |
 
 ### DDR answer (candidate 4)
@@ -294,7 +294,7 @@ Resolver's behaviour unchanged, and the same must hold for its own toggle. What 
 
 ### DoH on port 443 (candidate 4)
 
-- Setting (#3694): `dns/pfb_dns_ddr_doh_443_interfaces`, a multi-select labelled "Advertise DoH on port 443", registered through
+- Setting (#3694): `dns/pfb_dns_ddr_doh_443_interfaces`, a multi-select labelled "Advertise DoH on Port 443", registered through
   `PfbConfig`, node-local (beside the DoH interface list it is drawn from), default `''` = nothing advertised on 443 (owner decision,
   2026-11-04, which replaced the two per-family toggles of the 2026-10-22 decision). Its options are the DoH interfaces (not
   Localhost) and each Resolver VIP the operator chose, under its address; the Resolver VIP the package created is never offered.
@@ -304,7 +304,7 @@ Resolver's behaviour unchanged, and the same must hold for its own toggle. What 
   `ipv6hint` and the Additional A or AAAA record = L, `dohpath=/dns-query{?dns}`. It is still emitted only where DoH listens on L with a
   certificate loaded. DoT and DoQ records are unchanged. Choosing an interface advertises its own addresses only, never a Resolver VIP
   that joins them.
-- Automatic Resolver VIP: the VIP the package created (Resolver addresses > Create VIP automatically) also serves DoH on port 443 beside the
+- Automatic Resolver VIP: the VIP the package created (Resolver Addresses > Create VIP automatically) also serves DoH on port 443 beside the
   configured DoH port (`--doh-listen-443 VIP`, while DoH is on and that family's DoH port is not already 443), so it advertises 443 with no
   choice to make. A bind of 443 the box refuses is reported like any listener the gateway did not take (the startup check names
   `DoH is not served on <VIP>:443` with the reason) and DDR then advertises the configured port there; the update pass adds and removes
@@ -462,7 +462,7 @@ These apply to the follow-up work; this specification is met when it is on `deve
     restart; WHEN the DNS Name or DDR changes THEN it restarts the proxy.
 15. WHEN the selected certificate has no `dNSName` SAN covering the DNS Name (exact, wildcard of one label, case-insensitive)
     and an encrypted transport is on THEN the page warns; WHEN DDR is On and no name is set THEN the page says nothing about DDR.
-16. WHEN an interface (or a Resolver VIP the operator chose) is selected under "Advertise DoH on port 443" THEN the gateway gets one
+16. WHEN an interface (or a Resolver VIP the operator chose) is selected under "Advertise DoH on Port 443" THEN the gateway gets one
     `--ddr-doh-443 ADDR` for each DoH listen address it carries (an interface never brings in a VIP that joins its addresses), DDR
     advertises DoH on those addresses without `port` while DoH keeps listening on its configured port there, and every other address
     advertises its own DoH port. WHEN nothing is selected THEN no `--ddr-doh-443` flag is given. The options are the DoH interfaces without

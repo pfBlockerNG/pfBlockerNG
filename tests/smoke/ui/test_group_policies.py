@@ -220,7 +220,7 @@ def test_policies_keep_their_order_and_baseline_is_last(webui: WebUI, policies_v
 @pytest.mark.ui_e2e
 def test_a_refused_policy_stores_nothing_and_names_the_line(webui: WebUI, policies_vm: helpers.SmokeVM) -> None:
     vm = policies_vm
-    assert "Add a User Group first" in webui.get(POLICIES).text
+    assert "Add a User Group First" in webui.get(POLICIES).text
     _post(webui, f"{GROUPS}?act=group", {"name": "Kids", "networks": "198.51.100.0/24"})
     _post(
         webui, f"{GROUPS}?act=group", {"name": "Bad", "networks": "198.51.100.0/24\n300.1.1.1"}, "line 2", "300.1.1.1"

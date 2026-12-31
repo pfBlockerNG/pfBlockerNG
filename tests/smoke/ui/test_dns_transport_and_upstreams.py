@@ -62,7 +62,7 @@ def test_the_system_transport_and_each_custom_row_offer_the_five_transports_and_
 ) -> None:
     """Given Encrypted (DoQ) stored for the System servers, two custom rows stored, and pfB-DNS off
     When  DNS General renders
-    Then  the System transport and each row offer the five transports with the stored one selected, each row shows
+    Then  the System Transport and each row offer the five transports with the stored one selected, each row shows
           its Hostname, IP Address and description, and DNS > Status's upstream panel says nothing is forwarded
     """
     prior = _read_config_paths(smoke_vm, [TRANSPORT, ROWS])
@@ -74,7 +74,7 @@ def test_the_system_transport_and_each_custom_row_offer_the_five_transports_and_
         _write_config_paths(smoke_vm, {TRANSPORT: "doq", ROWS: _rows(stored)})
         html = webui.get(DNS_GENERAL_PAGE).text
         assert _select(html, "pfb_dns_transport") == (OPTIONS, ["doq"]), (
-            f"System transport {_select(html, 'pfb_dns_transport')}; want the five, Encrypted (DoQ) selected"
+            f"System Transport {_select(html, 'pfb_dns_transport')}; want the five, Encrypted (DoQ) selected"
         )
         for i, row in enumerate(stored):
             shown = _select(html, f"pfb_dns_server_transport-{i}")
@@ -100,7 +100,7 @@ def test_the_system_transport_and_each_custom_row_offer_the_five_transports_and_
 def test_saving_custom_rows_stores_each_server_with_its_transport_and_description(
     webui: WebUI, smoke_vm: SmokeVM
 ) -> None:
-    """Given both parts of DNS General stored, the System transport Normal, no custom row
+    """Given both parts of DNS General stored, the System Transport Normal, no custom row
     When  the page is saved with Encrypted (Auto) for the System servers and two custom rows, the Normal one still
           posting a Hostname (the page hides it)
     Then  config.xml holds Encrypted (Auto) and the two rows, in order, each with its transport, Hostname, IP Address

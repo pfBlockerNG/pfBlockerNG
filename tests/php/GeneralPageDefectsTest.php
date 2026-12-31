@@ -167,7 +167,7 @@ final class GeneralPageDefectsTest extends TestCase
 	public static function wizardPosts(): array
 	{
 		$cases = [];
-		foreach (['step2_submitphpaction' => 'IP settings', 'step3_submitphpaction' => 'DNSBL settings'] as $step => $name) {
+		foreach (['step2_submitphpaction' => 'IP Settings', 'step3_submitphpaction' => 'DNSBL Settings'] as $step => $name) {
 			$cases["{$name}: Back in English"] = [$step, ['back' => 'Back'], TRUE];
 			$cases["{$name}: Back in German"] = [$step, ['back' => 'Zurück'], TRUE];
 		}

@@ -8,8 +8,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
 require_once __DIR__ . '/support/ProcessRunner.php';
 
 /**
- * issue #3856 -- DNS > General saves the pfB-DNS toggle and its listener settings, DNS Reply Logging and the Resolver addresses with its one
- * "Save DNS settings" button, in one write_config() (issue #5330: no lock, no second read of config.xml):
+ * issue #3856 -- DNS > General saves the pfB-DNS toggle and its listener settings, DNS Reply Logging and the Resolver Addresses with its one
+ * "Save DNS Settings" button, in one write_config() (issue #5330: no lock, no second read of config.xml):
  *   - both parts of the posted form are saved in one write (pinned by DnsGeneralPfbDnsFoldTest);
  *   - a write pfSense refuses or fails is an input error, and the form re-displays what it submitted, both its parts, not what is stored;
  *   - a listener advertisement write that fails after the page write keeps the saved settings and says the apply is retried.
@@ -105,10 +105,10 @@ final class DnsSettingsSaveTest extends TestCase
 		// Then the page's write came first and config.xml holds the posted settings
 		$this->assertSame([self::SAVE, self::AUTO_VIP, self::ADVERT], $result['writes'], 'the page write precedes the VIP write and the advertisement write');
 		$this->assertSame('', self::at($result['disk'], self::DNSBL . '/pfb_py_reply'), 'config.xml holds the posted DNS Reply Logging');
-		$this->assertSame('on', self::at($result['disk'], self::GEN . '/pfb_dns_listen_vip'), 'and the posted Resolver addresses');
+		$this->assertSame('on', self::at($result['disk'], self::GEN . '/pfb_dns_listen_vip'), 'and the posted Resolver Addresses');
 		// and the one error says the settings are saved and the advertisement is retried, so the operator is not told to save again
 		$this->assertSame([self::APPLY_ERROR], $result['inputErrors'], 'one error: saved, but the advertisement is retried');
-		$this->assertTrue($result['pendingMarked'], 'the Resolver addresses turned on start the apply Update, which Core (down) leaves pending (issue #4798)');
+		$this->assertTrue($result['pendingMarked'], 'the Resolver Addresses turned on start the apply Update, which Core (down) leaves pending (issue #4798)');
 		$this->assertTrue($result['returned'], 'the page renders its error instead of redirecting');
 		$this->assertSame(0, $result['unboundCalls'], 'Unbound is not regenerated for an advertisement that was not written');
 	}
@@ -121,7 +121,7 @@ final class DnsSettingsSaveTest extends TestCase
 		$this->assertStringContainsString('DNS settings saved', (string) ($result['inputErrors'][0] ?? ''), 'the page reports the settings saved');
 		$this->assertSame('fw.example.lan', self::at($result['disk'], self::DNS . '/pfb_dns_name'), 'so the pfB-DNS part is in config.xml');
 		$this->assertSame('', self::at($result['disk'], self::DNSBL . '/pfb_py_reply'), 'and the DNS Reply Logging part');
-		$this->assertSame('on', self::at($result['disk'], self::GEN . '/pfb_dns_listen_vip'), 'and the Resolver addresses switch');
+		$this->assertSame('on', self::at($result['disk'], self::GEN . '/pfb_dns_listen_vip'), 'and the Resolver Addresses switch');
 		$this->assertSame('_vipx', self::at($result['disk'], self::GEN . '/pfb_dns_listen_vip6'), 'and the selected VIP');
 	}
 

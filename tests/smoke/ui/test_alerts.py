@@ -270,10 +270,10 @@ def test_dnsbl_lock_unlock_lifecycle_via_alerts(
 
         # UNLOCK via the real alerts handler -> the sinkhole is lifted. dnsbl_type is
         # PFB_FILTER_WORD and must be non-empty (handler rejects empty).
-        # The page offers the Unlock duration presets, 5 minutes by default (issue #1508).
+        # The page offers the Unlock Duration presets, 5 minutes by default (issue #1508).
         page = webui.get(ALERTS_PAGE)
-        assert 'name="unlock_duration"' in page.text, "the Alerts page shows no Unlock duration selector"
-        assert '<option value="300" selected' in page.text, "the Unlock duration does not default to 5 minutes"
+        assert 'name="unlock_duration"' in page.text, "the Alerts page shows no Unlock Duration selector"
+        assert '<option value="300" selected' in page.text, "the Unlock Duration does not default to 5 minutes"
         resp = _post_action(
             webui, {"dnsbl_remove": "unlock", "domain": domain, "dnsbl_type": "python", "unlock_duration": "900"}
         )
@@ -1872,7 +1872,7 @@ def test_ip_unlock_survives_an_update_and_a_filter_reload_until_it_expires(
         chosen = 900
         page = webui.get(ALERTS_PAGE).text
         select = re.search(r'<select[^>]*name="unlock_duration".*?</select>', page, re.DOTALL)
-        assert select and f'value="{chosen}"' in select[0], "the Alerts page offers no 15-minute Unlock duration"
+        assert select and f'value="{chosen}"' in select[0], "the Alerts page offers no 15-minute Unlock Duration"
         helpers.await_core_idle(vm)  # outside the window below, which must stay far shorter than 10 minutes
         before = helpers.guest_now(vm)
         # the whitespace around the posted address and table is stripped, never a reason to refuse them

@@ -724,7 +724,7 @@ final class OutpostApplyTest extends TestCase
 	}
 
 	/**
-	 * Issue #4798: pfB-DNS is a service apart from the Update. An apply with pfB-DNS serving and Resolver addresses whose automatic VIP
+	 * Issue #4798: pfB-DNS is a service apart from the Update. An apply with pfB-DNS serving and Resolver Addresses whose automatic VIP
 	 * no row backs runs no pfB-DNS step: no start check (pfb_dns_proxy_ensure_running()), and no Resolver VIP or advertisement write (the save, the HA receive and the
 	 * maintenance keep those).
 	 */

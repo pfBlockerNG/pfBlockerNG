@@ -843,7 +843,7 @@ function pfb_feeds_catalog_update_options(): array
 	return ['notify' => pfb_text('feeds.catalog.updates.notify'), 'auto' => pfb_text('feeds.catalog.updates.auto'), 'off' => pfb_text('common.off')];
 }
 
-/** pfB-DNS's System transport (issue #4410): one of the five options; anything else 'normal'. */
+/** pfB-DNS's System Transport (issue #4410): one of the five options; anything else 'normal'. */
 function pfb_cfg_dns_transport(mixed $stored): string
 {
 	return is_string($stored) && array_key_exists($stored, pfb_dns_transport_options()) ? $stored : 'normal';
@@ -2471,7 +2471,7 @@ function pfb_cfg_registry(): array
 			'sync'          => 'local',
 			'no_grandfather' => 'new key; absent reads \'\' = no custom server (issue #4410: base64 JSON rows of transport, Hostname, IP Address and description)',
 		],
-		// issue #4410: the System transport, one of Normal, Encrypted (Auto), (DoQ), (DoH) and (DoT)
+		// issue #4410: the System Transport, one of Normal, Encrypted (Auto), (DoQ), (DoH) and (DoT)
 		'dns/pfb_dns_transport' => [
 			'default'       => 'normal',
 			'read_adapter'  => 'pfb_cfg_dns_transport',
@@ -5155,7 +5155,7 @@ function pfb_dnsbl_regex_description_warnings(string $contents): array
 
 /**
  * pfb_dnsbl_regex_validation_errors — check the DNSBL regex form as the decider serves it (#4322): the package's
- * `pfb-core --check-regex` (with `--regex-cap` while the "Limit regex length to 200 characters" toggle is on) reads the list
+ * `pfb-core --check-regex` (with `--regex-cap` while the "Limit Regex Length to 200 Characters" toggle is on) reads the list
  * on stdin and names each pattern RE2 does not compile, `line <n>: <excerpt>: <reason>` on stderr. Bounded by timeout(1).
  *
  * @param string $coreDir the package's Core folder (a test points it at a stand-in)
@@ -6306,7 +6306,7 @@ function pfblockerng_maintenance(?array $ps_lines = NULL, ?callable $core_settin
 		pfb_syslog_emit(localize_text('Maintenance: log maintenance deferred (an update pass is running).'));
 	}
 
-	// issue #6430: the check that the New version check setting promises. Last: a repository that does not answer can hold it for minutes.
+	// issue #6430: the check that the New Version Check setting promises. Last: a repository that does not answer can hold it for minutes.
 	($software_check ?? 'pfb_software_update_background')();
 }
 

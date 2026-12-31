@@ -1,7 +1,7 @@
 """Tier B (``ui_e2e``): on DNS General one form and one Save button save both parts together (issue #3856).
 
-DNS General is one form (button ``save``, "Save DNS settings") holding the pfB-DNS settings and the DNS General ones
-(reply logging, Resolver addresses). One post, as the page's whole-form scrape sends it, saves every changed field in
+DNS General is one form (button ``save``, "Save DNS Settings") holding the pfB-DNS settings and the DNS General ones
+(reply logging, Resolver Addresses). One post, as the page's whole-form scrape sends it, saves every changed field in
 one write, and a post with an invalid field in either part changes neither part. The oracle is the effective config.xml
 read back over SSH, never the HTTP body: the keys that change and the description of the last write_config().
 """
@@ -41,7 +41,7 @@ PFB_DNS_SEED = {
     **{helpers.dns_config_path(key): value for key, value in PFB_DNS_SIBLINGS.items()},
     PFB_DNS_ENABLE: "",
 }
-# The DNS General form's stored settings: reply logging On, Resolver addresses and VIP-only Off (its save adds no VIP).
+# The DNS General form's stored settings: reply logging On, Resolver Addresses and VIP-only Off (its save adds no VIP).
 GENERAL_SEED = {
     REPLY_LOGGING: "on",
     **{
@@ -141,7 +141,7 @@ def test_the_zero_trust_mode_and_interfaces_are_saved_and_shown_again(webui: Web
         with _both_parts_seeded(vm):
             _write_config_paths(vm, {mode: "off", interfaces: ""})
             refused = dnsbl({"pfb_zta_mode": "monitor"})
-            assert "Zero Trust: select Protected interfaces in DNS > General first" in refused, refused
+            assert "Zero Trust: select Protected Interfaces in DNS > General first" in refused, refused
             assert _stored(vm, [mode, interfaces]) == {mode: "off", interfaces: ""}, "a refused save changed config.xml"
 
             saved = webui.post(DNS_GENERAL_PAGE, {"pfb_zta_interfaces[]": "lan"}, timeout=SAVE_TIMEOUT)

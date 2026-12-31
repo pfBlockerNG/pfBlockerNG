@@ -112,7 +112,7 @@ How a feed gets its ID:
   catalog says, and otherwise the user's own version of it. A row without a Pre-process Script counts as one with the catalog's (issue #6138).
 
 The Feeds page finds a feed of the catalog by its ID alone, whatever its address or name. A feed's own page shows the source of a feed of the catalog and
-locks it; **Make my own version** opens a new feed with the same source, free to change. The pages show the source through `pfb_feed_now()`, by the same
+locks it; **Make My Own Version** opens a new feed with the same source, free to change. The pages show the source through `pfb_feed_now()`, by the same
 rules as Core (`follow()` in `go/pfb_core/settings/catalog.go`): change both together.
 
 ## Credential sets

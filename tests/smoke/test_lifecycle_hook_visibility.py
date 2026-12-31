@@ -5,7 +5,7 @@ Two gaps neither ``test_smoke_hooks`` (normal cron/force update passes) nor
 ``test_pkg_op_teardown`` (the #697 teardown DECISION, asserted via the pkg-delete
 process's own captured stdout/stderr) cover:
 
-* A GUI **reinstall** ("Update now") drives ``pfSense-upgrade -i <name> -f``, not a bare
+* A GUI **reinstall** ("Update Now") drives ``pfSense-upgrade -i <name> -f``, not a bare
   ``pkg install -f`` — does the install-side resync inside THAT wrapper still fire the
   update hooks with ``PFB_POST_INSTALL=1``?
 * ``pfSense-upgrade`` runs ``pkg-static <op> 2>/dev/null | tee -a <log>`` (drops stderr,
@@ -20,7 +20,7 @@ in the PERSISTED ``pfblockerng.log``, not only the GUI's live stream: Core's (``
 a reinstall's Update runs, the driver's (``h.PFB_LOG``) for the uninstall hooks, whose one-shot runner writes there.
 
 Both tests drive ``/usr/local/sbin/pfSense-upgrade`` directly (the same binary
-``pkg_mgr_install.php`` shells out to for "Update now" / "Remove"), reproducing what the
+``pkg_mgr_install.php`` shells out to for "Update Now" / "Remove"), reproducing what the
 GUI page shows WITHOUT a browser (Tier B territory otherwise). NOT A SMOKE TEST — like
 ``test_pkg_op_teardown`` / ``test_repo_install`` this validates *distribution / lifecycle*
 mechanics, so it carries the ``repo`` marker (NOT ``smoke``) and reuses ``repo_vm``.
@@ -119,7 +119,7 @@ def _gui_log_tail(vm: SmokeVM, logpath: str, *, chars: int = 3000) -> str:
 @pytest.mark.timeout(900)  # install + terminal reinstall + GUI reinstall; budget ~15 min
 def test_update_hooks_fire_in_the_update_a_reinstall_starts(repo_vm: SmokeVM) -> None:
     """An ADR-12 update hook fires with ``PFB_POST_INSTALL=1`` on a reinstall, both via
-    the bare pkg CLI AND the GUI "Update now" path, and its stdout reaches Core's main log.
+    the bare pkg CLI AND the GUI "Update Now" path, and its stdout reaches Core's main log.
 
     Scenario: a forced reinstall's install-side resync starts one Update in Core, which fires
       the update hooks. ``pkg`` does not wait for that Update (issue #3977), so the hooks'
@@ -132,7 +132,7 @@ def test_update_hooks_fire_in_the_update_a_reinstall_starts(repo_vm: SmokeVM) ->
     Then both hooks fire with ``PFB_POST_INSTALL=1`` in the Update it starts, and their
       stdout marker lines appear in Core's main log.
     When the SAME reinstall runs via the GUI's own wrapper, ``pfSense-upgrade -y -l
-      <log> -i <name> -f`` (what "Update now" shells out to),
+      <log> -i <name> -f`` (what "Update Now" shells out to),
     Then both hooks fire again the same way.
     """
     vm = repo_vm
@@ -191,7 +191,7 @@ def test_update_hooks_fire_in_the_update_a_reinstall_starts(repo_vm: SmokeVM) ->
             f"after the terminal pkg install"
         )
 
-        # ---- WHEN (GUI): pfSense-upgrade -i <name> -f ("Update now" shortcut) ------ #
+        # ---- WHEN (GUI): pfSense-upgrade -i <name> -f ("Update Now" shortcut) ------ #
         if vm.ssh("test", "-f", NETGATE_OFF_CONF).returncode == 0:
             pytest.skip("the terminal reinstall passed; pfSense-upgrade -i stops where Netgate refuses the guest")
         h.clear_hook_markers(vm, token)
@@ -204,7 +204,7 @@ def test_update_hooks_fire_in_the_update_a_reinstall_starts(repo_vm: SmokeVM) ->
         gui_proc = vm.ssh(PFSENSE_UPGRADE, "-y", "-l", GUI_LOG_REINSTALL, "-i", PKG_NAME, "-f", timeout=600)
         gui_log = _gui_log_tail(vm, GUI_LOG_REINSTALL)
         assert gui_proc.returncode == 0, (
-            f"the GUI 'Update now' wrapper (pfSense-upgrade -i -f) exited non-zero "
+            f"the GUI 'Update Now' wrapper (pfSense-upgrade -i -f) exited non-zero "
             f"(rc={gui_proc.returncode}):\nstdout:\n{gui_proc.stdout[-2000:]}\n"
             f"stderr:\n{gui_proc.stderr[-2000:]}\nGUI log:\n{gui_log}"
         )

@@ -274,7 +274,7 @@ func TestNegativeRepliesFollowRFC2308AndFailuresAreNeverCached(t *testing.T) {
 	}
 }
 
-// Scenario (#4298): the cache key holds the DO and CD bits and the route; Clear cache empties it.
+// Scenario (#4298): the cache key holds the DO and CD bits and the route; Clear Cache empties it.
 func TestTheCacheKeyHoldsDOAndCDAndClearCacheEmptiesIt(t *testing.T) {
 	clock := newClock()
 	up := newPlainServer(t, aRecord("192.0.2.8", 300))
@@ -290,7 +290,7 @@ func TestTheCacheKeyHoldsDOAndCDAndClearCacheEmptiesIt(t *testing.T) {
 	r.ClearCache()
 	ask(t, r, query(t, "k.example.", dnsmessage.TypeA, false, false))
 	if up.asked.Load() != 4 {
-		t.Errorf("after Clear cache the upstream was asked %d times, want 4", up.asked.Load())
+		t.Errorf("after Clear Cache the upstream was asked %d times, want 4", up.asked.Load())
 	}
 }
 

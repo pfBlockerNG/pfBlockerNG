@@ -58,7 +58,7 @@ function pfBlockerNG_buildWidgetRow(cols) {
 
 /**
  * 'Sortable.sorted' handler: sortable.js re-sorts every #pfb-tbl row on a header click, so with
- * Combined sort (IP/DNSBL) off, move the rows the server tagged dnsbl back behind the IP rows,
+ * Combined Sort (IP/DNSBL) off, move the rows the server tagged dnsbl back behind the IP rows,
  * keeping the clicked order inside each group (issues #3600, #3602).
  *
  * @param {Event} event - the bubbling 'Sortable.sorted' event; event.target is the table.

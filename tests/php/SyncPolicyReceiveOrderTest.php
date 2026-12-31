@@ -133,7 +133,7 @@ final class SyncPolicyReceiveOrderTest extends TestCase
 		$GLOBALS['pfb_test_interfaces'] = ['lan' => 'LAN'];
 		$GLOBALS['pfb_test_interface_info'] = ['lan' => ['status' => 'up', 'enable' => TRUE]];
 		$this->seedNode();
-		// Given a receive that left Resolver addresses on with an automatic IPv4 VIP that no VIP row backs yet
+		// Given a receive that left Resolver Addresses on with an automatic IPv4 VIP that no VIP row backs yet
 		$this->receive(['pfblockernggroupsv4' => ['config' => [0 => self::alpha('Alias_Native')]]]);
 		PfbConfig::write('gen/pfb_dns_listen_vip', 'on');
 		PfbConfig::write('gen/pfb_dns_listen_vip4', 'auto');

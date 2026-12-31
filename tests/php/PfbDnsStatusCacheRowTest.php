@@ -47,7 +47,7 @@ final class PfbDnsStatusCacheRowTest extends TestCase
 
 	public function testCacheRowRendersEntriesSlashMaxAndPlacesClearActionInsideTheRow(): void
 	{
-		$form = '<form method="post" id="pfb-dns-clear-cache" class="form-inline"><button type="submit" name="pfb_dns_clear_cache" value="1" class="btn btn-warning btn-xs">Clear cache</button></form>';
+		$form = '<form method="post" id="pfb-dns-clear-cache" class="form-inline"><button type="submit" name="pfb_dns_clear_cache" value="1" class="btn btn-warning btn-xs">Clear Cache</button></form>';
 		$html = pfb_dns_status_panel([
 			'service'    => 'Running',
 			'mode'       => 'On, without DNSBL: pfB-DNS forwards every query',
@@ -62,9 +62,9 @@ final class PfbDnsStatusCacheRowTest extends TestCase
 		$this->assertSame('Cache', $xp->evaluate("string(//tr[@id='pfb-dns-status-cache']/th)"));
 		$this->assertStringContainsString('42 / 10,000', $xp->evaluate("string(//tr[@id='pfb-dns-status-cache']/td)"));
 		$this->assertSame(1, $xp->query("//tr[@id='pfb-dns-status-cache']/td/form[@id='pfb-dns-clear-cache']")->length,
-			'Clear cache form must sit inside the Cache row cell, not below the table');
+			'Clear Cache form must sit inside the Cache row cell, not below the table');
 		$this->assertSame(0, $xp->query("//div[@id='pfb-dns-status-overview_panel-body']/form[@id='pfb-dns-clear-cache']")->length,
-			'Clear cache form must no longer sit directly below the overview table');
+			'Clear Cache form must no longer sit directly below the overview table');
 	}
 
 	/** @return array<string,array{array<string,mixed>,string}> */

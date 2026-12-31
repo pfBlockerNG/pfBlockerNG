@@ -2,7 +2,7 @@ package settings
 
 // extrasProjection is settings/extras (issue #4031): what the Extras stage of an Update reads of the package settings, the
 // sources of the country and the ASN data, the MaxMind account, key and locale, the IPinfo and IP2Location tokens, the TOP1M provider and its
-// token, and the Database download timeout, the limit of one Extras pass (issue #6431). The key and the three tokens are secrets. tests/core/fixtures/settings_extras_parity.json is the parity fixture.
+// token, and the Database Download Timeout, the limit of one Extras pass (issue #6431). The key and the three tokens are secrets. tests/core/fixtures/settings_extras_parity.json is the parity fixture.
 func extrasProjection() Projection {
 	const (
 		word  = `^[A-Za-z0-9_]*$`

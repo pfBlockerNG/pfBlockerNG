@@ -20,7 +20,7 @@
  * limitations under the License.
  */
 
-// issue #4410: DNS > Status, read-only beside DNS General's configuration: pfB-DNS's status and Clear cache, each upstream server's
+// issue #4410: DNS > Status, read-only beside DNS General's configuration: pfB-DNS's status and Clear Cache, each upstream server's
 // state, and the check of every server in use, which the page loads by AJAX so that it never waits on it.
 
 require_once('guiconfig.inc');
@@ -47,7 +47,7 @@ if (($_GET['ajax'] ?? '') === 'ddr') {
 	exit;
 }
 
-// issue #4410: the check of every server in use, bounded by Core: asked on load and by Check again, never during the page's render;
+// issue #4410: the check of every server in use, bounded by Core: asked on load and by Check Again, never during the page's render;
 // nothing is checked while pfB-DNS is off, even when a page opened before asks
 if (($_GET['ajax'] ?? '') === 'check') {
 	header('Cache-Control: no-store');
@@ -64,7 +64,7 @@ if (($_GET['ajax'] ?? '') === 'check') {
 
 $input_errors = [];
 $pfb_cache_cleared = NULL;
-// issue #4298: Clear cache empties pfB-DNS's reply cache at once, through Core's API
+// issue #4298: Clear Cache empties pfB-DNS's reply cache at once, through Core's API
 if ($_POST && isset($_POST['pfb_dns_clear_cache'])) {
 	$pfb_reply = pfb_core_call('ClearDNSCache', ['requestId' => bin2hex(random_bytes(16))], NULL, 5);
 	$pfb_cache_cleared = ($pfb_reply['status'] === 200) ? (($pfb_reply['body']['cleared'] ?? FALSE) === TRUE) : NULL;
@@ -86,7 +86,7 @@ if ($pfb_cache_cleared !== NULL) {
 	    $pfb_cache_cleared ? 'success' : 'info', FALSE);
 }
 print pfb_dns_server_check_style();
-// issue #4410: Clear cache sits in the Cache row of pfB-DNS Status; the 30 s refresh moves it into the refreshed row
+// issue #4410: Clear Cache sits in the Cache row of pfB-DNS Status; the 30 s refresh moves it into the refreshed row
 print pfb_dns_status_panel(pfb_dns_status(), '<form method="post" id="pfb-dns-clear-cache" class="form-inline"><button type="submit" name="pfb_dns_clear_cache"'
     . ' value="1" class="btn btn-warning btn-xs" title="' . pfb_text_html('dns.cache.clear.title')
     . '"><i class="fa-solid fa-trash-can icon-embed-btn" aria-hidden="true"></i>' . pfb_text_html('dns.cache.clear.button') . '</button></form>');
@@ -170,9 +170,9 @@ events.push(function() {
 				root.replaceChildren(...panels[0].childNodes);
 				const cacheCell = root.querySelector('#pfb-dns-status-cache td');
 				if (clear && cacheCell) {
-					cacheCell.append(' ', clear);	// Clear cache stays in the refreshed Cache row
+					cacheCell.append(' ', clear);	// Clear Cache stays in the refreshed Cache row
 					if (refocus) {
-						refocus.focus();	// a keyboard user stays on Clear cache
+						refocus.focus();	// a keyboard user stays on Clear Cache
 					}
 				}
 				const shown = document.getElementById('pfb-dns-upstreams');
@@ -246,7 +246,7 @@ events.push(function() {
 </script>
 <?php if ($pfb_dns_on): ?>
 <script>
-// issue #4410: the server check, asked once the page is shown and by Check again; the previous answer stays, dimmed, until the next
+// issue #4410: the server check, asked once the page is shown and by Check Again; the previous answer stays, dimmed, until the next
 events.push(function() {
 	const texts = <?=json_encode(array(
 		'noAnswer' => pfb_text('dns.check.no_answer'),

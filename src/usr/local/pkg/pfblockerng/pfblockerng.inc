@@ -479,7 +479,7 @@ function pfb_general_apply_settings(?callable $read = NULL): array {
  * The DNS > General settings that wait for an Update (issues #4798, #6100): the pfB-DNS switch (DNSBL is active only with it,
  * pfb_dnsbl_active() and Core's DNSBLSet, and the apply's Unbound integration, DNS-redirect NAT rules and DoT/DoQ block rules follow
  * that, pfb_apply_dns()), and what the redirect rules' IPv6 target is chosen from (pfb_dns_redirect_target6(): the mode, the plain DNS
- * interfaces and the Resolver VIPs, IPv6 and VIP-only), and pfB-ZTA's Protected interfaces, which Core's pfB-DNS takes from the last
+ * interfaces and the Resolver VIPs, IPv6 and VIP-only), and pfB-ZTA's Protected Interfaces, which Core's pfB-DNS takes from the last
  * Update. It serves every other one at the settings notice: how the service runs, which no Update builds. Only the switch starts the
  * Update (pfb_apply_update_start()). Until it applies them, the mode and the plain DNS interfaces are held (pfb_dns_hold()).
  * The page's synced settings count too while the apply sends them to the HA peers (owner, 2026-12-17), as on the General page: in manual
@@ -2853,7 +2853,7 @@ function pfb_validate_dns_listen_vip_only_post(array $post): array {
 		return [];
 	}
 	// The caller writes the posted pfB-DNS enable first. VIP-only is active only with pfB-DNS on: while it is off, an already stored
-	// VIP-only mode is kept unchecked and only one newly turned on is refused, so turning pfB-DNS off is never refused.
+	// VIP-Only Mode is kept unchecked and only one newly turned on is refused, so turning pfB-DNS off is never refused.
 	$error = pfb_text('dns.vip_only.error.requires');
 	if (PfbConfig::read('dns/pfb_dns') !== PfbToggle::On) {
 		return PfbConfig::read('gen/pfb_dns_listen_vip_only') === PfbToggle::On ? [] : [$error];
@@ -3027,7 +3027,7 @@ function pfb_dns_listen_vips_apply(): bool {
 
 /**
  * The quarter-hour maintenance's share of the Resolver VIPs (issue #4798): apply them as config.xml says now (an HA receive, a save whose
- * VIP write failed, a DHCP server added since), while Resolver addresses are on or the package still records a VIP or an advertisement.
+ * VIP write failed, a DHCP server added since), while Resolver Addresses are on or the package still records a VIP or an advertisement.
  * A refused write is logged; the next run tries again.
  *
  * @param ?callable(): bool $skip asked only when there is something to apply: TRUE leaves it to the next run (an Update writes config.xml)
@@ -3242,7 +3242,7 @@ if (!defined('PFB_LIST_SCRIPT_TIMEOUT')) {
 // blacklist download pass on a slow link, and its only job is to stop a stalled child
 // from holding the pass -- and pfblockerng_maintenance()'s log-maintenance gate -- open forever.
 // Since issue #2851 it is also the ABSENT/INVALID value of the configurable budget
-// (General -> Advanced, 'Database download timeout'), so a degraded setting lands here.
+// (General -> Advanced, 'Database Download Timeout'), so a degraded setting lands here.
 if (!defined('PFB_REENTRY_TIMEOUT')) {
 	define('PFB_REENTRY_TIMEOUT', 1800);
 }
@@ -5153,7 +5153,7 @@ function pfb_core_table_projections(): array {
 /**
  * Core's `extras` fields (issue #4031), a table as pfb_core_policy_ip_fields() describes one: the sources of the country data (MaxMind for an unknown one) and of the ASN data (IPinfo for one), the MaxMind account and key as pfb_global()
  * filters them (a word, not `0`), the locale the IP page offers (`en` for any other), the IPinfo, IP2Location and TOP1M tokens when they hold no control
- * character, the TOP1M source as its gateway adapter reads it, the Database download timeout in its range (the default for any other, issue #6431). The key and the three tokens are secrets: Core's API hides them, not this read.
+ * character, the TOP1M source as its gateway adapter reads it, the Database Download Timeout in its range (the default for any other, issue #6431). The key and the three tokens are secrets: Core's API hides them, not this read.
  *
  * @return array<string, array{0: string, 1: string, 2: mixed}>
  */
@@ -5978,7 +5978,7 @@ function pfb_validate_zta_baseline_post(array $post, array $valid_aliases): arra
 }
 
 /**
- * pfB-ZTA's Protected interfaces, on the DNS General page: of $valid_interfaces, and at least one unless Baseline's stored Mode is off.
+ * pfB-ZTA's Protected Interfaces, on the DNS General page: of $valid_interfaces, and at least one unless Baseline's stored Mode is off.
  *
  * @param array<string, mixed> $post
  * @param list<string> $valid_interfaces
@@ -5995,7 +5995,7 @@ function pfb_validate_zta_interfaces_post(array $post, array $valid_interfaces):
 
 /**
  * Is there a System DNS server Standalone mode can forward to (issue #4303, Core's forwardConfig()): one in System > General Setup, or a
- * learned one that may override them (with the Normal System transport only, issue #4410), that is neither loopback nor one of the box's
+ * learned one that may override them (with the Normal System Transport only, issue #4410), that is neither loopback nor one of the box's
  * own addresses, which would be pfB-DNS itself.
  */
 function pfb_dns_system_server_usable(string $transport): bool {
@@ -7452,7 +7452,7 @@ function pfb_dns_proxy_usable_address(mixed $address): bool {
  * A Resolver VIP (pfb_dns_listen_vips()) joins the addresses of the list, so a client that still queries an interface address is served
  * (issue #3694); a family in $vip_only has its VIP take the place of that family's addresses instead (pfb_dns_proxy_vip_only_families()).
  * A list that names no usable address gets no VIP, unless it is loopback only.
- * Explicit VIP-only mode ignores interface selections and returns active VIPs only; missing VIPs never restore ordinary endpoints.
+ * Explicit VIP-Only Mode ignores interface selections and returns active VIPs only; missing VIPs never restore ordinary endpoints.
  *
  * @param list<string> $interfaces
  * @param list<int> $vip_only the IP families (4, 6) whose VIP replaces the addresses of that family
@@ -7516,7 +7516,7 @@ function pfb_dns_proxy_interface_addresses(array $interfaces, array $vip_only, ?
 
 /**
  * The IP families whose Resolver VIP stands in for a listener's configured addresses instead of joining them (issue #3694).
- * Explicit VIP-only mode restricts every transport. Otherwise only DoH using port 443 replaces its family's interface addresses,
+ * Explicit VIP-Only Mode restricts every transport. Otherwise only DoH using port 443 replaces its family's interface addresses,
  * since port 443 there belongs to the webConfigurator or a reverse proxy. Advertising 443 for an interface changes no listener.
  *
  * @param string $kind 'plain', 'dot', 'doh' or 'doq'
@@ -7809,7 +7809,7 @@ function pfb_validate_dns_proxy_listeners_post(array $post, array $valid_iface_l
 		$errors[] = pfb_text('dns.name.error.required');
 	}
 
-	// issue #3694: "Advertise DoH on port 443" chooses among the DoH interfaces of this very post and the Resolver VIPs the operator chose
+	// issue #3694: "Advertise DoH on Port 443" chooses among the DoH interfaces of this very post and the Resolver VIPs the operator chose
 	$doh_443 = $post['pfb_dns_ddr_doh_443_interfaces'] ?? [];
 	if (is_array($doh_443) && $doh_443 !== []) {
 		$offered = pfb_dns_proxy_ddr_doh_443_options(array_values(array_filter((array) ($post['pfb_dns_doh_interface'] ?? []), 'is_string')));
@@ -7835,7 +7835,7 @@ function pfb_dns_proxy_doh_port_443(bool $ipv6 = FALSE): bool {
 }
 
 /**
- * The options of "Advertise DoH on port 443" (issue #3694), token => label: the DoH interface tokens, those of the stored list or of $doh_tokens
+ * The options of "Advertise DoH on Port 443" (issue #3694), token => label: the DoH interface tokens, those of the stored list or of $doh_tokens
  * while a POST is judged, except Localhost, labelled as pfb_dns_proxy_interface_options() labels them; then each Resolver VIP the operator chose
  * (a stored selection that is not '', 'none' or 'auto') not listed yet, under its address. The VIP the package created is never offered: it serves
  * DoH on 443 itself (--doh-listen-443), so DDR advertises 443 there with no choice to make.
@@ -7865,7 +7865,7 @@ function pfb_dns_proxy_ddr_doh_443_options(?array $doh_tokens = NULL): array {
 /**
  * The addresses DDR advertises DoH on port 443 for (issue #3694, --ddr-doh-443 ADDR), in the order DoH listens on them. Of the addresses DoH
  * listens on (its interface list's and the Resolver VIPs: pfb_dns_proxy_interface_addresses()): a Resolver VIP whose id is selected under
- * "Advertise DoH on port 443", and any other address that a selected interface carries; choosing an interface never advertises a VIP that joins
+ * "Advertise DoH on Port 443", and any other address that a selected interface carries; choosing an interface never advertises a VIP that joins
  * its addresses. The VIP the package created is not chosen: it serves 443 itself (--doh-listen-443). Nothing while DoH is off.
  *
  * @return list<string>
@@ -10389,7 +10389,7 @@ function pfb_software_uninstall_href(string $pkgname): string {
 
 /*
  * WHEN the most recent version check failed, or 0 when the page must show nothing (issue
- * #2674). The Software page pairs this with "Last checked" — the last SUCCESSFUL read — so an
+ * #2674). The Software page pairs this with "Last Checked" — the last SUCCESSFUL read — so an
  * admin can tell "checked, and you are up to date" from "the check failed and you are looking
  * at a cached answer".
  *
@@ -10418,7 +10418,7 @@ function pfb_software_failed_at(array $cache, bool $cache_current): int {
 }
 
 /*
- * Where "Check now" redirects after the check it forced (issue #2674).
+ * Where "Check Now" redirects after the check it forced (issue #2674).
  *
  * The handler POSTs, checks, and redirects, so before #2674 an admin who explicitly asked for
  * a fresh answer was silently re-served the old page. A failed forced check carries a query
@@ -10655,7 +10655,7 @@ function pfb_pkg_newest_version(array $versions): string {
  * `pkg update -f` means the catalogue was NOT refreshed, so any version rquery then prints
  * came off the STALE local DB — reading it is a fallback, never a successful check. Before
  * #2674 the refresh's return value was discarded at the call site, so a stale answer was
- * indistinguishable from a fresh one and the page advanced "Last checked" for it.
+ * indistinguishable from a fresh one and the page advanced "Last Checked" for it.
  */
 function pfb_pkg_read_ok(int $refresh_ret, int $rquery_ret, string $latest): bool {
 	return $refresh_ret === 0 && $rquery_ret === 0 && $latest !== '';
@@ -10695,7 +10695,7 @@ function pfb_pkg_latest(string $pkgname, string $reponame, ?bool &$read_ok = nul
 	}
 	$bin = escapeshellarg(PFB_PKG_BIN);
 	// Bound both networked pkg calls with timeout(1) (same idiom as the hook runner) so a
-	// hung mirror can never stall the maintenance or the page's forced "Check now".
+	// hung mirror can never stall the maintenance or the page's forced "Check Now".
 	$tmo = '/usr/bin/timeout -s TERM -k 5 60 ';
 	// Forced catalog refresh of the pfBlockerNG repo only. A failure is NOT fatal -- the
 	// stale DB still reads, which is #2379's fallback -- but its return value is CAPTURED
@@ -10707,7 +10707,7 @@ function pfb_pkg_latest(string $pkgname, string $reponame, ?bool &$read_ok = nul
 	// several -r (issue #4836). The package may be in one of them only, so one answering
 	// rquery is enough, while any failed refresh leaves the answer unverified. A refresh that
 	// timeout(1) ended (124, or 137 after its KILL) ends the read: both catalogues are on one
-	// host, and "Check now" has to answer within pfSense's 180 s web server limit.
+	// host, and "Check Now" has to answer within pfSense's 180 s web server limit.
 	// pfb_pkg_exec() clears its $out at entry, so the two calls share one buffer; only the
 	// two return codes have to be kept apart.
 	$refresh_ret = 0;
@@ -10959,13 +10959,13 @@ function pfb_software_notice_text(string $latest, ?string $channel, ?string $not
  *
  * $read_ok reports THIS call's read outcome to the caller, with pfb_pkg_latest()'s meanings:
  * TRUE succeeded, FALSE attempted and failed, NULL not attempted (a gate above returned
- * early, or a guard deferred the read). The page's "Check now" keys its feedback on this
+ * early, or a guard deferred the read). The page's "Check Now" keys its feedback on this
  * rather than on the cache, because the cache deliberately KEEPS a failure across a later
  * deferral — reading it there made an identical deferral report "failed" or "fine" depending
  * only on what an earlier tick had recorded (issue #2674).
  *
  * Best-effort throughout: it returns the cache array and never throws, so the
- * quarter-hour maintenance that asks for it always goes on. $force (the page's "Check now" button) bypasses
+ * quarter-hour maintenance that asks for it always goes on. $force (the page's "Check Now" button) bypasses
  * the "Check for new versions" enable-gate so a manual check always runs; it never bypasses the
  * provenance gate, and notifications still require the setting enabled.
  */
@@ -10993,7 +10993,7 @@ function pfb_software_update_check(bool $force = FALSE, ?array $io = null, ?bool
 	}
 
 	// The single "Check for new versions" setting (default ENABLED) gates the BACKGROUND
-	// (cron) check + notifications. A manual "Check now" ($force) always runs, so a user can
+	// (cron) check + notifications. A manual "Check Now" ($force) always runs, so a user can
 	// do a one-off check without leaving background checking enabled.
 	$enabled = pfb_software_check_enabled();
 	if (!$enabled && !$force) {
@@ -14343,7 +14343,7 @@ function pfb_unlock_durations(): array {
 }
 
 /**
- * The posted Unlock duration in seconds when it is one of pfb_unlock_durations(), otherwise the default.
+ * The posted Unlock Duration in seconds when it is one of pfb_unlock_durations(), otherwise the default.
  */
 function pfb_unlock_duration(mixed $posted): int {
 	$seconds = is_string($posted) && ctype_digit($posted) ? (int) $posted : 0;
@@ -14739,7 +14739,7 @@ function pfb_dns_ddr_status_panel(array $status): string {
  * and a transport's table sits in a table-responsive container, so on a phone it scrolls inside its section instead of widening the
  * page. A state is an icon that carries its meaning in its hover title and, for screen readers, as text, so colour or shape never says
  * it alone; a refusal also shows its reason. Every value is escaped here, once. $cache_action sits in the Cache row after the count:
- * DNS > Status's Clear cache form (issue #4410).
+ * DNS > Status's Clear Cache form (issue #4410).
  *
  * @param array{service:string,mode:string,transports:?array<string,array<string,mixed>>,active?:bool,dnsbl?:bool,serving?:bool,name?:?string,cache?:?array{entries:int,max:int},ddr?:array,degraded?:list<array{part:string,reason:string,reasonCode?:string,reasonParams?:array<string,mixed>}>} $status
  */

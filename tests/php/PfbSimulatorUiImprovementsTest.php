@@ -129,7 +129,7 @@ final class PfbSimulatorUiImprovementsTest extends TestCase
 		]), [self::firewall(1)]);
 		$multiStep = array_column($multi['steps'], NULL, 'title')['Client'];
 		$this->assertSame('p.kids → Baseline', $multiStep['text']);
-		$this->assertSame([[['User' => 'Kim']], [['Skipped policy' => 'p.night', 'Reason' => 'Outside its Schedule']]], $multiStep['tables'],
+		$this->assertSame([[['User' => 'Kim']], [['Skipped Policy' => 'p.night', 'Reason' => 'Outside its Schedule']]], $multiStep['tables'],
 			'the line has the policies that apply');
 	}
 

@@ -441,7 +441,7 @@ node's own classification.
 
 **Receiver** (Sync page panel and a pfSense notice per state change):
 
-1. **Last receive.** Time and receive outcome (accepted with changes, accepted unchanged, or
+1. **Last Receive.** Time and receive outcome (accepted with changes, accepted unchanged, or
    refused with its reason), the **incoming digest** over every leaf the payload carried in the policy sections (the 19
    and `pfblockerngdns`), counting an empty array as `''`, and the **accepted digest** over this node's policy
    projection immediately after the merge. The outcome says only that the configuration was stored

@@ -244,7 +244,7 @@ func (p *Plan) forwards(s Settings) bool {
 	})
 }
 
-// SystemServers are the System servers, and the learned ones when they may override, except while the System transport is
+// SystemServers are the System servers, and the learned ones when they may override, except while the System Transport is
 // encrypted: a learned server has no TLS host name (#4410). One that is pfB-DNS itself (loopback, or one of own, the addresses it
 // listens on) is left out, with a warning.
 func (f *Facts) SystemServers(s Settings, own, warnings []string) ([]SystemServer, []string) {
@@ -345,7 +345,7 @@ func isAddress(a string) bool {
 }
 
 // VIPOnlyFamilies are the IP families whose Resolver VIP stands in for kind's interface addresses (#3694): every family in
-// VIP-only mode; else only DoH's families whose port is 443, where 443 belongs to the webConfigurator or a reverse proxy.
+// VIP-Only Mode; else only DoH's families whose port is 443, where 443 belongs to the webConfigurator or a reverse proxy.
 func (s Settings) VIPOnlyFamilies(kind string) []int {
 	if s.Bool("vipOnly") {
 		return []int{4, 6}
@@ -408,7 +408,7 @@ func Usable(address string) (string, bool) {
 
 // Addresses are the addresses a listener binds for an interface list, as pfSense's unbound.inc binds them: each interface that is up
 // (its addresses), every address of the box for "all" (a wildcard cannot answer from the address queried), nothing for an empty
-// list. The Resolver VIPs join them, or in vipOnly families take that family's place; VIP-only mode serves the VIPs alone. A list
+// list. The Resolver VIPs join them, or in vipOnly families take that family's place; VIP-Only Mode serves the VIPs alone. A list
 // that names no usable address gets no VIP unless it is loopback only. The warnings name each token skipped, for the label's listener.
 func (f *Facts) Addresses(label string, tokens []string, vipOnly []int, vipOnlyMode bool) ([]string, []string) {
 	if vipOnlyMode {

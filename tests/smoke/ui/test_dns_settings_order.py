@@ -1,7 +1,7 @@
 """Tier-A GET proof that DNS General is one form with one Save button, the sections in a fixed order (issue #3856).
 
-The pfB-DNS settings and the DNS General settings (reply logging, Resolver addresses) save together on ``save``,
-"Save DNS settings". The pfSense chrome around the page may carry other forms, so the form is found by its submit
+The pfB-DNS settings and the DNS General settings (reply logging, Resolver Addresses) save together on ``save``,
+"Save DNS Settings". The pfSense chrome around the page may carry other forms, so the form is found by its submit
 button, never by position among every ``<form>`` on the page.
 """
 
@@ -32,7 +32,7 @@ PFB_DNS_SECTIONS = [
     "DNS over QUIC (DoQ)",
     "Discovery of Designated Resolvers (DDR)",
 ]
-GENERAL_SECTIONS = ["DNS Reply Logging", "Resolver addresses", "Zero Trust (pfB-ZTA)", "Advanced Settings"]
+GENERAL_SECTIONS = ["DNS Reply Logging", "Resolver Addresses", "Zero Trust (pfB-ZTA)", "Advanced Settings"]
 PFB_DNS_CHECKBOXES = ["pfb_dns", "pfb_dns_dot", "pfb_dns_doh", "pfb_dns_doq", "pfb_dns_ddr"]
 GENERAL_CHECKBOXES = ["pfb_py_reply", "pfb_dns_listen_vip", "pfb_dns_listen_vip_only"]
 
@@ -94,7 +94,7 @@ class _Forms(HTMLParser):
 def test_dns_general_is_one_form_with_one_save_button_holding_every_section_in_order(
     smoke_vm: SmokeVM, webui: WebUI
 ) -> None:
-    """DNS General renders the pfB-DNS sections, reply logging, Resolver addresses and Advanced Settings in one form.
+    """DNS General renders the pfB-DNS sections, reply logging, Resolver Addresses and Advanced Settings in one form.
 
     The form's only submit button is ``save``, so a browser always posts every field of the page.
     """

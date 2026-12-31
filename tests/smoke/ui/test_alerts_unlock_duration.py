@@ -1,4 +1,4 @@
-"""Reports > Alerts: the chosen Unlock duration is the one the Unlock uses (issue #1508).
+"""Reports > Alerts: the chosen Unlock Duration is the one the Unlock uses (issue #1508).
 
 The page reloads itself every 60 s while Auto-Refresh is on, and a reloaded page selects the 5-minute default again. An
 administrator who picks 24 hours and clicks Unlock a minute later would get a 5-minute unlock. Choosing a duration stops

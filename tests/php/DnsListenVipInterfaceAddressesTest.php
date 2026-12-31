@@ -9,12 +9,12 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Issue #3694: a Resolver VIP (DNS > General > Resolver addresses) joins the addresses pfB-DNS listens on; it no longer takes the
+ * Issue #3694: a Resolver VIP (DNS > General > Resolver Addresses) joins the addresses pfB-DNS listens on; it no longer takes the
  * place of the interface addresses. Hosts with a static DNS configuration keep resolving at the LAN address.
  *
  * Plain DNS, DoT and DoQ listen on the configured addresses plus each VIP. DoH does too, except for a family whose DoH port is
  * 443: port 443 on the interface address belongs to the webConfigurator or a reverse proxy, so that family stays VIP-only. The
- * "Advertise DoH on port 443" selection changes no listener. Loopback is unchanged. Every row asserts the before-state first (no
+ * "Advertise DoH on Port 443" selection changes no listener. Loopback is unchanged. Every row asserts the before-state first (no
  * VIP) so that the VIP is what is shown to change the set, and drives the production surface each transport is served through.
  * The DDR certificate warning follows those sets and never names a public IPv6 address.
  */
@@ -79,7 +79,7 @@ final class DnsListenVipInterfaceAddressesTest extends TestCase
 			'subnet_bits' => str_contains($address, ':') ? '128' : '32', 'descr' => 'operator VIP', 'uniqid' => $id];
 	}
 
-	/** The Resolver addresses option on, with an operator VIP chosen for each family that is asked for. */
+	/** The Resolver Addresses option on, with an operator VIP chosen for each family that is asked for. */
 	private function vips(bool $v4, bool $v6, string $address4 = self::VIP4): void
 	{
 		$rows = array_values(array_filter([$v4 ? $this->vip($address4, 'v4') : NULL, $v6 ? $this->vip(self::VIP6, 'v6') : NULL]));
@@ -200,7 +200,7 @@ final class DnsListenVipInterfaceAddressesTest extends TestCase
 		$not443 = ['dns_shared/pfb_dns_doh_port' => '4443'];
 		$v4Replaced = ['dns_shared/pfb_dns_doh_port' => '443', 'dns_shared/pfb_dns_doh_port6' => '4443'];
 		$v6Replaced = ['dns_shared/pfb_dns_doh_port' => '4443', 'dns_shared/pfb_dns_doh_port6' => '443'];
-		// lan chosen under "Advertise DoH on port 443": DDR advertises it, and no listener changes
+		// lan chosen under "Advertise DoH on Port 443": DDR advertises it, and no listener changes
 		$selected = ['dns/pfb_dns_ddr_doh_443_interfaces' => 'lan'];
 		return [
 			'IPv4 VIP, port 4443, nothing advertised on 443' => [TRUE, FALSE, $not443, $lan, [...$lan, self::VIP4]],

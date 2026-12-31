@@ -105,7 +105,7 @@ display_top_tabs($tab_array_sub, TRUE);
 pfb_print_pending_changes_box(TRUE);
 
 // ADR-43: the scheduler is a single fixed quarter-hour tick that Core runs while pfBlockerNG is enabled (the feed `interval`
-// only gates the feed job *inside* the tick, not the tick itself). So the "Next schedule check" tracks the tick boundary; the
+// only gates the feed job *inside* the tick, not the tick itself). So the "Next Schedule Check" tracks the tick boundary; the
 // per-feed cadence lives in the Schedule view below.
 $pfb_tick_min = 15;
 

@@ -401,7 +401,7 @@ def test_no_receive_record_shows_no_receiver_panel(
     seed(smoke_vm, receive=record, findings=json.dumps(FINDINGS_DOC), send=json.dumps(SEND_DOC))
     html = render_sync_page(smoke_vm, webui)
     assert 'id="pfb-sync-receiver' not in html, "expected no receiver panel without a receive record, found one"
-    assert "Receiver: last policy receive" not in html, "expected no receiver heading without a receive record"
+    assert "Receiver: Last Policy Receive" not in html, "expected no receiver heading without a receive record"
     _sender(html)
 
 
@@ -424,7 +424,7 @@ def test_no_usable_attempts_show_no_sender_panel(
     seed(smoke_vm, receive=json.dumps(CHANGED), findings=None, send=record)
     html = render_sync_page(smoke_vm, webui)
     assert 'id="pfb-sync-sender' not in html, "expected no sender panel without a usable attempt, found one"
-    assert "Sender: last sync attempts" not in html, "expected no sender heading without a usable attempt"
+    assert "Sender: Last Sync Attempts" not in html, "expected no sender heading without a usable attempt"
     _receiver(html)
 
 

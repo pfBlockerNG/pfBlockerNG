@@ -14,7 +14,7 @@ and the live firewall rules:
 A row of Reports links to the form with the values of the row: a DNSBL row, and an IP row of a connection that came in,
 which is then simulated in that direction. The link fills in the form and asks nothing.
 
-In a browser, "Copy report" puts the report on the clipboard, each row of the page has a label, and the result can be
+In a browser, "Copy Report" puts the report on the clipboard, each row of the page has a label, and the result can be
 read in the light and the dark theme (issue #6705). The words themselves are PfbSimulatorTest's.
 """
 
@@ -337,7 +337,7 @@ def test_copy_report_puts_the_report_on_the_clipboard(
     report = page.get_by_label("Report", exact=True)
     report.wait_for(timeout=JS_TIMEOUT_MS * 6)
     _shot(page, screenshot_dir, "traffic_simulator_blocked")
-    page.get_by_role("button", name="Copy report").click()
+    page.get_by_role("button", name="Copy Report").click()
     assert page.get_by_role("status").inner_text() == "Copied."
     page.evaluate("document.body.appendChild(Object.assign(document.createElement('textarea'), {id: 'paste'})).focus()")
     page.keyboard.press("Control+V")

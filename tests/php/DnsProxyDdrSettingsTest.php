@@ -13,7 +13,7 @@ use PHPUnit\Framework\TestCase;
  *   - pfb_validate_dns_proxy_listeners_post(): the toggle adds no input error while a DNS Name is set (DDR needs one, issue #3694).
  *   - pfb_dns_proxy_listeners_stored(): the toggle is on only for 'on', whatever else is posted.
  *
- * "Advertise DoH on port 443" is a selection of interfaces since issue #3694 (DnsProxyDdrDoh443InterfacesTest); the two per-family
+ * "Advertise DoH on Port 443" is a selection of interfaces since issue #3694 (DnsProxyDdrDoh443InterfacesTest); the two per-family
  * checkboxes it replaced, and the lock that disabled one of them while the stored DoH port was 443, are gone.
  * The rc command line (--ddr and the rest) is pinned in DnsProxyServiceTest and DnsProxyNameAnswersTest; the page wiring in
  * PfbDnsPageWiringTest. Every post here carries a DNS Name, so that the toggle is the only thing that varies; DnsProxyDnsNameSettingsTest

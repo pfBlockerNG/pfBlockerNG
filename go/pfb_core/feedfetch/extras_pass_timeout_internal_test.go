@@ -43,7 +43,7 @@ func slowBlacklistRun(t *testing.T, ctx context.Context, wait, limit time.Durati
 	return code, res, out.String(), did.Load()
 }
 
-// The Database download timeout ends a pass that runs longer, with its downloads, and the log says so (issue #6431).
+// The Database Download Timeout ends a pass that runs longer, with its downloads, and the log says so (issue #6431).
 func TestAPassLongerThanItsLimitIsStoppedAndLogged(t *testing.T) {
 	code, res, log, answered := slowBlacklistRun(t, t.Context(), 10*time.Second, 100*time.Millisecond)
 	if code == 0 || res.OK || len(res.Rows) != 1 || res.Rows[0].OK || answered {

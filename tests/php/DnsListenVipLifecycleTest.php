@@ -700,7 +700,7 @@ final class DnsListenVipLifecycleTest extends TestCase
 		$this->withoutOwnAddress($family);
 		PfbConfig::write('gen/pfb_dns_listen_vip', '');
 		pfb_dns_listen_vips_apply();
-		$this->assertSame([$own], config_get_path($path), 'with Resolver addresses off the recorded VIP goes, whatever the interface\'s own address');
+		$this->assertSame([$own], config_get_path($path), 'with Resolver Addresses off the recorded VIP goes, whatever the interface\'s own address');
 		$this->assertArrayNotHasKey($path, $this->ledger());
 	}
 
@@ -782,7 +782,7 @@ final class DnsListenVipLifecycleTest extends TestCase
 		}
 		$this->assertStringContainsString('by hand', $warnings[0], 'it tells the administrator how to add the VIP');
 		PfbConfig::write('gen/pfb_dns_listen_vip', '');
-		$this->assertSame([], pfb_dns_listen_foreign_warnings(), 'with Resolver addresses off there is nothing to warn about');
+		$this->assertSame([], pfb_dns_listen_foreign_warnings(), 'with Resolver Addresses off there is nothing to warn about');
 	}
 
 	#[\PHPUnit\Framework\Attributes\DataProvider('dnsServerLists')]

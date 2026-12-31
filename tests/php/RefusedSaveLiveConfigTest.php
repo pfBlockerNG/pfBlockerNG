@@ -379,7 +379,7 @@ final class RefusedSaveLiveConfigTest extends TestCase
 		$before = $GLOBALS['config'];
 		$_POST = ['save' => 'Save', 'pfb_software_check' => 'on'];
 
-		$scope = $this->pageCode(pfb_test_page_region(self::WWW . '/pfblockerng_software.php', "if (\$_POST && isset(\$_POST['save'])) {", '// "Check now"'), ['input_errors' => []]);
+		$scope = $this->pageCode(pfb_test_page_region(self::WWW . '/pfblockerng_software.php', "if (\$_POST && isset(\$_POST['save'])) {", '// "Check Now"'), ['input_errors' => []]);
 
 		$this->assertSame(NULL, $scope['redirect'] ?? NULL, 'the page comes back');
 		$this->assertTrue($scope['pfb_sw_check'], 'as it was posted: Save again stores that');

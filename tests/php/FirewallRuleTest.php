@@ -829,7 +829,7 @@ final class FirewallRuleTest extends TestCase
 	}
 
 	// -------------------------------------------------------------------------
-	// issue #3382 — firewall-traffic twins ('Apply outbound rules to firewall traffic').
+	// issue #3382 — firewall-traffic twins ('Apply Outbound Rules to Firewall Traffic').
 	//
 	// Locally originated packets never ENTER an interface, so the direction-'in' client rule
 	// cannot see them. With fw_self on, every OUTBOUND action also emits a floating `out`

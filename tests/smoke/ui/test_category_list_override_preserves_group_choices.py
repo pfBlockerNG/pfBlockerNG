@@ -1,4 +1,4 @@
-"""The DNSBL groups page shows each group's own **Block Response** and **Log blocks** (issues #3288, #6583).
+"""The DNSBL groups page shows each group's own **Block Response** and **Log Blocks** (issues #3288, #6583).
 
 The page is one form for all rows, so what a row shows as selected is what a save of the page stores for its group. With
 Override, or with a ``default`` in the group, the global setting counts, but the row must still show the group's own

@@ -17,7 +17,7 @@ final class TickCronTest extends TestCase
 	private const NOW = 1752537600;
 
 	// -----------------------------------------------------------------------
-	// pfb_next_tick_boundary — the Update page's "Next schedule check".
+	// pfb_next_tick_boundary — the Update page's "Next Schedule Check".
 	//
 	// The ADR-43 tick is a star-slash-N minute cron, so the next event is the
 	// next minute-of-hour that is a multiple of $tick_min. The Update page used

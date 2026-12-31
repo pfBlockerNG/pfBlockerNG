@@ -12,7 +12,7 @@ handler is taken from the pages' own inline ``events.push`` scripts:
 
 * Update page (``pfblockerng_update.php``, ADR-43 revamp): two ``displayAsRadio``
   groups -- ``Run Scope`` (``#pfb_scope_both``/``#pfb_scope_ip``/``#pfb_scope_dnsbl``,
-  php:286-308) and ``Force download`` (``#pfb_force_download_none``/``_scheduled``/
+  php:286-308) and ``Force Download`` (``#pfb_force_download_none``/``_scheduled``/
   ``_feeds``/``_all``), next to the ``Process Again`` checkbox (``#pfb_force_parse``). Each group is a native
   radio set (shared ``name``), so selecting one unchecks its siblings -- there is no
   custom show/hide JS in this revamp (the page's other scripts are layout/scroll and
@@ -119,7 +119,7 @@ def test_force_download_radios_exclude_each_other_and_leave_force_parse(
     webui: WebUI,
     screenshot_dir: Path,
 ) -> None:
-    """The `Force download` radios uncheck each other, and none of them touches `Process Again` (issue #5906).
+    """The `Force Download` radios uncheck each other, and none of them touches `Process Again` (issue #5906).
 
     The page opens with None chosen and `Process Again` unchecked.
     """
@@ -250,7 +250,7 @@ def test_software_failed_check_feedback_is_visible(
 ) -> None:
     """A forced check that failed says so in the browser, and a plain load does not (#2674).
 
-    Check now POSTs, runs the check and redirects, so before #2674 an admin who explicitly
+    Check Now POSTs, runs the check and redirects, so before #2674 an admin who explicitly
     asked for a fresh answer was silently re-served the old one. The handler now redirects
     carrying ``?check=failed`` when the refresh it forced did not work, which is the state
     this tier renders. Driving the query directly keeps the case deterministic: clicking the
@@ -260,7 +260,7 @@ def test_software_failed_check_feedback_is_visible(
       Given the hidden override forcing the provenance gate on,
       When the Software page is opened plainly,
       Then this feedback's warning box is absent (a benign load stays calm — issue #2379);
-      And when it is opened with the feedback query Check now redirects with,
+      And when it is opened with the feedback query Check Now redirects with,
       Then the warning box IS visible, names the catalogue read that failed, and sits beside
           the last-successful-check row rather than replacing it.
 
@@ -268,7 +268,7 @@ def test_software_failed_check_feedback_is_visible(
     pending-changes banner is also an alert-warning and may be set, so a bare class assertion
     would be about that banner instead of this feedback.
     """
-    failed_box = ".alert-warning:has(strong:text-is('Check now'))"
+    failed_box = ".alert-warning:has(strong:text-is('Check Now'))"
     with software_panel_forced(smoke_vm, "on"):
         _open(browser_page, webui, SOFTWARE_PAGE)
         assert SOFTWARE_PANEL_MARKER in browser_page.content(), "Software panel marker absent when forced on"

@@ -62,6 +62,8 @@ English text is shown itself, which the tests do not let happen.
 1. Add the key to `en.json`. The file is flat and sorted by key. Name the setting and the purpose, not the place on the page:
    `ip.reserved_filter.label`, `ip.reserved_filter.help`, `ip.placeholder.error.address`. A general text for more than one page,
    such as **Save**, starts with `common.`; the texts of one feature start with its name on every page: `dnsbl.block_response.`, `pending.`.
+   English field labels, section headings, columns, tabs and buttons are in title case ("Log Blocks", "Force Download"). Help texts, messages, choices
+   and captions beside checkboxes are in sentence case. A help text writes a name as the page does.
 2. Write whole sentences: one key for a paragraph or a list item, never half a sentence. A value is a named placeholder, such as `{min}`.
 3. Write no HTML. `**bold**` and `` `code` `` are the only markup, and only `pfb_text_html()` turns them into HTML. The page adds paragraphs,
    lists and line breaks.
@@ -73,7 +75,8 @@ English text is shown itself, which the tests do not let happen.
    them quotes yours, give it the new text or another example.
 
 `tests/php/InterfaceTextsTest.php` refuses a key without an English text, a key that no code uses, a call without a value its text takes,
-an unsorted `en.json`, and in any language file a key that stands twice, the usual HTML tags and entities, and markup that does not end.
+an unsorted `en.json`, a label, section heading or column that is not in title case (it goes by the name of the key, so not every button
+and heading), and in any language file a key that stands twice, the usual HTML tags and entities, and markup that does not end.
 `tests/php/InterfaceLiteralsTest.php` refuses a text that is written in the code.
 
 ## What the check for texts in the code sees

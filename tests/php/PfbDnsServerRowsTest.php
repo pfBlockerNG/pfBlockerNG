@@ -8,7 +8,7 @@ use PHPUnit\Framework\TestCase;
 /**
  * issue #4410: every DNS server row carries its own transport, one of Normal, Encrypted (Auto), Encrypted (DoQ), Encrypted (DoH) and
  * Encrypted (DoT). The custom servers are rows of a transport, a Hostname, an IP Address and a description; the System servers share
- * one System transport. A Normal row is an IP Address alone; an encrypted row an IP Address, a Hostname, or both. Core receives each
+ * one System Transport. A Normal row is an IP Address alone; an encrypted row an IP Address, a Hostname, or both. Core receives each
  * row as its transport, IP Address and Hostname, one per line.
  */
 #[CoversFunction('pfb_validate_dns_forwarding_post')]
@@ -55,7 +55,7 @@ final class PfbDnsServerRowsTest extends TestCase
 	public function testThePageAcceptsTheFiveSystemTransports(): void
 	{
 		foreach (['normal' => 0, 'auto' => 0, 'doq' => 0, 'doh' => 0, 'dot' => 0, 'encrypted' => 1, '' => 1] as $transport => $errors) {
-			$this->assertCount($errors, pfb_validate_dns_forwarding_post(['pfb_dns_transport' => $transport] + self::POST), "System transport '{$transport}'");
+			$this->assertCount($errors, pfb_validate_dns_forwarding_post(['pfb_dns_transport' => $transport] + self::POST), "System Transport '{$transport}'");
 		}
 	}
 

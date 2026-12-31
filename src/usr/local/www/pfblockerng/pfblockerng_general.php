@@ -33,7 +33,7 @@ $pfb_wizard = TRUE;
 
 $wizard_action = pfb_wizard_get_action($_GET ?: array());
 
-// The ?wizard= GET is STATE-FREE: the "Do not show this again" persist happens in
+// The ?wizard= GET is STATE-FREE: the "Do Not Show This Again" persist happens in
 // the wizard's csrf-magic-validated POST (pfb_wizard_persist_disable, called from
 // pfb_wizard_skip_check) BEFORE the redirect here — a state-changing GET would be
 // CSRF-forgeable, csrf-magic validates POSTs only (issue #1651).
@@ -498,7 +498,7 @@ $section->add($group);
 $form->add($section);
 
 // issue #489: Log Settings — grouped by category, one row per log. Column titles
-// (Max lines / Max days) are labelled once at the top on desktop; each category is a
+// (Max Lines / Max Days) are labelled once at the top on desktop; each category is a
 // full-width centred divider. On xs the column-title row is hidden and per-control
 // label-start labels name the stacked fields.
 $section = new Form_Section(pfb_text('general.section.logs'));

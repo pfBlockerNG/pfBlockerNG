@@ -321,7 +321,7 @@ func TestAnUpdateReadsTheStoredPolicies(t *testing.T) {
 	}
 }
 
-// The Database download timeout of the settings is the limit of an Extras pass (issue #6431).
+// The Database Download Timeout of the settings is the limit of an Extras pass (issue #6431).
 func TestTheExtrasPassLimitIsTheSettingsTimeout(t *testing.T) {
 	t.Parallel()
 	if got := extrasSettings(map[string]map[string]any{"extras": {"passTimeoutSeconds": int64(90)}}).PassTimeout; got != 90*time.Second {

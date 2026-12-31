@@ -151,7 +151,7 @@ def test_the_rows_labels_follow_their_numbers_after_a_delete_alone(
 def test_dns_status_keeps_its_table_when_core_does_not_answer(
     browser_page: Page, webui: WebUI, pfb_dns_on: None
 ) -> None:
-    """Given DNS > Status with a table, when Check again gets Core not answering, then the table and its time stay."""
+    """Given DNS > Status with a table, when Check Again gets Core not answering, then the table and its time stay."""
     page = browser_page
     first = '<div class="table-responsive"><table id="first"></table></div>'
     page.route(STATUS_CHECK, lambda route: _answer(route, first, ok=True, checkedAt="01:02:03"))

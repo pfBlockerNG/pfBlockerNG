@@ -30,7 +30,7 @@ def test_vip_only_defaults_off(smoke_vm: SmokeVM, webui: WebUI) -> None:
         guard = PhpErrorLogGuard(smoke_vm)
         guard.snapshot()
         response = webui.get(PAGE)
-        result = evaluate_render(PAGE, response.status_code, response.text, ("Resolver addresses",))
+        result = evaluate_render(PAGE, response.status_code, response.text, ("Resolver Addresses",))
         assert result.ok, result.detail
         fields = scrape_form_fields(response.text)
         assert f'name="{KEY}"' in response.text, "VIP-only checkbox missing from DNS General"
@@ -66,7 +66,7 @@ def test_vip_only_enable_save_roundtrip_and_disable_with_missing_prerequisites(
         helpers.config_set(smoke_vm, helpers.dns_config_path("pfb_dns"), "on")
         helpers.config_set(smoke_vm, PATH, "")
         _open(browser_page, webui, PAGE)
-        toggle = browser_page.get_by_role("checkbox", name="VIP-only mode", exact=True)
+        toggle = browser_page.get_by_role("checkbox", name="VIP-Only Mode", exact=True)
         assert toggle.count() == 1 and not toggle.is_checked(), "VIP-only must be an explicit unchecked opt-in"
         browser_page.locator('input[name="pfb_dns_listen_vip"]').check()
         browser_page.locator('select[name="pfb_dns_listen_vip4"]').select_option("_vippfbsmoke3699")

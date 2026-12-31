@@ -91,7 +91,7 @@ def _show_timeline(page: Page, view: str) -> None:
 
 
 def _pick_range(page: Page, view: str, hours: int) -> None:
-    """Choose the shared Time range: the page reloads with it, and the timeline is redrawn for that window."""
+    """Choose the shared Time Range: the page reloads with it, and the timeline is redrawn for that window."""
     expect = pytest.importorskip("playwright.sync_api").expect
     with page.expect_navigation(wait_until="domcontentloaded"):
         page.locator("#Alert_Stats_Range").select_option(str(hours))

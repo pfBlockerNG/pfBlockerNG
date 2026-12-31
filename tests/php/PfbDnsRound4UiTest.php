@@ -10,7 +10,7 @@ use PHPUnit\Framework\TestCase;
  * checked; Core refusing a row marks it in error; a row's fallbacks speak of one server and carry no page ids; invalid UTF-8 is
  * substituted, never blanked; the check table carries no style of its own; the upstream panel says Down once, names an unused
  * server and a last error's time for screen readers; DNS > Status's check answers whether it checked, and nothing while pfB-DNS is off;
- * its 30 s refresh carries the upstream panel; Clear cache sits in the pfB-DNS Status overview.
+ * its 30 s refresh carries the upstream panel; Clear Cache sits in the pfB-DNS Status overview.
  */
 #[CoversFunction('pfb_dns_custom_rows_post')]
 #[CoversFunction('pfb_dns_custom_row_check')]
