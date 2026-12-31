@@ -2817,11 +2817,9 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 	// Determine if event IP still exists in Feed Aliastable
 	$validate = '';
 	if ($fields[14] != 'Unknown' && $fields[15] != 'Unknown') {
-		$q_ip = str_replace('.', '\.', $fields[14]);
-
 		$query_esc	= escapeshellarg($query);
 		$query_host_esc	= escapeshellarg($query_host);
-		$q_ip_esc	= escapeshellarg("^{$q_ip}");
+		$q_ip_esc	= pfb_ip_entry_grep_args($fields[14]);
 
 		$validate	= exec("/usr/bin/find {$folder} -type f {$query_prefix} {$query_esc} {$query_host_esc} | xargs {$pfb['grep']} {$q_ip_esc} 2>&1");
 	}
@@ -2865,14 +2863,19 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 		}
 
 		// Determine if IP is in a new Aliastable
-		$q_ip = str_replace('.', '\.', $eval_new);
-		$q_ip_esc = escapeshellarg("^{$q_ip}");
+		$q_ip_esc = pfb_ip_entry_grep_args($eval_new);
 		$validate = exec("/usr/bin/find {$pfb['aliasdir']}/*.txt -type f | xargs {$pfb['grep']} {$q_ip_esc} 2>&1");
 		$validate = ltrim(strrchr(strstr(strstr($validate, ':', TRUE), '.txt', TRUE), '/'), '/');
 		if ($validate != $fields[13]) {
 			$alias_new = $validate;
 		}
 	}
+
+	// Issue #6759: a list row can hold anything. The log has its entry escaped already, except when the IP cache did not open.
+	$feed_new	= htmlspecialchars($feed_new);
+	$eval_new	= htmlspecialchars($eval_new);
+	$alias_new	= htmlspecialchars($alias_new);
+	$fields[14]	= htmlspecialchars($fields[14], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', FALSE);
 
 	$mask_suppression	= FALSE;
 	$mask_unlock		= FALSE;
@@ -2985,7 +2988,7 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 	}
 
 	// Unlock/Lock Icon
-	if ($rtype == 'Block' && ($mask_suppression || $mask_unlock)) {
+	if ($rtype == 'Block' && ($mask_suppression || $mask_unlock) && validate_ip($eval_ip)) {
 		$tnote = "\n\nNote:\n&emsp;&emsp;&#8226; Unlocking IP(s) is temporary and may be automatically\n"
 			. "&emsp;&emsp;&emsp;re-locked on a Cron or Force command!\n"
 			. "&emsp;&emsp;&#8226; Review Threat Source ( i ) Icons for further IP details.";
