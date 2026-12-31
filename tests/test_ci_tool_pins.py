@@ -492,12 +492,19 @@ def test_the_nightly_scan_then_starts_release_4_0s_own_scan_and_waits_for_it() -
 
 
 def _wait_for_release_4_0_scan(
-    tmp_path: Path, before: list[dict[str, Any]], after: list[dict[str, Any]], watch_status: int, dispatch_out: str = ""
+    tmp_path: Path,
+    before: list[dict[str, Any]],
+    after: list[dict[str, Any]],
+    watch_status: int,
+    dispatch_out: str = "",
+    not_found_count: int = 0,
 ) -> tuple[int, list[str]]:
     """Run the release-4-0 job's step as the runner would (bash -eo pipefail), with a `gh` double that logs its calls.
     `gh run list` lists BEFORE until `gh workflow run` was called, AFTER from then on, keeping only the runs whose
-    actor is the one `--user` names; `gh workflow run` prints DISPATCH_OUT; `gh run watch` exits WATCH_STATUS; `sleep`
-    does nothing. Every run's createdAt is long past, so a step that compares times with its own clock finds nothing."""
+    actor is the one `--user` names; `gh workflow run` prints DISPATCH_OUT; the first NOT_FOUND_COUNT `run view` or
+    `run watch` lookups fail with HTTP 404 (GitHub's propagation lag right after workflow_dispatch); once visible,
+    `run view` exits 0 and `run watch` exits WATCH_STATUS; `sleep` does nothing. Every run's createdAt is long past,
+    so a step that compares times with its own clock finds nothing."""
     (step,) = [step for step in _release_4_0_job()["steps"] if "gh workflow run" in str(step.get("run", ""))]
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -506,6 +513,7 @@ def _wait_for_release_4_0_scan(
         dated = [{**run, "createdAt": "2000-01-01T00:00:00Z"} for run in runs]
         (tmp_path / f"{name}.json").write_text(json.dumps(dated), encoding="utf-8")
     (tmp_path / "dispatch_out").write_text(dispatch_out, encoding="utf-8")
+    (tmp_path / "not_found").write_text(str(not_found_count), encoding="utf-8")
     (bin_dir / "gh").write_text(
         f"""#!/bin/sh
 printf '%s\\n' "$*" >> "{log}"
@@ -517,7 +525,18 @@ case "$1 $2" in
   "run list")
     if [ -e "{tmp_path}/dispatched" ]; then runs="{tmp_path}/after.json"; else runs="{tmp_path}/before.json"; fi
     jq --arg user "$user" '[.[] | select($user == "" or .actor == $user) | del(.actor)]' "$runs" ;;
-  "run watch") exit {watch_status} ;;
+  "run view"|"run watch")
+    left=$(cat "{tmp_path}/not_found")
+    if [ "$left" -gt 0 ]; then
+      printf '%s' "$((left - 1))" > "{tmp_path}/not_found"
+      echo "failed to get run: HTTP 404: Not Found" >&2
+      exit 1
+    fi
+    if [ "$2" = "view" ]; then
+      printf '{{"status":"queued"}}\\n'
+      exit 0
+    fi
+    exit {watch_status} ;;
 esac
 """,
         encoding="utf-8",
@@ -582,6 +601,52 @@ def test_the_nightly_watches_the_run_gh_workflow_run_names(tmp_path: Path) -> No
     assert status == 0, calls
     (watch,) = _watched(calls)
     assert watch.split()[2] == "44", watch
+
+
+@pytest.mark.parametrize(("watch_status", "fails"), [(0, False), (1, True)])
+def test_the_nightly_waits_for_a_dispatched_run_to_become_readable_before_watching(
+    tmp_path: Path, watch_status: int, fails: bool
+) -> None:
+    """`gh workflow run` can print the run URL before GitHub's read endpoint indexes it, so an immediate
+    `gh run watch` fails with HTTP 404 (issues #5127, #6720). Wait until the run is readable, then watch it
+    and still fail when the watched scan itself fails."""
+    status, calls = _wait_for_release_4_0_scan(
+        tmp_path,
+        _RUNS_BEFORE,
+        _RUNS_AFTER,
+        watch_status,
+        dispatch_out="https://github.com/o/r/actions/runs/44\n",
+        not_found_count=2,
+    )
+
+    assert (status != 0) == fails, (status, calls)
+    views = [call for call in calls if call.startswith("run view ")]
+    assert len(views) == 3, calls
+    for view in views:
+        assert view.split()[2] == "44", view
+        assert "--repo o/r" in view, view
+    (watch,) = _watched(calls)
+    assert watch.split()[2] == "44", watch
+    assert calls.index(watch) > calls.index(views[-1]), calls
+
+
+def test_the_nightly_fails_bounded_when_a_dispatched_run_never_becomes_readable(tmp_path: Path) -> None:
+    """If the dispatched run stays unreadable past the retry budget, fail closed after a bounded wait."""
+    status, calls = _wait_for_release_4_0_scan(
+        tmp_path,
+        _RUNS_BEFORE,
+        _RUNS_AFTER,
+        0,
+        dispatch_out="https://github.com/o/r/actions/runs/44\n",
+        not_found_count=100,
+    )
+
+    assert status != 0, calls
+    read_checks = [call for call in calls if call.startswith(("run view ", "run watch "))]
+    assert 2 < len(read_checks) <= 35, f"readiness wait must retry a bounded number of times: {len(read_checks)}"
+    for check in read_checks:
+        assert check.split()[2] == "44", check
+        assert "--repo o/r" in check, check
 
 
 def test_the_nightly_fails_when_the_release_4_0_run_never_appears(tmp_path: Path) -> None:

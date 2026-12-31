@@ -113,4 +113,10 @@ jobs:
           done
           [ -n "$run_id" ] || { echo "::error::release/4.0's scan run did not appear within 5 minutes"; exit 1; }
           echo "release/4.0 scan: run $run_id"
+          # `gh workflow run` can print the run URL before GitHub's read API indexes it (#5127, #6720);
+          # wait until the run is readable before `gh run watch` queries it.
+          for _ in $(seq 1 30); do
+            gh run view "$run_id" --repo "$REPO" --json status >/dev/null 2>&1 && break
+            sleep 5
+          done
           gh run watch "$run_id" --repo "$REPO" --exit-status --interval 30
