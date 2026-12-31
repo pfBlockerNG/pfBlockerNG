@@ -287,8 +287,9 @@ func script(t *testing.T, path, body string) {
 	executable(t, path, "#!/bin/sh\n"+body+"\n")
 }
 
-// executable writes the program text at path, in place of a stand-in there too, and through a process of its own: a program that a test beside this one starts holds a copy
-// of what this process has open until its own exec, and a program that is open for writing does not start (ETXTBSY).
+// executable writes the program text at path, through a process of its own: a program that a parallel test starts holds a copy of what
+// this process has open until its own exec, and a program that is open for writing does not start (ETXTBSY). What is at path goes first:
+// a write through a stand-in's link would reach this test binary.
 func executable(t *testing.T, path, text string) {
 	t.Helper()
 	cmd := exec.Command("/bin/sh", "-c", `rm -f "$0" && cat >"$0" && chmod 755 "$0"`, path)

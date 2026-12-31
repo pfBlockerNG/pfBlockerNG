@@ -17,7 +17,6 @@ import (
 // into the feed folder. The rsync must die with the worker: left running, it would write into the folder the next Update
 // stages the same feed in, with nothing left to bound how long it runs (issue #4038, 9j-2).
 func TestAKilledWorkersRsyncDiesWithIt(t *testing.T) {
-	t.Parallel()
 	sb, c, hold := rsyncSandbox(t, "echo $$ > \"$D/rsync\"\n: > \"$D/started\"\nread _ < \"$D/release\"\n"+
 		"for last; do :; done\nprintf '192.0.2.1\\n' > \"$last\"\n")
 	release, err := os.OpenFile(filepath.Join(hold, "release"), os.O_RDWR, 0)
@@ -56,7 +55,6 @@ func TestAKilledWorkersRsyncDiesWithIt(t *testing.T) {
 // TestAProcessTheRsyncLeavesBehindDoesNotKeepTheUpdateLock: a child that leaves a process running and exits (here the
 // rsync) must not hand that process the Update lock, or every later Update is refused until it dies (issue #4038, 9j-2).
 func TestAProcessTheRsyncLeavesBehindDoesNotKeepTheUpdateLock(t *testing.T) {
-	t.Parallel()
 	sb, c, hold := rsyncSandbox(t, "sleep 60 </dev/null >/dev/null 2>&1 &\necho $! > \"$D/left\"\n"+
 		"for last; do :; done\nprintf '192.0.2.1\\n' > \"$last\"\n")
 	sb.prepare(t, c, 0)

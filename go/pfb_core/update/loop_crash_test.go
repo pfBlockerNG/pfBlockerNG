@@ -229,7 +229,6 @@ func e2eCaseNamed(t *testing.T, id string) e2eCase {
 // whole resources, the manifest names only bodies the store holds, and every applied baseline is still held; the next
 // Update, the same request again, publishes what one uninterrupted Update does.
 func TestAKilledUpdateLeavesTheStoreWholeAndTheNextConverges(t *testing.T) {
-	t.Parallel()
 	c := e2eCaseNamed(t, "both_first_run_then_unchanged_then_changed")
 	const first, changed = 0, 2 // the first Update; the Update that changes ipv4:E2E1A_v4
 	var want string
