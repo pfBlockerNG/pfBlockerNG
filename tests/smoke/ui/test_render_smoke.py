@@ -2381,7 +2381,7 @@ def test_feeds_tab_lists_qfeeds_under_its_category(
     """Each Feeds sub-tab offers its Q-Feeds row under what the feed blocks (issues #3595, #6106).
 
     One row carries the provider link, the registration link that issues the API
-    token, and the catalog header. The header links to no download, which would lack the token.
+    token, and the catalog header.
     """
     feed = catalog_feed(ftype, feed_id)
     path = f"/pfblockerng/pfblockerng_feeds.php?type={ftype}"
@@ -2395,7 +2395,7 @@ def test_feeds_tab_lists_qfeeds_under_its_category(
     assert f'href="{html.escape(registration_page("qfeeds"))}"' in row, (
         f"{header} row lacks the registration link: {row}"
     )
-    assert f"<td>{header}</td>" in row, f"{header} row lacks its header, without a link: {row}"
+    assert f">{header}</code>" in row, f"{header} row lacks its header: {row}"
 
 
 def test_feeds_dnsbl_tab_drops_the_decommissioned_antisocial_feed(

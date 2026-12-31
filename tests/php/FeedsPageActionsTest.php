@@ -17,6 +17,7 @@ use PHPUnit\Framework\TestCase;
 final class FeedsPageActionsTest extends TestCase
 {
 	private const KEY = '22222222-2222-4222-8222-222222222222';
+	private const CUT = '55555555-5555-4555-8555-555555555555';
 	private array $prior;
 
 	protected function setUp(): void
@@ -26,7 +27,8 @@ final class FeedsPageActionsTest extends TestCase
 		$GLOBALS['pfb']['feeds'] = (string) tempnam(sys_get_temp_dir(), 'pfb_feeds_');
 		file_put_contents($GLOBALS['pfb']['feeds'], pfb_test_feeds_bundle(['credentials' => ['paid' => ['label' => ['i18n' => 'd'], 'register' => 'https://paid.example/', 'fields' => ['token' => ['label' => ['i18n' => 'd'], 'secret' => TRUE]]]],
 			'ipv4' => ['G' => ['description' => ['i18n' => 'd'], 'cron' => 'EveryDay', 'feeds' => [
-				['id' => self::KEY, 'header' => 'Key', 'url' => 'https://key.example/?k=_API_KEY_', 'feed' => 'Key', 'register' => 'https://key.example/register']]]], 'ipv6' => [], 'dnsbl' => []], ['en' => ['d' => 'D']]));
+				['id' => self::KEY, 'header' => 'Key', 'url' => 'https://key.example/?k=_API_KEY_', 'feed' => 'Key', 'register' => 'https://key.example/register',
+					'alternate' => [['id' => self::CUT, 'header' => 'Key_30d', 'url' => 'https://key.example/30d']]]]]], 'ipv6' => [], 'dnsbl' => []], ['en' => ['d' => 'D']]));
 	}
 
 	protected function tearDown(): void
@@ -105,6 +107,7 @@ final class FeedsPageActionsTest extends TestCase
 			$rows($own(self::KEY, 'Zulu'), $own('11111111-1111-4111-8111-111111111111', 'Lone', ['catalog_feed' => '99999999-9999-4999-8999-999999999999']),
 				$own('33333333-3333-4333-8333-333333333333', 'Mirror', ['catalog_feed' => self::KEY]), $own('44444444-4444-4444-8444-444444444444', 'Alpha')), 'in the order of what one reads first');
 		$this->assertSame([['Key', NULL, 'Edit Key', 'Delete Key']], $rows($own(self::KEY, 'Key')));
+		$this->assertSame([['Key', 'Key_30d', 'Edit Key (Key_30d)', 'Delete Key (Key_30d)']], $rows($own(self::CUT, 'Key_30d')), 'an alternative has the provider of its feed');
 	}
 
 	public function testAPredefinedFeedIsAddedWithAnIconToo(): void
