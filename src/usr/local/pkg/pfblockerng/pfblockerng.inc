@@ -8456,7 +8456,7 @@ function pfb_package_registration_restore(?string $xml_file = NULL): ?string {
  *    survived. Start the filter daemon and the DNSBL web server only when config.xml says they run (apply's own conditions)
  *    and they do not: pfSense stopped all three, and which of them was running before is not recorded.
  *
- * Registration failed: the rc scripts and the ini are still written, nothing is started (a start through a service nothing
+ * Registration failed: the rc scripts and the ini are still written, nothing of the package is started (a start through a service nothing
  * registers does nothing, and a proxy started past it could never be stopped by a retry), and the operator gets the command.
  *
  * Never throws: an error out of the hook would end pkg's DEINSTALL script with a status other than the abort's, and pkg

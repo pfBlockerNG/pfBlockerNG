@@ -223,6 +223,7 @@ final class PackageRemovalDuringUpdateTest extends TestCase
 		$other = pfb_test_start_process(['/bin/sleep', '60']);
 		$pid = proc_get_status($update[0])['pid'];
 		$otherPid = proc_get_status($other[0])['pid'];
+		$before = [];
 		try {
 			for ($i = 0; $i < 100 && !file_exists("{$this->dir}/armed"); $i++) {
 				usleep(50000);
@@ -254,7 +255,12 @@ final class PackageRemovalDuringUpdateTest extends TestCase
 			$this->assertArrayNotHasKey('config', $GLOBALS['pfb_test_lock_holders'] ?? [], 'and given back');
 		} finally {
 			// What is left of the Update when an assertion failed: its child never ends by itself
-			array_map(static fn(int $member): bool => posix_kill($member, SIGKILL), array_keys(pfb_update_processes([$pid], pfb_process_table(), getmypid())));
+			$table = pfb_process_table();
+			foreach ($before + pfb_update_processes([$pid], $table, getmypid()) as $member => $process) {
+				if (($table[$member][1] ?? NULL) === $process[1]) {
+					posix_kill($member, SIGKILL);
+				}
+			}
 			posix_kill($otherPid, SIGKILL);
 			posix_kill($pid, SIGKILL);
 			pfb_test_finish_process($other, 10.0);
