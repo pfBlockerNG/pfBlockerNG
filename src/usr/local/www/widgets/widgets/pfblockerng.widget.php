@@ -368,7 +368,10 @@ function pfBlockerNG_get_failed() {
 	// ADR-61: ledger-driven -- merge PHP (both facilities) + Python-owned entries,
 	// most-recently-touched first (the old grep's array_reverse equivalent).
 	$php_entries = pfb_sync_status_list_open($pfb['outpostdir']);
-	$dismissable = pfBlockerNG_dismissable($php_entries) !== [];
+	// Core's retry limit can need a reset even when the widget has no issue to dismiss.
+	$show_clear = !empty($pfb['skipfeed']) || pfBlockerNG_dismissable($php_entries) !== [];
+	$clear_text = $show_clear ? pfb_text_html('widget.failed.clear') : '';
+	$clear = $show_clear ? "&emsp;<button type=\"button\" class=\"fa-regular fa-trash-can no-confirm\" style=\"background: none; border: 0; padding: 0;\" id=\"pfblockerngackicon\" title=\"{$clear_text}\" aria-label=\"{$clear_text}\"></button>" : '';
 	$entries = array_merge($php_entries, pfb_py_sync_status_list_open(pfb_dns_core_status()['dnsbl']['ledger'] ?? NULL));
 	usort($entries, fn ($a, $b) => $b['last_seen'] <=> $a['last_seen']);
 
@@ -379,7 +382,6 @@ function pfBlockerNG_get_failed() {
 		$response .= "<ol style=\"white-space: nowrap; text-overflow: ellipsis; max-height: {$emheight}em; overflow-y: scroll;\"><small>";
 
 		$tab6 = "\t\t\t\t\t";
-		$tab7 = "\t\t\t\t\t\t";
 		$counter = 1;
 		foreach ($entries as $entry) {
 			$text = htmlspecialchars($entry['message']);
@@ -394,19 +396,14 @@ function pfBlockerNG_get_failed() {
 				$final = $text;
 			}
 
-			if ($counter == 1 && $dismissable) {
-				$response .= "{$tab6}<li>{$final}&emsp;\n{$tab7}<button type=\"button\" class=\"fa-regular fa-trash-can no-confirm\" style=\"background: none; border: 0; padding: 0;\" id=\"pfblockerngackicon\"
-						title=\"" . pfb_text_html('widget.failed.clear') . "\" aria-label=\"" . pfb_text_html('widget.failed.clear') . "\"></button></li>\n";
-			} else {
-				$response .= "{$tab6}<li>{$final}</li>\n";
-			}
+			$response .= "{$tab6}<li>{$final}" . ($counter === 1 ? $clear : '') . "</li>\n";
 			$counter++;
 		}
 		$response .= "</small>
 				</ol>";
 	} else {
 		// Print the version of the country database when failed downloads is null
-		$response .= '&emsp;<small>' . htmlspecialchars(pfb_maxmind_version()) . '</small>';
+		$response .= '&emsp;<small>' . htmlspecialchars(pfb_maxmind_version()) . '</small>' . $clear;
 	}
 	print ($response);
 }
