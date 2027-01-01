@@ -1557,7 +1557,8 @@ finds every list readable. Until then, as at Core's start, the lists that could 
 HAProxy names the client's address alone, so where the firewall's answer depends on more, Core gives the stricter one (issue #6786):
 
 - **A temporary IP unlock** lifts the block of the feeds at once, until it ends. GeoIP and Custom Lists go on blocking the address, and so does CrowdSec. When Core
-  cannot read its sets, and so which lists those are, an unlock lifts nothing.
+  cannot read its sets, and so which lists those are, an unlock lifts nothing. An address that is exempted ends its unlock: the lists block it here until the next
+  Update takes it out of them.
 - **A Deny list blocks completely,** whatever the direction or the ports of its group's rule.
 
 Parity fixture: `tests/core/fixtures/settings_spoa_parity.json`.

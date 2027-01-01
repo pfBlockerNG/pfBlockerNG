@@ -108,3 +108,58 @@ func TestCoreTellsHAProxyOfItsUnlocks(t *testing.T) {
 		}
 	}
 }
+
+// Scenario (#6786): GIVEN a Core whose HAProxy listener serves a list WHEN the page unlocks three addresses of it, and then locks two of them THEN
+// HAProxy is told of each change at once, also while it asks. A continent's list, which no unlock lifts, blocks an unlocked address all along.
+func TestHAProxyFollowsAnUnlockAndALock(t *testing.T) {
+	now := time.Unix(time.Now().Unix(), 0)
+	useWallClock(t, now)
+	db := spoaListFiles(t, map[string]string{"deny/Abuse.Feed_v4.txt": "192.0.2.0/24\n", "deny/pfB_Europe_v4.txt": "192.0.2.4\n"})
+	store := holeStore(t)
+	if _, err := store.Publish("ip-set/Europe/ipv4", []string{"192.0.2.4"}, map[string]any{"action": "deny", "listClass": "deny",
+		"kept": []string{filepath.Join(db, "deny", "pfB_Europe_v4.txt")}}); err != nil {
+		t.Fatal(err)
+	}
+	h, _ := newHoles(t, store, nil, &fakeTables{}, t.TempDir())
+	eng, _, _ := spoaOver(t, db, &csBackend{values: spoaWith("")})
+	eng.sets = store
+	eng.holes.Store(h)
+	eng.Reload()
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() { // for the race detector
+		defer close(stopped)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				h.unlocked(netip.MustParseAddr("192.0.2.1"))
+			}
+		}
+	}()
+	defer func() { close(stop); <-stopped }()
+	var all []update.IPHole
+	for _, a := range []string{"192.0.2.1", "192.0.2.2", "192.0.2.3", "192.0.2.4"} {
+		all = append(all, hole(a, "pfB_Abuse_v4", now.Add(time.Hour)))
+	}
+	for _, c := range []struct {
+		when    string
+		unlocks []update.IPHole
+		blocked []string // by what each of the four is blocked
+	}{
+		{"before", nil, []string{"pfB_Abuse_v4", "pfB_Abuse_v4", "pfB_Abuse_v4", "pfB_Europe_v4"}},
+		{"unlocked", all, []string{"", "", "", "pfB_Europe_v4"}},
+		{"two locked", all[2:], []string{"pfB_Abuse_v4", "pfB_Abuse_v4", "", "pfB_Europe_v4"}},
+	} {
+		if c.unlocks != nil {
+			if queued, err := h.set(ipUnlockRequest{Unlocks: c.unlocks}); err != nil || queued {
+				t.Fatalf("%s: set = %v, %v; want it carried out", c.when, queued, err)
+			}
+		}
+		for i, want := range c.blocked {
+			if got := spoaBlock(t, eng, all[i].Address, ""); got != want {
+				t.Errorf("%s: %s is blocked by %q, want %q", c.when, all[i].Address, got, want)
+			}
+		}
+	}
+}

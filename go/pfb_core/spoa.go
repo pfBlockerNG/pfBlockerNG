@@ -188,6 +188,7 @@ func (e *spoaEngine) build(lists bool, aliases map[string]bool, filter string) *
 	}
 	globalBuilder := spoa.NewRadixBuilder[ipMatch]()
 	aliasBuilders, keptBuilders := map[string]*spoa.RadixBuilder[ipMatch]{}, map[string]*spoa.RadixBuilder[ipMatch]{}
+	lifted := map[string]bool{} // the aliases with a list that an unlock lifts
 
 	if lists && e.dbDir != "" { // without the lists the tree stays empty
 		kept := func(string) bool { return true } // whether no unlock lifts the list of this file
@@ -202,6 +203,11 @@ func (e *spoaEngine) build(lists bool, aliases map[string]bool, filter string) *
 		entries, err := os.ReadDir(dir) // sorted by name
 		unread(dir, err)
 		for _, de := range entries {
+			if stem, isList := strings.CutSuffix(de.Name(), ".txt"); isList && !kept(de.Name()) {
+				lifted[listMatch(stem).Alias] = true
+			}
+		}
+		for _, de := range entries {
 			stem, isList := strings.CutSuffix(de.Name(), ".txt")
 			if de.IsDir() || !isList {
 				continue
@@ -212,7 +218,7 @@ func (e *spoaEngine) build(lists bool, aliases map[string]bool, filter string) *
 				continue
 			}
 			builders := []*spoa.RadixBuilder[ipMatch]{globalBuilder, builderOf(aliasBuilders, match.Alias)}
-			if kept(de.Name()) {
+			if lifted[match.Alias] && kept(de.Name()) {
 				builders = append(builders, builderOf(keptBuilders, match.Alias))
 			}
 			path := filepath.Join(dir, de.Name())
@@ -228,11 +234,17 @@ func (e *spoaEngine) build(lists bool, aliases map[string]bool, filter string) *
 		}
 		return trees
 	}
+	byAlias, keptTrees := built(aliasBuilders), built(keptBuilders)
+	for alias, tree := range byAlias {
+		if !lifted[alias] { // a continent, say: its tree is large, so it is not built twice
+			keptTrees[alias] = tree
+		}
+	}
 	v4, v6 := globalTree.Counts()
 	return &spoaSnapshot{
 		global:    globalTree,
-		byAlias:   built(aliasBuilders),
-		kept:      built(keptBuilders),
+		byAlias:   byAlias,
+		kept:      keptTrees,
 		loadedAt:  time.Now().UTC(),
 		aliases:   slices.Sorted(maps.Keys(aliasBuilders)),
 		entriesV4: v4,
