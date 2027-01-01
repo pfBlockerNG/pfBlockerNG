@@ -99,18 +99,9 @@ func (b *ramBox) wantOut(want map[string]int) {
 	}
 }
 
-// wantServed checks which names the snapshot, the file that pfB-DNS serves, has and lacks: it holds them as text.
-func (b *ramBox) wantServed(has, lacks []string) {
+func (b *ramBox) wantServed(blocked, unlisted []string) {
 	b.t.Helper()
-	file, err := os.ReadFile(b.Snapshot)
-	if err != nil {
-		b.t.Fatal(err)
-	}
-	for i, name := range append(slices.Clip(has), lacks...) {
-		if want := i < len(has); bytes.Contains(file, []byte(name)) != want {
-			b.t.Errorf("%s is in the snapshot: %t, want %t", name, !want, want)
-		}
-	}
+	wantSnapshotBlocks(b.t, b.Snapshot, snapshotSettings(b.groups), blocked, unlisted)
 }
 
 // waiting are the feeds the build reports as waiting.

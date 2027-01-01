@@ -1,7 +1,6 @@
 package update
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"maps"
@@ -10,6 +9,9 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/dnswire"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/paritycorpus"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 )
@@ -20,6 +22,32 @@ func snapshotTree(t *testing.T) DNSBLSet {
 	s := dnsblTree(t)
 	s.Snapshot = filepath.Join(t.TempDir(), "dnsbl.snapshot")
 	return s
+}
+
+func wantSnapshotBlocks(t *testing.T, path string, settings map[string]map[string]any, blocked, unlisted []string) {
+	t.Helper()
+	f, err := decider.Open(decider.Options{Snapshot: path, StatsDir: t.TempDir(), DNS: settings["dns"], Policy: settings["policy/dnsbl"]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if got := f.DNSBL(); got == nil || !got.SnapshotServed {
+		t.Fatalf("DNSBL status = %+v, want the snapshot served", got)
+	}
+	for i, name := range append(slices.Clip(blocked), unlisted...) {
+		wire, err := paritycorpus.BuildQuery(name+".", dnswire.TYPE_A)
+		if err != nil {
+			t.Fatal(err)
+		}
+		trace := f.Trace(wire, "192.0.2.7", func([]byte) []byte { return nil }, nil)
+		want := ""
+		if i < len(blocked) {
+			want = "block"
+		}
+		if got := trace.Decided.Action; got != want {
+			t.Errorf("%s decision = %q, want %q", name, got, want)
+		}
+	}
 }
 
 // Turning DNSBL off removes the snapshot file: nothing must serve a DNSBL that is off.
@@ -91,15 +119,10 @@ func TestTheRewrittenSnapshotHoldsTheNewRow(t *testing.T) {
 	if _, err := s.Build(context.Background(), DNSBLInput{Settings: settings}); err != nil {
 		t.Fatal(err)
 	}
+	wantSnapshotBlocks(t, s.Snapshot, settings, []string{"ads.example"}, []string{"more.example"})
 	staged(t, s, "Ads", "ads.example", "more.example")
 	if _, err := s.Build(context.Background(), DNSBLInput{Settings: settings}); err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(s.Snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Contains(data, []byte("more.example")) {
-		t.Error("the rewritten snapshot does not hold the feed's new row")
-	}
+	wantSnapshotBlocks(t, s.Snapshot, settings, []string{"more.example"}, nil)
 }
