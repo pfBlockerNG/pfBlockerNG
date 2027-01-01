@@ -232,8 +232,8 @@ function pfb_apply_settings(): array {
 		}
 	}
 
-	// Check if DNSBL 'Auto Deny' rules for DNSBL IPs are defined
-	if (strpos($pfb['dnsbl_ip'], 'Deny_') !== FALSE) {
+	// DNSBL IPs use the same rule actions as the IP groups.
+	if (in_array($pfb['dnsbl_ip'], $action, TRUE)) {
 		$pfb['autorules'] = TRUE;
 	}
 

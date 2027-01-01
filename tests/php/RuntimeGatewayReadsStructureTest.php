@@ -32,6 +32,40 @@ final class RuntimeGatewayReadsStructureTest extends TestCase
 		'pass_order', 'autorule_suffix',
 	];
 
+	public function testDnsblIpActionsEnableRulePlacementWithoutAnIpGroup(): void
+	{
+		global $pfb;
+		$saved = ['pfb' => $pfb, 'config' => $GLOBALS['config'] ?? []];
+		$env = ['PFB_REENTRY_TIMEOUT' => getenv('PFB_REENTRY_TIMEOUT'), 'PFB_USE_MFS_TMPVAR' => getenv('PFB_USE_MFS_TMPVAR')];
+		$dir = sys_get_temp_dir() . '/pfb_dnsbl_ip_rules_' . bin2hex(random_bytes(4));
+		$this->assertTrue(mkdir($dir, 0700));
+		try {
+			$GLOBALS['config'] = [];
+			config_set_path('installedpackages/pfblockerngipsettings/config/0/enable_float', '');
+			foreach (['et_update', 'ccwhite', 'ccblack', 'etblock', 'etmatch', 'p24_max_var', 'p24_dmax_var', 'p24_pmax_var', 'ccexclude'] as $key) {
+				config_set_path("installedpackages/pfblockerngreputation/config/0/{$key}", '');
+			}
+			$pfb['dnsbl'] = PfbToggle::On;
+			$pfb['aliasarchive'] = "{$dir}/aliastables";
+			$pfb['dnsblarchive'] = "{$dir}/dnsbl_cache";
+			$pfb['log'] = "{$dir}/log";
+			$observed = [];
+			foreach (['Deny_Both', 'Permit_Both', 'Match_Both', 'Alias_Deny', 'Disabled'] as $action) {
+				$pfb['dnsblconfig'] = ['action' => $action, 'top1m_count' => '', 'top1m_inclusion' => '', 'aliaslog' => ''];
+				pfb_apply_settings();
+				$observed[$action] = $pfb['autorules'];
+			}
+			$this->assertSame(['Deny_Both' => TRUE, 'Permit_Both' => TRUE, 'Match_Both' => TRUE, 'Alias_Deny' => FALSE, 'Disabled' => FALSE], $observed);
+		} finally {
+			$pfb = $saved['pfb'];
+			$GLOBALS['config'] = $saved['config'];
+			foreach ($env as $name => $value) {
+				putenv($value === FALSE ? $name : "{$name}={$value}");
+			}
+			rmdir_recursive($dir);
+		}
+	}
+
 	/** @return iterable<string,array{0:string,1:?string,2:list<string>}> file, function (NULL = whole file), expected gateway keys */
 	public static function consumerProvider(): iterable
 	{
