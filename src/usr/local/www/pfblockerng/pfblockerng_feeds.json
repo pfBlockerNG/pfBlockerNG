@@ -1848,15 +1848,9 @@
 				{
 					"feed":		"Phishing Army",
 					"website":	"https://phishing.army/",
-					"url":		"https://phishing.army/download/phishing_army_blocklist.txt",
+					"url":		"https://phishing.army/download/phishing-army-domains.txt",
 					"header":	"PhishingArmy",
-					"alternate": [
-							{
-							"url":		"https://phishing.army/download/phishing_army_blocklist_extended.txt",
-							"header":	"PhishingArmy_agr"
-							}
-						],
-					"info":		"Generated every 6 hours from PhishTank, OpenPhish, Cert.pl and PhishFindR reports. Each domain is analyzed to eliminate false positives, through the Whitelist of Anudeep and the Alexa Rank."
+					"info":		"Built every 3 hours from PhishTank, OpenPhish, CERT.PL, Phishunt, urlscan.io, PhishStats, StalkPhish, URLAbuse and AntiPhish.org. The URLAbuse entries are CC BY-NC 4.0: commercial use needs a NetSSR membership."
 				}
 			]
 		},
@@ -2085,10 +2079,12 @@
 					"header":	"APT1_Report"
 				},
 				{
+					"status":	"discontinued",
 					"feed":		"Phishing Army's Extended Blocklist",
 					"website":	"https://www.phishing.army/",
 					"url":		"https://phishing.army/download/phishing_army_blocklist_extended.txt",
-					"header":	"Phishing_Army"
+					"header":	"Phishing_Army",
+					"info":		"Discontinued. The same list as Phishing Army."
 				},
 				{
 					"status":	"discontinued",
