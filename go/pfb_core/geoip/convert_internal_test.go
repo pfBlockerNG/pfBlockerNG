@@ -135,8 +135,8 @@ func TestTheLogIsTodays(t *testing.T) {
 	}
 }
 
-// A database that cannot be read whole converts nothing, and the previous generation stays: missing, a folder, cut short, or with a damaged
-// tree, which would lose the networks after the damage.
+// A database that cannot be read whole converts nothing, and the previous generation stays: missing, a folder, cut short, with a damaged
+// tree, which would lose the networks after the damage, or with a crafted one, which has too many networks for its size.
 func TestADatabaseThatCannotBeReadKeepsThePreviousGeneration(t *testing.T) {
 	for name, damage := range map[string]func(t *testing.T, db string){
 		"missing": func(t *testing.T, db string) { os.Remove(db) },

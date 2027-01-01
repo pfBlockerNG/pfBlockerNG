@@ -332,7 +332,7 @@ func (c Conversion) read(ctx context.Context) (cs countries, records []*located,
 		if n++; n%4096 == 0 && ctx.Err() != nil {
 			return
 		}
-		if res.Err() != nil || n > maxNetworks(reader) { // a damaged tree: such a result has offset 0, which is a record's too
+		if res.Err() != nil || n > maxNetworks(reader) { // a damaged tree, whose result has offset 0, which is a record's too, or a crafted one
 			c.refuse(unreadable)
 			return
 		}

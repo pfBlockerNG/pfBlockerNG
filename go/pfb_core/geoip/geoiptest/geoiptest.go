@@ -193,7 +193,7 @@ func DamageTree(t testing.TB, path string) {
 	}
 }
 
-// ShareTree writes a database to path whose last 24 nodes have the next one on both sides, so a few hundred bytes hold 2^24 networks. write
+// ShareTree writes a database to path whose last 24 nodes have the next one on both sides, so about 1 KB holds 2^24 networks. write
 // writes one of the network 1.0.0.0/24 alone.
 func ShareTree(t testing.TB, path string, write func(t testing.TB, path, rows string), rows string) {
 	t.Helper()

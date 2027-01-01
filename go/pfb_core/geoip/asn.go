@@ -82,9 +82,18 @@ func EachASNetwork(db string, each func(asn, name string, network netip.Prefix))
 	return nil
 }
 
-// maxNetworks is how many networks of a database are read: the library's own limit for a whole tree, far above any real one. In a
-// crafted one, nodes that share their subtrees give a few hundred bytes more networks than can ever be read (#6750).
-func maxNetworks(r *maxminddb.Reader) int { return max(1<<20, 128*int(r.Metadata.NodeCount)) }
+// The networks read of any database, and those read for each of its nodes: far above any real one. The library has the same
+// numbers, for the nodes it visits.
+const (
+	minNetworkLimit = 1 << 20
+	networksPerNode = 128
+)
+
+// maxNetworks is how many networks of a database are read. In a crafted one, nodes that share their subtrees give a file of about
+// 1 KB more networks than can ever be read (#6750).
+func maxNetworks(r *maxminddb.Reader) int {
+	return max(minNetworkLimit, networksPerNode*int(r.Metadata.NodeCount))
+}
 
 // ip2locationAS is a record of IP2Location's ASN database, whose fields are GeoLite2's.
 type ip2locationAS struct {

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oschwald/maxminddb-golang/v2"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip/geoiptest"
 )
 
@@ -256,13 +257,24 @@ func TestTheNetworksOfOtherSourcesAreNotJoined(t *testing.T) {
 	}
 }
 
-// A small crafted database whose nodes share their subtrees has an unlimited number of networks: it is read to a limit, and refused (#6750).
+// A small crafted database whose nodes share their subtrees has 2^24 networks: it is read to a limit, and refused (#6750).
 func TestACraftedASNDatabaseIsNotReadForever(t *testing.T) {
 	db := filepath.Join(t.TempDir(), "asn.mmdb")
 	geoiptest.ShareTree(t, db, geoiptest.WriteASN, "1.0.0.0,1.0.0.255,AS64500,Example\n")
 	n := 0
 	err := EachASNetwork(db, func(string, string, netip.Prefix) { n++ })
-	if err == nil || !strings.Contains(err.Error(), "too many networks") || n > 1<<20 {
-		t.Errorf("%d networks and %v, want too many networks after at most %d", n, err, 1<<20)
+	if err == nil || !strings.Contains(err.Error(), "too many networks") || n > minNetworkLimit {
+		t.Errorf("%d networks and %v, want too many networks after at most %d", n, err, minNetworkLimit)
+	}
+}
+
+// The limit grows with the database, so a large real one is read whole.
+func TestTheLimitOfNetworksGrowsWithTheDatabase(t *testing.T) {
+	r := &maxminddb.Reader{}
+	for nodes, want := range map[uint]int{120: 1 << 20, 1_000_000: 128_000_000} {
+		r.Metadata.NodeCount = nodes
+		if got := maxNetworks(r); got != want {
+			t.Errorf("a database of %d nodes: at most %d networks, want %d", nodes, got, want)
+		}
 	}
 }
