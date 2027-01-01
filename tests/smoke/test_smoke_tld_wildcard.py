@@ -51,7 +51,9 @@ def tld_vm(smoke_vm: SmokeVM, client_vm: SmokeVM, stub_dns: _StubDnsServer) -> I
     h.use_system_dns_upstream(smoke_vm)
 
     domain = h.unique_domain("tldwild")
-    feed = h.write_local_feed(smoke_vm, "smoke_tldwild_feed.txt", f"{domain}\n")
+    # An Update does not download a feed again before it is due, so the Adblock rules are there from the start.
+    rules = h.abp_feed(f"||excluded-{domain}^", f"||wide-{domain}^")
+    feed = h.write_local_feed(smoke_vm, "smoke_tldwild_feed.txt", f"{domain}\n{rules}")
     spec = h.DnsblCase(
         aliasname="smoketldwild", feed_url=feed, header="smoketldwild", mode=h.DnsblMode.VIP, tld_enabled=True
     )
@@ -121,3 +123,39 @@ def test_tld_wildcard_toggle_governs_subdomain_blocking(tld_vm: tuple[SmokeVM, s
     # Attribution (reached only once the behavioural transition above is proven): the
     # ini reflects the OFF state -- a real config-write, not an accidental resolve.
     h.assert_tld_wildcard_ini(vm, on=False)
+
+
+def test_the_tld_exclusion_narrows_an_adblock_rule_with_the_switch_off(
+    tld_vm: tuple[SmokeVM, str], client_vm: SmokeVM
+) -> None:
+    """Issue #6742: an entry of the TLD Exclusion List keeps an Adblock rule from blocking the subdomains.
+
+    Given Wildcard Blocking off and a feed with an Adblock rule for each of two domains,
+    both blocked with their subdomains,
+    When one of them goes on the TLD Exclusion List and a normal Update runs,
+    Then its subdomain resolves and its own name stays blocked, and the other rule still blocks below.
+    """
+    vm, plain = tld_vm
+    excluded, wide = f"excluded-{plain}", f"wide-{plain}"
+    exclusion = f"{h.CFG_DNSBL_SETTINGS}/tld_wildcard_exclusion"
+    try:
+        h.set_dnsbl_tld_wildcard(vm, False)
+        h.reload(vm, "update")
+        h.flush_unbound_cache(vm)
+        for name in (excluded, f"x.{excluded}", wide, f"x.{wide}", plain):
+            answer = h.dns_probe_client(client_vm, name, "A")
+            assert h.is_vip(answer), f"{name} should be blocked before it is excluded, got {answer}"
+
+        h.config_set(vm, exclusion, h._b64_textarea([excluded]))
+        h.reload(vm, "update")
+        h.flush_unbound_cache(vm)
+        for name in (excluded, wide, f"x.{wide}", plain):
+            answer = h.dns_probe_client(client_vm, name, "A")
+            assert h.is_vip(answer), f"{name} should stay blocked, got {answer}"
+        for name in (f"x.{excluded}", f"x.{plain}"):
+            answer = h.dns_probe_client(client_vm, name, "A")
+            assert h.resolves_to(answer, STUB_DNS_A), f"{name} should resolve via the stub, got {answer}"
+    finally:
+        h.config_set(vm, exclusion, "")
+        h.set_dnsbl_tld_wildcard(vm, True)
+        h.reload(vm, "update")

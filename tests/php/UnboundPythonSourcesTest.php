@@ -309,22 +309,22 @@ final class UnboundPythonSourcesTest extends TestCase
 	}
 
 	// issue #1255: the TLD-Wildcard oracle leaves the manifest entirely (HSTS parity) --
-	// present regardless of the dnsbl_tld_wildcard toggle. tld_wildcard_blacklist/
-	// tld_wildcard_exclusion STAY (user config data) but are gated: OFF empties them even
-	// when the operator configured them, so the toggle gates the WHOLE wildcard-blocking
-	// contribution, not just the oracle.
-	public function testTldMasterKeyAbsentAndBlacklistExclusionEmptyWhenDnsblTldOff(): void
+	// present regardless of the dnsbl_tld_wildcard toggle. OFF empties tld_wildcard_blacklist
+	// even when the operator configured it. tld_wildcard_exclusion is there either way
+	// (issue #6742): an Adblock rule blocks the subdomains whatever the toggle says.
+	public function testTldBlacklistIsEmptyAndTheExclusionStaysWhenDnsblTldOff(): void
 	{
 		$GLOBALS['pfb']['dnsbl_tld_wildcard'] = '';
 		$GLOBALS['pfb']['dnsblconfig']['tld_wildcard_blacklist'] = base64_encode('evil-tld');
 		$GLOBALS['pfb']['dnsblconfig']['tld_wildcard_exclusion'] = base64_encode('good.example');
+		PfbConfig::writeSystem('dnsbl/tld_wildcard_exclusion', base64_encode('good.example'));
 
 		$m = pfb_unbound_python_sources($this->feeds());
 
 		$this->assertArrayNotHasKey('tld_master', $m['config'], 'tld_master must never appear in the manifest');
 		$this->assertArrayNotHasKey('tld_wildcard_master', $m['config'], 'tld_wildcard_master (post-rename blob name) must never appear in the manifest');
 		$this->assertSame([], $m['config']['tld_wildcard_blacklist'], 'OFF must empty tld_wildcard_blacklist even though it was configured');
-		$this->assertSame([], $m['config']['tld_wildcard_exclusion'], 'OFF must empty tld_wildcard_exclusion even though it was configured');
+		$this->assertSame(['good.example'], $m['config']['tld_wildcard_exclusion'], 'OFF must keep tld_wildcard_exclusion: it narrows Adblock rules too');
 	}
 
 	public function testTldBlacklistAndExclusionPopulatedWhenDnsblTldOn(): void
@@ -332,6 +332,7 @@ final class UnboundPythonSourcesTest extends TestCase
 		$GLOBALS['pfb']['dnsbl_tld_wildcard'] = 'on';
 		$GLOBALS['pfb']['dnsblconfig']['tld_wildcard_blacklist'] = base64_encode('evil-tld');
 		$GLOBALS['pfb']['dnsblconfig']['tld_wildcard_exclusion'] = base64_encode('good.example');
+		PfbConfig::writeSystem('dnsbl/tld_wildcard_exclusion', base64_encode('good.example'));
 
 		$m = pfb_unbound_python_sources($this->feeds());
 

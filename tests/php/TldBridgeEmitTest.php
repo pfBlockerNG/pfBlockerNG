@@ -283,17 +283,18 @@ final class TldBridgeEmitTest extends TestCase
 		}
 	}
 
-	public function testManifestTldKeysEmptyWhenDnsblTldOff(): void
+	public function testManifestKeepsOnlyTheTldExclusionWhenDnsblTldOff(): void
 	{
 		$GLOBALS['pfb']['dnsbl_tld_wildcard'] = '';
 		$GLOBALS['pfb']['dnsblconfig']['tld_wildcard_blacklist'] = base64_encode("evil-tld\n\xff");
 		$GLOBALS['pfb']['dnsblconfig']['tld_wildcard_exclusion'] = base64_encode('good.example');
+		PfbConfig::writeSystem('dnsbl/tld_wildcard_exclusion', base64_encode('good.example'));
 
 		$manifest = pfb_unbound_python_sources([]);
 		$this->assertIsArray($manifest);
 		$this->assertArrayNotHasKey('tld_wildcard_master', $manifest['config']);
 		$this->assertSame([], $manifest['config']['tld_wildcard_blacklist']);
-		$this->assertSame([], $manifest['config']['tld_wildcard_exclusion']);
+		$this->assertSame(['good.example'], $manifest['config']['tld_wildcard_exclusion']);
 	}
 
 	public function testManifestTldKeysPopulatedWhenDnsblTldOn(): void
@@ -301,6 +302,7 @@ final class TldBridgeEmitTest extends TestCase
 		$GLOBALS['pfb']['dnsbl_tld_wildcard'] = 'on';
 		$GLOBALS['pfb']['dnsblconfig']['tld_wildcard_blacklist'] = base64_encode('evil-tld');
 		$GLOBALS['pfb']['dnsblconfig']['tld_wildcard_exclusion'] = base64_encode('good.example');
+		PfbConfig::writeSystem('dnsbl/tld_wildcard_exclusion', base64_encode('good.example'));
 
 		$manifest = pfb_unbound_python_sources([]);
 		$this->assertIsArray($manifest);

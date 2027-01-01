@@ -71,6 +71,7 @@ final class Adr62DnsblCorpusManifestTest extends TestCase
 				'tld_wildcard_exclusion' => base64_encode("excluded.com"),
 			],
 		]);
+		PfbConfig::writeSystem('dnsbl/tld_wildcard_exclusion', base64_encode("excluded.com"));
 		PfbConfig::writeSystem('dnsbl/whitelist', base64_encode("www.adblock.com\r\n.wildwhite.org\r\nphishing.net"));
 		file_put_contents("{$this->tmp}/db/pfbalexawhitelist.txt", "popularcdn.com\n");
 

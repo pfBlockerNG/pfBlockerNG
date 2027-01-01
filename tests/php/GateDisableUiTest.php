@@ -71,7 +71,6 @@ final class GateDisableUiTest extends TestCase
 	{
 		$dnsbl = self::dnsbl();
 		foreach ([
-			'TLD_Exclusion',
 			'TLD_BW_list',
 			'tld_allow_pickers',
 			'Python_regex_list',
