@@ -30,6 +30,8 @@ for (const [line, want] of [
   ["/^ads[0-9]+\\./", [["/^ads[0-9]+\\./", "regex"]]],
   ["/^a b#c$/", [["/^a b#c$/", "regex"]]],
   ["@@/^ok[0-9]/$important", [["@@", "mark"], ["/^ok[0-9]/", "regex"], ["$important", "options"]]],
+  ["/^ads #[0-9]/ # see /b/ # c", [["/^ads #[0-9]/", "regex"], ["# see /b/ # c", "comment"]]],
+  ["@@/^ok\\/[0-9]/$important\t# of /b/", [["@@", "mark"], ["/^ok\\/[0-9]/", "regex"], ["$important", "options"], ["# of /b/", "comment"]]],
   ["# note", [["# note", "comment"]]],
   ["! note", [["! note", "comment"]]],
   ["[Adblock Plus 2.0]", [["[Adblock Plus 2.0]", "comment"]]],
