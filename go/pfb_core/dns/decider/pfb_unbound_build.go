@@ -808,9 +808,9 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 			}
 			if len(r.denyAllow) > 0 {
 				importantRules = true
-				anchor := "|" + a.domain
+				anchor := "|=" + a.domain
 				if a.wildcard {
-					anchor = "|" + anchor
+					anchor = "||" + a.domain
 					if r.subdomainsOnly {
 						anchor = "||." + a.domain
 					}

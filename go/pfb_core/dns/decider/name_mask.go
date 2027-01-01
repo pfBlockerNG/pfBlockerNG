@@ -13,12 +13,14 @@ type nameMask struct {
 	pieces       []string // what stands between asterisks, or the one literal hostname
 	exact        bool
 	childrenOnly bool
+	strictExact  bool
 }
 
 func newNameMask(text string) *nameMask {
-	name, below := strings.CutPrefix(text, "||")
+	raw, strictExact := strings.CutPrefix(text, "|=")
+	name, below := strings.CutPrefix(raw, "||")
 	name, childrenOnly := strings.CutPrefix(name, ".")
-	return &nameMask{text: text, pieces: strings.Split(strings.TrimPrefix(name, "|"), "*"), exact: !below, childrenOnly: childrenOnly}
+	return &nameMask{text: text, pieces: strings.Split(strings.TrimPrefix(name, "|"), "*"), exact: !below, childrenOnly: childrenOnly, strictExact: strictExact}
 }
 
 // allBelow is the name of a mask that says no more than all the names below one.
@@ -35,7 +37,7 @@ func (m *nameMask) match(name string) bool {
 	if last == 0 {
 		anchor := m.pieces[0]
 		if m.exact {
-			return name == anchor || name == "www."+anchor
+			return name == anchor || !m.strictExact && name == "www."+anchor
 		}
 		return (!m.childrenOnly || name != anchor) && withinDomain(name, anchor)
 	}

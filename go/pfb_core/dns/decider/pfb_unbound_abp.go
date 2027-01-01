@@ -318,21 +318,20 @@ func parseAbp(line, provenance, feed, group, log string, tally rejectTally) *rul
 		}
 	}
 
-	isAllow := strings.HasPrefix(s, "@@|")
 	shortAnchor := abprule.ShortDenyAllow(s)
-	exactAllow := isAllow && !strings.HasPrefix(s, "@@||")
-	isExact := exactAllow || shortAnchor && strings.HasPrefix(s, "|")
-	isSubdomains := dnsblSubdomainMaskRE.MatchString(s) || shortAnchor && strings.HasPrefix(s, ".")
+	body := strings.TrimPrefix(s, "@@")
+	isAllow := strings.HasPrefix(s, "@@|") || shortAnchor && body != s
+	exactAllow := isAllow && strings.HasPrefix(body, "|") && !strings.HasPrefix(body, "||")
+	isExact := exactAllow || shortAnchor && strings.HasPrefix(body, "|")
+	isSubdomains := dnsblSubdomainMaskRE.MatchString(s) || shortAnchor && strings.HasPrefix(body, ".")
 	isBlock := strings.HasPrefix(s, "||") || isSubdomains || shortAnchor
 	if isAllow || isBlock {
-		rest := s[2:]
-		switch {
-		case isAllow:
-			rest = strings.TrimPrefix(s[3:], "|")
-		case isSubdomains:
-			rest = s[1:]
-		case shortAnchor:
-			rest = strings.TrimPrefix(s, "|")
+		rest, doublePipe := strings.CutPrefix(body, "||")
+		if !doublePipe {
+			rest = strings.TrimPrefix(rest, "|")
+		}
+		if isSubdomains {
+			rest = body[1:]
 		}
 		anchor, optsStr, _ := strings.Cut(rest, "$")
 		// issue #6586: a '|' at the end stands for the end of the name, where '||domain^' ends anyway.
@@ -392,7 +391,7 @@ func parseAbp(line, provenance, feed, group, log string, tally rejectTally) *rul
 		} else if isExact {
 			dnsOpts = append([]string{"<exact>"}, dnsOpts...) // apart from '@@||domain^' likewise
 		}
-		if target == RULE_TARGET_DOMAIN && !isSubdomains && (hasSeparator || ended) && disjointDenyAllow(dom, denyAllow) {
+		if target == RULE_TARGET_DOMAIN && !isSubdomains && !exactAllow && (hasSeparator || ended) && disjointDenyAllow(dom, denyAllow) {
 			denyAllow = nil // keep the normal indexes when the rule and its exclusions have no name in common
 		}
 		return &rule{

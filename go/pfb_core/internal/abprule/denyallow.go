@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-var shortAnchor = regexp.MustCompile(`^(?:@@)?\|?[\pL\pN_.-]+(?:\^\|?|\|)?\$`)
+var shortAnchor = regexp.MustCompile(`^(?:@@)?(?:[|.][\pL\pN_.-]+(?:\^\|?|\|)|[\pL\pN_-][\pL\pN_.-]*(?:\^\|?|\|)?)\$`)
 var exclusionDomain = regexp.MustCompile(`\A(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)*[A-Za-z][A-Za-z0-9-]*[A-Za-z]\z`)
 
 func Options(line string) string {

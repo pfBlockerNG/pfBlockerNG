@@ -15,6 +15,7 @@ type DNSBLConfig struct {
 	ParseMode                       ParseMode
 	ABPFeed                         bool
 	ICANN                           *ICANNTLDs
+	ValidateConditional             func(string) bool // verifies a downloaded conditional row before counting it
 }
 
 // DNSBLRow is a row of the staged feed: a domain, or an ABP rule for the decider, verbatim but for a Unicode host.
@@ -150,7 +151,12 @@ func (p *DNSBLParser) Line(raw string) DNSBLLine {
 	// Any self-identifying ABP shape is staged without further change, except a '#'-led one: a banner or a generic element-hiding rule
 	// the decider ignores and the store refuses (issue #4468).
 	if !strings.HasPrefix(line, "#") && isABPRuleLine(line) {
-		out.Rows = []DNSBLRow{{ABP: true, Text: rowText(line)}}
+		text := rowText(line)
+		if p.cfg.ValidateConditional != nil && abprule.HasDenyAllow(abprule.Options(text)) && !p.cfg.ValidateConditional(text) {
+			p.fail(&out, text)
+			return out
+		}
+		out.Rows = []DNSBLRow{{ABP: true, Text: text}}
 		out.Unread = strings.HasPrefix(line, "/*") // a comment of a page's styles or scripts: no rule, as a regex cannot open with '*'
 		return out
 	}

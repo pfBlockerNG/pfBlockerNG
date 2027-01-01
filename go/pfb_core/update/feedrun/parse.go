@@ -310,6 +310,9 @@ func (r *run) parseDNSBL(content io.ReadSeeker, post feedparse.PostScript) Resul
 	// The rows are written only when the parse yields one: rows the run does not publish are never in its folder.
 	rows := &lazyFile{path: feedPath(r.files, ".parsed.ndjson")}
 	regex := &regexRowCount{w: rows, measure: l.ServesRegex(), capped: r.RegexCap}
+	if !cfg.Custom {
+		cfg.ValidateConditional = decider.ValidConditionalFeedRule
+	}
 	parsed, err := feedparse.ParseDNSBLFeed(content, cfg, regex, r.sink())
 	if errors.Join(err, rows.Close()) != nil {
 		return failed("parse", "dnsbl_parse_failed")

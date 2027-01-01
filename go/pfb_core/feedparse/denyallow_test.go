@@ -100,3 +100,10 @@ func TestDenyAllowMalformedDownloadStagesNoRows(t *testing.T) {
 		}
 	}
 }
+
+func TestDenyAllowMalformedRuleDoesNotSelectAdblock(t *testing.T) {
+	abp, err := feedparse.DNSBLFeedIsABP(strings.NewReader("router.lan\nad.example.org\n*$denyallow=\n"), false)
+	if err != nil || abp {
+		t.Fatalf("plain feed became Adblock: %t, %v", abp, err)
+	}
+}

@@ -43,8 +43,14 @@ func TestDenyAllowConditionalRules(t *testing.T) {
 		{
 			name:    "short conditional allows",
 			rules:   []string{"||example.org^", "||example.net^", "@@|example.org^$denyallow=unrelated.org", "@@example.net^|$denyallow=skip.example.net"},
-			blocked: "child.example.org skip.example.net",
+			blocked: "www.example.org child.example.org skip.example.net",
 			passed:  "example.org example.net other.example.net",
+		},
+		{
+			name:    "descendant-only exception",
+			rules:   []string{"||example.org^", "@@.example.org^$denyallow=skip.example.org"},
+			blocked: "example.org skip.example.org",
+			passed:  "www.example.org child.example.org",
 		},
 		{
 			name:    "exclusion leaves a separate block",

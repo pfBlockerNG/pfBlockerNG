@@ -136,6 +136,12 @@ func DNSBLFeedIsABP(r io.Reader, custom bool) (bool, error) {
 			return nil
 		}
 		l := scrubLine(stripBOM(line))
+		if strings.Contains(l, "denyallow") {
+			opts := abprule.Options(RuleWithoutComment(l))
+			if abprule.HasDenyAllow(opts) && !abprule.ValidDenyAllowOptions(opts) {
+				return nil
+			}
+		}
 		if !strings.HasPrefix(l, "#") && !strings.HasPrefix(l, "!") && (isABPRuleLine(l) || abpHTMLFilterRE.MatchString(l)) {
 			abp = true
 			return errFeedEnd

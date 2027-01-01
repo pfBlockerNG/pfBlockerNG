@@ -146,6 +146,19 @@ func heavyRegexFeeds(set dnsbl.Set, regexCap bool) []RegexFeedLoad {
 	})
 }
 
+// ValidConditionalFeedRule reports whether the builder can use a staged conditional download row.
+func ValidConditionalFeedRule(row string) bool {
+	r := parseAbp(pyStrip(row), RULE_PROV_FEED, "", "", "", nil)
+	if r == nil {
+		return false
+	}
+	if r.target == RULE_TARGET_REGEX && !r.badfilter && reloadRuleCompiled(*r) {
+		_, err := regexrules.Compile(r.keyOrPattern, false)
+		return err == nil
+	}
+	return true
+}
+
 // IgnoredRule reports whether row, as a Custom List stages it, is an Adblock rule that the build makes nothing of: one of a page or a path, one
 // with an option that DNSBL does not know, or a $badfilter, which takes out no rule of the user.
 func IgnoredRule(row string) bool {
