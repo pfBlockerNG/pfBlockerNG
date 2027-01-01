@@ -6,6 +6,8 @@ import (
 	"maps"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/coretest"
@@ -49,10 +51,10 @@ func stringsIn(v reflect.Value, found map[string]bool, seen map[any]bool) {
 // hashedSet lists a name in each of the tables that hold hashes, and a SafeSearch host, which stays by name.
 func hashedSet() dnsbl.Set {
 	set := smallSet()
-	set.Top1m = []string{"popular.example", "spared.example"}
+	set.Top1m = []string{"popular.example", "spared.example", "www.host.example"}
 	set.Feeds = []dnsbl.Feed{
 		{Name: "Ads", Group: "DNSBL_G", LogFlag: "1", Rows: []string{"exact.example", "||wild.example^", "@@||allowed.wild.example^"}},
-		{Name: "Top", Group: "DNSBL_T", LogFlag: "1", Top1m: true, Rows: []string{"||popular.example^", "spared.example"}},
+		{Name: "Top", Group: "DNSBL_T", LogFlag: "1", Top1m: true, Rows: []string{"||popular.example^", "spared.example", "||host.example^"}},
 	}
 	return set
 }
@@ -72,15 +74,34 @@ func loadedFrom(t *testing.T, set dnsbl.Set, policies ...Policies) *snapshot {
 }
 
 func TestALoadedSnapshotHoldsNoListedName(t *testing.T) {
-	s := loadedFrom(t, hashedSet())
+	layer := layerOf("p.one", nil, nil)
+	layer.Set = hashedSet()
+	for i, name := range layer.Set.Top1m {
+		layer.Set.Top1m[i] = "layer-" + name
+	}
+	for _, f := range layer.Set.Feeds {
+		for i, row := range f.Rows {
+			at := strings.LastIndex(row, "|") + 1
+			f.Rows[i] = row[:at] + "layer-" + row[at:]
+		}
+	}
+	s := loadedFrom(t, hashedSet(), Policies{Layers: []Layer{layer}})
+	for _, part := range []*snapshot{s, s.layers["p.one"]} {
+		if data, zone, spared, white, _ := part.hashes.counts(); data == 0 || zone == 0 || spared == 0 || white == 0 {
+			t.Fatalf("%d exact, %d wildcard, %d spared, %d allowed names, want some of each", data, zone, spared, white)
+		}
+	}
 	found := map[string]bool{}
 	stringsIn(reflect.ValueOf(s), found, map[any]bool{})
 	if !found["www.google.com"] || !found["DNSBL_G"] {
 		t.Fatal("the SafeSearch host or a group is not found, so this test does not see what the snapshot holds")
 	}
-	for _, name := range []string{"exact.example", "wild.example", "allowed.wild.example", "popular.example", "spared.example"} {
-		if found[name] {
-			t.Errorf("the loaded snapshot holds the name %s", name)
+	for _, name := range []string{"exact.example", "wild.example", "allowed.wild.example", "popular.example", "spared.example", "www.host.example",
+		"host.example"} {
+		for _, name := range []string{name, "layer-" + name} {
+			if found[name] {
+				t.Errorf("the loaded snapshot holds the name %s", name)
+			}
 		}
 	}
 }
@@ -100,6 +121,7 @@ func TestALoadedSnapshotDecidesByItsHashes(t *testing.T) {
 		{name: "x.allowed.wild.example", by: "wild.example", allowed: true},
 		{name: "popular.example"}, {name: "www.popular.example"}, {name: "a.popular.example", by: "popular.example"},
 		{name: "popular.example", top1mOff: true, by: "popular.example"},
+		{name: "www.host.example"}, {name: "host.example", by: "host.example"},
 		{name: "spared.example"}, {name: "spared.example", top1mOff: true, by: "spared.example"},
 	} {
 		cfg := m.evaluateCfg(s)
@@ -115,6 +137,7 @@ func TestALoadedSnapshotDecidesByItsHashes(t *testing.T) {
 func TestAnUnlockWorksOverHashedNames(t *testing.T) {
 	base := loadedFrom(t, hashedSet())
 	m := &pfbUnbound{}
+	m.retired.Store(true) // it has no databases to open
 	o := &overlay{base: base, set: &pfbSettings{}, tables: newSnapshot()}
 	allowed := func(name string) (bool, string) {
 		s := m.compose(o, false)
@@ -142,5 +165,24 @@ func TestAnUnlockWorksOverHashedNames(t *testing.T) {
 	}
 	if !maps.Equal(before, after) {
 		t.Errorf("after the unlock ended %v, before it %v", after, before)
+	}
+}
+
+// The Groups whose rows a loaded snapshot counts are known without the names: of exact and wildcard rows, and of the rule that blocks
+// below a wildcard TOP1M lists.
+func TestALoadedSnapshotNamesTheGroupsItCountsInto(t *testing.T) {
+	set := hashedSet()
+	set.Feeds = []dnsbl.Feed{
+		{Name: "Exact", Group: "DNSBL_Exact", LogFlag: "1", Rows: []string{"exact.example"}},
+		{Name: "Wild", Group: "DNSBL_Wild", LogFlag: "1", Rows: []string{"||wild.example^"}},
+		{Name: "Top", Group: "DNSBL_Top", LogFlag: "1", Top1m: true, Rows: []string{"||popular.example^"}},
+		{Name: "Below", Group: "DNSBL_Below", LogFlag: "1", Rows: []string{"||popular.example^"}},
+	}
+	var groups []string
+	for _, owner := range missingEpochOwners(nil, loadedFrom(t, set)) {
+		groups = append(groups, owner[0])
+	}
+	if want := []string{"DNSBL_Below", "DNSBL_Exact", "DNSBL_Top", "DNSBL_Wild"}; !slices.Equal(groups, want) {
+		t.Errorf("the Groups without an epoch are %q, want %q", groups, want)
 	}
 }

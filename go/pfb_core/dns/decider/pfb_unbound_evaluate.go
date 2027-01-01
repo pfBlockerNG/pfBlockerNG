@@ -433,7 +433,7 @@ func layerPermit(qName string, cfg evaluateConfig, containers matcherContainers)
 
 // userPermit is layerPermit of the user's own rules alone.
 func userPermit(qName string, cfg evaluateConfig, containers matcherContainers) (band int, rule string) {
-	containers.allowRegexDB, containers.top1m = nil, nil
+	containers.allowRegexDB, cfg.top1mOff = nil, true
 	if band, rule = layerPermit(qName, cfg, containers); band <= PRIO_SETTING_BLOCK {
 		return 0, ""
 	}
