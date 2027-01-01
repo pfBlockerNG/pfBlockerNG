@@ -17,7 +17,6 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/unixsock"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/contain"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
 )
@@ -52,7 +51,6 @@ type spoaEngine struct {
 	dbDir    string
 	store    *settings.Store                                                                                            // nil: the lists stay off
 	crowdSec func(ctx context.Context, ip netip.Addr, msg spoa.Message, listsBan, permitted bool) ([]spoa.Action, bool) // nil: no CrowdSec
-	sets     *resources.Store                                                                                           // the sets of the last Update; nil: no unlock lifts a list
 	holes    *ipHoles                                                                                                   // the temporary IP unlocks; nil: there are none
 	logf     func(string, ...any)
 
@@ -191,8 +189,8 @@ func (e *spoaEngine) build(lists bool, aliases map[string]bool, filter string) *
 
 	if lists && e.dbDir != "" { // without the lists the tree stays empty
 		kept := func(string) bool { return true } // whether no unlock lifts the list of this file
-		if e.sets != nil {
-			if names, err := update.KeptLists(e.sets); err != nil {
+		if e.holes != nil {
+			if names, err := update.KeptLists(e.holes.store); err != nil {
 				e.logf("spoa: no temporary unlock lifts a block in HAProxy, as the sets cannot be read: %v", err)
 			} else {
 				kept = func(name string) bool { return names[name] }

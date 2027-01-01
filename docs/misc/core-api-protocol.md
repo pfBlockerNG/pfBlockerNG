@@ -1560,10 +1560,11 @@ finds every list readable. Until then, as at Core's start, the lists that could 
 
 HAProxy names the client's address alone, so where the firewall's answer depends on more, Core gives the stricter one (issue #6786):
 
-- **A temporary IP unlock** lifts the block of the feeds, a country or an AS number that is an entry of a group included, from when Core carries it out until it ends. The
-  lists of GeoIP and Custom Lists go on blocking the address, and so does CrowdSec. When Core cannot read its sets, and so which lists those are, an unlock lifts nothing.
-- **An address in `exempt`** ends its unlock, so the lists block it here again: until the next Update for an Exempt group, which takes it out of them, and for good for a
-  Permit entry, which leaves it in them.
+- **A temporary IP unlock** lifts the block of the feeds, a country or an AS number that is an entry of a group included, from when Core stores it, just before the Outpost
+  opens the tables, until it ends. The lists of GeoIP and Custom Lists go on blocking the address, and so does CrowdSec. When Core cannot read its sets, and so which lists
+  those are, an unlock lifts nothing.
+- **An unlock that ends by `exempt`** leaves the address in the lists, so they block it here again. An Exempt group takes it out of the lists of the feeds at the next Update
+  of the IP lists; a Permit entry never does.
 - **A Deny list blocks completely,** whatever the direction or the ports of its group's rule.
 - **A Permit alias of `unlimitedPermits`** lifts the block of every Deny list, GeoIP and Custom Lists included, and with `permitBeforeCrowdsec` CrowdSec's bans and captchas
   too. AppSec still judges the request. Any other Permit alias lifts nothing, as its rule may not cover the request: HAProxy names neither the port nor the destination.
@@ -1573,7 +1574,7 @@ CrowdSec's decisions stand.
 
 So on pfSense no Permit group lets a client through HAProxy (issue #6798). What does depends on what blocks the address:
 
-- **A feed:** put the address into a group with the action **Exempt**, which takes it out of the lists of the feeds from the next Update on, or unlock it for a while on the
+- **A feed:** put the address into a group with the action **Exempt**, which takes it out of the lists of the feeds at the next Update of the IP lists, or unlock it for a while on the
   Alerts page.
 - **A country:** change the selected countries. An unlock helps only where the country is an entry of a group, and **Exempt** never does.
 - **An address typed in a Custom List:** neither helps. Change the Custom List.
