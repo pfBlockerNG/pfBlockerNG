@@ -398,7 +398,7 @@ func (s *snapshot) regexes() int {
 	add := func(l *snapshot, step int) {
 		for _, db := range []*regexDB{l.regexDB, l.userRegexDB} {
 			for _, e := range db.items() {
-				if key := [2]string{e.groupOwner, e.re.String()}; !counted[key] && e.log == "" {
+				if key := [2]string{e.groupOwner, e.text()}; !counted[key] && e.log == "" {
 					counted[key], n = true, n+step
 				}
 			}

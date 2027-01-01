@@ -38,6 +38,7 @@ const (
 const (
 	RULE_TARGET_DOMAIN = "domain"
 	RULE_TARGET_REGEX  = "regex"
+	RULE_TARGET_MASK   = "mask" // a name with an asterisk, as nameMask writes it
 )
 
 const (
@@ -50,7 +51,7 @@ const DNSBL_LABEL_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789-_"
 
 // ruleSignature is Python's (key_or_pattern, tuple(sorted DNS options)). Go cannot compare a tuple holding a slice, so
 // dnsOpts is the option names joined by ",": only "important" and the "<subdomains>" and "<exact>" markers can occur in
-// it, so the join is injective. A regex key is written "/pattern/", and a '.domain^' or '@@|domain^|' rule carries its
+// it, so the join is injective. A regex key is written "/pattern/", that of a mask alone has an asterisk, and a '.domain^' or '@@|domain^|' rule carries its
 // marker, so none of these shares a signature with another or with an anchor (issues #4284, #4286, #6586); reconcile()
 // also matches on the rule's kind.
 type ruleSignature struct {
@@ -311,13 +312,28 @@ func parseAbp(line, provenance, feed, group, log string, tally rejectTally) *rul
 			return nil // the start of a URL ('@@|data:text^'): a skip like the other non-DNS exceptions (issue #4470)
 		}
 		host, tail, _ := strings.Cut(anchor, "^")
-		if strings.Contains(host, "/") || strings.Contains(host, "*") || strings.Contains(tail, "/") || strings.Trim(tail, "^") != "" {
+		if strings.Contains(host, "/") || strings.Contains(tail, "/") || strings.Trim(tail, "^") != "" {
 			return nil
 		}
-		if dnsblIsNumericHost(host) {
+		target := RULE_TARGET_DOMAIN
+		var dom, bucket string
+		if strings.Contains(host, "*") {
+			below, isBelow := strings.CutPrefix(host, "*.")
+			if isBelow && isBlock && !strings.Contains(below, "*") && (provenance == RULE_PROV_FEED || strings.Contains(below, ".")) {
+				isSubdomains = true // '||*.domain^' is '.domain^', which a feed cannot widen to a public suffix
+				dom, bucket = normaliseVerdict(below, false)
+			} else {
+				target = RULE_TARGET_MASK
+				if strings.HasSuffix(anchor, ".") && !ended {
+					host += "*" // no '^' ends the name there: more labels follow
+				}
+				dom, bucket = maskVerdict(host, isExact)
+			}
+		} else if dnsblIsNumericHost(host) {
 			return nil
+		} else {
+			dom, bucket = normaliseVerdict(host, false)
 		}
-		dom, bucket := normaliseVerdict(host, false)
 		if dom == "" {
 			if tally != nil && bucket != "" {
 				tallyReject(tally, feed, group, bucket)
@@ -345,7 +361,7 @@ func parseAbp(line, provenance, feed, group, log string, tally rejectTally) *rul
 		}
 		return &rule{
 			kind:           kind,
-			target:         RULE_TARGET_DOMAIN,
+			target:         target,
 			keyOrPattern:   dom,
 			important:      important,
 			badfilter:      badfilter,
@@ -576,6 +592,7 @@ type allowDomainRule struct {
 
 type regexRule struct {
 	pattern    string
+	mask       *nameMask // instead of the pattern, of a rule with an asterisk
 	kind       string
 	band       int
 	important  bool
@@ -645,9 +662,14 @@ func reconcile(rules []rule, tlds map[string]map[string]string, exclusion map[st
 		var wildcard bool
 		var domain string
 		switch r.target {
-		case RULE_TARGET_REGEX:
+		case RULE_TARGET_REGEX, RULE_TARGET_MASK:
+			var mask *nameMask
 			var reduced bool
-			wildcard, domain, reduced = dnsblReduceRegex(r.keyOrPattern)
+			if r.target == RULE_TARGET_MASK {
+				mask = newNameMask(r.keyOrPattern)
+			} else {
+				wildcard, domain, reduced = dnsblReduceRegex(r.keyOrPattern)
+			}
 			if !reduced {
 				// Irreducible -> hand the RAW pattern through as a compile candidate.
 				if r.provenance == RULE_PROV_FEED {
@@ -655,6 +677,7 @@ func reconcile(rules []rule, tlds map[string]map[string]string, exclusion map[st
 				}
 				rr := regexRule{
 					pattern:    r.keyOrPattern,
+					mask:       mask,
 					kind:       r.kind,
 					band:       dnsblRuleBand(r),
 					important:  r.important,

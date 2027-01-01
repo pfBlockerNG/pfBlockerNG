@@ -1432,7 +1432,7 @@
 	"feed.text.help.asn": "Para um país ou um número de AS, use **Adicionar fonte** na página de um grupo.",
 	"feed.text.help.comment": "Use `#` para adicionar um comentário.",
 	"feed.text.help.dnsbl": "Informe um nome de domínio ou uma regra Adblock por linha. Comece a linha com um ponto para incluir todos os subdomínios: `.example.com`.",
-	"feed.text.help.dnsbl.adblock": "Regras Adblock como `||example.com^` não precisam de cabeçalho, e você pode misturá-las com nomes simples.",
+	"feed.text.help.dnsbl.adblock": "Regras Adblock como `||example.com^` não precisam de cabeçalho, e você pode misturá-las com nomes simples. Um asterisco representa qualquer texto: `||ads*.example.com^`.",
 	"feed.text.help.dnsbl.header": "Com um cabeçalho Adblock no início, uma linha como `.example.com` não funciona: use `||example.com^`.",
 	"feed.text.help.dnsbl.psl": "Para bloquear, o ponto não funciona com um nome da Public Suffix List, como `.com`, `.co.uk` ou `.github.io`: só o próprio nome é bloqueado. Em **Permitir**, o ponto funciona para todos os nomes.",
 	"feed.text.help.dnsbl.regex": "Uma expressão regular Adblock entre barras também funciona: `/^ads[0-9]+\\./`. Para expressões regulares sem barras, use uma lista personalizada do tipo **Expressões regulares**.",

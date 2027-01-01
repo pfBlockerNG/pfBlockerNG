@@ -2,6 +2,7 @@ package feedparse
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -111,9 +112,12 @@ func abpHostToASCII(line string, out *DNSBLLine) string {
 	if m == nil || ctypePrint(m[2]) {
 		return line
 	}
+	if slices.ContainsFunc(strings.Split(m[2], "."), func(label string) bool { return strings.Contains(label, "*") && !ctypePrint(label) }) {
+		return line // the punycode of a label is none of a part of it
+	}
 	ascii := idnToASCIIWildcard(m[2])
 	rule := m[1] + ascii + m[3]
-	if !domainOK(ascii) || !isABPRuleLine(rule) {
+	if !domainOK(strings.ReplaceAll(ascii, "*", "x")) || !isABPRuleLine(rule) {
 		return line
 	}
 	out.Messages = append(out.Messages, "\n  IDN converted: [ "+m[2]+" ]\t [ "+ascii+" ]")

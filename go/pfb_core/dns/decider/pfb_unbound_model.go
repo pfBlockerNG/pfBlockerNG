@@ -105,11 +105,20 @@ type rejectTally map[[2]string]map[string]int
 // and group_origin, so Python's .get(key, "") reads need no has* flag.
 type regexEntry struct {
 	re          *regexp.Regexp
+	mask        *nameMask // instead of re, of an Adblock rule with an asterisk
 	important   bool
 	band        int
 	groupOwner  string
 	groupOrigin string
 	log         string // the Logging of its group, which it is reported under; "" for a rule reported as DNSBL_Regex, with the global Logging
+}
+
+// text is the rule as the snapshot's file holds it: only an expression begins with the flags it is served with.
+func (e *regexEntry) text() string {
+	if e.mask != nil {
+		return e.mask.text
+	}
+	return e.re.String()
 }
 
 // report is the Logging of a rule that blocks, and the group that the logs and Reports name.

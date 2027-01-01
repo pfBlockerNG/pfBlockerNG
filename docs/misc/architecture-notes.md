@@ -211,6 +211,14 @@ Exclusion drop is not tallied, because it follows the user's own setting. The `$
 `.host^` carries a marker, so `.host^$badfilter` prunes only `.host^`, and no `||host^` or `/re/`
 badfilter prunes it.
 
+**Amended by issue #6796: an asterisk in the name of a `||` or `@@|` rule stands for any text, none and dots too.** `parseAbp()` makes such a
+rule a `nameMask` (`name_mask.go`), which searches a name for the pieces between the asterisks, at the name's start and below each dot. The masks
+are in the same tables as the regex rules and decide at the same bands, but they are no regular expressions: none of the limits of those counts
+them (AdGuard DNS Filter has 394: as expressions, over 11,000 instructions and 0.3 ms for a name; as masks, 4 µs), and a block is logged as `<feed>#<name>` with the group and
+the Logging of the feed. `||*.host^` is `.host^`, so a feed cannot block a public suffix with it; only a Custom List may block a whole TLD with `||*.tld^`. A name that
+cannot be used, such as `||*^`, is tallied as `shape`. A rule for a page (a path, or an option that DNS has no use for) is skipped without a tally,
+as one without an asterisk is, but a Custom List refuses on save each Adblock rule that the build would skip (`IgnoredRule()`), unless the stored list has the line.
+
 **Amended by issue #4294: rows that collide on a name are ranked, not overwritten.** The higher band
 wins and, within a band, the row the manifest lists first: the groups in the order of the DNSBL
 page, with the category feeds before them and a `Primary` group before those (of several, the last

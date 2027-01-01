@@ -404,7 +404,7 @@ func TestBuildSkipOnlyFeedTalliesNothing(t *testing.T) {
 	skipLines := []string{
 		"", "   ", "! Title: comment", "# plain comment", "example.com##.ad-banner", "##.global-ad", "example.net#@#.whitelisted-ad",
 		"example.org#?#div:has(> .ad)", "example.com#%#//scriptlet('x')", "example.com#$#body { color: red; }",
-		"||example.com/ads/*", "||cdn.example.net/track.js", "||shop.example^/affiliate?id=", "||wild.*^", "||203.0.113.7^",
+		"||example.com/ads/*", "||cdn.example.net/track.js", "||shop.example^/affiliate?id=", "||wild.*/ads^", "||203.0.113.7^",
 		"||198.51.100.42^", "0.0.0.0 203.0.113.99", "127.0.0.1 10.0.0.1", "||gone.example^$badfilter",
 	}
 	notAbpShapedJunk := []string{"[Adblock Plus 2.0]", "not a domain at all", "/banners/*.gif"}
