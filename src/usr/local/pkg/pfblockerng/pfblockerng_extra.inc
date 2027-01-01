@@ -642,6 +642,31 @@ if (pfbRegexListEl && window.pfbCM) {
 JS;
 }
 
+/** Render the CodeMirror mount of any other Custom List of the type $gtype, whose wrong lines the check of its save tells while one types. */
+function pfb_editor_mount_custom_list(bool $enabled, string $gtype): string
+{
+	if (!$enabled) {
+		return '';
+	}
+
+	$gtype = json_encode($gtype, JSON_THROW_ON_ERROR);
+	return <<<JS
+if (window.pfbCM) {
+	const view = window.pfbCM.fromTextareaCustomList(document.getElementById('text'), {
+		domains: $('#contentkind').val() === 'domains',
+		lintUrl: '/pfblockerng/pfblockerng_lint.php',
+		lintExtraParams: function() {
+			const sent = { type: {$gtype}, id: $('#id').val(), new: $('#new').val(), contentkind: $('#contentkind').val() || '' };
+			($('[name="groups[]"]').val() || []).forEach((name, n) => { sent['groups[' + n + ']'] = name; });
+			return sent;
+		}
+	});
+	// a group can take fewer lines; an editor that another one replaced asks nothing
+	$('[name="groups[]"]').on('change', () => view.dom.isConnected && window.pfbCM.checkAgain(view));
+}
+JS;
+}
+
 /** Render the hook editor mount using the server-selected language. */
 function pfb_editor_mount_hook(bool $enabled, string $language): string
 {

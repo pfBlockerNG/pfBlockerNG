@@ -5,7 +5,9 @@
 // real call sites (textarea sync, DOM wiring, aria-label) this file exercises.
 import { pfbRegexList, pfbPlainList } from "./lezer-pfb-regex-list/src/index.js";
 import { serverLint, lezerErrorLint } from "./cm-lint.js";
+export { checkAgain } from "./cm-lint.js";
 import { mountTextarea } from "./cm-shell.js";
+import { pfbDomainListLanguage } from "./domain-list-language.js";
 
 // Server-side validation (pfb_text_area_decode(), preg_match/re.compile) stays
 // authoritative -- this is a highlighter, not a validator.
@@ -19,6 +21,14 @@ export function fromTextarea(textarea, opts) {
     extraExtensions.push(...serverLint(opts.lintUrl, "regex", opts.lintExtraParams), lezerErrorLint());
   }
   return mountTextarea(textarea, pfbRegexList(), extraExtensions);
+}
+
+// issue #6760: the text of a Custom List of addresses, domains or TLDs, whose wrong lines the save's own check tells. A list of more than 256 KiB,
+// some 10,000 lines, is checked by the save alone.
+const MAX_CHECKED_LENGTH = 256 * 1024;
+
+export function fromTextareaCustomList(textarea, { domains, lintUrl, lintExtraParams }) {
+  return mountTextarea(textarea, domains ? pfbDomainListLanguage : pfbPlainList(), serverLint(lintUrl, "list", lintExtraParams, MAX_CHECKED_LENGTH));
 }
 
 // issue #1875 -- plain "one entry per line, optional # comment" list fields (no regex

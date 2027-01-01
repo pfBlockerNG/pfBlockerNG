@@ -111,3 +111,9 @@ test("cm-lint.js uses a plain XMLHttpRequest, never fetch() or FormData (csrf-ma
   assert.ok(!/\bfetch\(/.test(codeLines), "expected no fetch( call in cm-lint.js code");
   assert.ok(!/\bFormData\b/.test(codeLines), "expected no FormData usage in cm-lint.js code");
 });
+
+// issue #6760: some 10,000 lines are still checked while one types.
+test("the check of a Custom List has the limit of 256 KiB", () => {
+  assert.match(src, /const MAX_CHECKED_LENGTH = 256 \* 1024;/);
+  assert.match(src, /serverLint\(lintUrl, "list", lintExtraParams, MAX_CHECKED_LENGTH\)/);
+});

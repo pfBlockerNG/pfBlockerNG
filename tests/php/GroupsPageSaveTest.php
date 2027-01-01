@@ -565,7 +565,7 @@ final class GroupsPageSaveTest extends TestCase
 		$post = static fn(string $action): array => ['post' => ['act' => 'update', 'type' => 'ipv4', 'postdata' => "aliasname-1=Bravo&action-1={$action}"]];
 
 		$result = $this->worker('plain', $case + $post('Exempt'));
-		$this->assertSame(['Typed: line 1: 0.0.0.0/1 is outside the size that a group with the action Exempt takes: /8 to /32.'], json_decode($result['output'], TRUE));
+		$this->assertSame(['Typed: Line 1: &quot;0.0.0.0/1&quot; is outside the size that a group with the action Exempt takes: /8 to /32.'], json_decode($result['output'], TRUE));
 		$this->assertSame($result['before'], $result['disk']);
 
 		$result = $this->worker('plain', $case + $post('Alias_Native'));

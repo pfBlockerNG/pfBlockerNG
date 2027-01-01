@@ -300,15 +300,16 @@ function pfb_feed_posted(array $post, string $gtype, array $stored, array $with)
 }
 
 /**
- * Why Core would refuse the $feeds and $groups of $gtype as a page is about to store them (its dry run, `ValidateSettings`), as plain texts;
- * [] when it accepts them or gives no verdict: then the page's own checks decide.
+ * Why Core would refuse the $feeds and $groups of $gtype as a page is about to store them (its dry run, `ValidateSettings`), [] when it
+ * accepts them or gives no verdict: then the page's own checks decide.
  *
  * @param list<mixed> $feeds the stored form
  * @param list<mixed> $groups the stored form
  * @param array<string, array<string, mixed>> $more what else changes in the same write, as Core has it
- * @return list<string>
+ * @return list<array{of: array<string, mixed>, line: int, text: string}> the feed or group that each fault is of, as Core has it, and [] for none of them;
+ *   the line of its text, 0 for none; and the fault as plain text
  */
-function pfb_feeds_faults(string $gtype, array $feeds, array $groups, array $more = []): array {
+function pfb_feeds_refusals(string $gtype, array $feeds, array $groups, array $more = []): array {
 	$paths = ['installedpackages/' . PFB_FEEDS_SECTIONS[$gtype] => $feeds, 'installedpackages/' . PFB_GROUPS_SECTIONS[$gtype] => $groups];
 	$was = array_map('config_get_path', array_combine(array_keys($paths), array_keys($paths)));
 	foreach ($paths as $path => $value) {
@@ -328,12 +329,11 @@ function pfb_feeds_faults(string $gtype, array $feeds, array $groups, array $mor
 	if ($reply['status'] !== 400 || ($error['code'] ?? NULL) !== 'invalid_argument') {
 		return [];
 	}
-	$texts = [];
+	$told = [];
 	foreach (is_array($error['fieldErrors'] ?? NULL) ? $error['fieldErrors'] : [] as $fault) {
 		$param = static fn(string $key): string => is_scalar($fault['params'][$key] ?? NULL) ? (string) $fault['params'][$key] : '';
 		$of = preg_match('/\b(feeds|groups)\[(\d+)\]/', (string) ($fault['field'] ?? ''), $m) === 1 ? $native[$m[1]][(int) $m[2]] ?? [] : [];
-		$at = (string) ($of['name'] ?? '');
-		$texts[] = ($at === '' ? '' : "{$at}: ") . match ($fault['code'] ?? '') {
+		$told[] = ['of' => $of, 'line' => (int) $param('line'), 'text' => match ($fault['code'] ?? '') {
 			'typed_line'         => match ($of['content'] ?? '') {
 				'regex'   => pfb_text('feed.error.line_regex', ['line' => $param('line'), 'value' => $param('value')]),
 				'tlds'    => pfb_text('feed.error.line_tld', ['line' => $param('line'), 'value' => $param('value')]),
@@ -347,9 +347,14 @@ function pfb_feeds_faults(string $gtype, array $feeds, array $groups, array $mor
 			'typed_as_number'    => pfb_text('feed.error.line_asn', ['line' => $param('line'), 'value' => $param('value')]),
 			'no_aaaa_line'       => pfb_text('feed.error.line_no_aaaa', ['line' => $param('line'), 'value' => $param('value')]),
 			default              => pfb_core_reason_text((array) $fault),
-		};
+		}];
 	}
-	return $texts ?: [(string) ($error['message'] ?? '')];
+	return $told ?: [['of' => [], 'line' => 0, 'text' => (string) ($error['message'] ?? '')]];
+}
+
+/** pfb_feeds_refusals() as the texts that a page shows, each after the name of its feed or group. @return list<string> */
+function pfb_feeds_faults(string $gtype, array $feeds, array $groups, array $more = []): array {
+	return array_map(static fn(array $r): string => (($r['of']['name'] ?? '') === '' ? '' : "{$r['of']['name']}: ") . $r['text'], pfb_feeds_refusals($gtype, $feeds, $groups, $more));
 }
 
 /** Store the $feeds and $groups of $gtype, after Core's check, in one write of config.xml named $done. @return list<string> why not, as plain texts */
@@ -370,22 +375,22 @@ function pfb_feeds_write(string $gtype, array $feeds, array $groups, string $don
 }
 
 /**
- * Save the posted feed editor. `id` names a stored feed; without one it is a new feed of the kind `new`, which joins the groups named in
+ * The feed that the posted editor is of. `id` names a stored feed; without one it is a new feed of the kind `new`, which joins the groups named in
  * `groups`: in a DNSBL group with the action that all its entries have, if it can have that, else on Deny.
  * With `variant`, it becomes the user's own version of the feed `id`, which the groups in `groups` use from then on instead.
  *
  * @param array<mixed> $post
- * @return array{errors: list<string>, id: string, feed: array<string, mixed>} plain texts; the feed as posted, for the page to show again
+ * @return ?array{feeds: list<mixed>, groups: list<mixed>, at: int, stored: array<string, mixed>} the stored feeds,
+ *   the groups with the feed in them, the place of the feed among the feeds, and the feed as stored, or as what it starts from; NULL when it is gone
  */
-function pfb_feed_save(array $post, string $gtype): array {
+function pfb_feed_edited(array $post, string $gtype): ?array {
 	[$feeds, $groups] = [pfb_shared_feeds_stored("feeds/{$gtype}", 0), pfb_shared_feeds_stored("feeds/{$gtype}", 1)];
 	$id = is_string($post['id'] ?? NULL) ? $post['id'] : '';
 	$at = array_search($id, array_map(static fn(mixed $f): string => is_array($f) ? (string) ($f['id'] ?? '') : '', $feeds), TRUE);
 	if ($id !== '' && $at === FALSE) {
-		return ['errors' => [pfb_text('feed.error.gone')], 'id' => '', 'feed' => []];
+		return NULL;
 	}
-	$catalog = pfb_catalog_feeds($gtype);
-	$variant = $at !== FALSE && isset($post['variant']) && pfb_feed_kind($feeds[$at], $catalog) === PFB_FEED_CATALOG;
+	$variant = $at !== FALSE && isset($post['variant']) && pfb_feed_kind($feeds[$at], pfb_catalog_feeds($gtype)) === PFB_FEED_CATALOG;
 	$stored = match (TRUE) {
 		$variant       => ['id' => pfb_feed_id_new(), 'catalog_feed' => $id] + $feeds[$at],
 		$at !== FALSE  => $feeds[$at],
@@ -404,8 +409,23 @@ function pfb_feed_save(array $post, string $gtype): array {
 		}
 		$groups[$n]['item'] = array_map(static fn(mixed $i): mixed => $variant && is_array($i) && ($i['feed'] ?? '') === $id ? array_merge($i, ['feed' => $stored['id']]) : $i, $items);
 	}
-	$others = array_filter($feeds, static fn(mixed $f, int $n): bool => is_array($f) && ($n !== $at || $variant), ARRAY_FILTER_USE_BOTH);
-	[$feed, $errors] = pfb_feed_posted($post, $gtype, $stored, ['catalog' => $catalog, 'names' => array_column($others, 'name'), 'on' => pfb_feed_on($stored['id'], $groups),
+	return ['feeds' => $feeds, 'groups' => $groups, 'at' => $at === FALSE || $variant ? count($feeds) : $at, 'stored' => $stored];
+}
+
+/**
+ * Save the posted feed editor (pfb_feed_edited()).
+ *
+ * @param array<mixed> $post
+ * @return array{errors: list<string>, id: string, feed: array<string, mixed>} plain texts; the feed as posted, for the page to show again
+ */
+function pfb_feed_save(array $post, string $gtype): array {
+	$edited = pfb_feed_edited($post, $gtype);
+	if ($edited === NULL) {
+		return ['errors' => [pfb_text('feed.error.gone')], 'id' => '', 'feed' => []];
+	}
+	['feeds' => $feeds, 'groups' => $groups, 'at' => $at, 'stored' => $stored] = $edited;
+	$others = array_filter($feeds, static fn(mixed $f, int $n): bool => is_array($f) && $n !== $at, ARRAY_FILTER_USE_BOTH);
+	[$feed, $errors] = pfb_feed_posted($post, $gtype, $stored, ['catalog' => pfb_catalog_feeds($gtype), 'names' => array_column($others, 'name'), 'on' => pfb_feed_on($stored['id'], $groups),
 		'scripts' => pfb_list_script_options($gtype === 'dnsbl' ? 'dnsbl' : 'ip', pfb_list_scripts_core(), [$stored]),
 		'interfaces' => array_map('strval', array_keys(pfb_feed_interfaces()))]);
 	foreach ($groups as $group) {	// Core leaves out the second of two entries that a group shows under one name
@@ -416,14 +436,29 @@ function pfb_feed_save(array $post, string $gtype): array {
 		}
 	}
 	if ($errors === []) {
-		if ($at === FALSE || $variant) {
-			$feeds[] = $feed;
-		} else {
-			$feeds[$at] = $feed;
-		}
+		$feeds[$at] = $feed;
 		$errors = pfb_feeds_store($gtype, $feeds, $groups, "Saved the feed [ {$feed['name']} ]");
 	}
 	return ['errors' => $errors, 'id' => $stored['id'], 'feed' => $feed];
+}
+
+/**
+ * The wrong lines of the Custom List in the posted editor, as its save would tell them (issue #6760). Only the text counts, not what else the form lacks yet.
+ *
+ * @param array<mixed> $post
+ * @return list<array{line: int, message: string, severity: string}>
+ */
+function pfb_feed_text_diagnostics(array $post): array {
+	$gtype = is_string($post['type'] ?? NULL) ? $post['type'] : '';
+	$edited = isset(PFB_FEEDS_SECTIONS[$gtype]) ? pfb_feed_edited($post, $gtype) : NULL;
+	if (!isset($edited['stored']['text'])) {
+		return [];
+	}
+	['feeds' => $feeds, 'groups' => $groups, 'at' => $at, 'stored' => $stored] = $edited;
+	$name = $stored['name'] ?? str_replace('-', '_', $stored['id']);	// a name that no feed and no entry of a group has
+	[$feeds[$at]] = pfb_feed_posted(['name' => $name] + $post, $gtype, $stored, ['catalog' => [], 'names' => [], 'on' => FALSE, 'scripts' => ['pre' => [], 'post' => []], 'interfaces' => []]);
+	$told = array_filter(pfb_feeds_refusals($gtype, $feeds, $groups), static fn(array $r): bool => $r['line'] > 0 && ($r['of']['id'] ?? '') === $stored['id']);
+	return array_map(static fn(array $r): array => ['line' => $r['line'], 'message' => $r['text'], 'severity' => 'error'], array_values($told));
 }
 
 /** Delete the stored feed $id, which no group may have. @return list<string> why not, as plain texts */

@@ -14,6 +14,7 @@
 // gated at asset emission (the <script> tag only renders inside the toggle's gate).
 import { linter, lintGutter } from "@codemirror/lint";
 import { syntaxTree } from "@codemirror/language";
+import { StateEffect } from "@codemirror/state";
 import { NodeProp } from "@lezer/common";
 
 export function buildLintBody(lang, content, extraParams) {
@@ -44,14 +45,15 @@ export function diagnosticsToCm(doc, diagnostics) {
 
 // Exported separately from serverLint() so tests can exercise the async source function
 // directly (a fake {state: {doc}} "view", no EditorView/DOM needed).
-export function serverLintSource(url, lang, extraParams) {
+// maxLength is the length of a text above which nothing is asked: the save alone checks it then.
+export function serverLintSource(url, lang, extraParams, maxLength = Infinity) {
   return (view) =>
     new Promise((resolve) => {
-      const content = view.state.doc.toString();
-      if (content === "") {
+      if (view.state.doc.length === 0 || view.state.doc.length > maxLength) {
         resolve([]);
         return;
       }
+      const content = view.state.doc.toString();
       try {
         const xhr = new XMLHttpRequest();
         xhr.open("POST", url, true);
@@ -82,8 +84,16 @@ export function serverLintSource(url, lang, extraParams) {
     });
 }
 
-export function serverLint(url, lang, extraParams) {
-  return [lintGutter(), linter(serverLintSource(url, lang, extraParams))];
+const again = StateEffect.define();
+
+// Has the server check the same text again, after a change of what extraParams gives.
+export function checkAgain(view) {
+  view.dispatch({ effects: again.of(null) });
+}
+
+export function serverLint(url, lang, extraParams, maxLength) {
+  const needsRefresh = (update) => update.transactions.some((tr) => tr.effects.some((e) => e.is(again)));
+  return [lintGutter(), linter(serverLintSource(url, lang, extraParams, maxLength), { needsRefresh })];
 }
 
 // Offline bracket lint (issue #1732 scope C): walks the Lezer error nodes the

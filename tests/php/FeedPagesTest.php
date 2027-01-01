@@ -321,10 +321,10 @@ final class FeedPagesTest extends TestCase
 		$this->answers['ValidateSettings'] = ['status' => 400, 'body' => ['error' => ['code' => 'invalid_argument', 'message' => 'x', 'fieldErrors' => [
 			$fault('typed_line', ['line' => 2, 'value' => 'a/b']), $fault('typed_regex', ['line' => 3, 'detail' => 'missing closing )']), $fault('typed_regex_too_long', ['line' => 4, 'max' => 200])]]], 'error' => NULL];
 		$errors = static fn(string $content): array => pfb_feed_save(self::post(['new' => 'typed', 'text' => 'x', 'contentkind' => $content]), 'dnsbl')['errors'];
-		$rest = ['New: line 3 is not a regular expression that DNSBL can use: missing closing )', 'New: line 4 is longer than 200 characters. Limit Regex Length to 200 Characters on DNS > DNSBL refuses it.'];
-		$this->assertSame(['New: line 2: a/b is no domain name and no rule that DNSBL can use.', ...$rest], $errors('domains'));
-		$this->assertSame(['New: line 2: a/b is no top-level domain.', ...$rest], $errors('tlds'));
-		$this->assertSame(['New: line 2: a/b has a character that a regular expression cannot have.', ...$rest], $errors('regex'));
+		$rest = ['New: Line 3 is not a regular expression that DNSBL can use: missing closing )', 'New: Line 4 is longer than 200 characters. Limit Regex Length to 200 Characters on DNS > DNSBL refuses it.'];
+		$this->assertSame(['New: Line 2: "a/b" is not a domain name or a rule that DNSBL can use.', ...$rest], $errors('domains'));
+		$this->assertSame(['New: Line 2: "a/b" is not a top-level domain.', ...$rest], $errors('tlds'));
+		$this->assertSame(['New: Line 2: "a/b" has a character that a regular expression cannot have.', ...$rest], $errors('regex'));
 	}
 
 	/** Issue #6462: the other refusals of Core are told in the language of the interface too. */
@@ -496,8 +496,8 @@ final class FeedPagesTest extends TestCase
 			$fault('unknown_country', ['country' => 'XX'], 'changes.feeds/ipv4.groups[0].entries[0].ref'), $fault('unknown_asn', ['asn' => 'AS9'], 'changes.feeds/ipv4.groups[0].entries[1].ref'),
 			$fault('unknown_category', ['category' => 'ut1/none'], 'changes.feeds/ipv4.groups[0].entries[2].ref'), $fault('other', [], 'changes')]]], 'error' => NULL];
 		$post = self::post(['new' => 'typed', 'text' => "1.1.1.1\na/b"]);
-		$this->assertSame(['New: line 2: a/b is no address, network, range or domain name.', 'New: line 3: 2001:db8::1 is of the other IP version.',
-			'New: line 4: AS1 is an AS number. Add it to a group instead.', 'New: line 5: 10.0.0.0/7 is outside the size that a group with the action Exempt takes: /8 to /32.',
+		$this->assertSame(['New: Line 2: "a/b" is not an address, a network, a range or a domain name.', 'New: Line 3: "2001:db8::1" is of the other IP version.',
+			'New: Line 4: "AS1" is an AS number. Add it to a group instead.', 'New: Line 5: "10.0.0.0/7" is outside the size that a group with the action Exempt takes: /8 to /32.',
 			'A: The GeoIP data has no country XX.', 'A: AS9 is not in the ASN data.', 'A: The category ut1/none does not exist.', 'm'], pfb_feed_save($post, 'ipv4')['errors']);
 		$this->assertSame($before, $GLOBALS['config']);
 		[$method, $params] = $this->calls[array_key_last($this->calls)];
@@ -608,7 +608,7 @@ final class FeedPagesTest extends TestCase
 		$this->assertSame(['errors' => ['Enter at least one line.']], pfb_group_new_list(['name' => 'Empty', 'text' => " \n"], 'ipv4'));
 		$this->answers['ValidateSettings'] = ['status' => 400, 'body' => ['error' => ['code' => 'invalid_argument', 'message' => 'x', 'fieldErrors' => [
 			['field' => 'feeds[1].text', 'code' => 'typed_line', 'params' => ['line' => 2, 'value' => 'x y']]]]], 'error' => NULL];
-		$this->assertSame(['errors' => ['Scanners: line 2: x y is no address, network, range or domain name.']], pfb_group_new_list(['name' => 'Scanners', 'text' => "192.0.2.1\nx y"], 'ipv4'));
+		$this->assertSame(['errors' => ['Scanners: Line 2: "x y" is not an address, a network, a range or a domain name.']], pfb_group_new_list(['name' => 'Scanners', 'text' => "192.0.2.1\nx y"], 'ipv4'));
 	}
 
 	/** Issue #6714: two new lists may have the same lines, but a name belongs to one feed, as in the editor of Custom Lists. */
@@ -1494,7 +1494,63 @@ final class FeedPagesTest extends TestCase
 		$id = pfb_feed_save(self::post(['new' => 'typed', 'text' => 'ads', 'contentkind' => $content]), 'dnsbl')['id'];
 		$page = self::page('feed_edit', ['type' => 'dnsbl', 'id' => $id])->saveHtml();
 		$this->assertStringContainsString($limit, $page);
-		$this->assertStringContainsString('mountLists(', $page);
+		$this->assertStringContainsString('fromTextareaCustomList(', $page);
+	}
+
+	/** Scenario, issue #6760: the live check asks Core what the save asks. GIVEN a stored list that a group uses, or a new one for groups with a rule of their
+	 *  own WHEN its editor is checked while one types THEN Core gets the same feeds and groups as at the save, AND nothing is stored. */
+	#[TestWith(['ipv4', ['id' => self::TYPED, 'name' => 'Typed']])]
+	#[TestWith(['ipv6', ['new' => 'typed', 'name' => 'List', 'groups' => ['A']]])]
+	#[TestWith(['dnsbl', ['id' => self::TYPED, 'name' => 'Typed', 'contentkind' => 'tlds']])]
+	#[TestWith(['dnsbl', ['new' => 'typed', 'name' => 'List', 'contentkind' => 'domains', 'groups' => ['A']]])]
+	public function testTheLiveCheckAsksCoreWhatTheSaveAsks(string $gtype, array $post): void
+	{
+		self::store([self::own(), self::typed('x y', ['name' => 'Typed'])], ['A' => [self::use(self::TYPED, $gtype === 'dnsbl' ? ['action' => 'NoAAAA'] : [])]], $gtype);
+		if ($gtype !== 'dnsbl') {
+			config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS[$gtype] . '/config/0/action', 'Exempt');
+		}
+		$this->answers['ValidateSettings'] = ['status' => 400, 'body' => ['error' => ['code' => 'invalid_argument', 'message' => 'x', 'fieldErrors' => []]], 'error' => NULL];
+		$before = $GLOBALS['config'];
+		$asked = function (callable $ask): string {
+			$this->calls = [];
+			$ask();
+			$params = array_column(array_filter($this->calls, static fn(array $call): bool => $call[0] === 'ValidateSettings'), 1);
+			$this->assertCount(1, $params);
+			$json = json_encode($params[0], JSON_THROW_ON_ERROR);
+			$ids = array_diff(array_column($params[0]['changes'][array_key_first($params[0]['changes'])]['feeds'], 'id'), [self::OWN, self::TYPED]);
+			return str_replace([...$ids, ...str_replace('-', '_', $ids), 'List'], 'new', $json);
+		};
+		$save = $asked(static fn(): array => pfb_feed_save(self::post($post + ['text' => "a b\n# c", 'cron' => 'Weekly']), $gtype));
+		$this->assertStringContainsString($gtype === 'dnsbl' ? 'noaaaa' : 'Exempt', $save);
+		$this->assertSame($save, $asked(static fn(): array => pfb_feed_text_diagnostics(['type' => $gtype, 'text' => "a b\n# c"] + $post)));
+		$this->assertSame($before, $GLOBALS['config']);
+	}
+
+	/** An entry of a group can have any name, and Core leaves out the second of two with one name: the new list must not be that one. */
+	public function testTheLiveCheckOfANewListKeepsItsPlaceInTheGroup(): void
+	{
+		self::store([], ['A' => [['kind' => 'asn', 'state' => 'Enabled', 'asn' => 'AS64500', 'name' => 'List']]], 'ipv4');
+		pfb_feed_text_diagnostics(['type' => 'ipv4', 'new' => 'typed', 'groups' => ['A'], 'text' => '10.0.0.0/7']);
+		$asked = $this->calls[array_key_last($this->calls)][1]['changes']['feeds/ipv4'];
+		$this->assertCount(2, $asked['groups'][0]['entries']);
+	}
+
+	/** The live check tells the lines of its own list, in the words of the save, and nothing else: not what another list has, nor what the form lacks yet. */
+	public function testTheLiveCheckTellsTheLinesOfItsList(): void
+	{
+		self::store([self::typed('x')], [], 'dnsbl');
+		$fault = static fn(string $field, string $code, array $params): array => ['field' => "changes.feeds/dnsbl.{$field}", 'message' => 'm', 'code' => $code, 'params' => $params];
+		$this->answers['ValidateSettings'] = ['status' => 400, 'body' => ['error' => ['code' => 'invalid_argument', 'message' => 'x', 'fieldErrors' => [
+			$fault('feeds[0].text', 'typed_line', ['line' => 1, 'value' => 'other']), $fault('feeds[1].name', 'other', []),
+			$fault('feeds[1].text', 'typed_line', ['line' => 2, 'value' => 'a/b']), $fault('feeds[1].text', 'typed_regex', ['line' => 3, 'detail' => 'missing closing )'])]]], 'error' => NULL];
+		$this->assertSame([['line' => 2, 'message' => 'Line 2: "a/b" is not a domain name or a rule that DNSBL can use.', 'severity' => 'error'],
+			['line' => 3, 'message' => 'Line 3 is not a regular expression that DNSBL can use: missing closing )', 'severity' => 'error']],
+			pfb_feed_text_diagnostics(['type' => 'dnsbl', 'new' => 'typed', 'text' => "a\na/b\n/(/"]));
+		$this->calls = [];
+		foreach ([['type' => 'dnsbl', 'id' => self::OWN], ['type' => 'dnsbl', 'id' => 'gone'], ['type' => 'x', 'new' => 'typed'], ['type' => ['dnsbl'], 'new' => 'typed'], ['type' => 'dnsbl'], []] as $none) {
+			$this->assertSame([], pfb_feed_text_diagnostics($none + ['text' => 'a/b']));
+		}
+		$this->assertSame([], $this->calls, 'Core is not asked about what is no Custom List');
 	}
 
 	/** Every page over feeds and groups whose texts hold markup: it shows them as they are, and as nothing else. */

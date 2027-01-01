@@ -16,7 +16,7 @@ test('the check follows the content that is selected, and one editor is there', 
 	const from = SOURCE.indexOf('\tfunction syncContent() {');
 	const script = SOURCE.slice(from, SOURCE.indexOf('\n\t}\n', from) + 3)
 		.replace(/<\?=pfb_editor_mount_regex\([^?]*\?>/, "editors.push('regex');")
-		.replace(/<\?=pfb_editor_mount_lists\([^?]*\?>/, "editors.push('list');");
+		.replace(/<\?=pfb_editor_mount_custom_list\([^?]*\?>/, "editors.push('list');");
 	const editors = [];
 	const page = { content: 'domains' };
 	function $(selector) {

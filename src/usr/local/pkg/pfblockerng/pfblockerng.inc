@@ -181,10 +181,10 @@ function pfb_lint_response(array $server, array $post, callable $allowed, callab
 		return $reply(405, ['error' => 'POST only']);
 	}
 	$lang = $post['lang'] ?? NULL;
-	if (!is_string($lang) || !in_array($lang, ['regex', 'sh', 'py'], TRUE)) {
-		return $reply(400, ['error' => 'lang must be one of regex, sh, py']);
+	if (!is_string($lang) || !in_array($lang, ['regex', 'list', 'sh', 'py'], TRUE)) {
+		return $reply(400, ['error' => 'lang must be one of regex, list, sh, py']);
 	}
-	$privilege = $lang === 'regex' ? 'pfblockerng/pfblockerng_feed_edit.php' : 'diag_command.php';
+	$privilege = in_array($lang, ['regex', 'list'], TRUE) ? 'pfblockerng/pfblockerng_feed_edit.php' : 'diag_command.php';
 	if (!$allowed($privilege)) {
 		return $reply(403, ['error' => 'insufficient privilege']);
 	}

@@ -131,7 +131,7 @@ final class NoAaaaActionTest extends TestCase
 			['field' => 'changes.feeds/dnsbl.groups[0].entries[0].action', 'message' => 'm', 'code' => 'no_aaaa_source'],
 			['field' => 'changes.feeds/dnsbl.feeds[0].text', 'message' => 'm', 'code' => 'no_aaaa_line', 'params' => ['line' => 2, 'value' => '/x/']]]]], 'error' => NULL];
 		$this->assertSame(['G: Only a Custom List of the type Domains or TLDs can have the action No AAAA.',
-			'Names: line 2: /x/ is not a single domain. A Custom List with the action No AAAA takes one domain per line.'],
+			'Names: Line 2: "/x/" is not a single domain. A Custom List with the action No AAAA takes one domain per line.'],
 			pfb_feeds_faults('dnsbl', pfb_shared_feeds_stored('feeds/dnsbl', 0), pfb_shared_feeds_stored('feeds/dnsbl', 1)));
 	}
 

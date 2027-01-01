@@ -22,7 +22,7 @@ translation, and a weekly job lists such keys in an issue for each language.
   The old Reputation page does too, but if the country provider also has no credentials, the upgrade writes that page without countries.
 - Core says why it refuses a setting with a code and its values ([core-api-protocol.md](core-api-protocol.md#codes-of-the-settings-checks)).
   `pfb_core_reason_text()` has the text of each code that a save of a page can cause, except those of a typed line of a feed, which are in
-  `pfb_feeds_faults()`. `tests/php/CoreReasonTextTest.php` lists these, and the codes that stay in Core's English. It refuses a new code that is in no
+  `pfb_feeds_refusals()`. `tests/php/CoreReasonTextTest.php` lists these, and the codes that stay in Core's English. It refuses a new code that is in no
   such place.
 - Background jobs store what the panels of the Sync page show (findings, and why a receive, an apply or a send failed) in English. The page looks up
   its text by the stored sentence in `pfb_sync_stored_text()`. A new or changed sentence needs its row there.

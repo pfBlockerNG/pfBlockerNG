@@ -560,9 +560,9 @@ def test_a_new_custom_list_is_checked_then_added_and_saved_with_the_group(
     page, vm = browser_page, smoke_vm
     config, payload = (CFG_IPV4, _ipv4_payload) if gtype == "ipv4" else (CFG_DNSBL, _dnsbl_payload)
     wrong, right, what = (
-        ("192.0.2.1\nx y", "192.0.2.1 # réseau\n198.51.100.0/24", "line 2: x y is no address")
+        ("192.0.2.1\nx y", "192.0.2.1 # réseau\n198.51.100.0/24", 'Line 2: "x y" is not an address')
         if gtype == "ipv4"
-        else ("^ads\n(", "^smk-ads\\. # réseau", "line 2 is not a regular expression")
+        else ("^ads\n(", "^smk-ads\\. # réseau", "Line 2 is not a regular expression")
     )
     rowid = _free_rowid(vm, config)
     try:
