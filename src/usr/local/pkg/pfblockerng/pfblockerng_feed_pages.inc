@@ -147,13 +147,18 @@ function pfb_feed_contents(): array {
 
 /** What to type in a Custom List of $gtype, as HTML: in DNSBL one text for each content, of which the page's script shows that of the chosen one. $elsewhere says where a country or an AS number goes instead. */
 function pfb_feed_text_help(string $gtype, string $elsewhere = ''): string {
-	return match ($gtype) {
-		'ipv4'  => pfb_text_html('feed.text.help.ipv4'),
-		'ipv6'  => pfb_text_html('feed.text.help.ipv6'),
-		default => '<span data-content="domains">' . pfb_text_html('feed.text.help.dnsbl') . '</span><span data-content="regex">' . pfb_text_html('feed.text.help.regex', [],
-			['link' => '<a target="_blank" rel="noopener noreferrer" href="https://github.com/google/re2/wiki/Syntax">' . pfb_text_html('feed.text.help.regex.link') . '</a>'])
-			. ' ' . pfb_text_html('feed.text.help.regex_limits') . '</span><span data-content="tlds">' . pfb_text_html('feed.text.help.tlds') . '</span>',
-	} . '<br />' . pfb_text_html('feed.text.help.comment') . ($gtype === 'dnsbl' ? '' : ' ' . ($elsewhere ?: pfb_text_html('feed.text.help.asn')));
+	$comment = pfb_text_html('feed.text.help.comment');
+	if ($gtype !== 'dnsbl') {
+		return ($gtype === 'ipv4' ? pfb_text_html('feed.text.help.ipv4') : pfb_text_html('feed.text.help.ipv6')) . "<br />{$comment} " . ($elsewhere ?: pfb_text_html('feed.text.help.asn'));
+	}
+	$list = static fn(string ...$items): string => '<ul><li>' . implode('</li><li>', $items) . '</li></ul>';
+	return '<div data-content="domains">' . pfb_text_html('feed.text.help.dnsbl') . " {$comment}<div class=\"infoblock\">"
+		. $list(pfb_text_html('feed.text.help.dnsbl.adblock'), pfb_text_html('feed.text.help.dnsbl.regex'), pfb_text_html('feed.text.help.dnsbl.psl'), pfb_text_html('feed.text.help.dnsbl.tlds'), pfb_text_html('feed.text.help.dnsbl.wildcard'), pfb_text_html('feed.text.help.dnsbl.header'))
+		. '</div></div><div data-content="regex">' . pfb_text_html('feed.text.help.regex', [],
+			['link' => '<a target="_blank" rel="noopener noreferrer" href="https://github.com/google/re2/wiki/Syntax">' . pfb_text_html('feed.text.help.regex.link') . '</a>']) . " {$comment}<div class=\"infoblock\">"
+		. $list(pfb_text_html('feed.text.help.regex.lookaround'), pfb_text_html('feed.text.help.regex.name'), pfb_text_html('feed.text.help.regex.limits')
+			. $list(pfb_text_html('feed.text.help.regex.limits.bytes'), pfb_text_html('feed.text.help.regex.limits.instructions'), pfb_text_html('feed.text.help.regex.limits.ranges'), pfb_text_html('feed.text.help.regex.limits.escapes'), pfb_text_html('feed.text.help.regex.limits.case')))
+		. '</div></div><div data-content="tlds">' . pfb_text_html('feed.text.help.tlds') . " {$comment}</div>";
 }
 
 /** The Update Frequencies that a feed offers. A Custom Source looks its names up, so it has no `Never`. @return array<string, string> */
@@ -946,7 +951,7 @@ function pfb_group_add_panel(string $gtype): string {
 		. '<div data-kind="new" hidden><div class="pfb-add-row">' . $field('pfb_new_name', pfb_text_html('feed.name.label'), '<input type="text" class="form-control" id="pfb_new_name" autocomplete="off" />')
 		. ($contents === '' ? '' : $field('pfb_new_content', pfb_text_html('feed.content.label'), "<select class=\"form-control\" id=\"pfb_new_content\">{$contents}</select>")) . '</div>'
 		. $field('pfb_new_text', pfb_text_html('group.add.entries.label'), '<textarea class="form-control" id="pfb_new_text" rows="5" wrap="off" spellcheck="false"></textarea>')
-		. '<span class="help-block">' . ($gtype === 'dnsbl' ? '' : "{$text_help}<br />") . pfb_text_html('group.add.new.help') . ($gtype === 'dnsbl' ? "<div class=\"infoblock\">{$text_help}</div>" : '') . '</span>'
+		. '<span class="help-block">' . $text_help . ($gtype === 'dnsbl' ? '' : '<br />') . pfb_text_html('group.add.new.help') . '</span>'
 		. '<div id="pfb_new_errors" class="alert alert-danger" role="alert" hidden></div>'
 		. '<div class="pfb-add-foot"><button type="button" class="btn btn-sm btn-success" id="pfb_new_add"><i class="fa-solid fa-plus icon-embed-btn" aria-hidden="true"></i>' . pfb_text_html('group.add.submit') . '</button>'
 		. '<a target="_blank" rel="noopener noreferrer" id="pfb_new_editor" href="' . htmlspecialchars(pfb_feed_url($gtype, '', PFB_FEED_TYPED)) . '">' . pfb_text_html('group.add.editor') . ' <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i></a></div></div>'
