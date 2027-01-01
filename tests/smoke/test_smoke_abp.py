@@ -160,6 +160,26 @@ def test_abp_exception_unblocks(deployed_vm: SmokeVM, client_vm: SmokeVM, mock_f
 
 
 # --------------------------------------------------------------------------- #
+# 1a) An asterisk in the name, of a block and of an exception (#6796)
+# --------------------------------------------------------------------------- #
+
+
+def test_abp_asterisk_in_the_name(deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
+    """``||ads*.base^`` blocks those names and the ones below; ``@@||ads9*.base^`` exempts its own."""
+    base = h.unique_domain("abpmask")
+    body = h.abp_feed(f"||ads*.{base}^", f"@@||ads9*.{base}^")
+    feed_url = h.write_local_feed(deployed_vm, "smoke_abp_mask.txt", body)
+    with h.CaseContext(deployed_vm, h.DnsblCase(aliasname="smokeabpmask", feed_url=feed_url, header="smokeabpmask")):
+        h.unblock_egress()
+        for name in (f"ads1.{base}", f"x.ads2.{base}"):
+            answer = h.dns_probe_client(client_vm, name, "A")
+            assert h.is_null_ip(answer), f"{name} expected a null block, got {answer}"
+        for name in (f"ads91.{base}", f"other.{base}"):
+            answer = h.dns_probe_client(client_vm, name, "A")
+            assert h.resolves_to(answer, STUB_DNS_A), f"{name} should resolve via stub, got {answer}"
+
+
+# --------------------------------------------------------------------------- #
 # 1b) Deep anchor — ||host^ covers subdomains at ANY anchor depth (#718)
 # --------------------------------------------------------------------------- #
 
