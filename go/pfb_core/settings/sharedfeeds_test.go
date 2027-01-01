@@ -420,14 +420,14 @@ func TestACustomListTakesNoRuleThatIsIgnored(t *testing.T) {
 	refused := []string{"feeds[0].text typed_line"}
 	for _, line := range []string{
 		`/^ads[0-9]+\./$script`, `@@/^bad(?=x)`, "||ads.example.com^$third-party", "||ads*.example.com^$script", "||example.com/ads*", "||*^", "||ads*.müll*.de^",
-		"||10.0.*^", "@@|example.com^", "example.com##.ad", "||ads*.example.com^$badfilter",
+		"||10.0.*^", "@@|example.com^", "example.com##.ad", "||ads*.example.com^$badfilter", "||acrxnews", "||acrxnews.^", "||142.91.159.",
 	} {
 		if got := save(line); !reflect.DeepEqual(got, refused) {
 			t.Errorf("%s: %v, want %v", line, got, refused)
 		}
 	}
 	used := []string{"||ads*.example.com^", "@@||email.microsoft*.com^ # mine", "||*.loan^", "||ads*.müller.de^", "||*.stats.", "||müller.de^", "||ads*.example.com^$important",
-		`/^ads[0-9]+\./$important`, "||192.0.2.1^", ".example.net^", "@@|example.org^|", "! note", "# note", "plain.example"}
+		`/^ads[0-9]+\./$important`, "||192.0.2.1^", ".example.net^", "@@|example.org^|", "! note", "# note", "plain.example", "||acrxnews.", "@@||acrxnews. # mine"}
 	if got := save(used...); got != nil {
 		t.Errorf("rules that DNSBL uses: %v, want none refused", got)
 	}

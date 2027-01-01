@@ -6,8 +6,9 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/pysem"
 )
 
-// nameMask is the name of an Adblock rule with an asterisk, which stands for any text, none and dots too (issue #6796). It is no regular
-// expression: a query tries every rule of a list, and a search for the pieces costs a small part of one.
+// nameMask is the name of an Adblock rule with an asterisk, which stands for any text, none and dots too (issue #6796), or
+// of one whose name goes on behind a dot at its end (issue #6810). It is no regular expression: a query tries every rule
+// of a list, and a search for the pieces costs a small part of one.
 type nameMask struct {
 	text   string   // the name behind "||", or behind "|" for one that the start of the asked name must match
 	pieces []string // what stands between the asterisks, at least two
