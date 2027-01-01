@@ -47,6 +47,7 @@ _DIR = "/tmp/pfb_smoke_6747"
 _PARK_OUT = f"{_DIR}/park.out"
 _PASS_OUT = f"{_DIR}/pass.out"
 _PKG_OUT = f"{_DIR}/pkg.out"
+_HOLD_OUT = f"{_DIR}/hold.out"
 
 _RELEASE = "pkill -CONT -f 'pfblockerng[.]inc core_update' || true"
 
@@ -80,6 +81,19 @@ echo 'LEFT=' . json_encode($left) . "\\n";
 """
 
 
+_NOTHING_LEFT: dict[str, object] = {
+    "python": "",
+    "aliases": [],
+    "rules": [],
+    "tables": [],
+    "pf": [],
+    "script_file": False,
+    "checkconf": "unbound-checkconf: no errors in /var/unbound/unbound.conf",
+    "reload": "runs",
+    "resolver": "runs",
+}
+
+
 def _run_in_background(vm: SmokeVM, command: str, out: str) -> None:
     """Start one simple ``command`` on the guest detached from this ssh session; output + ``RC=<n>`` land in ``out``."""
     vm.ssh(f"nohup /bin/sh -c '{command} > {out} 2>&1; echo RC=$? >> {out}' >/dev/null 2>&1 &")
@@ -104,7 +118,13 @@ def _left(vm: SmokeVM) -> dict[str, object]:
     left["tables"] = [t for t in h.pfctl_tables(vm) if t.startswith("pfB_")]
     left["pf"] = vm.ssh("pfctl -sr 2>/dev/null | grep pfB_ || true").stdout.splitlines()
     left["script_file"] = h.hook_marker_exists(vm, "/var/unbound/pfb_unbound.py")
-    # pfSense's own full restart of the Resolver from what config.xml stores now
+    left["checkconf"] = vm.ssh(
+        "/usr/local/sbin/unbound-checkconf /var/unbound/unbound.conf 2>&1 | tail -1"
+    ).stdout.strip()
+    # What pfSense does when a host entry changes: a reload of unbound.conf as it is on disk
+    vm.ssh("/usr/bin/su -m unbound -c '/usr/local/sbin/unbound-control -c /var/unbound/unbound.conf reload'")
+    left["reload"] = vm.ssh("sleep 5; pgrep -x unbound >/dev/null && echo runs || echo dead").stdout.strip()
+    # pfSense's own full restart of the Resolver, which writes unbound.conf from what config.xml stores now
     vm.ssh("killall -9 unbound; sleep 1; rm -f /var/run/unbound.pid")
     h.php_eval(vm, "require_once('unbound.inc'); services_unbound_configure(); echo 'OK';", timeout=120.0)
     left["resolver"] = vm.ssh(
@@ -182,15 +202,7 @@ def test_a_removal_ends_the_running_update_and_leaves_nothing(parked_update: tup
         f"LEFT: {json.dumps(left, indent=1)}"
     )
 
-    assert left == {
-        "python": "",
-        "aliases": [],
-        "rules": [],
-        "tables": [],
-        "pf": [],
-        "script_file": False,
-        "resolver": "runs",
-    }, f"pkg delete printed:\n{out}"
+    assert left == _NOTHING_LEFT, f"pkg delete printed:\n{out}"
     assert parked == [], "the Update still runs after the removal"
     assert _TEARDOWN_LINE in out and out.rstrip().endswith("RC=0"), out
     assert pkg_installed_version(vm) is None, "`pkg delete` did not remove the package"
@@ -213,3 +225,37 @@ def test_a_reinstall_leaves_the_running_update_alone(parked_update: tuple[SmokeV
     h.settled_core_update(vm)
     h.wait_unbound_ready(vm)
     assert h.is_null_ip(h.dns_probe(vm, domain, "A")), "the DNSBL block was lost in the reinstall"
+
+
+@pytest.mark.timeout(1200)
+def test_a_removal_that_cannot_take_a_lock_stops_and_pfblockerng_still_works(
+    parked_update: tuple[SmokeVM, str],
+) -> None:
+    """Given a process that is not pfBlockerNG's own (as a web server process that runs an Update) and holds the lock of
+    an Update, when the package is removed, then the removal stops, says why, and pfBlockerNG blocks and updates as
+    before. When the lock is free, a second removal completes."""
+    vm, domain = parked_update
+    vm.ssh(_RELEASE)
+    h.wait_until(lambda: _finished(vm, _PASS_OUT), timeout=300.0, interval=1.0)
+    _run_in_background(vm, "lockf -k /var/db/pfb_outpost/pfb_feed_pass.lock sleep 900", _HOLD_OUT)
+    h.wait_until(lambda: "sleep 900" in vm.ssh("pgrep -fl 'sleep 900' || true").stdout, timeout=30.0, interval=1.0)
+
+    _run_in_background(vm, f"env ASSUME_ALWAYS_YES=yes pkg delete -y {PKG_NAME}", _PKG_OUT)
+    h.wait_until(lambda: "RC=" in h.read_log_file(vm, _PKG_OUT), timeout=400.0, interval=2.0)
+    out = h.read_log_file(vm, _PKG_OUT)
+    print(out)
+    vm.ssh("pkill -f 'sleep 900'")
+    assert "pfBlockerNG removal was stopped: another process holds a lock of the pfBlockerNG Update" in out, out
+    assert "wait until it has ended. Then remove the package again" in out, out
+    assert _TEARDOWN_LINE not in out, out
+    assert pkg_installed_version(vm) is not None, "the package is still installed"
+    h.wait_unbound_ready(vm)
+    assert h.is_null_ip(h.dns_probe(vm, domain, "A")), "the DNSBL block is gone after a removal that stopped"
+    h.reload(vm)
+    assert h.is_null_ip(h.dns_probe(vm, domain, "A")), "the DNSBL block is gone after the next Update"
+
+    vm.ssh(f"rm -f {_PKG_OUT}")
+    pkg_delete(vm)
+    assert pkg_installed_version(vm) is None, "the second removal did not complete"
+    left = _left(vm)
+    assert left == _NOTHING_LEFT, left

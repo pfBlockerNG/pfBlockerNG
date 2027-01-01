@@ -510,6 +510,23 @@ if (!function_exists('config_path_enabled')) {
 	}
 }
 
+if (!function_exists('try_lock')) {
+	// pfSense util.inc: a named lock, polled for up to $timeout seconds; the handle, or NULL when the lock stayed taken. Each attempt is
+	// recorded in $GLOBALS['pfb_test_lock_events'], and the locks held now are in $GLOBALS['pfb_test_lock_holders'] by name.
+	function try_lock($lock, $timeout = 5) {
+		$GLOBALS['pfb_test_lock_events'][] = ['try_lock', $lock, $timeout];
+		if (isset($GLOBALS['pfb_test_lock_holders'][$lock])) {
+			return NULL;
+		}
+		return $GLOBALS['pfb_test_lock_holders'][$lock] = fopen('php://memory', 'r');
+	}
+
+	function unlock($cfglckkey = 0) {
+		unset($GLOBALS['pfb_test_lock_holders'][array_search($cfglckkey, $GLOBALS['pfb_test_lock_holders'] ?? [], TRUE)]);
+		fclose($cfglckkey);
+	}
+}
+
 if (!function_exists('config_read_file')) {
 	// pfSense config.lib.inc: reload config from disk. Off-appliance the config
 	// lives in $GLOBALS['config'] (seeded per test) — no disk file exists, so

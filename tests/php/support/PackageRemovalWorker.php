@@ -29,7 +29,8 @@ declare(strict_types=1);
  * for each write_config() whose description contains `match`, and config.xml on disk is left as it was; every other write goes
  * through. `observer`: Unbound runs the proxy's upstream observer, as an earlier version left it (its python keys are stored, and
  * unbound.conf in the state directory loads the observer); without it the seed carries none. pfB-DNS serves in Unbound mode by the
- * stored switches (issue #4303): config.xml keeps the Resolver as the admin set it.
+ * stored switches (issue #4303): config.xml keeps the Resolver as the admin set it. `heldLock` (feed | dispatch): another holder keeps
+ * that lock of an Update for the whole removal.
  */
 
 $workerArgv = $argv;
@@ -40,6 +41,7 @@ $state = (string) $scenario['state'];
 $paths = [];
 $returned = FALSE;
 
+define('PFB_REMOVAL_LOCK_WAIT', 0.3);	// the removal's wait for a held lock
 // Defined before the bootstrap, whose seams and doubles are all guarded: the rc scripts live in the state directory.
 define('WORKER_STATE', $state);
 // Whether Core's gateway serves (#4459: Core reports it through GetDNSStatus): state a retry's process finds as the first one left it
@@ -306,6 +308,7 @@ register_shutdown_function(static function () use ($resultFile, &$paths, &$retur
 		'returned'  => $returned,
 		// What survived on disk: the only thing that outlives the process
 		'interface' => $disk['unbound']['active_interface'] ?? NULL,
+		'aliases'   => array_column($disk['aliases']['alias'] ?? [], 'name'),
 		'pythonScript' => $disk['unbound']['python_script'] ?? NULL,
 		'unboundConf' => (string) @file_get_contents("{$state}/unbound/unbound.conf"),
 		'sections'  => array_keys($disk['installedpackages'] ?? []),
@@ -360,6 +363,9 @@ global $pfb, $g;
 $tmp = $GLOBALS['pfb_test_tmp'];
 $g['unbound_chroot_path'] = "{$tmp}/unbound";
 mkdir($g['unbound_chroot_path'], 0777, TRUE);
+// What a stopped removal leaves for the next removal step is read by that step's own process
+$g['varrun_path'] = "{$state}/run";
+@mkdir($g['varrun_path'], 0777, TRUE);
 $GLOBALS['worker_scenario'] = $scenario;
 $GLOBALS['pfb_test_rcfile_dir'] = rtrim(RCFILEPREFIX, '/');
 $GLOBALS['pfb_test_mwexec_hook'] = 'worker_mwexec';
@@ -450,6 +456,10 @@ if (is_file("{$state}/config.json")) {
 	$GLOBALS['config']['cert'] = [['refid' => 'cert1', 'caref' => '', 'crt' => base64_encode($scenario['certificate']['cert']), 'prv' => base64_encode($scenario['certificate']['key'])]];
 
 	// The package installed next to another package's service and menu entry, before and after its own
+	config_set_path('aliases/alias', [
+		['name' => 'pfB_Worker_v4', 'type' => 'urltable', 'url' => 'https://127.0.0.1:443/pfblockerng/pfblockerng.php?pfb=pfB_Worker_v4', 'updatefreq' => '32', 'address' => '', 'descr' => 'pfBlockerNG Auto [s]', 'detail' => 'DO NOT EDIT THIS ALIAS'],
+		['name' => 'mine', 'type' => 'host', 'address' => '192.0.2.1', 'descr' => '', 'detail' => ''],
+	]);
 	config_set_path('installedpackages/service', [WORKER_FOREIGN_SERVICE]);
 	config_set_path('installedpackages/menu', [WORKER_FOREIGN_MENU]);
 	worker_core_register();
@@ -494,6 +504,12 @@ if (!is_file("{$state}/baseline.json")) {
 	foreach (['pfb_core', 'squid', 'zeek'] as $running) {
 		worker_service_up($running);
 	}
+}
+
+$heldLock = ['feed' => "{$pfb['outpostdir']}/pfb_feed_pass.lock", 'dispatch' => "{$state}/pfb_schedule_dispatch.lock"][$scenario['heldLock'] ?? ''] ?? NULL;
+if ($heldLock !== NULL) {
+	$holder = fopen($heldLock, 'c');
+	flock($holder, LOCK_EX);
 }
 
 // The removal's core prelude has run when the hook starts
