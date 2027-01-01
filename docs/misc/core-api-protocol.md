@@ -631,9 +631,10 @@ pfb-core --check-settings [--current-settings PATH] [--list-scripts PATH] < docu
   accepted. `appsecUrl` and `appsecTimeout` are not checked: a value that the bouncer refuses keeps it off.
 - **Output.** One JSON object on stdout, `{"fieldErrors": [{"field": "dns.decisionCacheMax", "message": "...", "code": "...", "params": {...}}], "faults": [...],
   "faultCodes": [{"code": "...", "params": {...}}], "sets": [...]}`, all four lists always present (and, with `--current-settings` and a document that passes, `crowdsecUnchanged`, below): every setting at fault (`<projection>.<field>`, with the list item's path below it, each item by its
-  place in the candidate, also beside entries that are left out; the
-  projections in schema order, each one's fields by name, and after them what a check of several fields refuses, in the order of the checks (such as the references and the LAPI URL above), then each projection Core does not know,
-  `"message": "no such projection"`), and the values a load would leave out (the faults it notifies), whatever the verdict. With
+  place in the candidate, also beside entries that are left out), and the values a load would leave out (the faults it notifies), whatever the verdict.
+  Field errors appear in schema projection order, with fields ordered by name, followed by any unknown projections (`"message": "no such projection"`).
+  Once there are no field or unknown-projection errors, the checks of several fields and references run. Their errors appear in schema projection order
+  and, within each projection, in the order the checks report them. With
   `--current-settings`, a name refused as a field error is not left out, so it is not a fault too. `faultCodes` holds the code and
   the params of each of the `faults`, in the same order ([Codes of the settings checks](#codes-of-the-settings-checks)).
 - **Firewall sets** (issue #4839). `sets` names every firewall set an Update of the document publishes, so that a platform that owns
