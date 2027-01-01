@@ -154,6 +154,7 @@ def wait_for_document_ready(page: Page, *, require_jquery: bool = True) -> None:
     ``require_jquery=False``.
     """
     guard = "" if require_jquery else "window.jQuery && "
+    page.wait_for_load_state("domcontentloaded")  # after a click, the new page may not have jQuery yet (#5810)
     page.evaluate(f"() => {guard}new Promise((ready) => jQuery(ready))")
 
 
