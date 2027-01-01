@@ -25254,6 +25254,10 @@ function pfb_dnsbl_policy_upgrade(): bool {
 	$groups      = PfbConfig::readSection($groups_path);
 
 	if (pfb_dnsbl_policy_is_fresh_install($dconfig, $groups)) {
+		// A removal finds no settings when an earlier pass removed them: it must not write new ones (issue #6778)
+		if (($GLOBALS['pfb']['hook_lifecycle'] ?? '') === 'uninstall') {
+			return FALSE;
+		}
 		$modes = pfb_registry_section_modes([]);
 		$changes = pfb_registry_pass([$dnsbl_path => $dconfig], NULL, $modes);
 		PfbConfig::writeSectionSystem($dnsbl_path, $changes[$dnsbl_path]);

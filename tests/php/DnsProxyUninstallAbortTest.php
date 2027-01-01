@@ -504,6 +504,20 @@ final class DnsProxyUninstallAbortTest extends TestCase
 		return ['Keep Settings on' => ['on'], 'Keep Settings off' => ['off']];
 	}
 
+	/**
+	 * Issue #5288: pfSense 26.10 runs the removal a second time in the same `pkg delete`. The second pass
+	 * adds no section to those the first left. Section names only; the worker puts the folders back before each pass.
+	 */
+	#[DataProvider('keepSettings')]
+	public function testARemovalRunTwiceLeavesTheSectionsTheFirstLeft(string $keep): void
+	{
+		$first = $this->removal('none', $keep);
+		$second = $this->removal('none', $keep, ['state' => $first['state']]);
+
+		$this->assertSame(0, $second['exit'], 'the second pass goes through: ' . json_encode($second['notices']));
+		$this->assertSame($first['sections'], $second['sections'], 'and writes no section back');
+	}
+
 	#[DataProvider('keepSettings')]
 	public function testRemovalOfARestorableResolverStillTearsDownAndExitsCleanly(string $keep): void
 	{
