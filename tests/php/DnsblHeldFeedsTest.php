@@ -215,6 +215,23 @@ final class DnsblHeldFeedsTest extends TestCase
 		$this->assertSame(['names' => 120, 'rules' => 1], $this->published());
 	}
 
+	/** The build holds an Adblock rule once for each feed that lists it: lists that fit only when counted once are held back. */
+	public function testAFeedThatRepeatsTheAdblockRulesOfAnotherFeedIsHeldWhenTheCopiesDoNotFit(): void
+	{
+		$rules = array_map(static fn (string $n): string => "||{$n}^", self::names(100, 'r'));
+		$this->publish(['a' => $rules, 'b' => [$rules[0]]]);
+		// 100 rules cost as much as 259 names, and 100 further copies as much as 150 more.
+		$this->ramFor(408);
+
+		$this->assertIsArray($this->publish(['a' => $rules, 'b' => $rules]));
+		$this->assertSame(['a' => 100, 'b' => 1], $this->published());
+
+		$this->ramFor(409);
+
+		$this->assertIsArray($this->publish(['a' => $rules, 'b' => $rules]));
+		$this->assertSame(['a' => 100, 'b' => 100], $this->published());
+	}
+
 	/** An allow feed builds no Adblock rule, so those of its list are no growth. */
 	public function testTheAdblockRulesOfAnAllowFeedAreNoGrowth(): void
 	{

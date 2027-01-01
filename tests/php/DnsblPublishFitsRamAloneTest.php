@@ -11,8 +11,8 @@ use PHPUnit\Framework\TestCase;
  * that cannot fit in RAM even on their own, and the previous publication stays: no manifest, no
  * raw generation and no TOP1M sidecar of the refused lists is left behind, and one notice says so.
  *
- * The refusal uses an overlap-free figure: each distinct line once, at its line charge, across the
- * raw files, the TOP1M sidecar and the HSTS/PSL files, plus the whitelist entries and the 64 MiB
+ * The refusal uses each distinct line once, at its line charge, plus a smaller charge for each further
+ * copy of an Adblock rule (the build holds every copy until all feeds are read), across the raw files, the TOP1M sidecar and the HSTS/PSL files, plus the whitelist entries and the 64 MiB
  * headroom, against hw.usermem. Lists that overlap only on paper are published, and the restart
  * loads them as before. RAM that cannot be read refuses nothing.
  */
@@ -23,6 +23,7 @@ final class DnsblPublishFitsRamAloneTest extends TestCase
 {
 	private const BYTES_PER_ENTRY = 320;
 	private const ABP_LINE_BYTES = 828;
+	private const ABP_COPY_BYTES = 480;
 	private const HEADROOM = 64 * 1024 * 1024;
 
 	private string $tmp;
@@ -348,9 +349,23 @@ final class DnsblPublishFitsRamAloneTest extends TestCase
 	{
 		$file = "{$this->tmp}/lines.raw";
 		file_put_contents($file, "||a.example^\n||a.example^\nb.example\n\n  \nexample.com##.ad\n");
-		$this->assertSame(self::ABP_LINE_BYTES + self::BYTES_PER_ENTRY, pfb_unbound_py_distinct_lines_bytes([$file, $file]),
-			'one ABP rule and one name; repeats, blank lines and the cosmetic line cost nothing');
+		$this->assertSame(self::ABP_LINE_BYTES + 3 * self::ABP_COPY_BYTES + self::BYTES_PER_ENTRY, pfb_unbound_py_distinct_lines_bytes([$file, $file]),
+			'one ABP rule with three further copies, in its own feed or another, and one name; blank lines and the cosmetic line cost nothing');
 		$this->assertNull(pfb_unbound_py_distinct_lines_bytes([$file, "{$this->tmp}/missing.raw"]), 'a file that cannot be read');
+	}
+
+	public function testOnlyTheAdblockRulesTheBuildHoldsAreChargedForTheirCopies(): void
+	{
+		$lines = [...self::droppedAbpLines(60), 'plain.example.com', '||rule.example.com^'];
+		$paths = [];
+		foreach (['a', 'b', 'c', 'allow'] as $feed) {
+			$paths[$feed] = "{$this->tmp}/{$feed}.raw";
+			file_put_contents($paths[$feed], implode("\n", $lines) . "\n");
+		}
+		$this->assertSame(self::BYTES_PER_ENTRY + self::ABP_LINE_BYTES, pfb_unbound_py_distinct_lines_bytes([$paths['a']]), 'before-state: one feed');
+		$this->assertSame(self::BYTES_PER_ENTRY + self::ABP_LINE_BYTES + 2 * self::ABP_COPY_BYTES,
+			pfb_unbound_py_distinct_lines_bytes(array_values($paths), [$paths['allow']]),
+			'three feeds and an allow feed: two further copies of the rule, and nothing more for the name, the dropped lines or the allow feed');
 	}
 
 	/** @return list<string> ABP lines the build drops: element hiding, path rules, non-DNS options, IP anchors. */
@@ -425,5 +440,16 @@ final class DnsblPublishFitsRamAloneTest extends TestCase
 		$this->assertGreaterThan((int) ($exact * 0.9), $figure, 'and stays within 10% of it');
 		$this->assertLessThanOrEqual($exact, pfb_unbound_py_distinct_lines_bytes([$file, $file, $file, $file]),
 			'four copies of the set are still charged as one');
+	}
+
+	public function testTheCopiesOfABigAdblockListAreChargedFromTheSample(): void
+	{
+		$file = "{$this->tmp}/big.raw";
+		file_put_contents($file, implode("\n", array_map(static fn(string $name): string => "||{$name}^", self::names(100000, 'name'))) . "\n");
+		$this->assertGreaterThan(4 * 262144, filesize($file), 'fixture: a sample is taken');
+		$exact = 100000 * (self::ABP_LINE_BYTES + 3 * self::ABP_COPY_BYTES);
+		$figure = pfb_unbound_py_distinct_lines_bytes([$file, $file, $file, $file]);
+		$this->assertLessThan($exact, $figure, 'the sampled figure is lowered below the exact one');
+		$this->assertGreaterThan((int) ($exact * 0.9), $figure, 'and stays within 10% of it');
 	}
 }
