@@ -389,6 +389,12 @@ func TestNoChangeForAnAddressThatCoreIsNotSureOf(t *testing.T) {
 		{"listed", true, func(*simulatedAddress) {}, 1},
 		{"by its reputation", true, func(a *simulatedAddress) { a.Sets[0].Reputation = &eventlog.Reputed{} }, 0},
 		{"another set cannot be read", true, func(a *simulatedAddress) { a.Sets = append(a.Sets, listedSet{Effect: "unknown"}) }, 0},
+		{"another set that blocks out cannot be read", true, func(a *simulatedAddress) {
+			a.Sets = append(a.Sets, listedSet{SetEntry: update.SetEntry{Action: "deny", Direction: []string{"egress"}}, Effect: "unknown"})
+		}, 0},
+		{"a set that blocks in alone cannot be read", true, func(a *simulatedAddress) {
+			a.Sets = append(a.Sets, listedSet{SetEntry: update.SetEntry{Action: "deny", Direction: []string{"ingress"}}, Effect: "unknown"})
+		}, 1},
 		{"its feeds are not read", true, func(a *simulatedAddress) { a.Unknown = []string{"feeds"} }, 0},
 		{"not listed", false, func(a *simulatedAddress) { a.Sets = nil }, 1},
 		{"permitted", false, func(a *simulatedAddress) { a.Sets[0].Effect = "permits" }, 0},

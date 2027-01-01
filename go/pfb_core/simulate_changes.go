@@ -308,7 +308,7 @@ func (c changer) freeAddress(ctx context.Context, judged []simulatedAddress) []c
 	own := map[string]bool{} // the user's lists that hold it
 	feeds := false
 	for _, s := range a.Sets {
-		if s.Effect == "unknown" { // it can block the address too
+		if s.Effect == "unknown" && (s.Action == "" || blocks(s, "egress")) { // it can block the address too
 			return nil
 		}
 		if s.Effect != "blocks" {

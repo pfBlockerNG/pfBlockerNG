@@ -338,7 +338,7 @@
 	"diagnostics.simulator.change.policy": "**Clientes da política {policy}:**",
 	"diagnostics.simulator.change.remove": "remova `{entry}` da lista personalizada {link}.",
 	"diagnostics.simulator.change.turn_off": "desative-o em {link}.",
-	"diagnostics.simulator.change.unnamed_rule": "a regra sem descrição",
+	"diagnostics.simulator.change.unnamed_rule": "uma regra sem descrição",
 	"diagnostics.simulator.client.skip.disabled": "Desabilitada",
 	"diagnostics.simulator.client.skip.missing": "Ausente: {names}",
 	"diagnostics.simulator.client.skip.not_in_group": "Cliente fora dos grupos de usuários dela",
