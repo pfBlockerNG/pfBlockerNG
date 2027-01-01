@@ -23,6 +23,33 @@ func TestDenyAllowConditionalRules(t *testing.T) {
 			passed:  "b.example.org",
 		},
 		{
+			name:    "empty companion tokens",
+			rules:   []string{"||example.org^$denyallow=skip.example.org,"},
+			blocked: "example.org",
+			passed:  "skip.example.org",
+		},
+		{
+			name: "disjoint exclusion keeps exact custom Permit",
+			mode: "permit", provenance: "user",
+			rules:   []string{"|example.org^$denyallow=unrelated.net"},
+			blocked: "www.example.org",
+			passed:  "example.org",
+		},
+
+		{
+			name:    "start-only anchor",
+			rules:   []string{"|example.org$denyallow=skip.example.org"},
+			blocked: "example.org example.org.other.net",
+			passed:  "notexample.org child.example.org",
+		},
+		{
+			name:    "unanchored wildcard",
+			rules:   []string{"ads*.example.org$denyallow=skip.ads.example.org"},
+			blocked: "ads01.example.org prefixads01.example.org",
+			passed:  "skip.ads.example.org unrelated.org",
+		},
+
+		{
 			name:    "bare anchor is a reference substring",
 			rules:   []string{"example.org$denyallow=skip.example.org"},
 			blocked: "example.org notexample.org example.org.other.net",

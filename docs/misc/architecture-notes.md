@@ -2355,7 +2355,8 @@ without a letter or digit (`[]`), an XML list without elements, `Array` above an
 text, also when the answer is cut short right there) and an address that stands for nothing (`0.0.0.0`) are no failure; any other form of an empty list, such as `{"prefixes": []}` or a lone metadata line, is one, and needs a list
 script. An error of bare words between commas, such as `error,forbidden`, reads as a header and is no failure when it is
 all the feed holds. One entry is enough to pass, so a page that holds a bare address or domain is still taken as a list
-while the setting below is off, and an Adblock rule is one whether or not pfB-DNS can use it.
+while the setting below is off. Ordinary Adblock rules can count as entries even when pfB-DNS skips them. A downloaded
+`$denyallow` rule counts only if it passes conditional rule validation, including the active regex length cap for patterns that need compilation.
 
 **A feed that is no plain text needs a converter script** (issue #5136) while `gen/pfb_require_converter_scripts`
 (`requireConverterScripts`) is on. A fresh install and the setup wizard store it on; a configuration without it (an upgrade, a restore) reads as off, and the

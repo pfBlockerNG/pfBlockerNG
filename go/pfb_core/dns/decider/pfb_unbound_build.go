@@ -799,17 +799,22 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 		// Domain allows (@@||domain^, @@|domain^| and reduced @@/re/) -> whiteDB. Allows of the same key
 		// merge: none lowers the band of another, and an exact one (reduced @@/^d$/) takes no names below it from a wildcard one (@@||d^).
 		for _, a := range result.allowDomains {
+			suffixDemoted := false
 			if a.provenance == RULE_PROV_FEED {
 				wildcard, keep := allowAtSuffix(a.domain, a.wildcard, orDefault(a.feed, "DNSBL"), orDefault(a.group, "DNSBL"))
 				if !keep {
 					continue
 				}
+				suffixDemoted = a.wildcard && !wildcard
 				a.wildcard = wildcard
 			}
 			if len(r.denyAllow) > 0 {
+				if suffixDemoted && r.subdomainsOnly {
+					continue
+				}
 				importantRules = true
 				anchor := "|=" + a.domain
-				if r.target == RULE_TARGET_REGEX && strings.HasPrefix(pysem.Lower(r.keyOrPattern), "^"+DNSBL_RX_WWW_OPT) {
+				if suffixDemoted || r.target == RULE_TARGET_REGEX && strings.HasPrefix(pysem.Lower(r.keyOrPattern), "^"+DNSBL_RX_WWW_OPT) {
 					anchor = "|" + a.domain
 				}
 				if a.wildcard {

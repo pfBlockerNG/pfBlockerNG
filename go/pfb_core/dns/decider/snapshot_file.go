@@ -286,15 +286,19 @@ func cappedRetainedBytes(set dnsbl.Set, regexCap bool, budget uint64) (retained 
 	if retained > budget {
 		return retained, entries
 	}
-	for _, rows := range bodies {
-		for _, row := range rows {
+	for _, f := range set.Feeds {
+		if f.Content != "" || f.Mode == dnsbl.NoAAAA || !compilesRegex(f) {
+			continue
+		}
+		for _, row := range f.Rows {
 			if !strings.Contains(row, "denyallow") {
 				continue
 			}
 			options := abprule.Options(row)
 			if abprule.HasDenyAllow(options) {
 				// Charge the option text and one string slot per possible exclusion.
-				retained += uint64(len(options) + 16*(1+strings.Count(options, "|")))
+				const stringSlotBytes = 16 // two words on supported 64-bit targets
+				retained += uint64(len(options) + stringSlotBytes*(1+strings.Count(options, "|")))
 				if retained > budget {
 					return retained, entries
 				}

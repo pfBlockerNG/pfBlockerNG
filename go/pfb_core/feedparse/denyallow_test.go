@@ -86,14 +86,16 @@ func TestDenyAllowMalformedCompanionIsIgnored(t *testing.T) {
 }
 
 func TestDenyAllowBareUnicodeIsStagedAsASCII(t *testing.T) {
-	rows := rowsOf("bücher.org^$denyallow=skip.xn--bcher-kva.org", feedparse.DNSBLConfig{ABPFeed: true})
-	if len(rows) != 1 || rows[0] != "xn--bcher-kva.org^$denyallow=skip.xn--bcher-kva.org" {
-		t.Fatalf("staged %q, want the ASCII anchor", rows)
+	for _, host := range []string{"bücher.org", "bu\u0308cher.org"} {
+		rows := rowsOf(host+"^$denyallow=skip.xn--bcher-kva.org", feedparse.DNSBLConfig{ABPFeed: true})
+		if len(rows) != 1 || rows[0] != "xn--bcher-kva.org^$denyallow=skip.xn--bcher-kva.org" {
+			t.Fatalf("staged %q, want the ASCII anchor", rows)
+		}
 	}
 }
 
 func TestDenyAllowMalformedDownloadStagesNoRows(t *testing.T) {
-	cfg := feedparse.DNSBLConfig{ABPFeed: true, ValidateConditional: decider.ValidConditionalFeedRule}
+	cfg := feedparse.DNSBLConfig{ABPFeed: true, ValidateConditional: func(row string) bool { return decider.ValidConditionalFeedRule(row, false) }}
 	for _, line := range []string{"*$denyallow=", "||example.org^$denyallow=bad_domain.net", "*$important, denyallow=example.org"} {
 		if rows := rowsOf(line, cfg); len(rows) != 0 {
 			t.Errorf("%s staged malformed rows: %v", line, rows)
@@ -102,17 +104,20 @@ func TestDenyAllowMalformedDownloadStagesNoRows(t *testing.T) {
 }
 
 func TestDenyAllowMalformedRuleDoesNotSelectAdblock(t *testing.T) {
-	abp, err := feedparse.DNSBLFeedIsABP(strings.NewReader("router.lan\nad.example.org\n*$denyallow=\n"), false)
-	if err != nil || abp {
-		t.Fatalf("plain feed became Adblock: %t, %v", abp, err)
+	for _, rule := range []string{"*$denyallow=", "|foo..org^$denyallow=skip.example.org"} {
+		abp, err := feedparse.DNSBLFeedIsABP(strings.NewReader("router.lan\nad.example.org\n"+rule+"\n"), false)
+		if err != nil || abp {
+			t.Fatalf("plain feed became Adblock: %t, %v", abp, err)
+		}
 	}
 }
 
 func TestDenyAllowOptionTextOutsideOptionsKeepsDownloadRows(t *testing.T) {
-	cfg := feedparse.DNSBLConfig{ABPFeed: true, ICANN: feedparse.AnyTLD, ValidateConditional: decider.ValidConditionalFeedRule}
+	cfg := feedparse.DNSBLConfig{ABPFeed: true, ICANN: feedparse.AnyTLD, ValidateConditional: func(row string) bool { return decider.ValidConditionalFeedRule(row, false) }}
 	cases := map[string]string{
-		"example.org # $denyallow=":          "example.org",
-		"/ads|/$denyallow=skip.example.org/": "/ads|/$denyallow=skip.example.org/",
+		"||example.org^ # see denyallow notes": "||example.org^ # see denyallow notes",
+		"example.org # $denyallow=":            "example.org",
+		"/ads|/$denyallow=skip.example.org/":   "/ads|/$denyallow=skip.example.org/",
 	}
 	for line, want := range cases {
 		if rows := rowsOf(line, cfg); len(rows) != 1 || rows[0] != want {

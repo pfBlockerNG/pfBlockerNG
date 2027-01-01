@@ -2195,3 +2195,19 @@ func TestNoRegexListRowTakesAnothersName(t *testing.T) {
 	db := dnsblCompileUserRegex(loadUserRegexEntries("one#label_3\ntwo#label\nthree#label"), false)
 	bldWantRegexDB(t, "userRegexDB", db, []string{"label_3", "label", "label_3_3"}, []string{"one", "two", "three"})
 }
+
+func TestDenyAllowSuffixApexPolicy(t *testing.T) {
+	result := bld2371Build(t, []string{
+		"@@.co.uk^$denyallow=skip.co.uk",
+		"@@||github.io^$denyallow=skip.github.io",
+	}, bld2371Options{privatePolicy: "apex", icannPolicy: "apex"})
+	for name, want := range map[string]bool{"co.uk": false, "github.io": true, "www.github.io": true, "shop.github.io": false} {
+		got := false
+		for _, candidate := range regexCandidates(result.allowRegexDB, name) {
+			got = got || result.allowRegexDB.byName[candidate].mask.match(name)
+		}
+		if got != want {
+			t.Errorf("%s matched conditional exception = %t, want %t", name, got, want)
+		}
+	}
+}

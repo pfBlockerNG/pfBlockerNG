@@ -34,4 +34,12 @@ func TestDenyAllowRAMChargeGrowsWithExclusions(t *testing.T) {
 	if got, want := ChargedBytes([]dnsbl.Feed{feed}, false), uint64(RELOAD_BYTES_PER_ENTRY+len(options)); got < want {
 		t.Errorf("retained charge is %d, want at least %d", got, want)
 	}
+	other := feed
+	other.Group = "Other"
+	one := ChargedBytes([]dnsbl.Feed{feed}, false)
+	two := ChargedBytes([]dnsbl.Feed{feed, other}, false)
+	if two-one < uint64(len(options)+16*len(exclusions)) {
+		t.Errorf("the second group adds %d bytes, want the retained exclusion text and slots", two-one)
+	}
+
 }

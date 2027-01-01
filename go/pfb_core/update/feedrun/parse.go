@@ -311,7 +311,7 @@ func (r *run) parseDNSBL(content io.ReadSeeker, post feedparse.PostScript) Resul
 	rows := &lazyFile{path: feedPath(r.files, ".parsed.ndjson")}
 	regex := &regexRowCount{w: rows, measure: l.ServesRegex(), capped: r.RegexCap}
 	if !cfg.Custom {
-		cfg.ValidateConditional = decider.ValidConditionalFeedRule
+		cfg.ValidateConditional = func(row string) bool { return decider.ValidConditionalFeedRule(row, r.RegexCap) }
 	}
 	parsed, err := feedparse.ParseDNSBLFeed(content, cfg, regex, r.sink())
 	if errors.Join(err, rows.Close()) != nil {

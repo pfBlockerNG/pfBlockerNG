@@ -68,7 +68,14 @@ func blocksInSet(t *testing.T, set dnsbl.Set, names ...string) (blocked []bool) 
 			t.Fatalf("the answer for %s = %+v, %v; want one record", name, reply.Answers, err)
 		}
 		a, ok := reply.Answers[0].Body.(*dnsmessage.AResource)
-		blocked = append(blocked, !ok || netip.AddrFrom4(a.A) != resolved)
+		if !ok || reply.Answers[0].Header.Name != q.Questions[0].Name {
+			t.Fatalf("unexpected answer for %s: %+v", name, reply.Answers[0])
+		}
+		address := netip.AddrFrom4(a.A)
+		if address != resolved && address != netip.IPv4Unspecified() {
+			t.Fatalf("unexpected A address for %s: %v", name, address)
+		}
+		blocked = append(blocked, address != resolved)
 	}
 	return blocked
 }

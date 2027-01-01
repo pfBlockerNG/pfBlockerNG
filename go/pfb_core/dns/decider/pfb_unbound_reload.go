@@ -147,13 +147,16 @@ func heavyRegexFeeds(set dnsbl.Set, regexCap bool) []RegexFeedLoad {
 }
 
 // ValidConditionalFeedRule reports whether the builder can use a staged conditional download row.
-func ValidConditionalFeedRule(row string) bool {
+func ValidConditionalFeedRule(row string, regexCap bool) bool {
 	r := parseAbp(pyStrip(row), RULE_PROV_FEED, "", "", "", nil)
 	if r == nil {
 		return false
 	}
-	if r.target == RULE_TARGET_REGEX && !r.badfilter && reloadRuleCompiled(*r) {
-		_, err := regexrules.Compile(r.keyOrPattern, false)
+	if r.target == RULE_TARGET_REGEX {
+		if _, domain, folded := dnsblReduceRegex(r.keyOrPattern); folded {
+			return dnsblWithinWireCaps(domain)
+		}
+		_, err := regexrules.Compile(r.keyOrPattern, regexCap)
 		return err == nil
 	}
 	return true

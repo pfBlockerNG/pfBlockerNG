@@ -118,8 +118,13 @@ func (p *DNSBLParser) Line(raw string) DNSBLLine {
 	var out DNSBLLine
 	line := scrubLine(stripBOM(raw))
 	if p.cfg.Custom || strings.Contains(line, "denyallow") {
-		line = RuleWithoutComment(line)
-		if options := abprule.Options(line); p.cfg.ValidateConditional != nil && abprule.HasDenyAllow(options) && !abprule.ValidDenyAllowOptions(options) {
+		rule := RuleWithoutComment(line)
+		options := abprule.Options(rule)
+		conditional := abprule.HasDenyAllow(options)
+		if p.cfg.Custom || conditional {
+			line = rule
+		}
+		if p.cfg.ValidateConditional != nil && conditional && !abprule.ValidDenyAllowOptions(options) {
 			p.fail(&out, line)
 			return out
 		}

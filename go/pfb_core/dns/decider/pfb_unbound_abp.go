@@ -136,6 +136,9 @@ func dnsblClassifyOptions(optsStr string) (dnsOpts, denyAllow []string, importan
 	conditional := abprule.HasDenyAllow(optsStr)
 	for _, raw := range strings.Split(optsStr, ",") {
 		opt := strings.TrimFunc(raw, pysem.IsSpace)
+		if raw == "" {
+			continue
+		}
 		if conditional && opt != "important" && opt != "badfilter" && !strings.HasPrefix(raw, "denyallow=") {
 			return nil, nil, false, false, false
 		}
@@ -185,10 +188,13 @@ func dnsblParseAbpRegex(stripped string) (kind, inner, optsStr string, ok bool) 
 	if abprule.ShortDenyAllow(stripped) {
 		short := strings.TrimPrefix(stripped, "@@")
 		anchor, opts, _ := strings.Cut(short, "$")
-		if !strings.HasPrefix(anchor, "|") && !strings.HasPrefix(anchor, ".") {
-			host := strings.TrimRight(anchor, "^|")
-			pattern := regexp.QuoteMeta(host)
-			if host != anchor {
+		startOnly := strings.HasPrefix(anchor, "|") && !strings.HasSuffix(anchor, "|") && !strings.HasSuffix(anchor, "^")
+		if startOnly || !strings.HasPrefix(anchor, "|") && !strings.HasPrefix(anchor, ".") {
+			host := strings.TrimRight(strings.TrimPrefix(anchor, "|"), "^|")
+			pattern := strings.ReplaceAll(regexp.QuoteMeta(host), `\*`, ".*")
+			if startOnly {
+				pattern = "^" + pattern
+			} else if host != anchor {
 				pattern += "$"
 			}
 			kind := DNSBL_KIND_BLOCK
@@ -391,7 +397,7 @@ func parseAbp(line, provenance, feed, group, log string, tally rejectTally) *rul
 		} else if isExact {
 			dnsOpts = append([]string{"<exact>"}, dnsOpts...) // apart from '@@||domain^' likewise
 		}
-		if target == RULE_TARGET_DOMAIN && !isSubdomains && !exactAllow && (hasSeparator || ended) && disjointDenyAllow(dom, denyAllow) {
+		if target == RULE_TARGET_DOMAIN && !isSubdomains && !isExact && (hasSeparator || ended) && disjointDenyAllow(dom, denyAllow) {
 			denyAllow = nil // keep the normal indexes when the rule and its exclusions have no name in common
 		}
 		return &rule{
