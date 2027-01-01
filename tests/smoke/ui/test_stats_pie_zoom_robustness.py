@@ -28,7 +28,6 @@ NEXT = {"dnsbl_reply_stat": "replysrcip", "ip_block_stat": "ipdstport"}  # the p
 DRAWN_FACTOR = {1440: 2.0, 1024: 2.0, 768: 1.5, 375: 1.5}  # zoomed pie's drawn area over the inline pie's, by width
 REFRESH = 3  # s: the page's refresh is armed again with this, so a refresh that is not paused shows within the test
 REFRESH_WAIT = 4_500  # ms: longer than REFRESH
-META = "meta#AlertRefresh"
 ACTIVE = "[id=PauseRefresh].fa-pause-circle"  # the icon of each panel while the refresh runs
 
 # The empty panel's pie box, and how far its body scrolls (a Stats panel body clips its overflow: overflow-x: auto).
@@ -335,7 +334,7 @@ def _refresh_absent(page: Page, view: str, short: str) -> list[str]:
     """Without a refresh on the page the dialog has nothing to hold and conjures none."""
     page.evaluate(DISARM)
     _close(page, _press_zoom(page, _zoom_button(page, short)))
-    return [f"{view}: closing the dialog put a refresh meta in the page"] if page.locator(META).count() else []
+    return [f"{view}: closing the dialog started a refresh"] if page.locator(ACTIVE).count() else []
 
 
 @pytest.mark.ui_browser
