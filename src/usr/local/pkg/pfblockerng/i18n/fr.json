@@ -2962,6 +2962,7 @@
 	"reports.whitelist.no_source": "Le domaine [ {domain} ] n'a pas été ajouté. Sélectionnez une liste personnalisée qui autorise les domaines.",
 	"reports.whitelist.not_deleted": "[ {entry} ] n'a pas été retiré de la liste blanche DNSBL.",
 	"reports.whitelist.not_found": "Domaine : [ {entry} ] introuvable dans une liste personnalisée qui l'autorise.",
+	"reports.whitelist.option.exclude": "2) Ajouter [ {domain} ] à la liste d'exclusion de TLD",
 	"reports.whitelist.option.only": "2) Mettre en liste blanche seulement [ {domain} ]",
 	"reports.whitelist.option.wildcard": "1) Liste blanche avec sous-domaines [ .{domain} ]",
 	"reports.whitelist.options": "Options de liste blanche :",

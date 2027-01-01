@@ -2962,6 +2962,7 @@
 	"reports.whitelist.no_source": "Domain [ {domain} ] was not added: select one of the Custom Lists that allow domains.",
 	"reports.whitelist.not_deleted": "[ {entry} ] was not deleted from the DNSBL Whitelist.",
 	"reports.whitelist.not_found": "Domain: [ {entry} ] was not found in a Custom List that allows it!",
+	"reports.whitelist.option.exclude": "2) Add [ {domain} ] to the TLD Exclusion list",
 	"reports.whitelist.option.only": "2) Whitelist only [ {domain} ]",
 	"reports.whitelist.option.wildcard": "1) Wildcard whitelist [ .{domain} ]",
 	"reports.whitelist.options": "Whitelisting Options:",
