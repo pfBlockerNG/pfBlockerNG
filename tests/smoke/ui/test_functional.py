@@ -2211,6 +2211,23 @@ def test_a_wizard_finish_with_no_concurrent_save_writes_the_reset_and_sweeps_the
         )
         assert again.headers.get("Location", "").endswith("/pfblockerng/pfblockerng_update.php"), again.status_code
         assert helpers.config_get_state(vm, sentinel_cfg) == (True, token), "a second Finish reset the settings again"
+
+        previous_update = helpers.settled_core_update(vm)
+        errors = PhpErrorLogGuard(vm)
+        errors.snapshot()
+        try:
+            started = webui.get(location, timeout=SAVE_TIMEOUT)
+            assert started.status_code == 200 and not looks_like_login_page(started.text)
+            assert "The wizard has saved your settings, and an update is running." in started.text
+            helpers.await_core_update_end(vm, before=previous_update, watchdog=300.0)
+
+            replayed = webui.get(location, timeout=SAVE_TIMEOUT)
+            assert replayed.status_code == 200
+            assert "Use Run Now to load the lists." in replayed.text
+            assert "The wizard has saved your settings, and an update is running." not in replayed.text
+            errors.assert_no_growth()
+        finally:
+            helpers.settled_core_update(vm)
     finally:
         try:
             helpers.restore_pfb_config_baseline(vm, snapshot_path=WIZARD_CONFIG_BACKUP)

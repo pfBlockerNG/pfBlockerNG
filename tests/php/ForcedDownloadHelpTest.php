@@ -48,7 +48,7 @@ final class ForcedDownloadHelpTest extends TestCase
 	{
 		$source = self::page('pfblockerng_update.php');
 		$start = strpos($source, '// Validate user-supplied scope');
-		$end = strpos($source, "pfb_display_top_tabs('update');");
+		$end = strpos($source, '$pgtitle =');
 		$this->assertNotFalse($start);
 		$this->assertNotFalse($end);
 		$scope = pfb_test_page_eval(substr($source, $start, $end - $start), ['pconfig' => $post]);
@@ -134,7 +134,7 @@ final class ForcedDownloadHelpTest extends TestCase
 	public function testRunNowAndTheWizardAskCoreForTheForcedParts(array $get, array $post, array $want): void
 	{
 		$page = 'src/usr/local/www/pfblockerng/pfblockerng_update.php';
-		$code = pfb_test_page_region($page, '// Wizard handler', "pfb_display_top_tabs('update');")
+		$code = pfb_test_page_region($page, '$pfb_wizard_reload =', '$pgtitle =')
 			. str_replace(['pfbupdate_status(', "'pfb_core_call'"], ['print(', '$core'],
 				pfb_test_page_region($page, '// Run Now handler', 'if ($pfb_wizard) {')) . '}';
 		$asked = NULL;
