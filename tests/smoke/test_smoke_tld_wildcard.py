@@ -6,8 +6,9 @@ staged by ``dnsbl_cache_stage()``, mirroring HSTS). ON: a listed
 2-label registrable domain (e.g. ``label-<uuid>.com``) classifies into a wildcard ZONE,
 which blocks the domain AND every sub-domain at any depth. OFF: the oracle is never
 opened (the PSL rules are empty), so ``tld_wildcard_classify()`` forces EXACT DATA for every
-domain -- only the literally-listed name blocks; an unlisted sub-domain resolves
-normally.
+plain domain -- only the literally-listed name blocks; an unlisted sub-domain resolves
+normally. An Adblock rule (``||name^``) blocks the sub-domains either way, unless its domain
+is on the TLD Exclusion List (issue #6742).
 
 The toggle applies on the NEXT NORMAL Update (``reload(vm, "update")`` -- scope=both
 force=false trigger=cron), NOT a Force Reload: ``pfb_unbound_python()`` rewrites the
@@ -39,8 +40,9 @@ def tld_vm(smoke_vm: SmokeVM, client_vm: SmokeVM, stub_dns: _StubDnsServer) -> I
     """Deploy once with DNSBL Wildcard Blocking (TLD) ON and one 2-label domain listed.
 
     A single local feed pins a unique registrable domain (``label-<uuid>.com``) to a
-    VIP block; ``tld_enabled=True`` on the case writes ``tld_wildcard = on`` at inject time
-    (``inject()``'s DNSBL-settings replace, same as ``control``/``hsts`` -- #588).
+    VIP block, and holds an Adblock rule for each of two more; ``tld_enabled=True`` on the
+    case writes ``tld_wildcard = on`` at inject time (``inject()``'s DNSBL-settings replace,
+    same as ``control``/``hsts`` -- #588).
     System DNS is pointed at the controlled stub so a not-blocked probe has a known
     answer. Yields ``(vm, domain)``.
     """
@@ -137,7 +139,10 @@ def test_the_tld_exclusion_narrows_an_adblock_rule_with_the_switch_off(
     """
     vm, plain = tld_vm
     excluded, wide = f"excluded-{plain}", f"wide-{plain}"
-    exclusion = f"{h.CFG_DNSBL_SETTINGS}/tld_wildcard_exclusion"
+    stored = {
+        path: h.config_get_state(vm, path)
+        for path in (f"{h.CFG_DNSBL_SETTINGS}/tld_wildcard", f"{h.CFG_DNSBL_SETTINGS}/tld_wildcard_exclusion")
+    }
     try:
         h.set_dnsbl_tld_wildcard(vm, False)
         h.reload(vm, "update")
@@ -146,7 +151,7 @@ def test_the_tld_exclusion_narrows_an_adblock_rule_with_the_switch_off(
             answer = h.dns_probe_client(client_vm, name, "A")
             assert h.is_vip(answer), f"{name} should be blocked before it is excluded, got {answer}"
 
-        h.config_set(vm, exclusion, h._b64_textarea([excluded]))
+        h.config_set(vm, f"{h.CFG_DNSBL_SETTINGS}/tld_wildcard_exclusion", h._b64_textarea([excluded]))
         h.reload(vm, "update")
         h.flush_unbound_cache(vm)
         for name in (excluded, wide, f"x.{wide}", plain):
@@ -156,6 +161,6 @@ def test_the_tld_exclusion_narrows_an_adblock_rule_with_the_switch_off(
             answer = h.dns_probe_client(client_vm, name, "A")
             assert h.resolves_to(answer, STUB_DNS_A), f"{name} should resolve via the stub, got {answer}"
     finally:
-        h.config_set(vm, exclusion, "")
-        h.set_dnsbl_tld_wildcard(vm, True)
+        for path, state in stored.items():
+            h.config_restore_state(vm, path, state)
         h.reload(vm, "update")
