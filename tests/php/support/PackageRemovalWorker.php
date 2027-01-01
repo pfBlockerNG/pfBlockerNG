@@ -36,7 +36,7 @@ declare(strict_types=1);
  * without it the seed carries none. `stale`: this process's copy of config.xml predates the takeover (the user's Resolver, no snapshot)
  * while config.xml on disk holds the moved Resolver and its snapshot, as when another apply moved it after this process started.
  * `heldLock` (feed | dispatch): another holder keeps that lock of an Update for the whole removal. `geoipSwap`: an Update that was ended
- * left the GeoIP swap unfinished. `badBackup`: a leftover no pass can recover from, so the disable pass is skipped each time. `resolver` (stopped | off): Unbound does not run, though it is enabled | because the user turned it off.
+ * left the GeoIP swap unfinished. `badBackup`: a leftover no pass can recover from, so the disable pass is skipped each time. `resolver` (stopped | broken | off): Unbound does not run, though it is enabled | and does not start | because the user turned it off.
  * `fstat`: the program that answers for fstat(1). `foldersGone`: an earlier step removed pfBlockerNG's folders.
  * `skipOnce`: another save holds pfB-DNS's lock when the disable pass starts, for longer than one pass waits. `maxmind`: a MaxMind key
  * is stored and the GeoIP files are missing.
@@ -133,6 +133,7 @@ function worker_service_down(string $name): void
 /** The hook's progress line. The recovery's announcement is when the save that held the config lock (lockAfterMove) finishes. */
 function update_status($status)
 {
+	$GLOBALS['worker_output'] = ($GLOBALS['worker_output'] ?? '') . $status;
 	if (!empty($GLOBALS['worker_scenario']['skipOnce']) && str_contains((string) $status, 'Removing pfBlockerNG...')) {
 		$GLOBALS['pfb_test_try_lock_busy_for'] = 15;
 	}
@@ -310,6 +311,7 @@ register_shutdown_function(static function () use ($resultFile, &$paths, &$retur
 		'events'    => is_file("{$state}/events.log") ? array_values(array_filter(explode("\n", (string) file_get_contents("{$state}/events.log")))) : [],
 		'lockHeld'  => !empty($GLOBALS['pfb_test_lock_held']),
 		'lockFolder' => is_dir($GLOBALS['pfb']['dbdir']),
+		'output'    => $GLOBALS['worker_output'] ?? '',
 		'notices'   => array_column($GLOBALS['pfb_test_file_notices'] ?? [], 'notice'),
 		'writes'    => $GLOBALS['pfb_test_write_config_calls'] ?? [],
 	], JSON_THROW_ON_ERROR));
@@ -332,7 +334,7 @@ global $pfb, $g;
 $tmp = $GLOBALS['pfb_test_tmp'];
 $g['unbound_chroot_path'] = "{$tmp}/unbound";
 mkdir($g['unbound_chroot_path'], 0777, TRUE);
-// What a stopped removal leaves for the next removal step is read by that step's own process
+// The pid files of this removal, and of a second step of it
 $g['varrun_path'] = "{$state}/run";
 @mkdir($g['varrun_path'], 0777, TRUE);
 $GLOBALS['worker_survivor'] = $scenario['failure'] === 'survivor';
@@ -421,7 +423,7 @@ if (is_file("{$state}/config.json")) {
 		'custom_options'   => base64_encode("do-ip6: no\nserver:\n# pfBlockerNG DNS proxy\nport: 5354\ninterface: 127.0.0.1@5353\n"
 			. "interface: ::1@5353\nproxy-protocol-port: 5353\n# end pfBlockerNG DNS proxy"),
 	];
-	if (($scenario['resolver'] ?? '') === 'stopped') {
+	if (in_array($scenario['resolver'] ?? '', ['stopped', 'broken'], TRUE)) {
 		$GLOBALS['config']['unbound']['enable'] = '';
 	}
 	if (!empty($scenario['observer'])) {
@@ -533,12 +535,12 @@ if (!empty($scenario['badBackup'])) {
 	touch("{$pfb['dbdir']}/blocked");
 }
 
+$GLOBALS['pfb_test_unbound_configure_hook'] = static fn (): bool => ($scenario['resolver'] ?? '') !== 'broken' && touch(WORKER_STATE . '/running.unbound');
 if (isset($scenario['resolver'])) {
 	// unbound.conf is there: pfBlockerNG has the Resolver write one only where it is missing
 	$pfb['dnsbldir'] = "{$state}/unbound";
 	@mkdir($pfb['dnsbldir'], 0777, TRUE);
 	file_put_contents("{$pfb['dnsbldir']}/unbound.conf", "server:\n\tinterface: 127.0.0.1\n");
-	$GLOBALS['pfb_test_unbound_configure_hook'] = static fn (): bool => touch(WORKER_STATE . '/running.unbound');
 }
 if (isset($scenario['fstat'])) {
 	$pfb['fstat'] = $scenario['fstat'];

@@ -50,6 +50,7 @@ _GO = f"{_DIR}/go"  # release the parked hook
 _PASS_OUT = f"{_DIR}/pass.out"
 _PKG_OUT = f"{_DIR}/pkg.out"
 _HOLD_OUT = f"{_DIR}/hold.out"
+_FREE_LOCK = "pkill -fx 'sleep 900'"  # ends the process that is not pfBlockerNG's own and holds a lock
 
 # The parking hook: on an Update it marks itself started and waits for the release file (self-terminating at 1500 s, so
 # an orphan can never wedge the box). In a pass of a package operation it exits at once.
@@ -124,8 +125,10 @@ def _left(vm: SmokeVM) -> dict[str, object]:
         "/usr/local/sbin/unbound-checkconf /var/unbound/unbound.conf 2>&1 | tail -1"
     ).stdout.strip()
     # What pfSense does when a host entry changes: a reload of unbound.conf as it is on disk
-    vm.ssh("/usr/bin/su -m unbound -c '/usr/local/sbin/unbound-control -c /var/unbound/unbound.conf reload'")
-    left["reload"] = vm.ssh("sleep 5; pgrep -x unbound >/dev/null && echo runs || echo dead").stdout.strip()
+    left["reload"] = vm.ssh(
+        "/usr/bin/su -m unbound -c '/usr/local/sbin/unbound-control -c /var/unbound/unbound.conf reload' >/dev/null "
+        "|| { echo refused; exit 0; }; sleep 5; pgrep -x unbound >/dev/null && echo runs || echo dead"
+    ).stdout.strip()
     # pfSense's own full restart of the Resolver, which writes unbound.conf from what config.xml stores now
     vm.ssh("killall -9 unbound; sleep 1; rm -f /var/run/unbound.pid")
     h.php_eval(vm, "require_once('unbound.inc'); services_unbound_configure(); echo 'OK';", timeout=120.0)
@@ -184,6 +187,7 @@ def parked_update(repo_vm: SmokeVM) -> Iterator[tuple[SmokeVM, str]]:
         # Release anything still parked and let both background processes finish, then leave
         # the box as the sibling modules expect (no hook row, no package).
         vm.ssh(f"mkdir -p {_DIR}; touch {_GO}")
+        vm.ssh(_FREE_LOCK)
         with contextlib.suppress(RuntimeError):
             h.wait_until(lambda: _finished(vm, _PASS_OUT) and _finished(vm, _PKG_OUT), timeout=400.0, interval=2.0)
         vm.ssh(f"rm -f {h.HOOK_SCRIPT_DIR}/{_HOOK['script']}; rm -rf {_DIR}")
@@ -248,20 +252,21 @@ def test_a_removal_that_cannot_take_a_lock_stops_and_pfblockerng_still_works(
     vm.ssh(f"touch {_GO}")
     h.wait_until(lambda: _finished(vm, _PASS_OUT), timeout=300.0, interval=1.0)
     _run_in_background(vm, "lockf -k /var/db/pfblockerng/pfb_feed_pass.lock sleep 900", _HOLD_OUT)
-    h.wait_until(lambda: "sleep 900" in vm.ssh("pgrep -fl 'sleep 900' || true").stdout, timeout=30.0, interval=1.0)
+    h.wait_until(lambda: vm.ssh("pgrep -fx 'sleep 900'").returncode == 0, timeout=30.0, interval=1.0)
 
     _run_in_background(vm, f"env ASSUME_ALWAYS_YES=yes pkg delete -y {PKG_NAME}", _PKG_OUT)
     h.wait_until(lambda: "RC=" in h.read_log_file(vm, _PKG_OUT), timeout=400.0, interval=2.0)
     out = h.read_log_file(vm, _PKG_OUT)
     print(out)
-    vm.ssh("pkill -f 'sleep 900'")
+    vm.ssh(_FREE_LOCK)
     assert "pfBlockerNG removal was stopped: another process holds a lock of the pfBlockerNG Update" in out, out
     assert "wait until it has ended. Then remove the package again" in out, out
     assert _TEARDOWN_LINE not in out, out
     if os.environ.get("SMOKE_PFSENSE_VERSION", "").startswith("26.10"):
         # pkg of pfSense 26.10 deletes the files though the removal stopped. The way out: install again, then remove.
         assert pkg_installed_version(vm) is None, "pkg keeps a package whose removal stopped again: this case can go"
-        assert _left(vm) != _NOTHING_LEFT, "given: the stopped removal cleaned nothing up"
+        left = _left(vm)
+        assert left["aliases"] and left["pf"], f"given: the stopped removal left the alias and its rules: {left}"
         pkg_install_from_repo(vm)
     else:
         assert pkg_installed_version(vm) is not None, "the package is still installed"

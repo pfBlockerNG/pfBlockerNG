@@ -15,7 +15,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class PackageRemovalDuringUpdateTest extends TestCase
 {
-	/** The status pkg(8) treats as "stop, leave the package installed". */
+	/** The status pkg(8) treats as "stop, leave the package installed"; that of pfSense 26.10 deletes the files all the same. */
 	private const PKG_ABORT = 3;
 
 	private const CLI = '/usr/local/www/pfblockerng/pfblockerng.php';
@@ -56,7 +56,7 @@ final class PackageRemovalDuringUpdateTest extends TestCase
 
 	private function assertStoppedWithNothingTornDown(array $removal, string $reason): void
 	{
-		$this->assertSame(self::PKG_ABORT, $removal['exit'], 'the hook exits with the one status that makes pkg abandon the removal');
+		$this->assertSame(self::PKG_ABORT, $removal['exit'], 'the hook exits with the status for a stopped removal');
 		$this->assertContains('pfB_Worker_v4', $removal['aliases'], 'the alias is still in config.xml');
 		$this->assertTrue($removal['manifest'], 'the DNSBL manifest is still there');
 		$this->assertContains('pfblockerngipsettings', $removal['sections'], 'and the settings');
@@ -90,6 +90,7 @@ final class PackageRemovalDuringUpdateTest extends TestCase
 
 		$this->assertSame(0, $removal['exit'], 'the removal completes: ' . implode("\n", $removal['notices']));
 		$this->assertSame(['mine'], $removal['aliases'], 'the pfB_ alias is gone from config.xml, the user\'s own is kept');
+		$this->assertDirectoryDoesNotExist("{$this->dir}/state/cc", 'the marker would stop every pass of a later install');
 	}
 
 	/** pfSense 26.10 runs the removal step twice in one `pkg delete`, whatever the first one answers. */
@@ -123,6 +124,12 @@ final class PackageRemovalDuringUpdateTest extends TestCase
 	public function testARemovalThatStopsStartsAnEnabledResolverThatIsNotRunning(): void
 	{
 		$this->assertSame([TRUE, self::PKG_ABORT], $this->resolverStarts(['resolver' => 'stopped', 'heldLock' => 'feed']), 'started');
+	}
+
+	public function testARemovalSaysThatTheResolverCouldNotBeStarted(): void
+	{
+		$this->assertStringContainsString('the DNS Resolver could not be started', implode("\n", $this->removal(['resolver' => 'broken', 'heldLock' => 'feed'])['notices']));
+		$this->assertStringContainsString('The DNS Resolver could not be started', $this->removal(['resolver' => 'broken'])['output']);
 	}
 
 	public function testARemovalStartsNoResolverThatIsOff(): void
@@ -210,13 +217,14 @@ final class PackageRemovalDuringUpdateTest extends TestCase
 	/** The real thing: an Update's PHP process, and a child that starts more on TERM and goes on. */
 	public function testTheRemovalEndsTheUpdateAndAChildThatGoesOnAfterTermWhileNoOtherWritesConfigXml(): void
 	{
-		$child = "trap 'sleep 61 & sleep 61' TERM; while true; do sleep 0.2; done";
+		$late = '61.' . getmypid();	// of this run only
+		$child = "trap 'touch {$this->dir}/term; sleep {$late} & sleep {$late}' TERM; touch {$this->dir}/armed; while true; do sleep 0.2; done";
 		$update = pfb_test_start_process([PHP_BINARY, '-r', 'passthru("exec /bin/sh -c " . escapeshellarg($argv[3]));', '--', self::CLI, 'pfb_trigger', $child]);
 		$other = pfb_test_start_process(['/bin/sleep', '60']);
 		$pid = proc_get_status($update[0])['pid'];
 		$otherPid = proc_get_status($other[0])['pid'];
 		try {
-			for ($i = 0; $i < 100 && count(pfb_update_processes([$pid], pfb_process_table(), getmypid())) < 2; $i++) {
+			for ($i = 0; $i < 100 && !file_exists("{$this->dir}/armed"); $i++) {
 				usleep(50000);
 			}
 			$before = pfb_update_processes([$pid], pfb_process_table(), getmypid());
@@ -239,11 +247,14 @@ final class PackageRemovalDuringUpdateTest extends TestCase
 			foreach ($before as $member => $process) {
 				$this->assertNotSame($process[1], $table[$member][1] ?? NULL, "pid {$member} ended");
 			}
-			$this->assertSame([], preg_grep('/^sleep 61$/', array_column($table, 1)), 'nor does what it started after TERM run on');
+			$this->assertFileExists("{$this->dir}/term", 'TERM came first');
+			$this->assertSame([], preg_grep('/^sleep ' . preg_quote($late) . '$/', array_column($table, 1)), 'nor does what it started after TERM run on');
 			$this->assertTrue(proc_get_status($other[0])['running'], 'a holder that is not pfBlockerNG\'s is left alone');
 			$this->assertSame('config', $GLOBALS['pfb_test_lock_events'][0][1] ?? NULL, 'pfSense\'s own lock for config.xml was asked for');
 			$this->assertArrayNotHasKey('config', $GLOBALS['pfb_test_lock_holders'] ?? [], 'and given back');
 		} finally {
+			// What is left of the Update when an assertion failed: its child never ends by itself
+			array_map(static fn(int $member): bool => posix_kill($member, SIGKILL), array_keys(pfb_update_processes([$pid], pfb_process_table(), getmypid())));
 			posix_kill($otherPid, SIGKILL);
 			posix_kill($pid, SIGKILL);
 			pfb_test_finish_process($other, 10.0);
