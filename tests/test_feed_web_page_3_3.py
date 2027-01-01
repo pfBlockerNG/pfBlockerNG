@@ -68,11 +68,11 @@ def server() -> Iterator[str]:
     httpd.server_close()
 
 
-def download(server: str, body: str, vtype: str) -> dict:
+def download(server: str, body: str, vtype: str, type_: str = "") -> dict:
     Handler.body = body.encode()
     result = subprocess.run(
         ["php", "-d", "display_errors=stderr", str(RUNNER)],
-        input=json.dumps({"url": server, "vtype": vtype}),
+        input=json.dumps({"url": server, "vtype": vtype, "type": type_}),
         check=False,
         capture_output=True,
         text=True,
@@ -146,3 +146,12 @@ def test_a_web_page_that_looks_like_a_list_of_another_kind_is_refused(server: st
 
     assert output["result"] is False
     assert output["list"] == LAST
+    assert REFUSED in output["log"]
+
+
+def test_a_web_page_does_not_replace_the_asn_database(server: str) -> None:
+    output = download(server, WAIT_PAGE, "", "asn")
+
+    assert output["result"] is False
+    assert output["files"] == ["orig"]
+    assert REFUSED in output["log"]

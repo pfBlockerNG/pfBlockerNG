@@ -5,7 +5,7 @@ declare(strict_types=1);
 /*
  * issue #6797 harness: runs the PRODUCTION pfb_download() with the real curl and file(1).
  *
- * stdin: JSON {url, vtype: "" (DNSBL) | "_v4" | "_v6"} -> {result, list, files, log}
+ * stdin: JSON {url, vtype: "" (DNSBL) | "_v4" | "_v6", type: "" (a feed) | "asn"} -> {result, list, files, log}
  * "list" is the feed's list file after the download. It holds "last good list" before it.
  * "files" are the extensions of the feed's files after the download.
  */
@@ -39,13 +39,13 @@ $code .= "\n{$mime_types[0]}";
 preg_match_all('/^function (?:pfb_redact_url_path|pfb_redact_url|pfb_filter|pfb_is_web_page|pfb_download)\(.*?^}/ms', $inc, $functions);
 eval($code . "\n" . implode("\n", $functions[0]));
 
-$pfb += ['log' => '/dev/null', 'script' => '/usr/bin/true', 'curl_defaults' => [CURLOPT_PROXY => ''], 'rfc7231' => [200 => '200 OK']];
+$pfb += ['log' => '/dev/null', 'script' => '/usr/bin/true', 'dbdir' => '/nonexistent', 'curl_defaults' => [CURLOPT_PROXY => ''], 'rfc7231' => [200 => '200 OK']];
 $input = json_decode((string) stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
 $feed = sys_get_temp_dir() . '/pfb_6797_' . getmypid();
 register_shutdown_function(static fn() => array_map('unlink', glob("{$feed}.*") ?: []));
 file_put_contents("{$feed}.orig", 'last good list');
 
-$result = pfb_download($input['url'], $feed, false, 'Feed', 'auto', 1, $input['vtype'], '', '', '', '', '');
+$result = pfb_download($input['url'], $feed, false, "{$feed}.target", 'auto', 1, $input['vtype'], 300, $input['type']);
 echo json_encode([
 	'result' => $result,
 	'list' => file_get_contents("{$feed}.orig"),
