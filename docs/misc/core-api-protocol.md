@@ -1491,7 +1491,8 @@ writable. `go/pfb_core/clientpolicy` holds the rules and works out the policies 
   policies from applying ([PlatformChanged](#platformchanged)). An alias that pfBlockerNG makes (`pfB_*`) is refused.
 - **What a policy decides.** Its fields are named as Baseline's own in `dns` and `policy/dnsbl` where they say the same. A switch is
   `fallthrough` (the default: the policy says nothing of the feature), `on`, or `off`: the feature is off for the client in every later
-  policy and in Baseline too. A list counts only while its switch is on, and a switch that is on needs an entry in its list:
+  policy and in Baseline too. A list counts only while its switch is on, except `tldExclusions`, which also counts
+  while `tldWildcard` is off. A switch that is on needs an entry in its list:
 
   | Field | Type, default |
   |---|---|
