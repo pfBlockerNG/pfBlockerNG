@@ -38,7 +38,6 @@ require_once __DIR__ . '/PageStatementLoader.php';
 #[CoversFunction('pfb_feed_use_errors')]
 #[CoversFunction('pfb_feed_uses')]
 #[CoversFunction('pfb_feeds_faults')]
-#[CoversFunction('pfb_feeds_store')]
 #[CoversFunction('pfb_catalog_frequencies')]
 #[CoversFunction('pfb_feed_use_links')]
 #[CoversFunction('pfb_feed_address_html')]
@@ -486,7 +485,7 @@ final class FeedPagesTest extends TestCase
 		$this->assertSame('Weekly', self::select(self::page('feed_edit', ['type' => 'ipv4', 'id' => self::TYPED]), 'cron')['chosen']);
 	}
 
-	/** Core has the last word on a typed text; an answer that is no verdict leaves it to the page. */
+	/** Core has the last word on a typed text. */
 	public function testCoreRefusesAText(): void
 	{
 		self::store([self::own()], ['A' => [self::use(self::OWN)]]);
@@ -541,7 +540,8 @@ final class FeedPagesTest extends TestCase
 	{
 		self::store([self::own(), self::typed()], ['A' => [self::use(self::OWN, ['state' => 'Disabled'])], 'B' => [self::use(self::OWN)]]);
 		$this->assertSame(['Mine is still in these groups: A, B. Remove it from them first.'], pfb_feed_delete('ipv4', self::OWN));
-		$this->assertSame([], pfb_feed_delete('ipv4', self::TYPED));
+		$this->answers['ValidateSettings'] = ['status' => 0, 'body' => NULL, 'error' => 'down'];
+		$this->assertSame([], pfb_feed_delete('ipv4', self::TYPED), 'a removal has no lines to check');
 		$this->assertSame([self::OWN], array_column(self::stored(), 'id'));
 		$this->assertSame(['This feed does not exist any more.'], pfb_feed_delete('ipv4', self::TYPED));
 	}

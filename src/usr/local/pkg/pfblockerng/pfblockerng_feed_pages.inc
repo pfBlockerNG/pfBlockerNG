@@ -363,12 +363,7 @@ function pfb_feeds_faults(string $gtype, array $feeds, array $groups, array $mor
 	return array_map(static fn(array $r): string => (($r['of']['name'] ?? '') === '' ? '' : "{$r['of']['name']}: ") . $r['text'], pfb_feeds_refusals($gtype, $feeds, $groups, $more));
 }
 
-/** Store the $feeds and $groups of $gtype, after Core's check, in one write of config.xml named $done. @return list<string> why not, as plain texts */
-function pfb_feeds_store(string $gtype, array $feeds, array $groups, string $done): array {
-	return pfb_feeds_faults($gtype, $feeds, $groups) ?: pfb_feeds_write($gtype, $feeds, $groups, $done);
-}
-
-/** pfb_feeds_store() without Core's check. */
+/** Store the $feeds and $groups of $gtype in one write of config.xml named $done; a page asks pfb_feeds_faults() first. @return list<string> why not, as plain texts */
 function pfb_feeds_write(string $gtype, array $feeds, array $groups, string $done): array {
 	config_set_path('installedpackages/' . PFB_FEEDS_SECTIONS[$gtype] . '/config', array_values($feeds));
 	config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS[$gtype] . '/config', array_values($groups));
@@ -443,7 +438,7 @@ function pfb_feed_save(array $post, string $gtype): array {
 	}
 	if ($errors === []) {
 		$feeds[$at] = $feed;
-		$errors = pfb_feeds_store($gtype, $feeds, $groups, "Saved the feed [ {$feed['name']} ]");
+		$errors = pfb_feeds_faults($gtype, $feeds, $groups) ?: pfb_feeds_write($gtype, $feeds, $groups, "Saved the feed [ {$feed['name']} ]");
 	}
 	return ['errors' => $errors, 'id' => $stored['id'], 'feed' => $feed];
 }
@@ -479,7 +474,7 @@ function pfb_feed_delete(string $gtype, string $id): array {
 	if ($uses !== []) {
 		return [pfb_text('feed.error.in_use', ['name' => $name, 'groups' => implode(', ', array_column($uses, 'name'))])];
 	}
-	return pfb_feeds_store($gtype, array_diff_key($feeds, $found), $groups, "Deleted the feed [ {$name} ]");
+	return pfb_feeds_write($gtype, array_diff_key($feeds, $found), $groups, "Deleted the feed [ {$name} ]");
 }
 
 /** The interfaces that a feed can be downloaded through, by their real names. @return array<int|string, string> */
