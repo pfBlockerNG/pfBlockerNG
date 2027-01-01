@@ -1550,6 +1550,8 @@ its Update. An Update's end reads the lists again while they are on, or were on 
 A build that finds the settings changed while it ran is dropped, not served. One that cannot read the Deny folder or a list in it is
 dropped too, once every list was read before (issue #4391): those lists stay, all of them, until an Update, `ReloadSPOA` or a change of the filter
 finds every list readable. Until then, as at Core's start, the lists that could be read are served. A missing folder holds no lists.
+While `ingest.packageDisabled` is true no list answers from `SettingsChanged` on, as with `enabled` off (issue #6815), though the lists'
+files stay. The listener stays too, so HAProxy is told that no list blocks the client.
 
 | Field | Type, default | config.xml (PHP reader `pfb_core_spoa_settings()`) |
 |---|---|---|

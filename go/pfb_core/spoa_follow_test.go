@@ -158,3 +158,32 @@ func TestAnUpdateEndEmptiesListsTheSettingsTurnedOff(t *testing.T) {
 		t.Fatalf("Reload = %+v; want the lists rebuilt off", s)
 	}
 }
+
+// GIVEN SPOA on and a Deny list WHEN pfBlockerNG is switched off THEN HAProxy is told that nothing blocks the list's addresses, as the firewall has
+// no table of it then, also after the Update, which leaves the list's file (#6815). WHEN it is switched on again THEN the list blocks again.
+func TestNoListAnswersHAProxyWhilePfBlockerNGIsOff(t *testing.T) {
+	db := spoaListFiles(t, map[string]string{"deny/Block.Feed_v4.txt": "192.0.2.0/24\n"})
+	b := &csBackend{}
+	with := func(off bool) map[string]map[string]any {
+		return map[string]map[string]any{"spoa": {"enabled": true}, "ingest": {"packageDisabled": off}}
+	}
+	setSettings(b, with(false))
+	eng, _, changed := spoaOver(t, db, b)
+	eng.Reload()
+	for _, step := range []struct {
+		off  bool
+		want string
+	}{{false, "pfB_Block_v4"}, {true, ""}, {false, "pfB_Block_v4"}} {
+		setSettings(b, with(step.off))
+		changed()
+		for _, when := range []string{"the switch", "the Update"} {
+			if got := spoaBlock(t, eng, "192.0.2.1", ""); got != step.want {
+				t.Errorf("after %s (package off: %t) %q blocks the address, want %q", when, step.off, got, step.want)
+			}
+			eng.Reload()
+		}
+		if got := eng.status().Enabled; got == step.off {
+			t.Errorf("the status with the package off %t says enabled %t", step.off, got)
+		}
+	}
+}
