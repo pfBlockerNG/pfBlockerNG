@@ -340,6 +340,11 @@ func TestSharedFeedsContent(t *testing.T) {
 		{"feeds/dnsbl", `, "typed": true, "content": "regex", "text": "ok\na(\n(?=b)"`, "", []string{"feeds[0].text typed_regex", "feeds[0].text typed_regex"}},
 		{"feeds/dnsbl", `, "typed": true, "content": "regex", "text": "a\u200bb"`, "", []string{"feeds[0].text typed_line"}},
 		{"feeds/dnsbl", `, "typed": true, "content": "regex", "text": "ok\n` + long + `"`, `"dns": {"regexCap": true}, `, []string{"feeds[0].text typed_regex_too_long"}},
+		// issue #6787: an Adblock expression between slashes is checked as a line of a list of expressions is
+		{"feeds/dnsbl", `, "typed": true, "text": "example.com\n.example.net\n||example.org^\n@@||ok.example.org^$important\n/^ads[0-9]+\\./\n@@/^ok[0-9]+\\./\n! note\n# note\n"`, "", nil},
+		{"feeds/dnsbl", `, "typed": true, "text": "/^bad(?=x)/\nexample.com\n@@/a(/\n/b(/$important"`, "", []string{"feeds[0].text typed_regex", "feeds[0].text typed_regex", "feeds[0].text typed_regex"}},
+		{"feeds/dnsbl", `, "typed": true, "text": "/` + long + `/"`, `"dns": {"regexCap": true}, `, []string{"feeds[0].text typed_regex_too_long"}},
+		{"feeds/dnsbl", `, "typed": true, "text": "/` + long + `/"`, "", nil},
 		{"feeds/dnsbl", `, "typed": true, "content": "asn", "text": "x"`, "", []string{"feeds[0].content not_allowed"}},
 		{"feeds/dnsbl", `, "content": "tlds"` + aURL, "", []string{"feeds[0].content not_of_a_download"}},
 		{"feeds/ipv4", `, "typed": true, "content": "tlds", "text": "192.0.2.1"`, "", []string{"feeds[0].content unknown_field"}},
@@ -375,6 +380,30 @@ func TestSharedFeedsContentChange(t *testing.T) {
 		}
 		if _, err := st.Save(t.Context(), changes(t, `{"dns": {"regexCap": true}}`)); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+// GIVEN a stored list of domains with an Adblock expression that DNSBL cannot use, of before it was refused (issue #6787) WHEN the list changes THEN
+// that line stands in no save's way, and a new one is refused.
+func TestAnAdblockExpressionOfBeforeStandsInNoSavesWay(t *testing.T) {
+	st := sharedStore(t)
+	long := strings.Repeat("a", 201)
+	if got := saveShared(t, st, "feeds/dnsbl", fmt.Sprintf(`{"feeds": [{"id": %q, "name": "Mine", "typed": true, "text": "/%s/"}]}`, typed, long)); got != nil {
+		t.Fatal(got)
+	}
+	if _, err := st.Save(t.Context(), changes(t, `{"dns": {"regexCap": true}}`)); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		text string
+		want []string
+	}{
+		{`/` + long + `/\nexample.com`, nil},
+		{`/` + long + `/\n/b` + long + `/`, []string{"feeds[0].text typed_regex_too_long"}},
+	} {
+		if got := saveShared(t, st, "feeds/dnsbl", fmt.Sprintf(`{"feeds": [{"id": %q, "name": "Mine", "text": "%s"}]}`, typed, c.text)); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: %v, want %v", c.text, got, c.want)
 		}
 	}
 }

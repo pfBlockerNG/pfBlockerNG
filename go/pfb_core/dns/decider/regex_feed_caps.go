@@ -42,7 +42,7 @@ func regexFeedLoad(rows []string, regexCap bool) (rules, insts int) {
 // and those feeds, in the set's order. The build reads one body per feed name, the last feed's rows: a name with a deny
 // feed is judged on that body once, and every feed of the name loses the body's regex rows. The parse stage refuses
 // such a download, but a staged list can still hold one: staged before the caps, or while the feed permitted, kept since
-// because its download is unchanged or was refused. A permit feed alone is exempt, as at parse. set's own rows are not
+// because its download is unchanged or was refused. A downloaded permit feed alone is exempt, as at parse. set's own rows are not
 // changed.
 func capRegexFeeds(set dnsbl.Set, regexCap bool) (dnsbl.Set, []RegexFeedRefusal) {
 	last := map[string]int{}
@@ -53,7 +53,7 @@ func capRegexFeeds(set dnsbl.Set, regexCap bool) (dnsbl.Set, []RegexFeedRefusal)
 	over := map[string]bool{}
 	judged := map[string]bool{}
 	for _, f := range set.Feeds {
-		if f.Mode == "permit" || judged[f.Name] {
+		if !compilesRegex(f) || judged[f.Name] {
 			continue
 		}
 		judged[f.Name] = true

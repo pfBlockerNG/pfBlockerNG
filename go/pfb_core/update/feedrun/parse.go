@@ -309,16 +309,16 @@ func (r *run) parseDNSBL(content io.ReadSeeker, post feedparse.PostScript) Resul
 	}
 	// The rows are written only when the parse yields one: rows the run does not publish are never in its folder.
 	rows := &lazyFile{path: feedPath(r.files, ".parsed.ndjson")}
-	regex := &regexRowCount{w: rows, measure: l.Denies, capped: r.RegexCap}
+	regex := &regexRowCount{w: rows, measure: l.ServesRegex(), capped: r.RegexCap}
 	parsed, err := feedparse.ParseDNSBLFeed(content, cfg, regex, r.sink())
 	if errors.Join(err, rows.Close()) != nil {
 		return failed("parse", "dnsbl_parse_failed")
 	}
 	// Every query walks every regex rule served, and runs the instructions of those it reaches: a list over a cap of either is refused whole,
-	// never cut to its first rules. Where every group permits with it no regex rule of it is served.
+	// never cut to its first rules. Of a download that every group permits with, no regex rule is served.
 	over := ""
 	switch {
-	case !l.Denies:
+	case !l.ServesRegex():
 	case regex.n > regexrules.REGEX_FEED_MAX_RULES:
 		over = fmt.Sprintf("%d regex rules, over the cap of %d per feed", regex.n, regexrules.REGEX_FEED_MAX_RULES)
 	case regex.insts > regexrules.REGEX_FEED_MAX_INSTS:
@@ -411,8 +411,8 @@ func (s *Stage) input(path string, l *feedset.List, script bool) string {
 	}
 	settings := fmt.Sprintf("%+v", s.ipConfig(l))
 	if l.Kind == "dnsbl" {
-		// Whether a group denies with it, and the length cap, decide which regex rules count toward the caps.
-		settings = fmt.Sprintf("%+v %t %t", s.dnsblConfig(l), l.Denies, l.Denies && s.RegexCap)
+		// Whether the decider compiles its regex rules, and the length cap, decide which regex rules count toward the caps.
+		settings = fmt.Sprintf("%+v %t %t", s.dnsblConfig(l), l.ServesRegex(), l.ServesRegex() && s.RegexCap)
 	}
 	if l.Content != "" { // no other list is parsed again by an upgrade
 		settings = l.Content
@@ -509,7 +509,7 @@ type regexRowCount struct {
 	w        io.Writer
 	partial  []byte // the start of a row a later write ends
 	n, insts int
-	// measure is off for a list that is only permitted with, whose rules the decider never compiles. Past REGEX_FEED_MAX_RULES no rule is
+	// measure is off for a download that is only permitted with, whose rules the decider never compiles. Past REGEX_FEED_MAX_RULES no rule is
 	// measured either: the count refuses the list, and measuring costs a parse.
 	measure bool
 	capped  bool // the opt-in length cap: a rule over it is not served, so it adds no instructions

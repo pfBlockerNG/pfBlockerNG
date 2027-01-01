@@ -88,7 +88,8 @@ over a cap is logged and dropped at build and at Core's load, and the rest loads
 a Custom List: a feed's size is bounded by the download ceiling, and a set too large for the box by the snapshot RAM gate,
 which charges every served rule its compiled program (`Program.Bytes`, after the build's feed `$badfilter` prune) and keeps
 the live set. Every query walks every regex rule served, which costs CPU the RAM gate does not see, so the per-feed stage
-counts a download's regex rules (a permit feed's are allows, never compiled, and are not counted): past 10,000 (`REGEX_FEED_MAX_RULES`) the download is refused whole at the parse, and the
+counts a download's regex rules (those of a downloaded permit feed are never compiled and are not counted; those of a Custom List
+work as allows on Permit, and are counted there too): past 10,000 (`REGEX_FEED_MAX_RULES`) the download is refused whole at the parse, and the
 feed keeps its whole previous version (its rows, side lists and download), or serves nothing without one, with a log line
 and an issue naming the count and the cap; other feeds update as normal. A feed that serves more than 1,000 regex rules or
 50,000 instructions of them is warned of in the Update log and as an issue, and served whole. The largest real feeds

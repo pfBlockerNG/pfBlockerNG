@@ -58,6 +58,9 @@ func reloadRuleCompiled(r rule) bool {
 	return !reduced
 }
 
+// compilesRegex is whether build() compiles the regex rules of f: one that denies, and a Custom List also on Permit, where its rules are allows.
+func compilesRegex(f dnsbl.Feed) bool { return f.Mode != "permit" || f.Provenance == "user" }
+
 // IsRegexRule reports whether a feed's staged row is a regex rule build() compiles when a deny feed lists it: an ABP regex
 // rule, block or allow, that is no $badfilter and that no domain can stand for. The per-feed stage counts a download's
 // regex rules with it against regexrules.REGEX_FEED_MAX_RULES.
@@ -77,7 +80,7 @@ func RegexRulePattern(row string) (string, bool) {
 }
 
 // feedRegexRules is every feed regex rule build() compiles from set, a set capRegexFeeds has capped, in its order: the
-// regex rows of each deny feed's body (the last rows of its name), pruned by the feeds' $badfilter rules, that no domain
+// regex rows of each compilesRegex feed's body (the last rows of its name), pruned by the feeds' $badfilter rules, that no domain
 // can stand for.
 func feedRegexRules(set dnsbl.Set) []rule {
 	bodies := map[string][]string{}
@@ -86,7 +89,7 @@ func feedRegexRules(set dnsbl.Set) []rule {
 	}
 	var rules []rule
 	for _, f := range set.Feeds {
-		if f.Mode == "permit" { // its rows are allows; build() compiles none of them
+		if !compilesRegex(f) {
 			continue
 		}
 		provenance := RULE_PROV_FEED

@@ -66,8 +66,11 @@ type List struct {
 	BindAddress, BindAddressV6 netip.Addr // the source addresses of the transfer; the zero value is none
 	PreScript, PostScript      string     // file names
 
-	Denies bool // a group uses it to deny, so the caps on regex rules hold
+	Denies bool // a group uses it to deny
 }
+
+// ServesRegex reports whether the decider compiles the regex rules of l, so that the caps on them hold: of a download only where it denies.
+func (l *List) ServesRegex() bool { return l.Denies || l.Origin == Typed }
 
 // Keeps reports whether l is not downloaded again once it has a copy.
 func (l *List) Keeps() bool { return l.Never || l.State == "hold" }

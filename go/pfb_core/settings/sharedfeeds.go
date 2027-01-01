@@ -13,6 +13,7 @@ import (
 	"go4.org/netipx"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/customsource"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/regexrules"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/reason"
@@ -270,9 +271,11 @@ func checkTypedText(before, after map[string]map[string]any) []FieldError {
 				continue
 			}
 			held := map[string]bool{} // the patterns of before: one stands in no save's way, also with another description
-			if content == "regex" && same {
-				for _, l := range customsource.Read(was["text"].(string), content) {
-					held[regexPattern(l.Value)] = true
+			if old, _ := was["text"].(string); same {
+				for _, l := range customsource.Read(old, content) {
+					if pattern, ok := regexPattern(l.Value, content); ok {
+						held[pattern] = true
+					}
 				}
 			}
 			refused := 0
@@ -286,8 +289,8 @@ func checkTypedText(before, after map[string]map[string]any) []FieldError {
 				case customsource.Invalid:
 				default:
 					why = nil
-					if content == "regex" && !held[regexPattern(l.Value)] {
-						why = typedRegexRefusal(l, after["dns"]["regexCap"] == true)
+					if pattern, ok := regexPattern(l.Value, content); ok && !held[pattern] {
+						why = typedRegexRefusal(l.Number, pattern, after["dns"]["regexCap"] == true)
 					}
 				}
 				if unchanged {
@@ -312,21 +315,27 @@ func checkTypedText(before, after map[string]map[string]any) []FieldError {
 	return errs
 }
 
-// regexPattern is a regular expression without its description, which follows a #.
-func regexPattern(line string) string {
-	pattern, _ := regexrules.SplitRegexLine(line)
-	return strings.TrimSpace(pattern)
+// regexPattern is the regular expression of a line of the content given: in a list of them, without its description, which follows a #; in a list
+// of domains, that of an Adblock rule between slashes (issue #6787). ok is false for a line that has none.
+func regexPattern(line, content string) (pattern string, ok bool) {
+	switch content {
+	case "regex":
+		pattern, _ = regexrules.SplitRegexLine(line)
+		return strings.TrimSpace(pattern), true
+	case "dnsbl":
+		return decider.RegexRulePattern(line)
+	}
+	return "", false
 }
 
-// typedRegexRefusal is why the decider does not serve a line of a text, with or without the 200-character limit, or nil.
-func typedRegexRefusal(l customsource.Line, capped bool) *reason.Reason {
-	pattern := regexPattern(l.Value)
+// typedRegexRefusal is why the decider does not serve the pattern of a line of a text, with or without the 200-character limit, or nil.
+func typedRegexRefusal(line int, pattern string, capped bool) *reason.Reason {
 	_, err := regexrules.Compile(pattern, capped)
 	switch {
 	case err == nil:
 		return nil
 	case capped && utf8.RuneCountInString(pattern) > regexrules.REGEX_STATIC_LEN_CAP:
-		return typedRegexTooLong.With(l.Number, regexrules.REGEX_STATIC_LEN_CAP)
+		return typedRegexTooLong.With(line, regexrules.REGEX_STATIC_LEN_CAP)
 	}
-	return typedRegex.With(l.Number, err.Error())
+	return typedRegex.With(line, err.Error())
 }
