@@ -36,3 +36,6 @@ paths:
   .github/workflows/ui-tests.yml:
     ignore:
       - 'unexpected key "queue" for "concurrency" section'
+  .github/workflows/release-line-smoke.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'

@@ -50,6 +50,7 @@ def test_actionlint_exceptions_are_narrowly_scoped_to_exact_workflows() -> None:
             ".github/workflows/ci-image.yml": {"ignore": [queue_error]},
             ".github/workflows/smoke.yml": {"ignore": [queue_error]},
             ".github/workflows/ui-tests.yml": {"ignore": [queue_error]},
+            ".github/workflows/release-line-smoke.yml": {"ignore": [queue_error]},
         }
     }
 
