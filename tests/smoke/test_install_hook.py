@@ -21,7 +21,10 @@ from pathlib import Path
 
 import pytest
 
+from . import helpers
 from .conftest import SmokeVM
+from .ui.credgate import admin_password_decision
+from .ui.webui import WebUI
 
 pytestmark = pytest.mark.repo
 
@@ -53,7 +56,6 @@ require_once "config.inc";
 $v = config_get_path("installedpackages/pfblockerngipsettings/config/0/suppression", "__ABSENT__");
 echo "SUPPRESSION=" . (is_scalar($v) ? (string)$v : "__NONSCALAR__") . "\n";
 require_once "/usr/local/pkg/pfblockerng/pfblockerng.inc";
-echo "WIZARD_AFTER_INSTALL=" . (pfb_wizard_settings_stored() ? "configured" : "fresh") . "\n";
 '
 # issue #4064: what a pfSense upgrade leaves when it skips our install step is the previous version's registration and
 # service scripts. The resync pfSense runs at boot must bring both up to the installed version.
@@ -86,8 +88,6 @@ for _ in $(seq 30); do
 done
 php -f /tmp/pfb-rerun.php "$SHORT" show
 if [ -x "$RC" ] && grep -q pfb-outpost "$RC"; then echo "RERUN_RC=installed"; else echo "RERUN_RC=previous"; fi
-# Leave the VM clean for the repo-install module (which expects the pkg ABSENT).
-env ASSUME_ALWAYS_YES=yes pkg delete -y "$NAME" >/dev/null 2>&1 || true
 """
 
 
@@ -130,42 +130,72 @@ def test_install_hook_succeeds(smoke_vm: SmokeVM) -> None:
     vm = smoke_vm
     _scp_to_guest(vm, Path(pkg), _REMOTE_PKG)
 
-    r = subprocess.run(
-        vm.ssh_argv("/bin/sh"),
-        input=_HOOK_SH,
-        capture_output=True,
-        text=True,
-        timeout=540,
-        check=False,
-    )
-    out = r.stdout
-    subprocess.run(
-        vm.ssh_argv("/usr/bin/tee", "/var/log/pfb_install_hook_verify.txt"),
-        input=out,
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
-    print("\n\n##### ADR-18 INSTALL-HOOK VERIFY #####\n" + out + "\n#####\n")
+    try:
+        r = subprocess.run(
+            vm.ssh_argv("/bin/sh"),
+            input=_HOOK_SH,
+            capture_output=True,
+            text=True,
+            timeout=540,
+            check=False,
+        )
+        out = r.stdout
+        subprocess.run(
+            vm.ssh_argv("/usr/bin/tee", "/var/log/pfb_install_hook_verify.txt"),
+            input=out,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        print("\n\n##### ADR-18 INSTALL-HOOK VERIFY #####\n" + out + "\n#####\n")
 
-    assert "NAME=pfSense-pkg-pfBlockerNG" in out, f"branch .pkg not queryable on the VM:\n{out}"
-    aborted = [p for p in _ABORT_PHRASES if p in out]
-    assert not aborted, (
-        f"rc.packages install hook ABORTED ({aborted}) — the full-name info.xml regression "
-        f"is NOT fixed (get_package_id looks up the prefix-stripped name):\n{out}"
-    )
-    ran = [p for p in _SUCCESS_PHRASES if p in out]
-    assert ran, f"the install hook did not run the full pfBlockerNG setup:\n{out}"
-    supp_lines = [line for line in out.splitlines() if line.startswith("SUPPRESSION=")]
-    assert supp_lines, f"fresh-install suppression probe missing:\n{out}"
-    supp = supp_lines[-1].split("=", 1)[1]
-    # Absence (__ABSENT__) is the intended pass: the General->IP copy did not
-    # fire. The registry may later write the registered default ('on'); an
-    # empty string is the planted-blank bug.
-    assert supp != "", (
-        f"fresh install planted ip/suppression as empty (General->IP copy fired on schedule-seeded General):\n{out}"
-    )
-    assert "WIZARD_AFTER_INSTALL=fresh" in out, f"the wizard treats installer defaults as existing settings:\n{out}"
-    assert "RERUN_VERSION=installed" in out, f"the resync did not run a skipped install step:\n{out}"
-    assert "RERUN_RC=installed" in out, f"a skipped install step left the previous service script:\n{out}"
+        assert "NAME=pfSense-pkg-pfBlockerNG" in out, f"branch .pkg not queryable on the VM:\n{out}"
+        aborted = [p for p in _ABORT_PHRASES if p in out]
+        assert not aborted, (
+            f"rc.packages install hook ABORTED ({aborted}) — the full-name info.xml regression "
+            f"is NOT fixed (get_package_id looks up the prefix-stripped name):\n{out}"
+        )
+        ran = [p for p in _SUCCESS_PHRASES if p in out]
+        assert ran, f"the install hook did not run the full pfBlockerNG setup:\n{out}"
+        supp_lines = [line for line in out.splitlines() if line.startswith("SUPPRESSION=")]
+        assert supp_lines, f"fresh-install suppression probe missing:\n{out}"
+        supp = supp_lines[-1].split("=", 1)[1]
+        # Absence (__ABSENT__) is the intended pass: the General->IP copy did not
+        # fire. The registry may later write the registered default ('on'); an
+        # empty string is the planted-blank bug.
+        assert supp != "", (
+            f"fresh install planted ip/suppression as empty (General->IP copy fired on schedule-seeded General):\n{out}"
+        )
+        assert "RERUN_VERSION=installed" in out, f"the resync did not run a skipped install step:\n{out}"
+        assert "RERUN_RC=installed" in out, f"a skipped install step left the previous service script:\n{out}"
+
+        action, credential = admin_password_decision(os.environ)
+        if action == "fail":
+            pytest.fail(credential)
+        scheme = helpers.config_get(vm, "system/webgui/protocol").strip().lower() or "http"
+        client = WebUI(
+            host=vm.host,
+            port=vm.web_port,
+            username=os.environ.get("SMOKE_ADMIN_USER") or "admin",
+            password=credential,
+            scheme=scheme,
+            verify=scheme != "https",
+        )
+        client.login()
+        general = "/pfblockerng/pfblockerng_general.php"
+        response = client.get(general, allow_redirects=False)
+        assert response.status_code in (302, 303)
+        assert "/wizard.php?xml=pfblockerng_wizard.xml" in response.headers.get("Location", "")
+
+        schedule = "installedpackages/pfblockerng/config/0/pfb_schedule_hour"
+        old_hour = helpers.config_get(vm, schedule)
+        new_hour = "4" if old_hour != "4" else "5"
+        response = client.post(f"{general}?wizard=skip", {"pfb_schedule_hour": new_hour}, timeout=90.0)
+        assert response.status_code == 200
+        assert helpers.config_get(vm, schedule) == new_hour, "the schedule-only save did not persist"
+        assert client.get(general, allow_redirects=False).status_code == 200, "the wizard reopened after Save"
+    finally:
+        name = vm.ssh("pkg", "query", "-F", _REMOTE_PKG, "%n").stdout.strip()
+        if name.startswith("pfSense-pkg-pfBlockerNG"):
+            vm.ssh("env", "ASSUME_ALWAYS_YES=yes", "pkg", "delete", "-y", name, timeout=90.0)

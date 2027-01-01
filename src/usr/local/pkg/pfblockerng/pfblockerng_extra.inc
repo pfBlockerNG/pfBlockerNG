@@ -3382,6 +3382,12 @@ function pfb_wizard_settings_stored(): bool {
 	return FALSE;
 }
 
+/** Stage the existing wizard auto-launch flag for the caller's validated settings write. */
+function pfb_wizard_disable_autolaunch(): void {
+	// Foreign key: pfb_wizard_skip is outside the General settings section.
+	config_set_path('installedpackages/pfblockerng/pfb_wizard_skip', 'on');
+}
+
 function pfb_settings_family_save(string $family): bool
 {
 	if (!isset(PFB_SETTINGS_FAMILY_RANK[$family])) {

@@ -148,8 +148,7 @@ function pfb_wizard_persist_disable(?string $action): bool {
 		return TRUE;
 	}
 	config_del_path('pfblockerng_wizard');
-	// foreign key — out of ADR-29 gateway scope (pfb_wizard_skip is not a /config/0 scalar)
-	config_set_path('installedpackages/pfblockerng/pfb_wizard_skip', 'on');
+	pfb_wizard_disable_autolaunch();
 	// issue #5330: a write config.xml did not take is no disable: the copy goes back, and the caller skips for this session
 	return !pfb_dns_config_write_failed(write_config('[pfBlockerNG] Disable setup wizard auto-launch'));
 }
