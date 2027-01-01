@@ -27,7 +27,7 @@ Describe 'fetch-legacy-pkg.sh (issue #3710)'
     FIXTURE_SCRIPT="${WORK}/fetch-legacy-pkg.sh"
     cp "$SCRIPT" "$FIXTURE_SCRIPT"
     for _leg in $LEGS; do
-      seed_asset 3.3.13 "$_leg"
+      seed_asset 3.3.13 "$_leg" || return 1
     done
   }
 
@@ -37,6 +37,7 @@ Describe 'fetch-legacy-pkg.sh (issue #3710)'
     _sha="$(sha_of "$_fixture_file")"
     sed "s/^\\( *${2}) printf '%s\\\\n' '\\)[0-9a-f]*\\('.*\\)$/\\1${_sha}\\2/" \
       "$FIXTURE_SCRIPT" > "${FIXTURE_SCRIPT}.new" && mv "${FIXTURE_SCRIPT}.new" "$FIXTURE_SCRIPT"
+    grep -q "'${_sha}'" "$FIXTURE_SCRIPT"
   }
   teardown() { rm -rf "$WORK"; }
 
@@ -56,7 +57,7 @@ Describe 'fetch-legacy-pkg.sh (issue #3710)'
     The contents of file "$(asset CE-2.8)" should equal 'fixture bytes of CE-2.8'
   End
 
-  It 'maps every edition and pfSense version to its own asset'
+  It 'maps every edition and pfSense version before 26.10 to its own asset'
     check_legs() {
       for _case in 'pfsense-ce:2.8=CE-2.8' 'pfsense-ce:2.9=CE-2.9' 'pfsense-plus:25.11=Plus-25.11' \
         'pfsense-plus:26.03=Plus-26.03' 'pfsense-plus:26.07=Plus-26.07'; do

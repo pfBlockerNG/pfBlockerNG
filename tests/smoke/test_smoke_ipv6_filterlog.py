@@ -21,7 +21,7 @@ DESELECTED from the default ``python -m pytest`` (smoke-only). Run via::
     python -m pytest tests/smoke/test_smoke_ipv6_filterlog.py -m smoke --override-ini="addopts="
 
 Needs the booted ``smoke_vm`` + ``client_vm`` (civm) fixtures and the branch ``.pkg``
-(``SMOKE_PKG``); without these the cases skip cleanly.
+(``SMOKE_PKG``); without these the cases skip cleanly. The Alerts case logs in and needs ``SMOKE_ADMIN_PASSWORD``.
 """
 
 from __future__ import annotations
@@ -31,6 +31,7 @@ import ipaddress
 import os
 import subprocess
 import time
+from collections.abc import Iterator
 
 import pytest
 
@@ -78,12 +79,14 @@ def v6_deny_list(smoke_vm: SmokeVM) -> h.IpCase:
 
 
 @pytest.fixture(autouse=True)
-def _empty_ip_block_log(v6_deny_list: h.IpCase, smoke_vm: SmokeVM) -> None:
-    """Every test starts from an empty ip_block.log, so no victim row survives from a sibling."""
+def _empty_ip_block_log(v6_deny_list: h.IpCase, smoke_vm: SmokeVM) -> Iterator[None]:
+    """Every test starts from an empty ip_block.log and leaves one, so no victim row reaches another test."""
     res = smoke_vm.ssh(f": > {h.IP_BLOCK_LOG}", timeout=30)
     assert res.returncode == 0, f"ip_block.log reset: expected rc 0, got rc={res.returncode} {res.stderr!r}"
     left = h.read_log_file(smoke_vm, h.IP_BLOCK_LOG)
     assert left == "", f"ip_block.log reset did not take: expected empty, got {left[-400:]!r}"
+    yield
+    smoke_vm.ssh(f": > {h.IP_BLOCK_LOG}", timeout=30)
 
 
 def _victim_rows(vm: SmokeVM) -> list[list[str]]:
@@ -213,6 +216,7 @@ def gui(smoke_vm: SmokeVM) -> WebUI:
     return client
 
 
+@pytest.mark.timeout(120)
 def test_alerts_page_names_the_list_of_an_address_in_a_listed_network(
     smoke_vm: SmokeVM, v6_deny_list: h.IpCase, gui: WebUI
 ) -> None:
@@ -277,6 +281,7 @@ def test_update_goes_on_after_a_failed_feed_whose_host_is_in_a_listed_network(
     )
     assert later.alias not in h.pfctl_tables(vm), f"{later.alias} is loaded before the Update"
     h.inject_ip_lists(vm, [v6_deny_list, failed, later])
+    _enable_ip_floating_logged_rule(vm)  # inject_ip_lists() moved the rules from LAN to WAN
     _set_victim_blackhole(vm, present=True)
     try:
         h.reload(vm, "update")  # raises, with the PHP error in its message, when the Update dies

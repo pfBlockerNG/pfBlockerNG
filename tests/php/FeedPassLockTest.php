@@ -527,16 +527,16 @@ final class FeedPassLockTest extends TestCase
 	public static function updateLocks(): array
 	{
 		return [
-			'feed pass, first Update' => ['pfb_feed_pass_acquire', 'pfb_feed_pass.lock', FALSE],
+			'feed pass, no lock file yet' => ['pfb_feed_pass_acquire', 'pfb_feed_pass.lock', FALSE],
 			'feed pass, the lock file exists' => ['pfb_feed_pass_acquire', 'pfb_feed_pass.lock', TRUE],
-			'scheduler dispatcher, first Update' => ['pfb_schedule_dispatch_begin', 'pfb_schedule_dispatch.lock', FALSE],
+			'scheduler dispatcher, no lock file yet' => ['pfb_schedule_dispatch_begin', 'pfb_schedule_dispatch.lock', FALSE],
 			'scheduler dispatcher, the lock file exists' => ['pfb_schedule_dispatch_begin', 'pfb_schedule_dispatch.lock', TRUE],
 		];
 	}
 
 	/**
 	 * issue #6746: an Update starts Unbound while it holds its locks. Killed after that, it must not leave them held by Unbound, or every
-	 * later Update is skipped. pfb_lock_open() creates the file on the first Update only; after that it opens the existing one.
+	 * later Update is skipped. pfb_lock_open() creates the file when it is missing, and opens it otherwise.
 	 */
 	#[DataProvider('updateLocks')]
 	public function testAKilledUpdateLeavesNoLockToAProgramItStarted(string $acquire, string $lock, bool $exists): void

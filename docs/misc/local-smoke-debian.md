@@ -271,7 +271,7 @@ for every node it touches; it restores the branch build on both nodes before and
 installs the **shipped v3.3.13** `.pkg` too, to prove the 3.2 -> 4.x -> 3.3.13 settings round trip on a single VM
 (#3710). `smoke-on-box.sh` fetches it right after the previous-devel package and exports it as `SMOKE_LEGACY_PKG`;
 `smoke-single.yml` does the same in CI for the `smoke` marker. Those are the exact bytes of the public GitHub Release
-asset for the leg's edition and pfSense version (`pfSense-pkg-pfBlockerNG-3.3.13-<CE|Plus>-<major.minor>.pkg`),
+asset for the leg's edition and pfSense version (`pfSense-pkg-pfBlockerNG-3.3.13-<CE|Plus>-<major.minor>.pkg`, on 26.10 `pfSense-pkg-pfBlockerNG-3.3.16-pfSense-26.10.pkg`),
 downloaded and checked against a sha256 pinned in one place, `scripts/fetch-legacy-pkg.sh`; nothing is rebuilt. The log
 carries `fetch-legacy-pkg: tag=<t> leg=<L> pkg=<file> sha256=<h>`. A failed or timed-out download and a hash mismatch each
 stop the run before pytest. A leg the release shipped no package for (the script exits 3) does not: the run carries on

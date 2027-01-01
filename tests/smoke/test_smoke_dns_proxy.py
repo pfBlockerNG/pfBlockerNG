@@ -129,7 +129,7 @@ from .test_repo_install import (
 
 pytestmark = [pytest.mark.smoke, pytest.mark.timeout(180)]
 REMOVED_TWICE = pytest.mark.skipif(
-    os.environ.get("SMOKE_PFSENSE_VERSION") == "26.10",
+    os.environ.get("SMOKE_PFSENSE_VERSION", "").startswith("26.10"),
     reason="pfSense 26.10 runs a package's removal step twice; not fixed for the experimental pfB-DNS on 4.0 (#6778)",
 )
 
