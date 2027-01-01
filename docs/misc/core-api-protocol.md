@@ -687,7 +687,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `below_minimum` | `min` (number) | `must be at least {min}` |
 | `bootstrap_timeout` | `host` (string) | `the check timed out before the bootstrap servers resolved {host}` |
 | `bootstrap_unresolved` | `host` (string) | `the bootstrap servers did not resolve {host}` |
-| `bypass_all_alone` | | `Bypass All permits every domain: the policy can hold nothing else that decides` |
+| `bypass_all_alone` | | `a policy with Bypass All can hold nothing else that decides` |
 | `catalog_not_waiting` | `version` (string) | `the feeds catalog {version} does not wait to be accepted` |
 | `continents_incomplete` | `count` (number) | `must hold each of the {count} continents once` |
 | `core_busy` | | `Core is still finishing a change of its own, such as the end of a temporary unlock` |

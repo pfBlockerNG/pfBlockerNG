@@ -384,8 +384,8 @@ func (h *pfbDNS) configure(generation uint64) *compiledClients {
 }
 
 // protect has the pinholes protect h.protects, with the mode that each client has now (#5744): that of its first Group Policy that sets one, else
-// h.mode. The clients that are off are exempt, and so are those that a Group Policy with Bypass all, a temporary bypass or the bypass list
-// applies to: they are not held to pfB-DNS's answers either. While pfB-DNS does not serve, what it decided by last stays in force, with the bypass
+// h.mode. The clients that are off are exempt, which a Group Policy with Bypass All counts as, and so are those of a temporary bypass or the
+// bypass list: they are not held to pfB-DNS's answers either. While pfB-DNS does not serve, what it decided by last stays in force, with the bypass
 // list as it is by then.
 // Until it first serves in this run, or cannot start, the firewall keeps what the run before told it.
 func (h *pfbDNS) protect() {

@@ -312,8 +312,8 @@ type DNSBLStatus struct {
 // ErrNoModule is a decider booted without the DNSBL module: it has no DNSBL to report or control.
 var ErrNoModule = errors.New("pfB-DNS serves without the DNSBL module")
 
-// Bypass is who the live generation permits every domain (#5744): the clients that one of Policies applies to, by the Group Policies in
-// Clients (Policies.Clients), and those in List.
+// Bypass is who a bypass of the live generation applies to (#5744): the clients of one of Policies, which have Bypass All, by the Group Policies
+// in Clients (Policies.Clients), and those in List. A policy before the one with Bypass All still decides.
 type Bypass struct {
 	Clients  []byte
 	Policies []string
