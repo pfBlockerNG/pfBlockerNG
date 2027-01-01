@@ -72,7 +72,7 @@ function loadPage() {
 	// In a browser `domain` and `table` resolve to the form inputs of the same id (truthy elements).
 	const context = vm.createContext({
 		$, domain: {}, table: {},
-		window: { stop: () => stops.push(true) },
+		stop_refresh: () => stops.push(true),
 		confirm: () => true,
 		prompt: () => '',
 		select_whitelist: (mode, list) => selectWhitelist.push({ mode, list: Array.from(list) }),
@@ -211,8 +211,8 @@ for (const kind of ['DNSBL', 'DNSBL_CNAME', 'Python']) {
 	});
 }
 
-// Issue #6743: the browser keeps a reload that it has scheduled when its tag is removed; only window.stop() cancels it.
-test('opening a dialog stops the automatic refresh that the browser has scheduled', () => {
+// Issue #6743: the page would load itself again and close the dialog.
+test('opening a dialog stops the automatic refresh', () => {
 	const page = loadPage();
 	page.click(TLD_ICON);
 	assert.equal(page.stops.length, 1);

@@ -49,6 +49,8 @@ function loadPage() {
 			css() { return el; },
 			find() { return el; },
 			addClass() { return el; },
+			removeClass() { return el; },
+			attr() { return el; },
 			remove() { return el; },
 			submit() { submits.push(Object.assign({}, vals)); return el; },
 		};
@@ -61,7 +63,7 @@ function loadPage() {
 	const context = vm.createContext({
 		$,
 		domain: {}, table: {}, ip: {},
-		window: { stop() {} },	// a dialog stops the scheduled refresh (issue #6743)
+		window: {}, clearTimeout() {},	// a dialog stops the refresh (issue #6743)
 		events: { push: (fn) => ready.push(fn) },
 		document: { querySelectorAll: () => [], addEventListener: () => {} },
 		confirm: () => true,
