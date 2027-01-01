@@ -198,12 +198,16 @@ func parseIPLine(rawLine string, cfg IPConfig) ipParsed {
 			}
 		}
 		if !parseError {
-			addr, ok, msgs := sanitizeIPv4(line, cfg.Custom, cfg.FloorV4, cfg.ReservedFilter)
-			res.messages = append(res.messages, msgs...)
-			if ok && !phpEmpty(addr) && validateIPv4(addr) {
-				res.entries = append(res.entries, addr)
-				res.line = line
-				return res
+			// A second slash in a later column is not part of the network. The pattern parser reads both columns.
+			columnEnd := strcspnLen(line, "\t,;|\"'")
+			if !strings.Contains(line[:columnEnd], "/") || !strings.Contains(line[columnEnd:], "/") {
+				addr, ok, msgs := sanitizeIPv4(line, cfg.Custom, cfg.FloorV4, cfg.ReservedFilter)
+				res.messages = append(res.messages, msgs...)
+				if ok && !phpEmpty(addr) && validateIPv4(addr) {
+					res.entries = append(res.entries, addr)
+					res.line = line
+					return res
+				}
 			}
 			parseError = true
 		}
