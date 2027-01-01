@@ -130,6 +130,11 @@ func TestARuleWithAnAsteriskThatCannotBeUsedIsCounted(t *testing.T) {
 	}
 }
 
+// GIVEN an exception for one name and the same one for the names below too WHEN a feed has both THEN both hold, whichever comes first.
+func TestAnExactExceptionWithAnAsteriskHidesNoWiderOne(t *testing.T) {
+	expectAsked(t, "both", baseline("||example^", "@@|ok*.example^|", "@@||ok*.example^").open(t), map[string]string{"ok1.example": real, "a.ok1.example": real})
+}
+
 // GIVEN two of the same rule in one feed WHEN the stronger comes second THEN the name has the stronger one.
 func TestTheStrongerOfTwoEqualRulesWithAnAsteriskHolds(t *testing.T) {
 	for _, rows := range [][]string{{"||ads*.example^", "||ads*.example^$important"}, {"||ads*.example^$important", "||ads*.example^"}} {

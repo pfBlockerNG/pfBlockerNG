@@ -212,7 +212,7 @@ func dnsblCompileRegexRules(regexRules []regexRule, staticCap bool) (*regexDB, i
 	kind := ""
 	for _, rule := range regexRules {
 		if rule.mask != nil { // named by its text, and reported as a name of its group is
-			name := orDefault(rule.feed, "DNSBL") + "#" + strings.TrimLeft(rule.pattern, "|")
+			name := orDefault(rule.feed, "DNSBL") + "#" + strings.TrimPrefix(rule.pattern, "||")
 			if held, ok := db.get(name); !ok || held.band < rule.band {
 				db.set(name, &regexEntry{mask: rule.mask, important: rule.important, band: rule.band, groupOwner: rule.group, groupOrigin: "custom",
 					log: orDefault(rule.log, "0")})

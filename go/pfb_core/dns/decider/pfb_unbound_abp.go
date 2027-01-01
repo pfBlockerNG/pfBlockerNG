@@ -51,8 +51,8 @@ const DNSBL_LABEL_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789-_"
 
 // ruleSignature is Python's (key_or_pattern, tuple(sorted DNS options)). Go cannot compare a tuple holding a slice, so
 // dnsOpts is the option names joined by ",": only "important" and the "<subdomains>" and "<exact>" markers can occur in
-// it, so the join is injective. A regex key is written "/pattern/", that of a mask alone has an asterisk, and a '.domain^' or '@@|domain^|' rule carries its
-// marker, so none of these shares a signature with another or with an anchor (issues #4284, #4286, #6586); reconcile()
+// it, so the join is injective. A regex key is written "/pattern/", that of a mask alone has an
+// asterisk, and a '.domain^' or '@@|domain^|' rule carries its marker, so none of these shares a signature with another or with an anchor (issues #4284, #4286, #6586); reconcile()
 // also matches on the rule's kind.
 type ruleSignature struct {
 	keyOrPattern string
