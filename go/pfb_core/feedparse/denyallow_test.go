@@ -107,3 +107,16 @@ func TestDenyAllowMalformedRuleDoesNotSelectAdblock(t *testing.T) {
 		t.Fatalf("plain feed became Adblock: %t, %v", abp, err)
 	}
 }
+
+func TestDenyAllowOptionTextOutsideOptionsKeepsDownloadRows(t *testing.T) {
+	cfg := feedparse.DNSBLConfig{ABPFeed: true, ICANN: feedparse.AnyTLD, ValidateConditional: decider.ValidConditionalFeedRule}
+	cases := map[string]string{
+		"example.org # $denyallow=":          "example.org",
+		"/ads|/$denyallow=skip.example.org/": "/ads|/$denyallow=skip.example.org/",
+	}
+	for line, want := range cases {
+		if rows := rowsOf(line, cfg); len(rows) != 1 || rows[0] != want {
+			t.Errorf("%q staged %q, want %q", line, rows, want)
+		}
+	}
+}

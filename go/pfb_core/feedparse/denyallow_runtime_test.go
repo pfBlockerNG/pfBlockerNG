@@ -53,6 +53,12 @@ func TestDenyAllowConditionalRules(t *testing.T) {
 			passed:  "www.example.org child.example.org",
 		},
 		{
+			name:    "regex exception includes optional www",
+			rules:   []string{"||example.org^", `@@/^(www\.)?example\.org$/$denyallow=skip.example.org`},
+			blocked: "skip.example.org child.example.org",
+			passed:  "example.org www.example.org",
+		},
+		{
 			name:    "exclusion leaves a separate block",
 			rules:   []string{"||example.org^$denyallow=skip.example.org", "||force.skip.example.org^"},
 			blocked: "example.org x.example.org force.skip.example.org notskip.example.org",

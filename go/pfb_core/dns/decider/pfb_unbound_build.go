@@ -809,6 +809,9 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 			if len(r.denyAllow) > 0 {
 				importantRules = true
 				anchor := "|=" + a.domain
+				if r.target == RULE_TARGET_REGEX && strings.HasPrefix(pysem.Lower(r.keyOrPattern), "^"+DNSBL_RX_WWW_OPT) {
+					anchor = "|" + a.domain
+				}
 				if a.wildcard {
 					anchor = "||" + a.domain
 					if r.subdomainsOnly {

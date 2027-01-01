@@ -12,12 +12,18 @@ var exclusionDomain = regexp.MustCompile(`\A(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-
 func Options(line string) string {
 	line = strings.TrimPrefix(line, "@@")
 	if strings.HasPrefix(line, "/") {
+		if strings.HasSuffix(line, "/") {
+			return ""
+		}
 		if at := strings.LastIndex(line, "/$"); at > 0 {
 			return line[at+2:]
 		}
 		return ""
 	}
-	_, options, _ := strings.Cut(line, "$")
+	anchor, options, _ := strings.Cut(line, "$")
+	if strings.Contains(anchor, "#") {
+		return ""
+	}
 	return options
 }
 
