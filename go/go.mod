@@ -3,6 +3,7 @@ module github.com/pfBlockerNG/pfBlockerNG/go
 go 1.27.5
 
 require (
+	github.com/blevesearch/vellum v1.2.1
 	github.com/gaissmai/bart v0.32.2
 	github.com/google/nftables v0.3.1-0.20261118114458-97a5c85e1ae2
 	github.com/maypok86/otter/v2 v2.4.0
@@ -20,6 +21,8 @@ require (
 )
 
 require (
+	github.com/bits-and-blooms/bitset v1.24.2 // indirect
+	github.com/blevesearch/mmap-go v1.2.0 // indirect
 	github.com/google/go-cmp v0.7.0 // indirect
 	github.com/mdlayher/socket v0.8.0 // indirect
 	github.com/ncruces/go-sqlite3-wasm/v6 v6.9.35500 // indirect
