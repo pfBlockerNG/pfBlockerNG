@@ -19159,8 +19159,8 @@ function pfb_unbound_py_resident_files(?array $main = NULL): ?array {
 // A retired inline TOP1M list (an older manifest) is charged per name instead of the sidecar. NULL
 // when the manifest or a file cannot be read (an unset path, '', is one that cannot be read), or when
 // pfb_unbound_py_resident_files() cannot name the resident files.
-// Known limit: a name listed by several feeds is charged once per file, though the build keeps it
-// once, so overlapping feeds are over-charged (four feeds of the same names cost four times one).
+// Known limit: a name listed by several feeds is charged once per file, though the finished build
+// keeps it once, so overlapping feeds are over-charged (four feeds of the same names cost four times one).
 // The swap gate may over-charge, since its decline only sends the update to the restart, which
 // still loads the lists; a check that REFUSES an update must not use this figure.
 function pfb_unbound_py_incoming_bytes(string $manifest_path): ?int {
@@ -19227,10 +19227,10 @@ function pfb_unbound_py_incoming_bytes(string $manifest_path): ?int {
 // '$important') whose pattern the resolver's admission rules admit (pfb_unbound_py_admitted_regex()), as
 // the swap gate charges each admitted regex. Other ABP lines, regex rules the rules refuse or cannot
 // judge, ABP lines of the $plain_only files (allow feeds), blank lines and lines over
-// PFB_UNBOUND_PY_LINE_CLASSIFY_BYTES cost nothing. Each further copy of a charged ABP rule (not of a regex
-// rule), in the same file or another, adds PFB_UNBOUND_PY_BYTES_PER_ABP_COPY: the build holds every copy
-// until it has read all feeds. Above 4 B a line for PFB_UNBOUND_PY_DISTINCT_SAMPLE
-// lines, a seeded 1-in-$step hash sample is scaled up and lowered by four standard errors.
+// PFB_UNBOUND_PY_LINE_CLASSIFY_BYTES cost nothing. Each further copy of a charged ABP rule (not of a
+// regex rule), in the same file or another, adds PFB_UNBOUND_PY_BYTES_PER_ABP_COPY: the build holds
+// every copy until it has read all feeds. Above 4 B a line for PFB_UNBOUND_PY_DISTINCT_SAMPLE lines,
+// a seeded 1-in-$step hash sample is scaled up and lowered by four standard errors.
 // $sample is array($step, $seed) and replaces that sample; NULL keeps it. Returns NULL when a path is not a readable file.
 function pfb_unbound_py_distinct_lines_bytes(array $paths, array $plain_only = array(), ?array $sample = NULL): ?int {
 	$bytes = 0;
@@ -19296,7 +19296,9 @@ function pfb_unbound_py_distinct_lines_bytes(array $paths, array $plain_only = a
 	if ($step === 1) {
 		return $charged;
 	}
-	return (int) max(0, $step * $charged * (1 - 4 / sqrt(max(count($seen), 1))));
+	// Four standard errors of a sum of unequal charges: a rule with many copies weighs more than one line.
+	$error = 4 * sqrt(array_sum(array_map(static fn(int $charge): float => (float) $charge ** 2, $seen)));
+	return (int) max(0, $step * ($charged - $error));
 }
 
 
@@ -19337,11 +19339,10 @@ function pfb_unbound_py_admitted_regex(array $patterns): array {
 // Can the next build hold the lists in $paths (raw files, the TOP1M list, the HSTS/PSL files) and
 // $whitelist_entries whitelist entries on its own? Every restart (a swap the RAM gate declines, a
 // reboot, a service restart) frees the live set and builds the published lists with no RAM gate,
-// so lists that cannot fit alone would take the DNS service out of memory. FALSE only when the
-// low figure of pfb_unbound_py_distinct_lines_bytes() (each line once, plus the further copies of an ABP
-// rule), with the $plain_only allow-feed files,
-// plus the whitelist and the headroom exceed hw.usermem; NULL when RAM or a file cannot be read,
-// which refuses nothing.
+// so lists that cannot fit alone would take the DNS service out of memory. FALSE only when
+// pfb_unbound_py_distinct_lines_bytes() (each line once, plus the further copies of an ABP rule;
+// $plain_only names the allow-feed files) plus the whitelist and the headroom exceed hw.usermem;
+// NULL when RAM or a file cannot be read, which refuses nothing.
 function pfb_unbound_py_new_lists_fit_alone(array $paths, int $whitelist_entries, array $plain_only = array()): ?bool {
 	$usermem = get_single_sysctl('hw.usermem');
 	if (!is_numeric($usermem) || (int) $usermem <= 0) {
