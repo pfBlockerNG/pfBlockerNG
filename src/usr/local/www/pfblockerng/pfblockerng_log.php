@@ -67,6 +67,7 @@ function getlogs($logdir, $log_extentions = array('log'), $prefix = '*') {
 /*	Define logtypes:
 		name	=>	Displayname of the type
 		ext	=>	Log extentions (array for multiple extentions)
+		prefix	=>	Optional glob prefix for ext (defaults to '*')
 		logdir	=>	Log directory
 		clear	=>	Add clear button (TRUE/FALSE)
 		download=>	Add download button (TRUE/FALSE)	*/
@@ -227,8 +228,7 @@ if ($pfb['blconfig'] &&
 	issue #1649: authorize against each logtype's OWN tuple -- its logdir, the capability
 	flag for the requested action, and its filename whitelist -- never the union of every
 	logtype's logdir. The whitelist is the logtype's enumerated 'logs' basenames (exact
-	match, as the page's own dropdown offers) or its 'ext' patterns (glob "*<ext>",
-	mirroring getlogs()). A logtype must carry one or the other; a bare logdir match never
+	match, as the page's own dropdown offers) or its 'ext' patterns (using the optional glob prefix, as getlogs() does). A logtype must carry one or the other; a bare logdir match never
 	authorizes, so a sibling logtype sharing a directory (e.g. masterfiles + top1m both
 	under /var/db/pfblockerng/core/) cannot lend blanket access to unlisted files there.	*/
 function pfb_validate_filepath($validate, $pfb_logtypes, $action) {
