@@ -10,7 +10,7 @@ import (
 // GIVEN a feed whose address, or a mirror's, has white space around it, which the download trims
 // WHEN saved, tried without the write, or checked against the settings in force THEN it is refused for what it is without the white space (issue #6809).
 func TestWhiteSpaceAroundAFeedAddressHidesNothing(t *testing.T) {
-	for _, space := range []string{" ", "\u00a0"} {
+	for _, space := range []string{" ", "\u00a0", `\n`} {
 		for _, c := range []struct{ more, want string }{
 			{`, "url": "` + space + `https://u:p@a.example/l"`, "url credentials_in_url"},
 			{`, "url": "` + space + `/var/db/l.txt"`, "url local_path"},

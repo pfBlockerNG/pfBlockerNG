@@ -10,14 +10,14 @@ func crowdSecProjection() Projection {
 	return Projection{ID: "crowdsec", ReadOnly: true, Fields: []Field{
 		{Name: "enabled", Type: TypeBool, Default: false},
 		text("lapiUrl", ""),
-		{Name: "apiKey", Type: TypeString, Default: "", Pattern: `^[\x21-\x7e]{0,256}$`, Secret: true},
+		{Name: "apiKey", Type: TypeString, Default: "", Pattern: `^[\x21-\x7e]{0,256}$`, Secret: true, Trim: true},
 		{Name: "logLevel", Type: TypeEnum, Default: "info", Enum: []string{"debug", "info", "warning", "error"}},
 		{Name: "spoa", Type: TypeBool, Default: false},
 		text("appsecUrl", ""),
 		text("appsecTimeout", "500ms"),
 		{Name: "appsecFailureAction", Type: TypeEnum, Default: "passthrough", Enum: []string{"passthrough", "deny"}},
 		{Name: "captchaProvider", Type: TypeEnum, Default: "", Enum: []string{"", "turnstile", "hcaptcha", "recaptcha"}},
-		text("captchaSiteKey", ""),
-		{Name: "captchaSecret", Type: TypeString, Default: "", Secret: true},
+		{Name: "captchaSiteKey", Type: TypeString, Default: "", Trim: true},
+		{Name: "captchaSecret", Type: TypeString, Default: "", Secret: true, Trim: true},
 	}}
 }

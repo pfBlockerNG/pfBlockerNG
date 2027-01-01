@@ -12,13 +12,13 @@ func extrasProjection() Projection {
 	return Projection{ID: "extras", Fields: []Field{
 		{Name: "countryProvider", Type: TypeEnum, Default: "maxmind", Enum: []string{"maxmind", "ipinfo", "ip2location"}},
 		{Name: "asnProvider", Type: TypeEnum, Default: "ipinfo", Enum: []string{"ipinfo", "ip2location"}},
-		{Name: "maxmindAccount", Type: TypeString, Default: "", Pattern: word, Reserved: zero},
-		{Name: "maxmindKey", Type: TypeString, Default: "", Pattern: word, Reserved: zero, Secret: true},
+		{Name: "maxmindAccount", Type: TypeString, Default: "", Pattern: word, Reserved: zero, Trim: true},
+		{Name: "maxmindKey", Type: TypeString, Default: "", Pattern: word, Reserved: zero, Secret: true, Trim: true},
 		{Name: "maxmindLocale", Type: TypeEnum, Default: "en", Enum: []string{"en", "fr", "pt-BR", "de", "ja", "zh-CN", "es"}},
-		{Name: "ipinfoToken", Type: TypeString, Default: "", Pattern: token, Reserved: zero, Secret: true},
-		{Name: "ip2locationToken", Type: TypeString, Default: "", Pattern: token, Reserved: zero, Secret: true},
+		{Name: "ipinfoToken", Type: TypeString, Default: "", Pattern: token, Reserved: zero, Secret: true, Trim: true},
+		{Name: "ip2locationToken", Type: TypeString, Default: "", Pattern: token, Reserved: zero, Secret: true, Trim: true},
 		{Name: "top1mProvider", Type: TypeEnum, Default: "tranco", Enum: []string{"tranco", "cisco", "openpagerank", "majestic", "cloudflare"}},
-		{Name: "top1mToken", Type: TypeString, Default: "", Pattern: token, Secret: true},
+		{Name: "top1mToken", Type: TypeString, Default: "", Pattern: token, Secret: true, Trim: true},
 		{Name: "passTimeoutSeconds", Type: TypeInt, Default: int64(1800), Min: new(int64(60)), Max: new(int64(7200))},
 	}, Retired: []string{"maxmindCsvDisabled"}} // #5907: MaxMind requires current data
 }

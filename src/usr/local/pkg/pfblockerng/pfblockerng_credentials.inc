@@ -660,7 +660,7 @@ function pfb_feed_posted_row(array $post): array {
 	$row = [];
 	foreach (['format', 'state', 'url', ...PFB_FEED_CREDENTIAL_CELLS] as $column) {
 		$value = $post[$column] ?? '';
-		$row[$column] = is_scalar($value) ? (string) $value : '';
+		$row[$column] = is_scalar($value) ? pfb_sync_filter_password((string) $value) : '';
 	}
 	if (in_array($row['auth'], ['none', 'bearer'], TRUE)) {
 		$row['basic_user'] = $row['basic_password'] = '';

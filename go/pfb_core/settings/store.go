@@ -996,10 +996,10 @@ func applyAs(p Projection, base map[string]any, given map[string]json.RawMessage
 			}
 			continue
 		}
-		v, why := decode(f, given[name])
-		if f.Trim && why == nil && !(whole && admit && v == base[name]) {
-			v = strings.TrimSpace(v.(string))
+		if f.Trim && whole && admit && holds(given[name], base[name].(string)) {
+			f.Trim = false
 		}
+		v, why := decode(f, given[name])
 		if why != nil {
 			errs = append(errs, at(prefix+"."+name, why))
 			continue
@@ -1037,6 +1037,7 @@ func decodeList(f Field, current []any, raw json.RawMessage, prefix string, admi
 	}
 	items := Projection{Fields: f.Items}
 	keyField := items.Fields[slices.IndexFunc(items.Fields, func(i Field) bool { return i.Name == f.Key })]
+	keyField.Trim = keyField.Trim && !whole // a check finds the item in force that kept its white space
 	list := make([]any, 0, len(given))
 	keys := make(map[any]bool, len(given))
 	var errs []FieldError
@@ -1138,6 +1139,9 @@ func decode(f Field, raw json.RawMessage) (any, *reason.Reason) {
 		var str string
 		if json.Unmarshal(raw, &str) != nil {
 			return nil, notAString.With()
+		}
+		if f.Trim {
+			str = strings.TrimSpace(str)
 		}
 		switch {
 		case f.Type == TypeEnum && !slices.Contains(f.Enum, str):

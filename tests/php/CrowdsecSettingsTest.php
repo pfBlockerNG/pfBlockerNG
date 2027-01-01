@@ -14,8 +14,8 @@ use PHPUnit\Framework\TestCase;
  *     the interfaces and the log level are local, everything else is policy;
  *   - the save's validation (pfb_crowdsec_validate()): every rule of the D2 table, with hostile values for the URL, key, tag and
  *     interfaces; an empty key field keeps the stored key, and no message ever carries the key; the URL is sanitized once at
- *     ingestion, while a key or tag holding a control or format character or outer whitespace is refused, never cleaned into a
- *     different value;
+ *     ingestion, while a key or tag loses only what is pasted around it (issue #6809): one holding a control or format character or
+ *     a space is refused, never cleaned into a different value;
  *   - "should run" (pfb_crowdsec_should_run()): pfBlockerNG's master enable, the CrowdSec enable and a stored key, all three.
  */
 #[CoversFunction('pfb_crowdsec_validate')]
@@ -223,7 +223,7 @@ final class CrowdsecSettingsTest extends TestCase
 
 	/**
 	 * The URL is sanitized once, at ingestion (issue #1723): a control character or outer whitespace pasted into it is dropped before
-	 * validation, as on every other pfBlockerNG page. The key and the tag are not: see the refusal tests below.
+	 * validation, as on every other pfBlockerNG page. The key and the tag are not, but at their ends: see the tests below.
 	 */
 	public function testControlCharactersInTheUrlArePasteNoiseDroppedAtIngestion(): void
 	{
@@ -235,26 +235,48 @@ final class CrowdsecSettingsTest extends TestCase
 	/** @return iterable<string, array{string}> */
 	public static function noisyKeys(): iterable
 	{
-		yield 'leading tab'        => ["\tabc"];
-		yield 'trailing space'     => ['abc '];
-		yield 'leading space'      => [' abc'];
+		yield 'inner space'        => ['ab c'];
+		yield 'inner line break'   => ["ab\r\nc"];
 		yield 'control character'  => ["ab\x01c"];
-		yield 'DEL'                => ["abc\x7f"];
+		yield 'DEL'                => ["ab\x7fc"];
 		yield 'zero-width space'   => ["ab\u{200B}c"];
-		yield 'byte order mark'    => ["\u{FEFF}abc"];
 		yield 'bidi override'      => ["ab\u{202E}c"];
-		yield 'trailing line break' => ["abc\r\n"];
-		yield 'trailing newline'   => ["abc\n"];
-		yield 'only a space'       => [' '];
-		yield 'no-break space'     => ["\u{00A0}abc"];
+		yield 'inner no-break space' => ["ab\u{00A0}c"];
+	}
+
+	/** @return iterable<string, array{string, string}> what is pasted before the value, and behind it */
+	public static function pasteNoise(): iterable
+	{
+		yield 'spaces'          => [' ', ' '];
+		yield 'tab, line break' => ["\t", "\r\n"];
+		yield 'no-break space'  => ["\u{00A0}", "\u{00A0}"];
+		yield 'byte order mark' => ["\u{FEFF}", ''];
+	}
+
+	/** Issue #6809: a key is pasted, and a space or a line break easily comes along. */
+	#[DataProvider('pasteNoise')]
+	public function testWhatIsPastedAroundAKeyOrATagIsDropped(string $before, string $behind): void
+	{
+		$out = self::validate(self::post(['api_key' => "{$before}abc{$behind}", 'rules_tag' => "{$before}cs{$behind}",
+			'captcha_provider' => 'turnstile', 'captcha_site_key' => "{$before}site{$behind}", 'captcha_secret' => "{$before}secret{$behind}"]));
+
+		$this->assertSame([], $out['errors']);
+		$this->assertSame(['abc', 'cs', 'site', 'secret'], [$out['values']['api_key'], $out['values']['rules_tag'], $out['values']['captcha_site_key'],
+			$out['values']['captcha_secret']]);
+	}
+
+	public function testAKeyFieldWithOnlyASpaceKeepsTheStoredKey(): void
+	{
+		$out = self::validate(self::post(['api_key' => ' ']));
+		$this->assertSame([[], self::KEY], [$out['errors'], $out['values']['api_key']]);
 	}
 
 	/**
-	 * The key travels in a request header, and a stripped credential is a different value than the one typed: D2 refuses a key holding
-	 * anything but printable ASCII, outer whitespace and control or format characters included.
+	 * The key travels in a request header, and one without what it holds inside is a different value than the one typed: D2 refuses a key
+	 * holding anything but printable ASCII, white space and control or format characters included.
 	 */
 	#[DataProvider('noisyKeys')]
-	public function testAKeyHoldingControlOrFormatCharactersOrOuterWhitespaceIsRefusedNotCleaned(string $key): void
+	public function testAKeyHoldingControlOrFormatCharactersOrWhiteSpaceIsRefusedNotCleaned(string $key): void
 	{
 		$out = self::validate(self::post(['api_key' => $key]));
 
@@ -270,16 +292,15 @@ final class CrowdsecSettingsTest extends TestCase
 	/** @return iterable<string, array{string}> */
 	public static function noisyTags(): iterable
 	{
-		yield 'leading space'     => [' cs'];
-		yield 'trailing space'    => ['cs '];
+		yield 'inner space'       => ['c s'];
 		yield 'inner tab'         => ["c\ts"];
-		yield 'NUL'               => ["cs\x00"];
+		yield 'NUL'               => ["c\x00s"];
 		yield 'zero-width joiner' => ["c\u{200D}s"];
-		yield 'trailing newline'  => ["cs\n"];
+		yield 'inner newline'     => ["c\ns"];
 	}
 
 	#[DataProvider('noisyTags')]
-	public function testATagHoldingControlOrFormatCharactersOrOuterWhitespaceIsRefusedNotCleaned(string $tag): void
+	public function testATagHoldingControlOrFormatCharactersOrWhiteSpaceIsRefusedNotCleaned(string $tag): void
 	{
 		$out = self::validate(self::post(['rules_tag' => $tag]));
 
