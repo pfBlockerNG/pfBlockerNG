@@ -252,6 +252,7 @@ final class StatsFilterButtonLiteralTest extends TestCase
 			'an agent that another contains' => ['dnsblagent', 'Python', [4 => 'Python'], [4 => 'Python_2']],
 			'an agent in a list' => ['dnsblagent', 'curl', [4 => 'a | b | curl | d'], [4 => 'a | b | curl2 | d']],
 			'an agent in a list without blanks' => ['dnsblagent', 'curl', [4 => 'a|b|curl|d'], [4 => 'a|b|curl2|d']],
+			'an agent in a different slot' => ['dnsblagent', 'curl', [4 => 'a|b|curl|d'], [4 => 'a|curl|Firefox|d']],
 			'a type of page alone' => ['dnsblwebtype', 'DNSBL-Full', [0 => 'DNSBL-Full', 4 => '', 10 => ''], [0 => 'DNSBL-Full2', 4 => '', 10 => '']],
 			'a day' => ['dnsbldate', '2026-01-02', [1 => '2026-01-02 10:00:00'], [1 => '2026-01-03 10:00:00']],
 			'an hour' => ['dnsbldatehr', '2026-01-02 10', [1 => '2026-01-02 10:59:00'], [1 => '2026-01-02 11:00:00']],

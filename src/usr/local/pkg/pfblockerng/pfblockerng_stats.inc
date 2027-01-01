@@ -329,7 +329,7 @@ function pfb_stats_filter(string $stat_type, string $data): ?string {
 		case 'dnsblwebtype':
 			return "^{$literal($data)}$|^{$literal($data)}\\x20";
 		case 'dnsblagent':
-			return $data === 'Unknown' ? NULL : "\\| ?{$literal($data)}$|\\| ?{$literal($data)} ?\\|";	// the report shows no agent then
+			return $data === 'Unknown' ? NULL : $exact($data);	// the report shows no agent then
 		case 'replytld':
 			return "\\.{$literal($data)}$";
 		case 'replytld2':

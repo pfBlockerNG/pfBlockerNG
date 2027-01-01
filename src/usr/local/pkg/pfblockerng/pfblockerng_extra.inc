@@ -5443,6 +5443,12 @@ function pfb_dns_listener_label_valid(mixed $label): bool
 	return is_string($label) && preg_match('/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u', $label) === 0;
 }
 
+/** The agent counted in DNSBL statistics, including the third field of a legacy pipe-delimited value. */
+function pfb_dnsbl_stats_agent(string $agent): string {
+	$parts = explode('|', $agent, 4);
+	return trim(count($parts) === 1 ? $agent : ($parts[2] ?? ''));
+}
+
 /**
  * Aggregate enabled DNS statistics in one CSV scan; count is physical log lines.
  * With $since ('Y-m-d H:i:s', #3773) reading starts at pfb_log_window_offset() and only records with an ISO date field
@@ -5568,8 +5574,7 @@ function pfb_dns_stats(string $path, array $stat_info, string $unknown, ?string 
 				foreach ($types as $type) {
 					$value = $raw;
 					if ($type === 'dnsblagent') {
-						$agent_parts = explode('|', $raw, 4);
-						$value = count($agent_parts) === 1 ? $raw : ($agent_parts[2] ?? '');
+						$value = pfb_dnsbl_stats_agent($raw);
 					}
 					$value = trim($value);
 					if ($value === '-' || $value === '+' || str_ends_with($value, ' -') || str_ends_with($value, ' +')) {

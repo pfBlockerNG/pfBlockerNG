@@ -143,7 +143,7 @@ foreach (array(0,2,6,7,8,9,10,12,13,15,16,17,18,99) as $field_0) {
 }
 
 $filterfieldsarray[1]	= array();
-foreach (array(2,7,8,13,15,17,19,20,21,22,23,99) as $field_1) {
+foreach (array(2,7,8,13,15,17,19,20,21,22,23,24,99) as $field_1) {
 	$filterfieldsarray[1][$field_1] = '';
 }
 
@@ -611,7 +611,7 @@ if (isset($_POST) && !empty($_POST)) {
 				case 'py':
 					$ftypes = array('dnsblwebtype' => 'dnsbltype', 'dnsbldate' => 'dnsbldate', 'dnsbldatehr' => 'dnsbldate',
 							'dnsbldatehrmin' => 'dnsbldate', 'dnsbldomain' => 'dnsbldomain', 'dnsbltld' => 'dnsbldomain',
-							'dnsblip' => 'dnsblsrcip', 'dnsblagent' => 'dnsbltype', 'dnsblmode' => 'dnsblmode',
+							'dnsblip' => 'dnsblsrcip', 'dnsblagent' => 'dnsblagent', 'dnsblmode' => 'dnsblmode',
 							'dnsblevald' => 'dnsbldomain', 'dnsblfeed' => 'dnsblfeed', 'dnsblgpblock' => 'dnsblgroup',
 							'dnsblgptotal' => 'dnsblgroup', 'dnsbltype' => 'dnsbltype' );
 					break;
@@ -692,6 +692,7 @@ if (isset($_POST) && !empty($_POST)) {
 							21 => 'dnsbltransport',
 							22 => 'dnsbllistenerip',
 							23 => 'dnsbllistenerinterface',
+							24 => 'dnsblagent',
 							99 => 'dnsbldate');
 					break;
 				case 're':
@@ -711,7 +712,7 @@ if (isset($_POST) && !empty($_POST)) {
 			}
 
 			foreach ($f_arr as $key => $atype) {
-				$atype = pfb_alerts_filter_value($_POST['filterlogentries_' . "{$atype}"]);
+				$atype = pfb_alerts_filter_value($_POST['filterlogentries_' . "{$atype}"] ?? '');
 				if ($key == 6) {
 					$atype = strtolower("{$atype}");
 				}
@@ -1981,6 +1982,7 @@ function pfb_alerts_filter_label(int $list, int $key): string {
 		'1.21'	=> pfb_text('reports.filter.dnsbl.transport'),
 		'1.22'	=> pfb_text('reports.filter.dnsbl.receiving_ip'),
 		'1.23'	=> pfb_text('reports.filter.dnsbl.receiving_interface'),
+		'1.24'	=> pfb_text('reports.filter.dnsbl.blocking_type'),
 		'1.99'	=> pfb_text('reports.filter.dnsbl.date'),
 		'2.81'	=> pfb_text('reports.filter.reply.type'),
 		'2.82'	=> pfb_text('reports.filter.reply.original_record'),
@@ -2444,6 +2446,7 @@ function convert_dnsbl_log($mode, $fields) {
 		}
 	}
 
+	$logged[24] = pfb_dnsbl_stats_agent($fields[4]);
 	$logged[19] = $fields[0] . (empty($fields[4]) ? '' : " | {$fields[4]}") . htmlspecialchars_decode($qtype_sfx);
 	if (!empty($fields[4])) {
 		if (mb_strlen($fields[4], 'UTF-8') >= 25) {
