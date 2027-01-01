@@ -251,6 +251,15 @@ final class StatsFilterButtonLiteralTest extends TestCase
 			'a type of page' => ['dnsblwebtype', 'DNSBL-HTTP', [0 => 'DNSBL-HTTP'], [0 => 'DNSBL-HTTPS']],
 			'an agent that another contains' => ['dnsblagent', 'Python', [4 => 'Python'], [4 => 'Python_2']],
 			'an agent in a list' => ['dnsblagent', 'curl', [4 => 'a | b | curl | d'], [4 => 'a | b | curl2 | d']],
+			'an agent in a list without blanks' => ['dnsblagent', 'curl', [4 => 'a|b|curl|d'], [4 => 'a|b|curl2|d']],
+			'a type of page alone' => ['dnsblwebtype', 'DNSBL-Full', [0 => 'DNSBL-Full', 4 => '', 10 => ''], [0 => 'DNSBL-Full2', 4 => '', 10 => '']],
+			'a day' => ['dnsbldate', '2026-01-02', [1 => '2026-01-02 10:00:00'], [1 => '2026-01-03 10:00:00']],
+			'an hour' => ['dnsbldatehr', '2026-01-02 10', [1 => '2026-01-02 10:59:00'], [1 => '2026-01-02 11:00:00']],
+			'a minute' => ['dnsbldatehrmin', '2026-01-02 10:30', [1 => '2026-01-02 10:30:59'], [1 => '2026-01-02 10:31:00']],
+			'an evaluated domain with a Unicode form' => ['dnsblevald', 'TLD,xn--bcher-kva.example', [2 => 'xn--bcher-kva.example'], [2 => 'xn--bcher-kva.example.net']],
+			'an evaluated domain above a name with a Unicode form' => ['dnsblevald', 'TLD,example', [2 => 'xn--bcher-kva.example'], [2 => 'xn--bcher-kva.example.net']],
+			'an evaluated CNAME target with a Unicode form' => ['dnsblevald', 'TLD_CNAME,xn--bcher-kva.example', [5 => 'TLD_CNAME', 7 => 'xn--bcher-kva.example'],
+				[5 => 'TLD_CNAME', 7 => 'xn--bcher-kva.example.net']],
 			'a domain with a \DDD escape' => ['dnsbldomain', 'ads\173x.example.net,DNSBL', [2 => 'ads\173x.example.net', 7 => 'ads\173x.example.net'],
 				[2 => 'ads{x.example.net', 7 => 'ads{x.example.net']],
 			'a domain with a plus sign'   => ['dnsbldomain', 'a+b.example.net,DNSBL', [2 => 'a+b.example.net', 7 => 'a+b.example.net'],
@@ -292,6 +301,10 @@ final class StatsFilterButtonLiteralTest extends TestCase
 	{
 		return [
 			'an address that another contains' => ['ipsrcipin', '10.0.0.1,US,host', [7 => '10.0.0.1', 12 => 'US'], [7 => '10.0.0.10', 12 => 'US']],
+			'a source out'                   => ['ipsrcipout', '10.0.0.1,US,host', [7 => '10.0.0.1', 12 => 'US'], [7 => '10.0.0.1', 12 => 'AUS']],
+			'a destination out'              => ['ipdstipout', '10.0.0.1,US,host', [8 => '10.0.0.1', 12 => 'US'], [8 => '10.0.0.10', 12 => 'US']],
+			'an address without a country, beside one that has it' => ['ipdstipin', '10.0.0.1,', [8 => '10.0.0.1', 12 => ''], [8 => '10.0.0.1', 12 => 'US']],
+			'a day'                          => ['ipdate', '2026-01-02', [99 => '2026-01-02 10:00:00'], [99 => '2026-01-03 10:00:00']],
 			'an address without a country'   => ['ipdstipin', '10.0.0.1,', [8 => '10.0.0.1', 12 => ''], [8 => '110.0.0.1', 12 => '']],
 			'an interface that another contains' => ['ipinterface', 'LAN', [2 => 'LAN'], [2 => 'LAN2']],
 			'a protocol that another contains' => ['ipprotocol', 'TCP', [6 => 'TCP'], [6 => 'TCP-S']],
@@ -322,6 +335,12 @@ final class StatsFilterButtonLiteralTest extends TestCase
 		$filter = $this->buttonFilter('ip_stat', $statType, $value);
 		$this->assertTrue($this->ipListed($filter, $counted), "{$statType} button of [{$value}] lists its own row");
 		$this->assertFalse($this->ipListed($filter, $other), "{$statType} button of [{$value}] leaves out another value");
+	}
+
+	/** Reports has no filter for the direction. */
+	public function testADirectionHasNoButton(): void
+	{
+		$this->assertNull(pfb_stats_filter('ipdirection', 'in'));
 	}
 
 	/**
@@ -383,7 +402,7 @@ final class StatsFilterButtonLiteralTest extends TestCase
 		$stype = pfb_stats_definitions('dnsbl_stat', 'max')['dnsblagent'];
 		$html = pfb_stats_panel('dnsblagent', $stype, ['Unknown' => 3, 'Python' => 2], 'max', [])['html'];
 		$this->assertSame(1, substr_count($html, 'name="filterlogentries_submit_dnsblagent"'));
-		$this->assertStringContainsString('name="filterlogentries_submit_dnsblagent" id="filterlogentries_submit_dnsblagent" value="\| Python$|\| Python \|"', $html);
+		$this->assertStringContainsString('title="Filter Alerts for [ Python ]"', $html);
 	}
 
 	/**

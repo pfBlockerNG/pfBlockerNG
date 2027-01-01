@@ -310,7 +310,7 @@ function pfb_stats_filter(string $stat_type, string $data): ?string {
 		case 'ipdstipin':
 		case 'ipdstipout':
 			$parts = explode(',', $data);
-			return $exact($parts[0]) . ',' . (($parts[1] ?? '') === '' ? '' : $exact($parts[1]));
+			return $exact($parts[0]) . ',' . $exact($parts[1] ?? '');
 		case 'replysrcipd':
 			$split = (int) strrpos($data, ',');
 			return $exact(substr($data, 0, $split)) . ',' . $exact(substr($data, $split + 1));
@@ -329,7 +329,7 @@ function pfb_stats_filter(string $stat_type, string $data): ?string {
 		case 'dnsblwebtype':
 			return "^{$literal($data)}$|^{$literal($data)}\\x20";
 		case 'dnsblagent':
-			return $data === 'Unknown' ? NULL : "\\| {$literal($data)}$|\\| {$literal($data)} \\|";	// the report shows no agent then
+			return $data === 'Unknown' ? NULL : "\\| ?{$literal($data)}$|\\| ?{$literal($data)} ?\\|";	// the report shows no agent then
 		case 'replytld':
 			return "\\.{$literal($data)}$";
 		case 'replytld2':
