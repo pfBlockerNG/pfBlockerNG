@@ -26,6 +26,7 @@ type checkSettingsReport struct {
 	Faults     []string          `json:"faults"`
 	FaultCodes []coded           `json:"faultCodes"`
 	Sets       []json.RawMessage `json:"sets"`
+	CrowdSec   *bool             `json:"crowdsecUnchanged"`
 }
 
 // coded is the code and the params each field error and each fault answers (#5120).

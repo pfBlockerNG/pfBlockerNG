@@ -173,7 +173,7 @@ func TestCheckSettingsWithTheCurrentSettingsTakesTheNamesThatWereThere(t *testin
 		t.Fatalf("the report without the current settings = %s, want the one fault of !!!", want)
 	}
 	code, stdout, stderr := checkAgainst(t, held, held)
-	if code != 0 || stdout != want {
+	if want = strings.TrimSuffix(want, "}\n") + `,"crowdsecUnchanged":false}` + "\n"; code != 0 || stdout != want {
 		t.Errorf("exit %d, stdout %q, stderr %q; want 0 and %q", code, stdout, stderr, want)
 	}
 	// the platform may store the clean name instead

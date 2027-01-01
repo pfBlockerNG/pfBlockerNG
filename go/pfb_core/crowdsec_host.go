@@ -63,6 +63,11 @@ func (h *crowdSecHost) wanted() *crowdsec.Config {
 	if err != nil {
 		return nil
 	}
+	return bouncerConfig(values, maint, h.captchaKeyFile)
+}
+
+// bouncerConfig is the Config that the values of the projections crowdsec and maintenance ask for; nil while the bouncer is off.
+func bouncerConfig(values, maint map[string]any, captchaKeyFile string) *crowdsec.Config {
 	on, _ := maint["enabled"].(bool)
 	enabled, _ := values["enabled"].(bool)
 	str := func(name string) string { s, _ := values[name].(string); return s }
@@ -76,10 +81,20 @@ func (h *crowdSecHost) wanted() *crowdsec.Config {
 			cfg.AppSecTimeout, cfg.AppSecFailureAction = str("appsecTimeout"), str("appsecFailureAction")
 		}
 		if cfg.CaptchaProvider = str("captchaProvider"); cfg.CaptchaProvider != "" {
-			cfg.CaptchaSiteKey, cfg.CaptchaSecret, cfg.CaptchaKeyFile = str("captchaSiteKey"), str("captchaSecret"), h.captchaKeyFile
+			cfg.CaptchaSiteKey, cfg.CaptchaSecret, cfg.CaptchaKeyFile = str("captchaSiteKey"), str("captchaSecret"), captchaKeyFile
 		}
 	}
 	return cfg
+}
+
+// crowdSecUnchanged is whether the settings in force and after both have the bouncer on, and the same of all that its tables come from (#6821).
+func crowdSecUnchanged(before, after map[string]map[string]any) bool {
+	was, is := bouncerConfig(before["crowdsec"], before["maintenance"], ""), bouncerConfig(after["crowdsec"], after["maintenance"], "")
+	if was == nil || is == nil {
+		return false
+	}
+	was.LogLevel = is.LogLevel
+	return *was == *is
 }
 
 // tell has the worker look at the settings again; it never waits.
