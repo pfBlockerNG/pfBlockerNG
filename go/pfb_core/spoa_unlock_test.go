@@ -30,7 +30,6 @@ func TestATemporaryUnlockLiftsTheBlockOfTheFeedsAlone(t *testing.T) {
 	useWallClock(t, now)
 	eng, _, _ := spoaOver(t, db, &csBackend{values: spoaWith("")})
 	holes := newIPHoles(store, filepath.Join(t.TempDir(), "ip-unlocks.pending"), t.Logf)
-	eng.sets = store
 	eng.holes = holes
 	eng.Reload()
 	blocks := func(when, first string) {
@@ -53,7 +52,7 @@ func TestATemporaryUnlockLiftsTheBlockOfTheFeedsAlone(t *testing.T) {
 	if got := spoaBlock(t, eng, "198.51.100.7", "pfB_Bad_v4"); got != "" {
 		t.Errorf("198.51.100.7, asked for one alias, is blocked by %q, want it let in", got)
 	}
-	eng.crowdSec = func(context.Context, netip.Addr, spoa.Message, bool) ([]spoa.Action, bool) { return nil, true }
+	eng.crowdSec = func(context.Context, netip.Addr, spoa.Message, bool, bool) ([]spoa.Action, bool) { return nil, true }
 	if _, blocked, _ := eng.Handle(context.Background(), []spoa.Message{{Name: "pfb-check", Args: []spoa.KV{{Key: "src-ip", Value: spoa.IPValue(netip.MustParseAddr("198.51.100.7"))}}}}); !blocked {
 		t.Error("an unlocked address that CrowdSec bans is let in")
 	}
@@ -79,7 +78,6 @@ func TestAnUnlockLiftsNothingWhereTheSetsCannotBeRead(t *testing.T) {
 	}
 	writeFile(t, filepath.Join(dir, "index.json"), "{")
 	eng, _, _ := spoaOver(t, db, &csBackend{values: spoaWith("")})
-	eng.sets = store
 	eng.holes = holes
 	eng.Reload()
 	if got := spoaBlock(t, eng, "198.51.100.8", ""); got != "pfB_Bad_v4" {
@@ -139,7 +137,6 @@ func TestHAProxyFollowsAnUnlockAndALock(t *testing.T) {
 	}
 	h, _ := newHoles(t, store, nil, &fakeTables{}, t.TempDir())
 	eng, _, _ := spoaOver(t, db, &csBackend{values: spoaWith("")})
-	eng.sets = store
 	eng.holes = h
 	eng.Reload()
 	stop, stopped := make(chan struct{}), make(chan struct{})

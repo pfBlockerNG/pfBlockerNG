@@ -41,7 +41,7 @@ func TestAppSecGetsTheRequestLikeCrowdSecsBouncerSendsIt(t *testing.T) {
 		if body != "" {
 			args = append(args, spoa.KV{Key: "body", Value: spoa.BinaryValue([]byte(body))})
 		}
-		st.check(context.Background(), netip.MustParseAddr("203.0.113.5"), spoa.Message{Name: "pfb-check", Args: args}, false)
+		st.check(context.Background(), netip.MustParseAddr("203.0.113.5"), spoa.Message{Name: "pfb-check", Args: args}, false, false)
 		select {
 		case s := <-got:
 			return s

@@ -63,7 +63,7 @@ func TestAStoppedBouncerStillAnswersTheSPOA(t *testing.T) {
 					{"a solved captcha", "192.0.2.50", request("POST", "cf-turnstile-response=good"), "allow"},
 					{"a client AppSec bans", "203.0.113.5", request("GET", ""), "ban"},
 				} {
-					acts, _ := b.CheckSPOA(context.Background(), netip.MustParseAddr(tc.ip), tc.msg, false)
+					acts, _ := b.CheckSPOA(context.Background(), netip.MustParseAddr(tc.ip), tc.msg, false, false)
 					if got := actionMap(acts)["remediation"].String; got != tc.want {
 						t.Errorf("%s, %s: remediation %q; want %q", when, tc.what, got, tc.want)
 					}

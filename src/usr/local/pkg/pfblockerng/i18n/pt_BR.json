@@ -2127,7 +2127,7 @@
 	"ip.spoa_aliases.error": "Deixe Aliases do HAProxy SPOA em branco ou informe nomes de alias separados por vírgulas (A-Z, a-z, 0-9, _, -).",
 	"ip.spoa_aliases.help": "Nomes dos aliases ou feeds de bloqueio de IPs a verificar, separados por vírgulas, por exemplo `pfB_PRI1_v4,pfB_PRI1_v6`. Listas de permissão, de detecção e nativas nunca são verificadas. Padrão: em branco, para verificar todas as listas de bloqueio ativas.",
 	"ip.spoa_aliases.help.argument": "O HAProxy também pode enviar um argumento `alias` por mensagem para verificar um alias específico de um frontend.",
-	"ip.spoa_aliases.help.limits": "Grupos de bloqueio limitados a algumas portas ou a um só sentido bloqueiam aqui por completo.",
+	"ip.spoa_aliases.help.limits": "Grupos de bloqueio limitados a algumas portas ou a um só sentido bloqueiam aqui por completo. Um grupo de permissão não remove um bloqueio no HAProxy.",
 	"ip.spoa_aliases.label": "Aliases do SPOA (opcional)",
 	"ip.spoa_aliases.placeholder": "Deixe em branco para usar todos os aliases de bloqueio ativos",
 	"ip.spoa_listen.error": "O endereço de escuta do HAProxy SPOA deve ser 127.0.0.1:<port> ou [::1]:<port>.",

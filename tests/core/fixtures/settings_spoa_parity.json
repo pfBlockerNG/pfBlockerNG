@@ -3,7 +3,9 @@
   "projection": "spoa",
   "defaults": {
     "enabled": false,
-    "aliases": ""
+    "aliases": "",
+    "unlimitedPermits": "",
+    "permitBeforeCrowdsec": false
   },
   "cases": [
     {
@@ -103,6 +105,14 @@
         "aliases": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
       },
       "field": "aliases"
+    },
+    {
+      "id": "permits-whitespace",
+      "description": "The names of the Permit aliases are names alone too.",
+      "spoa": {
+        "unlimitedPermits": "pfB_A_v4, pfB_B_v4"
+      },
+      "field": "unlimitedPermits"
     }
   ]
 }

@@ -17,7 +17,6 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/unixsock"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/contain"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
 )
@@ -33,6 +32,8 @@ type spoaSnapshot struct {
 	global     *spoa.RadixTree[ipMatch]
 	byAlias    map[string]*spoa.RadixTree[ipMatch]
 	kept       map[string]*spoa.RadixTree[ipMatch] // as byAlias, of the lists alone that no temporary unlock lifts
+	permits    *spoa.RadixTree[ipMatch]            // what the firewall has of the Permit aliases that no Deny list blocks (#6786)
+	permitCS   bool                                // nor CrowdSec's decisions
 	generation uint64
 	loadedAt   time.Time
 	aliases    []string
@@ -48,10 +49,9 @@ type spoaSnapshot struct {
 type spoaEngine struct {
 	ctx      context.Context // what the listener serves under: Core's run
 	dbDir    string
-	store    *settings.Store                                                                                 // nil: the lists stay off
-	crowdSec func(ctx context.Context, ip netip.Addr, msg spoa.Message, listsBan bool) ([]spoa.Action, bool) // nil: no CrowdSec
-	sets     *resources.Store                                                                                // the sets of the last Update; nil: no unlock lifts a list
-	holes    *ipHoles                                                                                        // the temporary IP unlocks; nil: there are none
+	store    *settings.Store                                                                                            // nil: the lists stay off
+	crowdSec func(ctx context.Context, ip netip.Addr, msg spoa.Message, listsBan, permitted bool) ([]spoa.Action, bool) // nil: no CrowdSec
+	holes    *ipHoles                                                                                                   // the temporary IP unlocks, and the store that holds the Permit sets; nil: there are none of either
 	logf     func(string, ...any)
 
 	reloadMu sync.Mutex
@@ -126,11 +126,7 @@ func (e *spoaEngine) wantedLists() (lists bool, aliases map[string]bool, filter 
 	}
 	lists, _ = values["enabled"].(bool)
 	csv, _ := values["aliases"].(string)
-	for name := range strings.SplitSeq(csv, ",") {
-		if name != "" {
-			aliases[name] = true
-		}
-	}
+	aliases = namesOf(csv)
 	return lists, aliases, strings.Join(slices.Sorted(maps.Keys(aliases)), ",")
 }
 
@@ -177,7 +173,7 @@ func (e *spoaEngine) apply(files bool) *spoaSnapshot {
 	}
 }
 
-// build makes the snapshot of the Deny lists asked for; apply holds reloadMu.
+// build makes the snapshot of the Deny lists asked for, and of what the firewall has of the Permit aliases named; apply holds reloadMu.
 func (e *spoaEngine) build(lists bool, aliases map[string]bool, filter string) *spoaSnapshot {
 	complete := true
 	unread := func(path string, err error) {
@@ -188,15 +184,28 @@ func (e *spoaEngine) build(lists bool, aliases map[string]bool, filter string) *
 	}
 	globalBuilder := spoa.NewRadixBuilder[ipMatch]()
 	aliasBuilders, keptBuilders := map[string]*spoa.RadixBuilder[ipMatch]{}, map[string]*spoa.RadixBuilder[ipMatch]{}
+	permitBuilder, permitCS := spoa.NewRadixBuilder[ipMatch](), false
 	lifted := map[string]bool{} // the aliases with a list that an unlock lifts
 
 	if lists && e.dbDir != "" { // without the lists the tree stays empty
 		kept := func(string) bool { return true } // whether no unlock lifts the list of this file
-		if e.sets != nil {
-			if names, err := update.KeptLists(e.sets); err != nil {
+		if e.holes != nil {
+			if names, err := update.KeptLists(e.holes.store); err != nil {
 				e.logf("spoa: no temporary unlock lifts a block in HAProxy, as the sets cannot be read: %v", err)
 			} else {
 				kept = func(name string) bool { return names[name] }
+			}
+			var permits map[string]bool
+			permits, permitCS = e.permits()
+			for alias := range permits {
+				nets, err := update.PermitRows(e.holes.store, alias)
+				if err != nil {
+					e.logf("spoa: the Permit alias %s lifts no block in HAProxy, as its set cannot be read: %v", alias, err)
+					continue
+				}
+				for _, p := range nets {
+					permitBuilder.Insert(p, ipMatch{}, false)
+				}
 			}
 		}
 		dir := filepath.Join(e.dbDir, "deny")
@@ -245,6 +254,8 @@ func (e *spoaEngine) build(lists bool, aliases map[string]bool, filter string) *
 		global:    globalTree,
 		byAlias:   byAlias,
 		kept:      keptTrees,
+		permits:   permitBuilder.Build(),
+		permitCS:  permitCS,
 		loadedAt:  time.Now().UTC(),
 		aliases:   slices.Sorted(maps.Keys(aliasBuilders)),
 		entriesV4: v4,
@@ -253,6 +264,26 @@ func (e *spoaEngine) build(lists bool, aliases map[string]bool, filter string) *
 		complete:  complete,
 		filter:    filter,
 	}
+}
+
+// permits are the Permit aliases whose rule lets in every connection from their addresses, as the platform names them, and whether it has the Permit
+// rules before CrowdSec's (#6786). They are read with the lists: a change of them alone waits for the next Update, as it does in the firewall.
+func (e *spoaEngine) permits() (aliases map[string]bool, beforeCrowdSec bool) {
+	values, _ := e.store.GetClear("spoa") // wantedLists has read them
+	csv, _ := values["unlimitedPermits"].(string)
+	beforeCrowdSec, _ = values["permitBeforeCrowdsec"].(bool)
+	return namesOf(csv), beforeCrowdSec
+}
+
+// namesOf are the names of a comma-separated list.
+func namesOf(csv string) map[string]bool {
+	names := map[string]bool{}
+	for name := range strings.SplitSeq(csv, ",") {
+		if name != "" {
+			names[name] = true
+		}
+	}
+	return names
 }
 
 // builderOf is the builder of alias, which it makes at the alias's first list.
@@ -301,7 +332,8 @@ func loadPrefixFile(path string, match ipMatch, builders ...*spoa.RadixBuilder[i
 	return sc.Err()
 }
 
-// Handle evaluates one SPOP NOTIFY frame: the lists' tree, then CrowdSec, told whether the lists banned (it then skips AppSec).
+// Handle evaluates one SPOP NOTIFY frame: the lists' trees, then CrowdSec, told whether the lists banned (it then skips AppSec) and whether a Permit alias
+// that goes before it has the address.
 func (e *spoaEngine) Handle(ctx context.Context, msgs []spoa.Message) ([]spoa.Action, bool, error) {
 	var msg spoa.Message
 	var ip netip.Addr
@@ -326,12 +358,17 @@ func (e *spoaEngine) Handle(ctx context.Context, msgs []spoa.Message) ([]spoa.Ac
 		}
 	}
 	var actions []spoa.Action
-	blocked := false
+	blocked, permitted := false, false
 	if snap := e.snap.Load(); snap.lists {
-		actions, blocked = e.lookup(snap, ip, aliasOverride)
+		if _, permitted = snap.permits.Lookup(ip); permitted { // no Deny list blocks it
+			actions = []spoa.Action{spoa.SetTxnVar("blocked", spoa.BoolValue(false))}
+		} else {
+			actions, blocked = e.lookup(snap, ip, aliasOverride)
+		}
+		permitted = permitted && snap.permitCS
 	}
 	if e.crowdSec != nil {
-		more, csBlocked := e.crowdSec(ctx, ip, msg, blocked)
+		more, csBlocked := e.crowdSec(ctx, ip, msg, blocked, permitted)
 		actions, blocked = append(actions, more...), blocked || csBlocked
 	}
 	// The request's one remediation (#4767): CrowdSec's, while a bouncer answers, else the lists'.

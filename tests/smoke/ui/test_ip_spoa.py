@@ -87,6 +87,9 @@ def test_ip_spoa_controls_and_snippet_render(webui: WebUI) -> None:
     assert "limited to some ports or to one direction block here completely" in html, (
         "the aliases help does not say what a limited Deny group does (#6786)"
     )
+    assert "A Permit group does not lift a block in HAProxy." in html, (
+        "the aliases help does not say that a Permit group lifts nothing (#6786)"
+    )
 
 
 @pytest.mark.ui_e2e

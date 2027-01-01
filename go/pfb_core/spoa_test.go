@@ -143,7 +143,7 @@ func TestOneSPOAHandlerAnswersForEachEnabledCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	var appSecAsked []bool
-	crowdSec := func(_ context.Context, ip netip.Addr, _ spoa.Message, listsBan bool) ([]spoa.Action, bool) {
+	crowdSec := func(_ context.Context, ip netip.Addr, _ spoa.Message, listsBan, _ bool) ([]spoa.Action, bool) {
 		appSecAsked = append(appSecAsked, !listsBan)
 		if ip == netip.MustParseAddr("203.0.113.9") || ip == netip.MustParseAddr("198.51.100.7") {
 			return []spoa.Action{spoa.SetTxnVar("crowdsec.remediation", spoa.StringValue("ban"))}, true

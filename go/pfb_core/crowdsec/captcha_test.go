@@ -72,7 +72,7 @@ func (h *captchaHarness) ask(ip, method, cookie, body string, tls bool) map[stri
 		args[2].Value = spoa.BinaryValue([]byte(hdrs + "Content-Type: application/x-www-form-urlencoded\r\n\r\n"))
 		args = append(args, spoa.KV{Key: "body", Value: spoa.BinaryValue([]byte(body))})
 	}
-	acts, _ := h.d.spoa.check(context.Background(), netip.MustParseAddr(ip), spoa.Message{Name: "pfb-check", Args: args}, false)
+	acts, _ := h.d.spoa.check(context.Background(), netip.MustParseAddr(ip), spoa.Message{Name: "pfb-check", Args: args}, false, false)
 	return actionMap(acts)
 }
 

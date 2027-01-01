@@ -61,7 +61,7 @@ func handover(t *testing.T, next func(first Config) Config) *Bouncer {
 
 // remediation is CrowdSec's remediation for a plain request from ip.
 func remediation(b *Bouncer, ip string) string {
-	acts, _ := b.CheckSPOA(context.Background(), netip.MustParseAddr(ip), spoa.Message{Name: "pfb-check"}, false)
+	acts, _ := b.CheckSPOA(context.Background(), netip.MustParseAddr(ip), spoa.Message{Name: "pfb-check"}, false, false)
 	return actionMap(acts)["crowdsec.remediation"].String
 }
 
@@ -120,7 +120,7 @@ func TestTurningTheSPOAOnOrOffStartsTheNextBouncer(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(next.Stop)
-			if acts, _ := next.CheckSPOA(context.Background(), netip.MustParseAddr("198.51.100.10"), spoa.Message{Name: "pfb-check"}, false); (len(acts) > 0) != on {
+			if acts, _ := next.CheckSPOA(context.Background(), netip.MustParseAddr("198.51.100.10"), spoa.Message{Name: "pfb-check"}, false, false); (len(acts) > 0) != on {
 				t.Errorf("SPOA turned %s: the next bouncer answers %d actions", name, len(acts))
 			}
 		})

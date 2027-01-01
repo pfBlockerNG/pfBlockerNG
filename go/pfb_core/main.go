@@ -587,7 +587,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		spoaEng.crowdSec = bouncerHost.checkSPOA
 		if resourceStore != nil {
 			holes = newIPHoles(resourceStore, filepath.Join(*stateDir, "ip-unlocks.pending"), logger.Printf)
-			spoaEng.sets, spoaEng.holes = resourceStore, holes
+			spoaEng.holes = holes
 		}
 		spoaEng.Reload()
 		defer spoaEng.close()

@@ -201,5 +201,6 @@
 	"schedule.categoryProviders.password": true,
 	"schedule.categoryProviders.title": false,
 	"schedule.categoryProviders.username": false,
-	"spoa.aliases": false
+	"spoa.aliases": false,
+	"spoa.unlimitedPermits": false
 }

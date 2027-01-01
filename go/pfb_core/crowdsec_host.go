@@ -22,7 +22,7 @@ const crowdSecRetry = 30 * time.Second
 type bouncer interface {
 	Stop()
 	Done() <-chan struct{}
-	CheckSPOA(ctx context.Context, ip netip.Addr, msg spoa.Message, listsBan bool) ([]spoa.Action, bool)
+	CheckSPOA(ctx context.Context, ip netip.Addr, msg spoa.Message, listsBan, permitted bool) ([]spoa.Action, bool)
 	Status() *crowdsec.Status
 	Banned(ip netip.Addr) (ban crowdsec.Ban, known bool)
 }
@@ -203,14 +203,14 @@ func (h *crowdSecHost) off() bool {
 
 // checkSPOA is CrowdSec's answer to Core's SPOA listener (crowdsec.Bouncer.CheckSPOA), from the last bouncer while it is
 // started again on the same LAPI connection; nothing while none answers.
-func (h *crowdSecHost) checkSPOA(ctx context.Context, ip netip.Addr, msg spoa.Message, listsBan bool) ([]spoa.Action, bool) {
+func (h *crowdSecHost) checkSPOA(ctx context.Context, ip netip.Addr, msg spoa.Message, listsBan, permitted bool) ([]spoa.Action, bool) {
 	h.mu.Lock()
 	answers := h.answers
 	h.mu.Unlock()
 	if answers == nil {
 		return nil, false
 	}
-	return answers.CheckSPOA(ctx, ip, msg, listsBan)
+	return answers.CheckSPOA(ctx, ip, msg, listsBan, permitted)
 }
 
 // banned is the ban that holds ip, a zero one for none, and whether Core can tell: without a bouncer it can once the tables were emptied.

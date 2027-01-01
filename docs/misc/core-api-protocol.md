@@ -1543,7 +1543,7 @@ adapter to it, `go/pfb_core/settings/policy_clients_parity_test.go` Core.
 ### Projection `spoa`
 
 What Core's one SPOA listener answers from pfBlockerNG's IP lists (issue #4454), published as `settings/spoa`. It is **read-only**: the
-IP page saves it and tells Core. Both fields take effect at `SettingsChanged`, without an Update, on every platform: Core rebuilds the lists' tree before it answers when the switch or the alias
+IP page saves it and tells Core. `enabled` and `aliases` take effect at `SettingsChanged`, without an Update, on every platform: Core rebuilds the lists' tree before it answers when the switch or the alias
 filter changed: no restart. Any other read of the settings that finds them changed (the maintenance lane's, the one before an
 Update) rebuilds it too. That rebuild names the list files by the feeds of the Update that wrote them: a feeds change waits for
 its Update. An Update's end reads the lists again while they are on, or were on until then; with the lists off nothing is read.
@@ -1555,14 +1555,31 @@ finds every list readable. Until then, as at Core's start, the lists that could 
 |---|---|---|
 | `enabled` | bool, `false` | IP `spoa_enable` is `on` (the one SPOA switch, which CrowdSec's `spoa` reads too, #4749) |
 | `aliases` | string, `""` | IP `spoa_aliases`, a comma-separated filter of the Deny aliases or feeds to answer from (empty: all of them). A Permit, Match or Native name selects nothing (issue #4391); the adapter strips the whitespace around each name, and one the IP page would refuse reads as `""`. Core refuses a name over 64 characters, an empty name, whitespace or a character no name holds, naming `spoa.aliases` |
+| `unlimitedPermits` | string, `""` | always `""`: the pf aliases (`pfB_<group>_v4`, `_v6`), separated by commas, of the Permit groups whose inbound rule lets in every connection from their addresses. pfSense saves no Permit Inbound or Permit Both group without a protocol, and a port or a destination (issue #6448) |
+| `permitBeforeCrowdsec` | bool, `false` | always `false`: pfSense has CrowdSec's rules before the Permit ones. A platform whose Permit rules come first sends `true` |
 
 HAProxy names the client's address alone, so where the firewall's answer depends on more, Core gives the stricter one (issue #6786):
 
-- **A temporary IP unlock** lifts the block of the feeds, a country or an AS number that is an entry of a group included, from when Core carries it out until it ends. The
-  lists of GeoIP and Custom Lists go on blocking the address, and so does CrowdSec. When Core cannot read its sets, and so which lists those are, an unlock lifts nothing.
-- **An address in `exempt`** ends its unlock, so the lists block it here again: until the next Update for an Exempt group, which takes it out of them, and for good for a
-  Permit entry, which leaves it in them.
+- **A temporary IP unlock** lifts the block of the feeds, a country or an AS number that is an entry of a group included, from when Core stores it, just before the Outpost
+  opens the tables, until it ends. The lists of GeoIP and Custom Lists go on blocking the address, and so does CrowdSec. When Core cannot read its sets, and so which lists
+  those are, an unlock lifts nothing.
+- **An unlock that ends by `exempt`** leaves the address in the lists, so they block it here again. An Exempt group takes it out of the lists of the feeds at the next Update
+  of the IP lists; a Permit entry never does.
 - **A Deny list blocks completely,** whatever the direction or the ports of its group's rule.
+- **A Permit alias of `unlimitedPermits`** lifts the block of every Deny list, GeoIP and Custom Lists included, and with `permitBeforeCrowdsec` CrowdSec's bans and captchas
+  too. AppSec still judges the request. What counts is the set that the firewall last reported as loaded, so after an Update that failed it can be the older one until an Update succeeds. A set
+  that cannot be read lifts nothing. Any other Permit alias lifts nothing either, as its rule may not cover the request: HAProxy names neither the port nor the destination.
+
+Both fields are read with the lists: a change of them alone takes effect when the lists are read next, normally at the end of the next Update. With `enabled` off, no Permit alias
+is read, and CrowdSec's decisions stand.
+
+So on pfSense no Permit group lets a client through HAProxy (issue #6798). What does depends on what blocks the address:
+
+- **An entry of a group** (a feed, a country or an AS number): put the address into a group with the action **Exempt**, which takes it out of these lists at the next Update of
+  the IP lists. Where the Alerts page shows the block, unlock the address there for a while.
+- **A continent of the GeoIP pages:** change the selected countries.
+- **An address typed in a Custom List:** take it out of the Custom List. Where the list has domain names too, **Exempt** works as for a feed.
+- **CrowdSec:** delete the decision in the CrowdSec engine. AppSec refuses a request by its own rules, without a decision to delete.
 
 Parity fixture: `tests/core/fixtures/settings_spoa_parity.json`.
 
