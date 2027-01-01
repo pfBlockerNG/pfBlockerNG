@@ -157,7 +157,7 @@ func TestARuleForAllBelowAPublicSuffixFollowsTheSetting(t *testing.T) {
 	for _, c := range []struct{ policy, rule, provenance, want string }{
 		{"honor", "||*.co.uk^", "", "block"}, {"ignore", "||*.co.uk^", "", real}, {"apex", "||*.co.uk^", "", real}, {"ignore", "||**.co.uk^", "", real},
 		{"honor", "@@||*.co.uk^", "", real}, {"ignore", "@@||*.co.uk^", "", "block"}, {"apex", "@@||**.co.uk^", "", "block"},
-		{"ignore", "||*.co.uk^", "user", "block"}, {"ignore", "@@||*.co.uk^", "user", real},
+		{"ignore", "@@|*.co.uk^|", "", "block"}, {"ignore", "||*.co.uk^", "user", "block"}, {"ignore", "@@||*.co.uk^", "user", real},
 		{"ignore", "@@||*.a.co.uk^", "", real},
 	} {
 		rows := []string{"unrelated.example"}

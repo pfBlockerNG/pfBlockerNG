@@ -436,9 +436,9 @@ func TestACustomListTakesNoRuleThatIsIgnored(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	values["feeds"].([]any)[0].(map[string]any)["text"] = "example.com##.ad\n||a.example^$script"
+	values["feeds"].([]any)[0].(map[string]any)["text"] = "example.com##.ad\n||a.example^$script\n||b.example^$script # old"
 	stores(t, st, map[string]map[string]any{"feeds/dnsbl": values})
-	if got := save("||a.example^$script # why", "example.com##.ad", "new.example"); got != nil {
+	if got := save("||a.example^$script # why", "||b.example^$script", "example.com##.ad", "new.example"); got != nil {
 		t.Errorf("beside a line of before: %v, want none refused", got)
 	}
 	if got := save("example.com##.ad", "example.com##.new"); !reflect.DeepEqual(got, refused) {

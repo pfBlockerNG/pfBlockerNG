@@ -21,7 +21,7 @@ func newNameMask(text string) *nameMask {
 
 // allBelow is the name of a mask that says no more than all the names below one.
 func (m *nameMask) allBelow() (string, bool) {
-	if len(m.pieces) != 2 || m.pieces[0] != "" || m.exact {
+	if len(m.pieces) != 2 || m.pieces[0] != "" {
 		return "", false
 	}
 	return strings.CutPrefix(m.pieces[1], ".")
