@@ -281,7 +281,7 @@ func TestParseAbpSkip(t *testing.T) {
 		"", "   ", "! Title: comment", "[Adblock Plus 2.0]", "# plain comment", "example.com##.ad-banner", "##.global-ad",
 		"example.net#@#.whitelisted-ad", "example.org#?#div:has(> .ad)", "example.com#%#//scriptlet('x')",
 		"example.com#$#body { color: red; }", "||example.com/ads/*", "||cdn.example.net/track.js", "/banners/*.gif",
-		"||shop.example^/affiliate?id=", "||wild.*^", "not a domain at all",
+		"||shop.example^/affiliate?id=", "||wild.*/ads^", "not a domain at all",
 		// test_skip_ip_valued_anchors
 		"||203.0.113.7^", "||198.51.100.42^", "0.0.0.0 203.0.113.99", "127.0.0.1 10.0.0.1", "||[2001:db8::1]^",
 		// test_skip_invalid_domain

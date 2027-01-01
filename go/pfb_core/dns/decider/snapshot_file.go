@@ -523,7 +523,7 @@ func encodeTables(enc *gob.Encoder, s *snapshot) error {
 	}
 	for i, db := range []*regexDB{s.regexDB, s.allowRegexDB, s.userRegexDB, s.userAllowRegexDB} {
 		for name, e := range db.items() {
-			hdr.Regex[i] = append(hdr.Regex[i], fileRegex{name, e.re.String(), e.important, e.band, e.groupOwner, e.groupOrigin, e.log})
+			hdr.Regex[i] = append(hdr.Regex[i], fileRegex{name, e.text(), e.important, e.band, e.groupOwner, e.groupOrigin, e.log})
 		}
 	}
 	for _, key := range slices.SortedFunc(maps.Keys(s.rejects), func(a, b [2]string) int { return slices.Compare(a[:], b[:]) }) {
@@ -826,6 +826,12 @@ func (s *snapshot) takeHeader(hdr snapshotHeader) error {
 	}
 	for i, dst := range []*regexDB{s.regexDB, s.allowRegexDB, s.userRegexDB, s.userAllowRegexDB} {
 		for _, row := range hdr.Regex[i] {
+			entry := &regexEntry{important: row.Important, band: row.Band, groupOwner: row.GroupOwner, groupOrigin: row.GroupOrigin, log: row.Log}
+			if strings.HasPrefix(row.Pattern, "|") {
+				entry.mask = newNameMask(row.Pattern)
+				dst.set(row.Name, entry)
+				continue
+			}
 			// A rule is stored with REGEX_SERVED_FLAGS; a file written before every served rule crossed newlines stores (?i),
 			// and its rule serves as one built now does. A rule over a cap of its program is dropped and logged, compiled once
 			// at most; the rest loads. A rule stored with neither, which the build never writes, refuses the file.
@@ -846,8 +852,8 @@ func (s *snapshot) takeHeader(hdr snapshotHeader) error {
 			case err != nil:
 				return fmt.Errorf("regex %s: %w", row.Name, err)
 			}
-			dst.set(row.Name, &regexEntry{re: re, important: row.Important, band: row.Band, groupOwner: row.GroupOwner,
-				groupOrigin: row.GroupOrigin, log: row.Log})
+			entry.re = re
+			dst.set(row.Name, entry)
 		}
 	}
 	for _, r := range hdr.Rejects {

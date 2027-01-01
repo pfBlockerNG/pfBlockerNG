@@ -398,7 +398,7 @@ func (s *snapshot) regexes() int {
 	add := func(l *snapshot, step int) {
 		for _, db := range []*regexDB{l.regexDB, l.userRegexDB} {
 			for _, e := range db.items() {
-				if key := [2]string{e.groupOwner, e.re.String()}; !counted[key] && e.log == "" {
+				if key := [2]string{e.groupOwner, e.text()}; !counted[key] && e.log == "" {
 					counted[key], n = true, n+step
 				}
 			}
@@ -423,10 +423,18 @@ func (s *snapshot) useSettings(set *pfbSettings) {
 	s.pslFeedIcannPolicy = set.pslFeedIcannPolicy
 }
 
-// entries is the number of names that s blocks, exact and wildcard.
+// entries is the number of names that s blocks, exact, wildcard and with an asterisk.
 func (s *snapshot) entries() int {
 	data, zone, _, _, _ := s.hashes.counts()
-	return len(s.dataDB) + len(s.zoneDB) + data + zone
+	n := len(s.dataDB) + len(s.zoneDB) + data + zone
+	for _, db := range []*regexDB{s.regexDB, s.userRegexDB} {
+		for _, e := range db.items() {
+			if e.mask != nil {
+				n++
+			}
+		}
+	}
+	return n
 }
 
 // hasRules is whether the snapshot can decide a name. An exact entry that TOP1M spared counts: it blocks where a policy turned TOP1M off.

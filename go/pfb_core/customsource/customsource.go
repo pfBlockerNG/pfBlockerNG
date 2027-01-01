@@ -88,6 +88,14 @@ func (l Line) OneDomain() bool {
 	return !read.Address && !slices.ContainsFunc(read.Rows, func(r feedparse.DNSBLRow) bool { return r.ABP })
 }
 
+// AdblockRule is l, a Rule of a DNSBL source, as the Adblock rule that the decider is given, "" for any other line.
+func (l Line) AdblockRule() string {
+	if rows := feedparse.NewDNSBLParser(dnsblConfig).Line(l.Value + "\n").Rows; len(rows) == 1 && rows[0].ABP {
+		return rows[0].Text
+	}
+	return ""
+}
+
 // HasNames reports whether the text of a source of the type kind has a domain name to look up.
 func HasNames(text, kind string) bool {
 	return kind != "dnsbl" && slices.ContainsFunc(Read(text, kind), func(l Line) bool { return l.Kind == Name })

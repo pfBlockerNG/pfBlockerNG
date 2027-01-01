@@ -20,7 +20,7 @@ func TestEndAnchorOfARuleIsTheEndOfTheName(t *testing.T) {
 func TestEndAnchorLeavesOtherRulesSkipped(t *testing.T) {
 	for _, line := range []string{
 		"||cdn77.org^*.mp4|", "||anysex.com/*/js|", "||dsp.lenovo.com.cn^*&clientType=api|", // a path of a URL
-		"@@||video.520cc.cc/ad.php|", "@@||cdn.us*.exponea.com^|", "@@-ds.metric.gstatic.com^|",
+		"@@||video.520cc.cc/ad.php|", "@@-ds.metric.gstatic.com^|",
 		"@@||ads.viralize.tv^|$script,domain=automoto.it|ilquaderno.it|moto.it", // for some pages only
 		"@@|example.com^", "@@|example.com", "@@|data:text^$popup,domain=atspace.cc", "@@|blob:$popup,domain=mos.ru", // a start, no end
 		"||example.com^||",

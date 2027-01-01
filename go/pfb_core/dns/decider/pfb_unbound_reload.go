@@ -146,6 +146,17 @@ func heavyRegexFeeds(set dnsbl.Set, regexCap bool) []RegexFeedLoad {
 	})
 }
 
+// IgnoredRule reports whether row, as a Custom List stages it, is an Adblock rule that the build makes nothing of: one of a page or a path, one
+// with an option that DNSBL does not know, or a $badfilter, which takes out no rule of the user.
+func IgnoredRule(row string) bool {
+	stripped := pyStrip(row)
+	if !dnsblIsAbpRuleLine(stripped) {
+		return false
+	}
+	r := parseAbp(stripped, RULE_PROV_USER, "", "", "", nil)
+	return r == nil || r.badfilter
+}
+
 // composeSnapshot is a new snapshot of build's tables.
 func composeSnapshot(build *buildResult) *snapshot {
 	next := newSnapshot()

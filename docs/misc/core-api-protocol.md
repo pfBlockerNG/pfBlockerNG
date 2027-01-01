@@ -927,7 +927,7 @@ folder of the group's class. The name of a feed or an entry has to arrive with n
 name of a group alone ([`renamed`](#settings-backends)).
 
 A save that changes `text` is refused for the lines that the type cannot use, the first 20 of them with their numbers: an address of the other family, an AS
-number, or anything else (`go/pfb_core/customsource`). A comment starts with `#`. A stored text with such a line loads, and the line is skipped.
+number, an Adblock rule that the build would ignore and that the stored text does not have (issue #6796), or anything else (`go/pfb_core/customsource`). A comment starts with `#`. A stored text with such a line loads, and the line is skipped.
 A feed that moved to another ID keeps its files, times and failures (`platform.feedIds`, [above](#settings-backends)). A changed text is built by the next Update that builds its type, a Reload included. The domain names of an IP type are looked up then too, and
 later as often as `updateFrequency` says; a name without an answer keeps the addresses it had.
 

@@ -276,6 +276,8 @@ func bldStage(t *testing.T, row *bldBuildRow) (dir, manifestPath string) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// Python ignores a rule with an asterisk in its name, which Go serves (issue #6796): here it is one of a path, which both ignore.
+		data = bytes.ReplaceAll(data, []byte(".*^"), []byte(".*/^"))
 		target := filepath.Join(dir, rel)
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			t.Fatal(err)

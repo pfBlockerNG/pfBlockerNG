@@ -202,8 +202,8 @@ func (l *refusalLog) summarize(kind string) {
 // make compilation fail.
 var compileRegexText = regexrules.Compile
 
-// dnsblCompileRegexRules compiles one list of irreducible regexRule into the live regex-DB shape and returns it with
-// the count of patterns that compiled. A pattern regexrules.Compile refuses (empty, over the opt-in length cap, or refused
+// dnsblCompileRegexRules compiles one list of irreducible regexRule into the live regex-DB shape, the rules with an asterisk too, and returns
+// it with the count of patterns that compiled. A pattern regexrules.Compile refuses (empty, over the opt-in length cap, or refused
 // by RE2) is logged and skipped, never aborting the build.
 func dnsblCompileRegexRules(regexRules []regexRule, staticCap bool) (*regexDB, int) {
 	db := &regexDB{}
@@ -211,6 +211,14 @@ func dnsblCompileRegexRules(regexRules []regexRule, staticCap bool) (*regexDB, i
 	log := &refusalLog{}
 	kind := ""
 	for _, rule := range regexRules {
+		if rule.mask != nil { // named by its text, and reported as a name of its group is
+			name := orDefault(rule.feed, "DNSBL") + "#" + strings.TrimPrefix(rule.pattern, "||")
+			if held, ok := db.get(name); !ok || held.band < rule.band {
+				db.set(name, &regexEntry{mask: rule.mask, important: rule.important, band: rule.band, groupOwner: rule.group, groupOrigin: "custom",
+					log: orDefault(rule.log, "0")})
+			}
+			continue
+		}
 		kind = rule.kind
 		compiled, err := compileRegexText(rule.pattern, staticCap)
 		if err != nil {
@@ -596,7 +604,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 					if r == nil || r.badfilter {
 						continue
 					}
-					if r.target == RULE_TARGET_REGEX {
+					if r.target != RULE_TARGET_DOMAIN {
 						r.kind = DNSBL_KIND_ALLOW
 						permits = append(permits, *r)
 						continue
@@ -785,6 +793,14 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 			if r.provenance == RULE_PROV_USER {
 				userAllow = append(userAllow, r)
 			} else {
+				if r.mask != nil && pslFeedPolicyActive { // issue #6003: the setting for a feed's entries at a public suffix
+					if name, ok := r.mask.allBelow(); ok {
+						if policy := suffixPolicy(name); policy == "ignore" || policy == "apex" {
+							tallyReject(rejects, orDefault(r.feed, "DNSBL"), orDefault(r.group, "DNSBL"), "suffix_drop")
+							continue
+						}
+					}
+				}
 				feedAllow = append(feedAllow, r)
 			}
 		}
