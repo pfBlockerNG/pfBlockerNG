@@ -77,6 +77,64 @@ func TestSafeSearchTableNamesTheList(t *testing.T) {
 	}
 }
 
+// #6817: "=<name>" is the server of that name alone and "*" is every server; any other text selects the lines that hold it, as pfSense's stored values need.
+func TestTheDoHListTakesExactNamesAndAll(t *testing.T) {
+	dir := t.TempDir()
+	var conf strings.Builder
+	all := []string{"dns.example", "family.dns.example", "dns.example.net", "other.example"}
+	for _, host := range all {
+		conf.WriteString(`local-zone: "` + host + `" always_nxdomain` + "\n")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "pfb_dnsbl.doh.conf"), []byte(conf.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct{ list, want []string }{
+		"an exact name":             {[]string{"=dns.example"}, all[:1]},
+		"two":                       {[]string{"=family.dns.example", "=other.example"}, []string{all[1], all[3]}},
+		"no server of Core's":       {[]string{"=example"}, nil},
+		"no name":                   {[]string{"="}, nil},
+		"all":                       {[]string{"*"}, all},
+		"a stored value of pfSense": {[]string{"dns.example"}, all[:3]},
+		"both kinds":                {[]string{"=dns.example", "other"}, []string{all[0], all[3]}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rows, _ := dnsbl.SafeSearchTable(dir, dnsbl.SafeSearchPolicy{DoH: true, DoHList: tc.list})
+			var got []string
+			for _, row := range rows {
+				got = append(got, row.Host)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("%q blocks %q, want %q", tc.list, got, tc.want)
+			}
+		})
+	}
+}
+
+// #6817: doh_servers.txt, which a platform reads for its choice of servers, names every server that "*" blocks, one on each line, and no other. A name that
+// it gives is what "=<name>" takes: lower case, without a final dot.
+func TestTheDoHServersFileNamesEveryServerOfTheList(t *testing.T) {
+	share := filepath.Join("..", "..", "..", "src", "usr", "local", "pkg", "pfblockerng", "core", "share")
+	text, err := os.ReadFile(filepath.Join(share, "doh_servers.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := strings.Split(strings.TrimSuffix(string(text), "\n"), "\n")
+	rows, _ := dnsbl.SafeSearchTable(share, dnsbl.SafeSearchPolicy{DoH: true, DoHList: []string{"*"}})
+	var servers []string
+	for _, row := range rows {
+		servers = append(servers, row.Host)
+	}
+	if !slices.Equal(names, servers) {
+		t.Errorf("the file names %d servers, Core blocks %d; in the same order they are\n%q\n%q", len(names), len(servers), names, servers)
+	}
+	for _, name := range names {
+		rows, _ := dnsbl.SafeSearchTable(share, dnsbl.SafeSearchPolicy{DoH: true, DoHList: []string{"=" + name}})
+		if len(rows) != 1 || rows[0].Host != name || name != strings.ToLower(name) || strings.HasSuffix(name, ".") {
+			t.Errorf("%q selects %+v, want that server alone", name, rows)
+		}
+	}
+}
+
 func TestSafeSearchTableMatchesTheParityFixture(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "tests", "core", "fixtures", "dnsbl_safesearch_parity.json"))
 	if err != nil {
