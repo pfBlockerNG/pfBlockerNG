@@ -239,7 +239,7 @@ func gatedBuilds(set dnsbl.Set, dns, policy map[string]any, policies []Policies)
 		if l.settings, _, err = (&pfbUnbound{}).settingsFromProjections(l.DNS, l.Policy, ""); err != nil {
 			return nil, nil, nil, l.fault(err)
 		}
-		// A deny feed over a per-feed regex cap serves none of its regex rules: the gate and the build read the capped set.
+		// A feed over a per-feed regex cap serves none of its regex rules: the gate and the build read the capped set.
 		l.Set, _ = capRegexFeeds(l.Set, l.settings.regexCap)
 		more, entries := cappedRetainedBytes(l.Set, l.settings.regexCap, reloadRAMBudget(total))
 		if retained += more; !fits(retained) {
@@ -294,7 +294,7 @@ func cappedRetainedBytes(set dnsbl.Set, regexCap bool, budget uint64) (retained 
 
 // snapshotFromSet is the snapshot of set, with settings: its tables and SafeSearch.
 func snapshotFromSet(set dnsbl.Set, settings *pfbSettings) (*snapshot, error) {
-	capped, _ := capRegexFeeds(set, settings.regexCap) // a deny feed over a per-feed regex cap serves none of its regex rules
+	capped, _ := capRegexFeeds(set, settings.regexCap) // a feed over a per-feed regex cap serves none of its regex rules
 	return cappedSnapshot(capped, settings)
 }
 

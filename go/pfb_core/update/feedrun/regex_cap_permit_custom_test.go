@@ -17,7 +17,7 @@ func regexRules(n int) string {
 	return b.String()
 }
 
-// A permit feed's rows are allows, and the decider compiles none of its regex rules: they do not count toward the cap, so a
+// A downloaded permit feed's rows are allows, and the decider compiles none of its regex rules: they do not count toward the cap, so a
 // permit feed of 10,001 is parsed, while a deny feed of the same download is refused.
 func TestAPermitFeedIsNotHeldToTheRegexCap(t *testing.T) {
 	for _, permit := range []bool{true, false} {
@@ -44,5 +44,17 @@ func TestACustomListOverTheRegexCapIsRefusedAsTheList(t *testing.T) {
 	if got.Reason != "regex_cap_exceeded" || !strings.Contains(got.Detail, "the Custom List holds 10001 regex rules") ||
 		strings.Contains(got.Detail, "download") {
 		t.Errorf("Run(a custom list of 10,001 regex rules) = %+v; want it refused, the reason naming the custom list", got)
+	}
+}
+
+// A Custom List's regex rules work on Permit too (issue #6787), so the list is held to the cap there as on Deny.
+func TestACustomListOnPermitIsHeldToTheRegexCap(t *testing.T) {
+	for n, reason := range map[int]string{10_001: "regex_cap_exceeded", 2: ""} {
+		stage, _, _ := localStage(t)
+		feed := testFeed("dnsbl", "enabled", "auto", "")
+		feed.Origin, feed.Text, feed.Denies = feedset.Typed, regexRules(n), false
+		if got := runs(stage, feed, "none"); got.Reason != reason {
+			t.Errorf("Run(a custom list on Permit of %d regex rules) = %+v; want the reason %q", n, got, reason)
+		}
 	}
 }

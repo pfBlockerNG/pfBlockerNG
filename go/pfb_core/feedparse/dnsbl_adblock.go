@@ -169,9 +169,19 @@ func (t *ICANNTLDs) host(token string) (string, bool) {
 
 var (
 	abpCommentRE  = regexp.MustCompile(`(?s)[ \t\n\v\f\r]#.*$`)
+	abpRegexRE    = regexp.MustCompile(`^((?:@@)?/.+?/(?:\$.*?)?)\s+#.*$`)
 	abpHostPortRE = regexp.MustCompile(`^([^:/]+)(?::([0-9]{1,5}))?/?$`)
 	abpMaskRE     = regexp.MustCompile(`^(\||://)?([^|^$*/]+)[|^](\$important)?$`)
 )
+
+// RuleWithoutComment is a line of a Custom List without the comment behind its Adblock rule, which starts at a # after a space: of an
+// expression between slashes, behind the closing slash and its options (issue #6787). Any other line stays as it is.
+func RuleWithoutComment(line string) string {
+	if strings.HasPrefix(line, "||") || strings.HasPrefix(line, "@@|") {
+		return phpTrim(abpCommentRE.ReplaceAllString(line, ""))
+	}
+	return abpRegexRE.ReplaceAllString(line, "$1")
+}
 
 // abpFeedLine is pfb_dnsbl_abp_feed_line(): in an Adblock feed, a line that is not an Adblock rule is kept only as a
 // hostname (with ':<port>' and/or '/'), a hosts line (its first host, all of them real hostnames) or an AdGuard DNS

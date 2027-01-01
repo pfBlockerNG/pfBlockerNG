@@ -7,7 +7,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 )
 
-// RegexFeedRefusal is a deny feed whose regex rules the build serves none of: its staged list holds more than
+// RegexFeedRefusal is a feed whose regex rules the build serves none of: its staged list holds more than
 // regexrules.REGEX_FEED_MAX_RULES of them, or more than regexrules.REGEX_FEED_MAX_INSTS instructions in all. Rules
 // counts every regex row; Insts the served rules among the first REGEX_FEED_MAX_RULES, as the parse stage counts a
 // download. Custom is set for a Custom_List.
@@ -38,11 +38,11 @@ func regexFeedLoad(rows []string, regexCap bool) (rules, insts int) {
 	return rules, insts
 }
 
-// capRegexFeeds is set with the regex rows of each deny feed over a per-feed regex cap left out, its other rows kept,
-// and those feeds, in the set's order. The build reads one body per feed name, the last feed's rows: a name with a deny
+// capRegexFeeds is set with the regex rows of each compilesRegex feed over a per-feed regex cap left out, its other rows kept,
+// and those feeds, in the set's order. The build reads one body per feed name, the last feed's rows: a name with such a
 // feed is judged on that body once, and every feed of the name loses the body's regex rows. The parse stage refuses
 // such a download, but a staged list can still hold one: staged before the caps, or while the feed permitted, kept since
-// because its download is unchanged or was refused. A permit feed alone is exempt, as at parse. set's own rows are not
+// because its download is unchanged or was refused. A downloaded permit feed alone is exempt, as at parse. set's own rows are not
 // changed.
 func capRegexFeeds(set dnsbl.Set, regexCap bool) (dnsbl.Set, []RegexFeedRefusal) {
 	last := map[string]int{}
@@ -53,7 +53,7 @@ func capRegexFeeds(set dnsbl.Set, regexCap bool) (dnsbl.Set, []RegexFeedRefusal)
 	over := map[string]bool{}
 	judged := map[string]bool{}
 	for _, f := range set.Feeds {
-		if f.Mode == "permit" || judged[f.Name] {
+		if !compilesRegex(f) || judged[f.Name] {
 			continue
 		}
 		judged[f.Name] = true
@@ -78,7 +78,7 @@ func capRegexFeeds(set dnsbl.Set, regexCap bool) (dnsbl.Set, []RegexFeedRefusal)
 	return set, refused
 }
 
-// RegexCapRefusals is each deny feed of set over a per-feed regex cap, named once, in the set's order (capRegexFeeds),
+// RegexCapRefusals is each feed of set over a per-feed regex cap, named once, in the set's order (capRegexFeeds),
 // with the length cap off.
 func RegexCapRefusals(set dnsbl.Set) []RegexFeedRefusal {
 	_, refused := capRegexFeeds(set, false)

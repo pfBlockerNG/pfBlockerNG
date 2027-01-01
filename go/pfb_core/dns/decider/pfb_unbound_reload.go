@@ -33,7 +33,7 @@ func reloadRAMGateBytesOK(retained uint64, totalRAM func() (uint64, bool)) bool 
 	return ok && total >= RELOAD_RAM_HEADROOM_BYTES && retained <= reloadRAMBudget(total)
 }
 
-// reloadRowRegex is the ABP regex rule build() parses from a deny feed's row of provenance in feed, if any: one parse_abp
+// reloadRowRegex is the ABP regex rule build() parses from a row of provenance of a compilesRegex feed, if any: one parse_abp
 // keeps (not cosmetic, its options supported), its $badfilter rows included, for pruneBadfilter. Whether build() compiles
 // it is reloadRuleCompiled.
 func reloadRowRegex(row, provenance, feed string) *rule {
@@ -58,7 +58,10 @@ func reloadRuleCompiled(r rule) bool {
 	return !reduced
 }
 
-// IsRegexRule reports whether a feed's staged row is a regex rule build() compiles when a deny feed lists it: an ABP regex
+// compilesRegex is whether build() compiles the regex rules of f: one that denies, and a Custom List also on Permit, where its rules are allows.
+func compilesRegex(f dnsbl.Feed) bool { return f.Mode != "permit" || f.Provenance == RULE_PROV_USER }
+
+// IsRegexRule reports whether a feed's staged row is a regex rule build() compiles for a compilesRegex feed: an ABP regex
 // rule, block or allow, that is no $badfilter and that no domain can stand for. The per-feed stage counts a download's
 // regex rules with it against regexrules.REGEX_FEED_MAX_RULES.
 func IsRegexRule(row string) bool {
@@ -77,7 +80,7 @@ func RegexRulePattern(row string) (string, bool) {
 }
 
 // feedRegexRules is every feed regex rule build() compiles from set, a set capRegexFeeds has capped, in its order: the
-// regex rows of each deny feed's body (the last rows of its name), pruned by the feeds' $badfilter rules, that no domain
+// regex rows of each compilesRegex feed's body (the last rows of its name), pruned by the feeds' $badfilter rules, that no domain
 // can stand for.
 func feedRegexRules(set dnsbl.Set) []rule {
 	bodies := map[string][]string{}
@@ -86,7 +89,7 @@ func feedRegexRules(set dnsbl.Set) []rule {
 	}
 	var rules []rule
 	for _, f := range set.Feeds {
-		if f.Mode == "permit" { // its rows are allows; build() compiles none of them
+		if !compilesRegex(f) {
 			continue
 		}
 		provenance := RULE_PROV_FEED

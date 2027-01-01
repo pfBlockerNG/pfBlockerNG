@@ -571,8 +571,8 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 					return nil, err
 				}
 				// Skip ABP/comment control lines -- in a permit feed every plain host is an allow; ABP directives are
-				// ignored (v1), but ||host^ in a Custom Source, which allows what it blocks on Deny. The skip set matches the
-				// plain-block loop's broadened capture below (ADR-62 delta D4).
+				// ignored (v1), but ||host^ and /regex/ in a Custom Source, which allow what they block on Deny. The skip set matches
+				// the plain-block loop's broadened capture below (ADR-62 delta D4).
 				stripped := pyStrip(rawLine)
 				if stripped == "" || strings.HasPrefix(stripped, "!") || strings.HasPrefix(stripped, "[") {
 					continue
@@ -584,7 +584,12 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 						continue
 					}
 					r := parseAbp(stripped, RULE_PROV_USER, feed, group, logFlag, rejects)
-					if r == nil || r.badfilter || r.target != RULE_TARGET_DOMAIN {
+					if r == nil || r.badfilter {
+						continue
+					}
+					if r.target == RULE_TARGET_REGEX {
+						r.kind = DNSBL_KIND_ALLOW
+						abpRules = append(abpRules, *r)
 						continue
 					}
 					domain, wildcard = r.keyOrPattern, r.wildcard

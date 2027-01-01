@@ -56,7 +56,7 @@ case-insensitively (`regexrules.Compile`, #4322): RE2 matches without backtracki
 the name (a rule's cost still grows with its compiled size, and an unanchored rule costs more than one
 behind `^`; the per-match timer below logs a slow one), and it refuses what it does not support (lookarounds,
 backreferences, atomic groups, conditionals, repeats over 1000). A save of a Custom List of
-regular expressions is checked the same way by Core's `ValidateSettings`, which skips the patterns that the source already had;
+regular expressions, or of domains with expressions between slashes, is checked the same way by Core's `ValidateSettings`, which skips the patterns that the source already had;
 `pfb-core --check-regex` is the live check of its editor. (The Python-era admission gate,
 a construct allowlist and a static bound on backtracking steps, is retired: it guarded Python's
 backtracking `re`.) A rule over a cap on its own compiled program is not served, and a feed download of too many regex rules, or of too many instructions in them, is refused (see the amendments of 2026-12-13, 2026-12-18 and 2026-12-19 below); each list (a Custom List of regular expressions included) writes at most 20 per-rule
@@ -88,7 +88,8 @@ over a cap is logged and dropped at build and at Core's load, and the rest loads
 a Custom List: a feed's size is bounded by the download ceiling, and a set too large for the box by the snapshot RAM gate,
 which charges every served rule its compiled program (`Program.Bytes`, after the build's feed `$badfilter` prune) and keeps
 the live set. Every query walks every regex rule served, which costs CPU the RAM gate does not see, so the per-feed stage
-counts a download's regex rules (a permit feed's are allows, never compiled, and are not counted): past 10,000 (`REGEX_FEED_MAX_RULES`) the download is refused whole at the parse, and the
+counts a download's regex rules (those of a downloaded permit feed are never compiled and are not counted; those of a Custom List
+work as allows on Permit, and are counted there too): past 10,000 (`REGEX_FEED_MAX_RULES`) the download is refused whole at the parse, and the
 feed keeps its whole previous version (its rows, side lists and download), or serves nothing without one, with a log line
 and an issue naming the count and the cap; other feeds update as normal. A feed that serves more than 1,000 regex rules or
 50,000 instructions of them is warned of in the Update log and as an issue, and served whole. The largest real feeds

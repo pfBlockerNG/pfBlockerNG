@@ -1754,7 +1754,7 @@ final class FeedPagesTest extends TestCase
 	/** Issue #6758: what a line needs stays visible, and each other rule is an item. Each content has a block of its own, which goes with it. */
 	#[TestWith(['domains', 'Enter one domain name or Adblock rule per line. Start a line with a dot to include all subdomains: .example.com. Use # to add a comment.', [
 		'Adblock rules such as ||example.com^ need no header, and you can mix them with plain names.',
-		'An Adblock regular expression between slashes works too: /^ads[0-9]+\./. It has no effect on Permit. For regular expressions without slashes, use a Custom List of the type Regular expressions.',
+		'An Adblock regular expression between slashes works too: /^ads[0-9]+\./. For regular expressions without slashes, use a Custom List of the type Regular expressions.',
 		'To block, the dot does not work for a name in the Public Suffix List, such as .com, .co.uk or .github.io: only that name itself is blocked. On Permit, the dot works for every name.',
 		'To block a whole top-level domain, use a Custom List of the type TLDs.',
 		'Wildcard Blocking does not apply to these lines.',

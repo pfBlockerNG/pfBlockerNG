@@ -212,7 +212,7 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 			refused[name] = true
 		}
 		out.Issues = slices.Concat(publishIssues(feeds, refused, invalid, res.Dropped, ssRefused), unreadable)
-		// A deny feed whose staged list is over a per-feed regex cap (staged before the caps, or while the feed permitted)
+		// A feed whose staged list is over a per-feed regex cap (staged before the caps, or while the feed permitted)
 		// serves none of its regex rules: the build leaves them out. Every query walks every regex rule served: a feed of
 		// very many is served whole. The admin is told of both once the snapshot that serves the build is written.
 		refusedRegex, heavy := decider.RegexFeedReport(res.Set, settingBool(in.Settings["dns"], "regexCap"))
@@ -621,7 +621,7 @@ func settingItems(v any, key string) []string {
 	return out
 }
 
-// regexCapMessage is the issue of a deny feed the build serves no regex rule of, over a per-feed regex cap: what holds
+// regexCapMessage is the issue of a feed the build serves no regex rule of, over a per-feed regex cap: what holds
 // the rules, and the cap it is over (the rule count, which counts every rule, when that is over).
 func regexCapMessage(over decider.RegexFeedRefusal) string {
 	list := "its download"
