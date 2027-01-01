@@ -173,6 +173,15 @@ func TestSnapshotWithoutDenyAllowStillLoads(t *testing.T) {
 	if snap.hashes.zoneEntry("zone.example") == nil || snap.regexDB.len() == 0 {
 		t.Error("loading the old snapshot lost a block or regex")
 	}
+	if err := CheckSnapshot(path); err != nil {
+		t.Errorf("the old snapshot failed the digest check: %v", err)
+	}
+	if err := keepPrevious(path); err != nil {
+		t.Fatal(err)
+	}
+	if previous, err := os.ReadFile(path + previousSuffix); err != nil || !slices.Equal(previous, data) {
+		t.Errorf("the working old snapshot was not preserved: %v", err)
+	}
 }
 
 // A file the loader cannot verify is refused, whatever is wrong with it, and a swap that loads it keeps the live generation.

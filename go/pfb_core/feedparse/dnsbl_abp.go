@@ -64,6 +64,12 @@ const abpCosmeticPrefix = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0
 // abpSubdomainMaskRE is AdGuard's subdomain-only mask '.host^', optionally with '$options' (issue #4284).
 var abpSubdomainMaskRE = regexp.MustCompile(`(?s)^\.[A-Za-z0-9_.-]+\^(?:\$.*)?$`)
 
+var shortDenyAllowAnchorRE = regexp.MustCompile(`^\|?[^|^$*/:]+[|^]\$`)
+
+func isShortDenyAllowRule(line string) bool {
+	return strings.Contains(line, "denyallow=") && shortDenyAllowAnchorRE.MatchString(line)
+}
+
 // The former PHP pfb_dnsbl_is_abp_rule_line(): the line is an ABP-shaped rule ('||'/'@@' anchor, '.host^' mask, element hiding,
 // '/regex/').
 func isABPRuleLine(line string) bool {
@@ -71,7 +77,7 @@ func isABPRuleLine(line string) bool {
 		return false
 	}
 	if strings.HasPrefix(line, "||") || strings.HasPrefix(line, "@@") ||
-		strings.HasPrefix(line, "*$") && strings.Contains(line, "denyallow=") || abpSubdomainMaskRE.MatchString(line) {
+		strings.HasPrefix(line, "*$") && strings.Contains(line, "denyallow=") || isShortDenyAllowRule(line) || abpSubdomainMaskRE.MatchString(line) {
 		return true
 	}
 	if strings.Contains(line, "#") {
@@ -101,7 +107,7 @@ func isABPRuleLine(line string) bool {
 
 // abpHostRE cuts a '||host', '@@||host', '@@|host^|' or '.host^' rule into its marker, its host and the rest. The host ends at
 // the first '^', '$' or '|', as in the decider's parseAbp().
-var abpHostRE = regexp.MustCompile(`(?s)^((?:@@)?\|\||@@\||\.)([^^$|]+)(.*)$`)
+var abpHostRE = regexp.MustCompile(`(?s)^((?:@@)?\|\||@@\||\||\.)([^^$|]+)(.*)$`)
 
 // abpHostToASCII is the rule with its Unicode host as punycode, the only form the decider takes (issue #4089). Any other
 // line, and a rule whose host is not valid UTF-8 or does not convert to a domain, is returned as it is.

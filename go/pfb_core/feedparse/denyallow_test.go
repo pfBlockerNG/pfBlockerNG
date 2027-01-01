@@ -47,7 +47,7 @@ func TestDenyAllowBadfilterKeepsUnmodifiedRule(t *testing.T) {
 }
 
 func TestDenyAllowMalformedExclusionsStayInactive(t *testing.T) {
-	for _, value := range []string{"", "other.net|", ".other.net", "other.net|~third.net", "other.net|not a hostname", "other_name.net"} {
+	for _, value := range []string{"", "other.net|", ".other.net", "other.net|~third.net", "other.net|not a hostname", "other_name.net", "skip.xn--x"} {
 		line := "||example.org^$denyallow=" + value
 		if !decider.IgnoredRule(line) {
 			t.Errorf("malformed exclusion was ignored by the parser but activated the rule: %q", line)

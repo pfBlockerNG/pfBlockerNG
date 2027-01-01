@@ -25,7 +25,7 @@ const REGEX_REFUSAL_LOG_MAX = 20
 
 // regexRuntime is what the regex scans keep in module globals in Python: the set that rate-limits the slow-match
 // warnings to one line per rule and one per list. It is shared by every concurrent query of a module, hence the mutex.
-// The four literal-prefilter index slots are not here: regexCandidates has no prefilter to cache.
+// Literal hostname exceptions are indexed by anchor in the snapshot; expressions have no prefilter to cache.
 type regexRuntime struct {
 	mu     sync.Mutex
 	warned map[string]struct{}
@@ -83,8 +83,6 @@ func (r *regexRuntime) warnSlow(name string, elapsedMs, warnMs float64, label st
 // per-list line (per load) when the rules of the pass summed over the warn ceiling. A pass that stops on its first
 // match reports what it timed.
 type regexScan struct {
-	top1m     map[string]struct{}
-	hashes    *nameHashes
 	rt        *regexRuntime
 	label     string
 	rules     int
@@ -104,13 +102,8 @@ func newRegexScan(rt *regexRuntime, group string, user bool) regexScan {
 }
 
 func (s *regexScan) search(name string, rule *regexEntry, qName string) bool {
-	if rule.domainMode != 0 {
-		return rule.domainMode.matches(rule.domain, qName) &&
-			(!rule.top1m || !top1mListed(qName, s.top1m) && !s.hashes.top1mLists(qName)) &&
-			!denyAllowExcludes(qName, rule.denyAllow)
-	}
 	if rule.mask != nil { // too cheap to time
-		return rule.mask.match(qName) && (len(rule.denyAllow) == 0 || !denyAllowExcludes(qName, rule.denyAllow))
+		return rule.mask.match(qName) && !denyAllowExcludes(qName, rule.denyAllow)
 	}
 	matched, elapsedMs := s.rt.timedSearch(rule.re, qName)
 	s.rt.warnSlow(name, elapsedMs, REGEX_WARN_MS_DEFAULT, s.label)
@@ -119,7 +112,7 @@ func (s *regexScan) search(name string, rule *regexEntry, qName string) bool {
 	if elapsedMs > s.slowestMs {
 		s.slowest, s.slowestMs = name, elapsedMs
 	}
-	return matched && (len(rule.denyAllow) == 0 || !denyAllowExcludes(qName, rule.denyAllow))
+	return matched && !denyAllowExcludes(qName, rule.denyAllow)
 }
 
 func (s *regexScan) report() {
@@ -130,7 +123,7 @@ func (s *regexScan) report() {
 		s.label, s.totalMs, s.rules, REGEX_WARN_MS_DEFAULT, s.slowest, s.slowestMs))
 }
 
-// regexCandidates is the names of the rules of regexDB that can match qName.
+// regexCandidates returns general patterns and the literal hostname exceptions indexed under qName and its suffixes.
 //
 // shortcut: Python buckets the rules by the first character of a literal that every match must contain (read from
 // CPython's private re._parser) and skips the rules whose literal the query lacks. That prefilter only drops rules
@@ -146,7 +139,22 @@ func regexCandidates(regexDB *regexDB, qName string) []string {
 	if regexDB == nil {
 		return nil
 	}
-	return regexDB.names
+	if regexDB.domains == nil {
+		return regexDB.names
+	}
+	var candidates []string
+	for suffix := range iterDomainSuffixes(qName) {
+		if indexed := regexDB.domains[suffix]; len(indexed) > 0 {
+			if candidates == nil {
+				candidates = slices.Clone(regexDB.unindexed)
+			}
+			candidates = append(candidates, indexed...)
+		}
+	}
+	if candidates == nil {
+		return regexDB.unindexed
+	}
+	return candidates
 }
 
 // blockMeta describes the entry that carries the best block band, so the caller can re-attribute feed / group /
@@ -218,11 +226,11 @@ func scanBlockBand(qName string, cfg evaluateConfig, dataDB, zoneDB map[string]*
 		// Each match is timed (ADR-07): a rule over the warn ceiling logs once, a list over it in total logs once, the
 		// same policy as the discovery scan; no rule is removed from the live DBs.
 		if cfg.userRegexDB {
-			scan := cfg.blockScan(true)
+			scan := newRegexScan(cfg.regex, "DNSBL_Regex", true)
 			best, bestMeta = bestBlockRegex(userRegexDB, regexCandidates(userRegexDB, qName), qName, &scan, best, bestMeta)
 		}
 		if cfg.regexDB {
-			scan := cfg.blockScan(false)
+			scan := newRegexScan(cfg.regex, "DNSBL_Regex", false)
 			best, bestMeta = bestBlockRegex(regexDB, regexCandidates(regexDB, qName), qName, &scan, best, bestMeta)
 		}
 	}
@@ -389,17 +397,8 @@ type evaluateConfig struct {
 	merged                      bool   // a layer whose verdicts are merged with those of others: any but a Baseline that is alone
 	// top1mOff: a policy before this layer turned TOP1M off, so what its list took out of dataDB, top1mSpared, blocks again.
 	top1mOff    bool
-	top1m       map[string]struct{}
 	top1mSpared map[string]*blockEntry
 	hashes      *nameHashes
-}
-
-func (cfg evaluateConfig) blockScan(user bool) regexScan {
-	scan := newRegexScan(cfg.regex, "DNSBL_Regex", user)
-	if !cfg.top1mOff {
-		scan.top1m, scan.hashes = cfg.top1m, cfg.hashes
-	}
-	return scan
 }
 
 // turnOff is cfg without the features that the policies before the layer turned off. CNAME Validation, No-AAAA and SafeSearch are
@@ -437,7 +436,8 @@ func layerPermit(qName string, cfg evaluateConfig, containers matcherContainers)
 			continue
 		}
 		scan := newRegexScan(cfg.regex, "DNSBL_AllowRegex", db == containers.userAllowRegexDB)
-		for name, entry := range db.items() {
+		for _, name := range regexCandidates(db, qName) {
+			entry, _ := db.get(name)
 			if entry.band > band && scan.search(name, entry, qName) {
 				band, rule = entry.band, name
 			}
@@ -568,7 +568,7 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 			if !l.loaded {
 				continue
 			}
-			scan := cfg.blockScan(l.isUser)
+			scan := newRegexScan(cfg.regex, "DNSBL_Regex", l.isUser)
 			if name, rule := firstRegexMatch(l.db, qName, &scan); rule != nil {
 				isFound = true
 				feed = name
@@ -747,7 +747,6 @@ func (m *pfbUnbound) evaluateCfg(snap *snapshot) evaluateConfig {
 		importantRules:              snap.importantRules || snap.policyID != "", // the plain path has no bands to set a Permit of its own against
 		policyID:                    snap.policyID,
 		top1mSpared:                 snap.top1mSpared,
-		top1m:                       snap.top1m,
 		hashes:                      snap.hashes,
 		builtinLogFlag:              snap.builtinLogFlag,
 		regex:                       m.regexRuntime,

@@ -102,3 +102,36 @@ func TestDenyAllowConditionalRules(t *testing.T) {
 		})
 	}
 }
+
+func TestDenyAllowAnchorVariants(t *testing.T) {
+	for _, tc := range []struct {
+		rule                        string
+		permit, passApex, passChild bool
+	}{
+		{rule: "|example.org^$denyallow=skip.example.org", passChild: true},
+		{rule: "|example.org|$denyallow=skip.example.org", passChild: true},
+		{rule: "example.org^$denyallow=skip.example.org"},
+		{rule: ".example.org^$denyallow=skip.example.org", permit: true, passChild: true},
+		{rule: ".example.org^$denyallow=unrelated.net", permit: true, passChild: true},
+	} {
+		t.Run(tc.rule, func(t *testing.T) {
+			cfg := feedparse.DNSBLConfig{ABPFeed: true, Custom: tc.permit, ParseMode: feedparse.ParseStrict, ICANN: feedparse.AnyTLD}
+			rows := rowsOf(tc.rule, cfg)
+			if len(rows) != 1 {
+				t.Fatalf("staged %d rows, want one", len(rows))
+			}
+			feeds := []dnsbl.Feed{{Name: "Rules", Group: "DNSBL_Rules", LogFlag: "1", Mode: "deny", Rows: rows}}
+			if tc.permit {
+				feeds[0].Mode, feeds[0].Provenance = "permit", "user"
+				feeds = append(feeds, dnsbl.Feed{Name: "Deny", Group: "DNSBL_Deny", LogFlag: "1", Rows: []string{"||example.org^"}})
+			}
+			names := []string{"example.org.", "child.example.org."}
+			want := []bool{!tc.passApex, !tc.passChild}
+			for i, got := range blocks(t, feeds, names...) {
+				if got != want[i] {
+					t.Errorf("%s blocked = %t, want %t", names[i], got, want[i])
+				}
+			}
+		})
+	}
+}

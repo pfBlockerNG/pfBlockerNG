@@ -210,15 +210,14 @@ func dnsblCompileRegexRules(regexRules []regexRule, staticCap bool) (*regexDB, i
 	admitted := 0
 	log := &refusalLog{}
 	kind := ""
-	for _, rule := range regexRules {
-		if rule.mask != nil || rule.domainMode != 0 {
+	for index, rule := range regexRules {
+		if rule.mask != nil {
 			name := orDefault(rule.feed, "DNSBL") + "#" + strings.TrimPrefix(rule.pattern, "||")
 			if len(rule.denyAllow) > 0 {
-				name += fmt.Sprintf("$denyallow=%s,%d,%t", strings.Join(rule.denyAllow, "|"), rule.domainMode, rule.top1m)
+				name = fmt.Sprintf("%s#conditional-%d", orDefault(rule.feed, "DNSBL"), index)
 			}
 			if held, ok := db.get(name); !ok || held.band < rule.band {
-				db.set(name, &regexEntry{mask: rule.mask, domain: rule.pattern, domainMode: rule.domainMode, denyAllow: rule.denyAllow,
-					top1m: rule.top1m, important: rule.important, band: rule.band, groupOwner: rule.group, groupOrigin: "custom",
+				db.set(name, &regexEntry{mask: rule.mask, denyAllow: rule.denyAllow, important: rule.important, band: rule.band, groupOwner: rule.group, groupOrigin: "custom",
 					log: orDefault(rule.log, "0")})
 			}
 			continue
@@ -419,11 +418,12 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 		log                                        string
 		index, band                                int
 		important, hasTop1m, subdomainsOnly, regex bool
+		denyAllow                                  string
 		top1mFallback, apex                        *blockEntry // shared ones themselves
 	}
 	payloads := map[payloadKey]*blockEntry{}
 	share := func(e blockEntry) *blockEntry {
-		key := payloadKey{e.log, e.index, e.band, e.important, e.hasTop1m, e.subdomainsOnly, e.regex, e.top1mFallback, e.apex}
+		key := payloadKey{e.log, e.index, e.band, e.important, e.hasTop1m, e.subdomainsOnly, e.regex, strings.Join(e.denyAllow, "|"), e.top1mFallback, e.apex}
 		held := payloads[key]
 		if held == nil {
 			kept := e // the parameter itself would be allocated on every call
@@ -472,7 +472,8 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 	// winner leaves names to the next one. Linked once every row is in.
 	zoneRanked := map[string][]*blockEntry{}
 	covers := func(high, low *blockEntry) bool {
-		return (!high.subdomainsOnly || low.subdomainsOnly) && (!high.hasTop1m || low.hasTop1m)
+		return (!high.subdomainsOnly || low.subdomainsOnly) && (!high.hasTop1m || low.hasTop1m) &&
+			(len(high.denyAllow) == 0 || slices.Equal(high.denyAllow, low.denyAllow))
 	}
 	addZone := func(key string, entry *blockEntry, filtered bool) {
 		if entry.band == PRIO_USER_BLOCK {
@@ -750,12 +751,6 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 		*list = append(*list, rule)
 	}
 	emit := func(r rule) {
-		appendConditionalDomain := func(name string, mode conditionalDomainMode, filtered bool) {
-			importantRules = true
-			appendPattern(regexRule{pattern: name, domainMode: mode, denyAllow: r.denyAllow, top1m: filtered,
-				kind: r.kind, band: dnsblRuleBand(r), important: r.important, provenance: r.provenance,
-				feed: r.feed, group: r.group, log: r.log})
-		}
 		result := reconcile([]rule{r}, nil, exclusion, rejects)
 		importantRules = importantRules || result.importantRules
 
@@ -782,22 +777,14 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 			}
 			feed, group := orDefault(b.feed, "DNSBL"), orDefault(b.group, "DNSBL")
 			_, filtered := top1mRows[feedGroup{feed, group}]
-			if len(r.denyAllow) > 0 {
-				mode := conditionalExact
-				if cls == DNSBL_CLASS_ZONE {
-					mode = conditionalSubtree
-					if b.subdomainsOnly {
-						mode = conditionalChildren
-					}
-				}
-				appendConditionalDomain(b.key, mode, filtered)
+			if cls == DNSBL_CLASS_DATA && denyAllowExcludes(b.key, r.denyAllow) {
 				continue
 			}
 			idx := indexFor(feed, group)
 			// issue #3539: an unset ABP log is Null Blocking ("0"), never VIP.
 			payload := blockEntry{log: orDefault(b.log, "0"), index: idx, important: b.important, band: b.band}
 			if cls == DNSBL_CLASS_ZONE {
-				payload.subdomainsOnly = b.subdomainsOnly
+				payload.subdomainsOnly, payload.denyAllow = b.subdomainsOnly, r.denyAllow
 				addZone(b.key, share(payload), filtered)
 			} else {
 				payload.regex = b.regex
@@ -816,11 +803,16 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 				a.wildcard = wildcard
 			}
 			if len(r.denyAllow) > 0 {
-				mode := conditionalExactWWW
+				importantRules = true
+				anchor := "|" + a.domain
 				if a.wildcard {
-					mode = conditionalSubtree
+					anchor = "|" + anchor
+					if r.subdomainsOnly {
+						anchor = "||." + a.domain
+					}
 				}
-				appendConditionalDomain(a.domain, mode, false)
+				appendPattern(regexRule{pattern: anchor, mask: newNameMask(anchor), denyAllow: r.denyAllow, kind: r.kind,
+					band: a.band, important: a.important, provenance: a.provenance, feed: a.feed, group: a.group, log: r.log})
 				continue
 			}
 			whiteAdd(whiteDB, a.domain, whiteEntry{wildcard: a.wildcard, important: a.important, band: a.band, hasBand: true})
@@ -889,7 +881,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 	regexDBUpdate(userAllowRegexDB, sourceAllows)
 
 	// Each entry leaves what it does not block to the next lower one: the names TOP1M lists (issue #3648), or the key
-	// itself (issue #4284). zoneEntryFor resolves that one the same way.
+	// itself (issue #4284), or the exclusions on this rule.
 	for key, ranked := range zoneRanked {
 		low := ranked[0]
 		for _, higher := range ranked[1:] {
@@ -897,7 +889,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 			if entry.hasTop1m {
 				entry.top1mFallback = low
 			}
-			if entry.subdomainsOnly {
+			if entry.subdomainsOnly || len(entry.denyAllow) > 0 {
 				entry.apex = low
 			}
 			low = share(entry)

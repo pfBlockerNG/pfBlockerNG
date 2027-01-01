@@ -178,7 +178,7 @@ var (
 // expression between slashes, behind the closing slash and its options (issue #6787). Any other line stays as it is.
 func RuleWithoutComment(line string) string {
 	if strings.HasPrefix(line, "||") || strings.HasPrefix(line, "@@|") ||
-		(strings.HasPrefix(line, "*$") || strings.HasPrefix(line, "@@*$") || abpSubdomainMaskRE.MatchString(line)) && strings.Contains(line, "denyallow=") {
+		(strings.HasPrefix(line, "*$") || strings.HasPrefix(line, "@@*$") || abpSubdomainMaskRE.MatchString(line)) && strings.Contains(line, "denyallow=") || isShortDenyAllowRule(line) {
 		return phpTrim(abpCommentRE.ReplaceAllString(line, ""))
 	}
 	return abpRegexRE.ReplaceAllString(line, "$1")

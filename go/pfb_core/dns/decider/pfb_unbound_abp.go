@@ -124,32 +124,6 @@ func dnsblIsNumericHost(token string) bool {
 	return true
 }
 
-// DNSBL_PAGE_CONTEXT_OPTS and DNSBL_NON_DNS_MODIFIERS are Python frozensets.
-var DNSBL_PAGE_CONTEXT_OPTS = []string{
-	"third-party",
-	"~third-party",
-	"domain",
-	"script",
-	"image",
-	"stylesheet",
-	"object",
-	"subdocument",
-	"document",
-	"xmlhttprequest",
-	"websocket",
-	"ping",
-	"media",
-	"font",
-	"popup",
-	"csp",
-	"elemhide",
-	"generichide",
-	"genericblock",
-	"rewrite",
-}
-
-var DNSBL_NON_DNS_MODIFIERS = []string{"dnsrewrite", "dnstype", "client", "ctag"}
-
 func dnsblOptName(opt string) string {
 	name, _, _ := strings.Cut(opt, "=")
 	return strings.TrimFunc(name, pysem.IsSpace)
@@ -164,9 +138,6 @@ func dnsblClassifyOptions(optsStr string) (dnsOpts, denyAllow []string, importan
 			continue
 		}
 		name := dnsblOptName(raw)
-		if slices.Contains(DNSBL_PAGE_CONTEXT_OPTS, name) || slices.Contains(DNSBL_NON_DNS_MODIFIERS, name) {
-			return nil, nil, false, false, false
-		}
 		if name == "important" {
 			important = true
 			kept = append(kept, name)
@@ -204,7 +175,14 @@ func parseDenyAllow(value string) []string {
 		if !denyAllowDomainRE.MatchString(check) || !dnsblWithinWireCaps(domain) {
 			return nil
 		}
-		domains[i] = strings.ToLower(domain)
+		normalised := strings.ToLower(domain)
+		const minALabelLength = 8 // minimum supported by the reference matcher
+		for label := range strings.SplitSeq(normalised, ".") {
+			if strings.HasPrefix(label, "xn--") && len(label) < minALabelLength {
+				return nil
+			}
+		}
+		domains[i] = normalised
 	}
 	slices.Sort(domains)
 	return slices.Compact(domains)
@@ -252,12 +230,19 @@ const DNSBL_ABP_COSMETIC_PREFIX_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklm
 // feedparse's isABPRuleLine(), ported from the pattern in the former PHP pfb_dnsbl_is_abp_rule_line().
 var dnsblSubdomainMaskRE = regexp.MustCompile(`(?s)^\.[A-Za-z0-9_.-]+\^(?:\$.*)?$`)
 
+// Keep short hostname anchors in step with feedparse's capture guard.
+var shortDenyAllowAnchorRE = regexp.MustCompile(`^\|?[^|^$*/:]+[|^]\$`)
+
+func isShortDenyAllowRule(line string) bool {
+	return strings.Contains(line, "denyallow=") && shortDenyAllowAnchorRE.MatchString(line)
+}
+
 func dnsblIsAbpRuleLine(line string) bool {
 	if strings.HasPrefix(line, ",") {
 		return false
 	}
 	if strings.HasPrefix(line, "||") || strings.HasPrefix(line, "@@") ||
-		strings.HasPrefix(line, "*$") && strings.Contains(line, "denyallow=") || dnsblSubdomainMaskRE.MatchString(line) {
+		strings.HasPrefix(line, "*$") && strings.Contains(line, "denyallow=") || isShortDenyAllowRule(line) || dnsblSubdomainMaskRE.MatchString(line) {
 		return true
 	}
 	if strings.Contains(line, "#") {
@@ -336,21 +321,25 @@ func parseAbp(line, provenance, feed, group, log string, tally rejectTally) *rul
 	}
 
 	isAllow := strings.HasPrefix(s, "@@|")
-	isExact := isAllow && !strings.HasPrefix(s, "@@||") // issue #6586: '@@|domain^|' allows domain, and of its subdomains www. alone, as every exact entry
-	// issue #4284: AdGuard's '.domain^' blocks the subdomains of domain, never domain itself.
+	shortAnchor := isShortDenyAllowRule(s)
+	exactAllow := isAllow && !strings.HasPrefix(s, "@@||")
+	isExact := exactAllow || shortAnchor && strings.HasPrefix(s, "|")
 	isSubdomains := dnsblSubdomainMaskRE.MatchString(s)
-	isBlock := strings.HasPrefix(s, "||") || isSubdomains
+	isBlock := strings.HasPrefix(s, "||") || isSubdomains || shortAnchor
 	if isAllow || isBlock {
 		rest := s[2:]
-		if isAllow {
+		switch {
+		case isAllow:
 			rest = strings.TrimPrefix(s[3:], "|")
-		} else if isSubdomains {
+		case isSubdomains:
 			rest = s[1:]
+		case shortAnchor:
+			rest = strings.TrimPrefix(s, "|")
 		}
 		anchor, optsStr, _ := strings.Cut(rest, "$")
 		// issue #6586: a '|' at the end stands for the end of the name, where '||domain^' ends anyway.
 		anchor, ended := strings.CutSuffix(anchor, "|")
-		if isExact && !ended {
+		if exactAllow && !ended {
 			return nil // the start of a URL ('@@|data:text^'): a skip like the other non-DNS exceptions (issue #4470)
 		}
 		host, tail, hasSeparator := strings.Cut(anchor, "^")
@@ -391,7 +380,7 @@ func parseAbp(line, provenance, feed, group, log string, tally rejectTally) *rul
 		if optsStr != "" {
 			var ok bool
 			dnsOpts, denyAllow, important, badfilter, ok = dnsblClassifyOptions(optsStr)
-			if !ok {
+			if !ok || shortAnchor && denyAllow == nil {
 				return nil
 			}
 		}
@@ -405,7 +394,7 @@ func parseAbp(line, provenance, feed, group, log string, tally rejectTally) *rul
 		} else if isExact {
 			dnsOpts = append([]string{"<exact>"}, dnsOpts...) // apart from '@@||domain^' likewise
 		}
-		if target == RULE_TARGET_DOMAIN && hasSeparator && disjointDenyAllow(dom, denyAllow) {
+		if target == RULE_TARGET_DOMAIN && !isSubdomains && hasSeparator && disjointDenyAllow(dom, denyAllow) {
 			denyAllow = nil // keep the normal indexes when the rule and its exclusions have no name in common
 		}
 		return &rule{
@@ -642,8 +631,6 @@ type allowDomainRule struct {
 
 type regexRule struct {
 	denyAllow  []string
-	domainMode conditionalDomainMode
-	top1m      bool
 	pattern    string
 	mask       *nameMask // instead of the pattern, of a rule with an asterisk
 	kind       string
