@@ -252,9 +252,8 @@ func Members(rows []string) (members []string, dropped int) {
 }
 
 // Publish writes set into store: each body, then dnsbl/manifest naming them, then it removes every other dnsbl/* id the
-// store holds. Publishing the same set again advances no generation. TOP1M on without a list publishes an empty one, which
-// permits nothing. A PSL text without its markers, or a manifest row longer than a member may be, refuses the whole set
-// before anything is written.
+// store holds. Publishing the same set again advances no generation. TOP1M on without a list publishes an empty one. A PSL
+// text without its markers, or a manifest row longer than a member may be, refuses the whole set before anything is written.
 func Publish(store *resources.Store, set Set) (Result, error) {
 	res := Result{Dropped: map[string]int{}}
 	var feeds []Feed

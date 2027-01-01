@@ -1902,7 +1902,8 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `set_not_read` | apply | the set could not be read back to load it; the firewall keeps what it had. For `geo-catalog`: the catalog could not be read, and the last one stays |
 | `set_unpublishable` | apply | the name of the group is reserved or too long for a firewall table |
 | `staging_space_low` | download, parse | the disk has less room than the archive takes, so it is not unpacked |
-| `top1m_whitelist_failed` | parse | the TOP1M whitelist was not built; the last one stays, and without one TOP1M permits nothing |
+| `top1m_missing` | apply | TOP1M is on and there is no TOP1M whitelist, so it permits nothing; the rest of the DNSBL is published |
+| `top1m_whitelist_failed` | parse | the TOP1M whitelist was not built; the last one stays |
 | `unsafe_member_name` | download | the archive holds a file that would leave its folder |
 | `validators_retire_failed` | download | what Core keeps to ask for changes only could not be dropped |
 | `whois_partial` | download | some entries of the AS or domain list could not be resolved; the others are in the list |

@@ -269,8 +269,12 @@ func TestTop1mIsPublishedOnlyWhileItIsOn(t *testing.T) {
 	}
 
 	os.Remove(s.Top1m)
-	if _, err := s.Build(context.Background(), DNSBLInput{Settings: on}); err != nil {
+	out, err := s.Build(context.Background(), DNSBLInput{Settings: on})
+	if err != nil {
 		t.Fatalf("TOP1M on without its list: %v", err)
+	}
+	if !slices.ContainsFunc(out.Issues, func(i apply.Issue) bool { return i.Resource == dnsbl.Top1mID && i.Code == "top1m_missing" }) {
+		t.Errorf("issues = %+v, want top1m_missing", out.Issues)
 	}
 	if lines := bodyLines(t, s.Store, dnsbl.Top1mID); len(lines) != 0 {
 		t.Errorf("dnsbl/top1m without its list = %q, want it empty", lines)

@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net"
 	"net/netip"
 	"net/url"
@@ -893,7 +892,7 @@ func TestAnUpdateWithoutATop1MWhitelistPublishesEverythingElse(t *testing.T) {
 			if err != nil || !slices.ContainsFunc(open, func(f Failure) bool { return f.Code == "top1m_whitelist_failed" }) {
 				t.Errorf("open failures = %v, %v; want top1m_whitelist_failed", open, err)
 			}
-			if issues := fmt.Sprint(fx.request(t)["issues"]); !strings.Contains(issues, "top1m_whitelist_failed") {
+			if issues := jsonText(t, fx.request(t)["issues"]); !strings.Contains(issues, "top1m_missing") {
 				t.Errorf("the Update's issues = %s, want the missing whitelist", issues)
 			}
 
@@ -904,10 +903,33 @@ func TestAnUpdateWithoutATop1MWhitelistPublishesEverythingElse(t *testing.T) {
 			if got := storeMembers(t, fx.storeOf(), dnsbl.Top1mID); !slices.Equal(got, []string{"new.com"}) {
 				t.Errorf("dnsbl/top1m with a list = %q, want new.com", got)
 			}
-			if issues := fmt.Sprint(fx.request(t)["issues"]); strings.Contains(issues, "top1m_whitelist_failed") {
+			if issues := jsonText(t, fx.request(t)["issues"]); strings.Contains(issues, "top1m_missing") {
 				t.Errorf("the Update's issues with a list = %s", issues)
 			}
 		})
+	}
+}
+
+// GIVEN a TOP1M list that an Update of the IP side alone downloaded WHEN a scheduled Update finds nothing else to do THEN it
+// builds the whitelist and publishes it, once (#6791).
+func TestADownloadedTop1MListIsPublishedByTheNextUpdate(t *testing.T) {
+	t.Parallel()
+	fx := newLoopFixture(t)
+	policy := fx.settings["policy/dnsbl"]
+	policy["top1m"], policy["top1mCount"], policy["top1mInclusions"] = true, int64(2), []any{map[string]any{"tld": "com"}}
+	fx.reply(t)
+	must(t, fx, manual(), 1000, false)
+	touch(t, filepath.Join(fx.db, "top-1m.csv"), "1,www.new.com\n")
+	touch(t, filepath.Join(fx.db, "top-1m.update"), "")
+	scheduled := Request{Trigger: "scheduled", Extras: []string{"extra:dcc"}}
+	must(t, fx, scheduled, 2000, false)
+	if got := storeMembers(t, fx.storeOf(), dnsbl.Top1mID); !slices.Equal(got, []string{"new.com"}) {
+		t.Errorf("dnsbl/top1m = %q, want new.com", got)
+	}
+	runs := fx.applyRuns(t)
+	must(t, fx, scheduled, 3000, false)
+	if got := fx.applyRuns(t); got != runs {
+		t.Errorf("%d applies after another scheduled Update, want %d", got, runs)
 	}
 }
 

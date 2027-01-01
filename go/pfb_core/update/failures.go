@@ -52,7 +52,7 @@ var failureCodes = []string{
 	"proxy_unusable", "publication_failed", "regex_cap_exceeded", "regex_feed_heavy", "reputation_not_recorded", "rows_left_out", "rsync_failed",
 	"rsync_too_large", "rsync_unavailable", "run_folder_failed", "run_folder_unrecoverable", "safesearch_row_refused", "script_directory_invalid",
 	"script_failed", "semantic_invalid", "set_id_taken", "set_not_applied", "set_not_read", "set_unpublishable", "staging_space_low",
-	"top1m_whitelist_failed", "unsafe_member_name", "validators_retire_failed", "whois_partial",
+	"top1m_missing", "top1m_whitelist_failed", "unsafe_member_name", "validators_retire_failed", "whois_partial",
 	"xlsx_too_many_addresses",
 }
 

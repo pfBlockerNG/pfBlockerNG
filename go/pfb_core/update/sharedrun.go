@@ -153,9 +153,12 @@ func (u *updater) listStage(fetcher *feedfetch.Fetcher) *feedrun.Stage {
 // is deferred or fails, is finished by the next Update that the quarter hours start.
 func (u *updater) planLists(rebuild bool) error {
 	s := &u.shared
+	// a list an Update of the IP side alone downloaded: its marker stays until the whitelist is built from it
+	p := u.snap["policy/dnsbl"]
+	top1m := dnsblActive(u.snap) && flag(p, "top1m") && len(settingItems(p["top1mInclusions"], "tld")) > 0 && exists(u.db("top-1m.update"))
 	in := feedplan.Input{Trigger: u.req.Trigger, Scope: u.scope(), Force: cmp.Or(u.req.Force, "none"), AllFeeds: u.req.Reach != "",
 		Due: u.req.Feeds, Set: s.set, Stage: s.stage, Follow: u.state.ApplyOwed || PendingApply(u.stateDir, u.settings),
-		Needed: u.extrasOut.Changed || rebuild, ScheduledOff: scheduledOff(u.snap), SkipFeed: num(u.snap["ingest"], "skipFeedLimit"), Failures: u.state.Failures, Unmade: u.state.Unmade}
+		Needed: u.extrasOut.Changed || rebuild || top1m, ScheduledOff: scheduledOff(u.snap), SkipFeed: num(u.snap["ingest"], "skipFeedLimit"), Failures: u.state.Failures, Unmade: u.state.Unmade}
 	var err error
 	if s.plan, err = feedplan.Build(in); err != nil {
 		return err
