@@ -30,6 +30,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.ui_browser
 
 ICON = "[id=PauseRefresh]"
+GENERAL = "/pfblockerng/pfblockerng_general.php"
 RESUME = re.compile(r"\bfa-undo\b")
 PAUSE = re.compile(r"\bfa-pause-circle\b")
 
@@ -120,3 +121,45 @@ def test_opening_the_settings_does_not_end_a_statistics_request(alerts_page: Pag
     _expect()(loading).to_have_attribute("aria-busy", "false")
     _expect()(page.locator("#Alert_Stats_Retry")).to_be_hidden()
     _assert_stopped(page, "Alert Settings was opened")
+
+
+def _open_settings_while_statistics_load(page: Page, webui: WebUI) -> Route:
+    """Open Alert Settings before the statistics arrive; their request, still held."""
+    held: list[Route] = []
+    page.route("**/*stats_data=1*", lambda route: held.append(route))
+    with page.expect_request("**/*stats_data=1*"):
+        _load(page, webui, "?view=dnsbl_stat")
+    _toggle(page, "alertsettings")
+    _expect()(page.locator(ICON).first).to_have_class(RESUME)
+    assert len(held) == 1, f"expected one held statistics request, got {len(held)}"
+    return held[0]
+
+
+def test_statistics_that_arrive_do_not_cancel_a_click_on_a_tab(alerts_page: Page, webui: WebUI) -> None:
+    """Given a tab that was clicked while the statistics loaded, when they arrive first, then the tab still opens."""
+    page = alerts_page
+    statistics = _open_settings_while_statistics_load(page, webui)
+    target: list[Route] = []
+    page.route(f"**{GENERAL}", lambda route: target.append(route))
+    with page.expect_request(f"**{GENERAL}"):
+        page.locator(f'a[href="{GENERAL}"]:visible').first.click(no_wait_after=True)
+    # watch the request, not the page: Playwright cannot look into a page that is being left
+    with page.expect_request_finished(lambda request: "stats_data=1" in request.url):
+        statistics.continue_()
+    page.wait_for_timeout(1_000)  # longer than the page takes to notice that the statistics are loaded
+    target[0].continue_()
+    page.wait_for_url(f"**{GENERAL}", wait_until="commit", timeout=30_000)
+
+
+def test_a_refresh_started_again_while_statistics_load_still_runs(alerts_page: Page, webui: WebUI) -> None:
+    """Given the icon started the refresh again before the statistics arrived, the page still loads itself again."""
+    page = alerts_page
+    statistics = _open_settings_while_statistics_load(page, webui)
+    answer = statistics.fetch()  # first, so that a slow answer does not take up the refresh time
+    page.evaluate(ARM, REFRESH)
+    page.locator(ICON).first.click()
+    page.locator(ICON).first.click()
+    _expect()(page.locator(ICON).first).to_have_class(PAUSE)
+    statistics.fulfill(response=answer)
+    _expect()(page.locator("#Alert_Stats_Loading")).to_have_attribute("aria-busy", "false")
+    _assert_reloads(page)
