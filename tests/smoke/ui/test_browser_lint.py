@@ -33,7 +33,7 @@ real ``.py`` hook just to prove the SAME code path again buys nothing this tier 
 The Python lint branch itself (``pfb_lint_py_diagnostics()``/``pfb_lint_parse_py_stderr()``)
 is covered by the endpoint's PHPUnit tests.
 
-Never mutates persisted config: nothing is saved, and typing into a CM
+Only the test of the groups saves anything, a group that it removes again. Typing into a CM
 editor only updates its own in-memory doc (+ the hidden mirror textarea's ``.value``, per
 ``cm-regex.js``/``cm-hooks.js``'s ``updateListener``).
 
@@ -241,7 +241,11 @@ def test_the_check_follows_the_groups_that_are_selected(
     try:
         _open(page, webui, "/pfblockerng/pfblockerng_feed_edit.php?type=ipv4&new=typed")
         content = page.locator(".cm-content")
-        with page.expect_response("**/pfblockerng_lint.php", timeout=LINT_TIMEOUT_MS) as answer:
+        whole = re.compile(r"content=10\.0\.0\.0%2F7(&|$)")  # not the check of a part of it
+        with page.expect_response(
+            lambda r: r.url.endswith("/pfblockerng_lint.php") and whole.search(r.request.post_data or "") is not None,
+            timeout=LINT_TIMEOUT_MS,
+        ) as answer:
             _clear_and_type(content, "10.0.0.0/7")
         assert answer.value.json() == {"diagnostics": []}
         for groups, wrong in (["smklint"], 1), ([], 0):

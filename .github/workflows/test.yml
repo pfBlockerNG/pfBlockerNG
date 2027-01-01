@@ -980,7 +980,7 @@ jobs:
           node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=/tmp/webassets-listgrammar-junit.xml tools/webassets/lezer-pfb-regex-list/test/parse.test.js
           python3 scripts/check_skip_allowlist.py --suite webassets-listgrammar --allowlist tests/skip-allowlist.txt /tmp/webassets-listgrammar-junit.xml
           python3 scripts/check_skip_allowlist.py --suite webassets-bundle --allowlist tests/skip-allowlist.txt /tmp/webassets-node-canary.xml && :; canary_status=$?; [ "$canary_status" -eq 1 ] || { echo "red canary failed: an unlisted skip did not fail the gate (checker exit $canary_status, expected 1)"; exit 1; }
-          node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=/tmp/webassets-bundle-junit.xml tools/webassets/test/cm-lint.test.js tools/webassets/test/cm-regex-source.test.js tools/webassets/test/cm-hooks-source.test.js tools/webassets/test/cm-shell-source.test.js tools/webassets/test/plain-list-language.test.js
+          node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=/tmp/webassets-bundle-junit.xml tools/webassets/test/cm-lint.test.js tools/webassets/test/cm-regex-source.test.js tools/webassets/test/cm-hooks-source.test.js tools/webassets/test/cm-shell-source.test.js tools/webassets/test/plain-list-language.test.js tools/webassets/test/domain-list-language.test.js
           python3 scripts/check_skip_allowlist.py --suite webassets-bundle --allowlist tests/skip-allowlist.txt /tmp/webassets-bundle-junit.xml
 
   benchmarks:

@@ -1517,12 +1517,22 @@ final class FeedPagesTest extends TestCase
 			$params = array_column(array_filter($this->calls, static fn(array $call): bool => $call[0] === 'ValidateSettings'), 1);
 			$this->assertCount(1, $params);
 			$json = json_encode($params[0], JSON_THROW_ON_ERROR);
-			return str_replace(array_diff(array_column($params[0]['changes'][array_key_first($params[0]['changes'])]['feeds'], 'id'), [self::OWN, self::TYPED]), 'new', $json);
+			$ids = array_diff(array_column($params[0]['changes'][array_key_first($params[0]['changes'])]['feeds'], 'id'), [self::OWN, self::TYPED]);
+			return str_replace([...$ids, ...str_replace('-', '_', $ids), 'List'], 'new', $json);
 		};
 		$save = $asked(static fn(): array => pfb_feed_save(self::post($post + ['text' => "a b\n# c", 'cron' => 'Weekly']), $gtype));
 		$this->assertStringContainsString($gtype === 'dnsbl' ? 'noaaaa' : 'Exempt', $save);
 		$this->assertSame($save, $asked(static fn(): array => pfb_feed_text_diagnostics(['type' => $gtype, 'text' => "a b\n# c"] + $post)));
 		$this->assertSame($before, $GLOBALS['config']);
+	}
+
+	/** An entry of a group can have any name, and Core leaves out the second of two with one name: the new list must not be that one. */
+	public function testTheLiveCheckOfANewListKeepsItsPlaceInTheGroup(): void
+	{
+		self::store([], ['A' => [['kind' => 'asn', 'state' => 'Enabled', 'asn' => 'AS64500', 'name' => 'List']]], 'ipv4');
+		pfb_feed_text_diagnostics(['type' => 'ipv4', 'new' => 'typed', 'groups' => ['A'], 'text' => '10.0.0.0/7']);
+		$asked = $this->calls[array_key_last($this->calls)][1]['changes']['feeds/ipv4'];
+		$this->assertCount(2, $asked['groups'][0]['entries']);
 	}
 
 	/** The live check tells the lines of its own list, in the words of the save, and nothing else: not what another list has, nor what the form lacks yet. */

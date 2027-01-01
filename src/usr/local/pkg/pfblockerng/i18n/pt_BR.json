@@ -1259,7 +1259,7 @@
 	"dnsbl.zta_mode.help.tags.allowed": "`pfb_zta_allowed`: o **pfB-DNS** forneceu este endereço a este dispositivo, ou a conexão é isenta.",
 	"dnsbl.zta_mode.help.tags.denied": "`pfb_zta_denied`: todos os outros endereços.",
 	"dnsbl.zta_mode.label": "Modo",
-	"editor.toggle.help": "Adiciona numeração de linhas, realce de sintaxe e a opção de desfazer aos campos de listas e scripts. Os campos de expressões regulares e hooks também exibem avisos de sintaxe. Desative esta opção para usar campos de texto simples. Os avisos aparecem somente no editor. Ao salvar, as expressões regulares continuam sendo verificadas, mas os scripts de hook não.",
+	"editor.toggle.help": "Adiciona numeração de linhas, realce de sintaxe e a opção de desfazer aos campos de listas e scripts. As linhas incorretas das listas personalizadas e dos scripts de hook também são marcadas. Desative esta opção para usar campos de texto simples. Mesmo sem o editor, as listas personalizadas são verificadas ao salvar, mas os scripts de hook não.",
 	"editor.toggle.label": "Editor de texto avançado",
 	"feed.address.help": "Informe o endereço ou caminho do feed, que pode ser uma URL ou um arquivo neste firewall, como `{file}`. O conteúdo deste campo aparece nos logs exatamente como foi digitado. Guarde chaves e senhas em um conjunto de credenciais.",
 	"feed.address.help.catalog": "O endereço vem do catálogo de feeds. Se o endereço mudar, o próximo download usará o novo endereço. Se for necessária uma chave pessoal, substitua `_API_KEY_` pela sua chave.",

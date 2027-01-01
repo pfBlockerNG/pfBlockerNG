@@ -1259,7 +1259,7 @@
 	"dnsbl.zta_mode.help.tags.allowed": "`pfb_zta_allowed`: **pfB-DNS** gave this device this address, or the connection is exempt.",
 	"dnsbl.zta_mode.help.tags.denied": "`pfb_zta_denied`: all other addresses.",
 	"dnsbl.zta_mode.label": "Mode",
-	"editor.toggle.help": "Adds line numbers, highlighting and undo to list and script fields; regex and hook fields also show syntax warnings. Turn off for plain text boxes. Syntax warnings appear only in the editor; regex entries are still checked when saved, hook scripts are not.",
+	"editor.toggle.help": "Adds line numbers, highlighting and undo to list and script fields; Custom Lists and hook fields also mark wrong lines. Turn off for plain text boxes. Without the editor, Custom Lists are still checked when saved, hook scripts are not.",
 	"editor.toggle.label": "Advanced Text Editor",
 	"feed.address.help": "The web address of the list, or a file on this firewall such as `{file}`. The logs show it as it is written here, so keep a key or password in a credential set instead.",
 	"feed.address.help.catalog": "The address comes from the feeds catalog. If the feed moves, the next download uses the new address. Where it needs a key of your own, type it in place of `_API_KEY_`.",

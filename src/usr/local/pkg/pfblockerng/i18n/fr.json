@@ -1259,7 +1259,7 @@
 	"dnsbl.zta_mode.help.tags.allowed": "`pfb_zta_allowed` : **pfB-DNS** a fourni cette adresse à cet appareil ou la connexion est exemptée.",
 	"dnsbl.zta_mode.help.tags.denied": "`pfb_zta_denied` : toutes les autres adresses.",
 	"dnsbl.zta_mode.label": "Mode",
-	"editor.toggle.help": "Ajoute la numérotation des lignes, la coloration syntaxique et la fonction d'annulation aux champs de listes et de scripts. Les champs d'expressions régulières et de hooks affichent aussi des avertissements de syntaxe. Désactivez cette option pour utiliser de simples zones de texte. Seul l'éditeur affiche les avertissements. À l'enregistrement, les expressions régulières sont vérifiées, contrairement aux scripts de hook.",
+	"editor.toggle.help": "Ajoute la numérotation des lignes, la coloration syntaxique et la fonction d'annulation aux champs de listes et de scripts. Les lignes incorrectes des listes personnalisées et des scripts de hook sont aussi signalées. Désactivez cette option pour utiliser de simples zones de texte. Même sans l'éditeur, les listes personnalisées sont vérifiées à l'enregistrement, contrairement aux scripts de hook.",
 	"editor.toggle.label": "Éditeur de texte avancé",
 	"feed.address.help": "Adresse web de la liste ou chemin d'un fichier sur ce pare-feu, par exemple `{file}`. Les journaux reproduisent ce champ tel quel. Placez les clés et mots de passe dans un jeu d'identifiants.",
 	"feed.address.help.catalog": "L'adresse provient du catalogue des listes. Si la liste change d'adresse, le prochain téléchargement utilisera la nouvelle. Si votre propre clé est requise, saisissez-la à la place de `_API_KEY_`.",

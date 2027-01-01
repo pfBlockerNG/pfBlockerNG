@@ -455,7 +455,7 @@ function pfb_feed_text_diagnostics(array $post): array {
 		return [];
 	}
 	['feeds' => $feeds, 'groups' => $groups, 'at' => $at, 'stored' => $stored] = $edited;
-	$name = $stored['name'] ?? pfb_feed_free_name('List', array_column(array_filter($feeds, 'is_array'), 'name'));
+	$name = $stored['name'] ?? str_replace('-', '_', $stored['id']);	// a name that no feed and no entry of a group has
 	[$feeds[$at]] = pfb_feed_posted(['name' => $name] + $post, $gtype, $stored, ['catalog' => [], 'names' => [], 'on' => FALSE, 'scripts' => ['pre' => [], 'post' => []], 'interfaces' => []]);
 	$told = array_filter(pfb_feeds_refusals($gtype, $feeds, $groups), static fn(array $r): bool => $r['line'] > 0 && ($r['of']['id'] ?? '') === $stored['id']);
 	return array_map(static fn(array $r): array => ['line' => $r['line'], 'message' => $r['text'], 'severity' => 'error'], array_values($told));

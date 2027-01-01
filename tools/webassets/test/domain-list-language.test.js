@@ -36,6 +36,9 @@ for (const [line, want] of [
   ["# note", [["# note", "comment"]]],
   ["! note", [["! note", "comment"]]],
   ["[Adblock Plus 2.0]", [["[Adblock Plus 2.0]", "comment"]]],
+  ["// note", [["// note", "comment"]]],
+  ["[2001:db8::1]", [["[2001:db8::1]", "name"]]],
+  ["[abc", [["[abc", "name"]]],
   ["0.0.0.0 ads.example", [["0.0.0.0", "name"], ["ads.example", "name"]]],
   ["", []],
 ]) {

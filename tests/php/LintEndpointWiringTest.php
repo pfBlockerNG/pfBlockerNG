@@ -123,7 +123,10 @@ final class LintEndpointWiringTest extends TestCase
 require {$root} . '/tests/php/bootstrap.php';
 if (\$request['core'] !== NULL) {
 	\$GLOBALS['config'] = [];
-	\$GLOBALS['pfb_test_core_call'] = static fn(): array => \$request['core'];
+	// pfSense 26.10, where what a page sets is live for every process unless it asks for a copy of its own (issue #5148)
+	function config_provider_force_local(bool \$on): void { \$GLOBALS['pfb_test_own_copy'] = \$on; }
+	\$GLOBALS['pfb_test_core_call'] = static fn(): array => (\$GLOBALS['pfb_test_own_copy'] ?? FALSE) && (\$GLOBALS['pfb_test_config_read_calls'] ?? []) === [[FALSE, TRUE]]
+		? \$request['core'] : throw new RuntimeException('the unsaved list was live for every process');
 }
 require {$page};
 PHP;

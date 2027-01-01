@@ -8,6 +8,8 @@ const NAME = "variableName";
 const OPTIONS = "number";
 const REGEX = "string";
 const COMMENT = "comment";
+// A whole line that is no entry: a comment, or the [header] of an Adblock list, which an IPv6 address in brackets is not.
+const COMMENT_LINE = /^(?:#|!|\/\/|\[(?![0-9a-f.]*:[0-9a-f:.]*\]).*\]\s*$)/i;
 
 export const pfbDomainListLanguage = StreamLanguage.define({
   name: "pfb-domain-list",
@@ -15,7 +17,7 @@ export const pfbDomainListLanguage = StreamLanguage.define({
     const before = stream.string.slice(0, stream.pos);
     const start = before.trim() === "";
     if (stream.eatSpace()) return null;
-    if (stream.match(start ? /^[#![].*/ : /^#.*/, false) && (start || /\s$/.test(before))) { // [ is the header of an Adblock list
+    if (start ? stream.match(COMMENT_LINE, false) : stream.peek() === "#" && /\s$/.test(before)) {
       stream.skipToEnd();
       return COMMENT;
     }
