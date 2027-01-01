@@ -188,7 +188,8 @@ func TestAChangeOfTheUnlocksThatIsNotStoredOnlyBlocks(t *testing.T) {
 	clock := useWallClock(t, now)
 	dir := filepath.Join(t.TempDir(), "sets")
 	holes := newIPHoles(resources.Open(dir), filepath.Join(t.TempDir(), "ip-unlocks.pending"), t.Logf)
-	if err := holes.hold([]update.IPHole{hole("192.0.2.1", "pfB_Abuse_v4", now.Add(time.Hour)), hole("192.0.2.2", "pfB_Abuse_v4", now.Add(time.Hour))}); err != nil {
+	if err := holes.hold([]update.IPHole{hole("192.0.2.1", "pfB_Abuse_v4", now.Add(time.Hour)), hole("192.0.2.2", "pfB_Abuse_v4", now.Add(time.Hour)),
+		hole("192.0.2.2", "pfB_Spam_v4", now.Add(time.Minute))}); err != nil { // the later of the two ends counts
 		t.Fatal(err)
 	}
 	if err := os.RemoveAll(dir); err != nil {
@@ -207,6 +208,8 @@ func TestAChangeOfTheUnlocksThatIsNotStoredOnlyBlocks(t *testing.T) {
 		}
 	}
 	wantUnlocked("not stored", map[string]bool{"192.0.2.1": false, "192.0.2.2": true, "192.0.2.3": false})
+	clock.set(now.Add(30 * time.Minute))
+	wantUnlocked("before the later end", map[string]bool{"192.0.2.2": true})
 	clock.set(now.Add(2 * time.Hour))
 	wantUnlocked("after the stored end", map[string]bool{"192.0.2.2": false})
 }
