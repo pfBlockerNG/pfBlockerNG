@@ -22,8 +22,8 @@
 
 global $priv_list;
 
-// Issue #6691: pfSense loads this file on every page of the firewall, so the texts of the language files (i18n/) stand here too, and only
-// here are they not read from there. tests/php/PrivilegeTextsTest.php refuses a difference. A language without a row has the English texts.
+// Issue #6691: pfSense loads this file on every page of the firewall, so it reads no language file: it holds copies of the `privilege.` texts
+// of i18n/. tests/php/PrivilegeTextsTest.php refuses a difference. A language without a row has the English texts.
 // config.xml stores the key of a privilege, never its name: do not rename a key.
 $priv_list = array_replace($priv_list ?? array(), (static function (): array {
 	$texts = array(
@@ -32,8 +32,8 @@ $priv_list = array_replace($priv_list ?? array(), (static function (): array {
 			'page-dashboard-pfblockerng' => array('name' => 'WebCfg - Dashboard Widget (pfBlockerNG)', 'descr' => 'Allow access to the dashboard widget of pfBlockerNG'),
 		),
 		'fr' => array(
-			'page-firewall-pfblockerng' => array('name' => 'WebCfg - Pare-feu : pfBlockerNG', 'descr' => 'Permettre l\'accès aux pages de pfBlockerNG'),
-			'page-dashboard-pfblockerng' => array('name' => 'WebCfg - Widget du tableau de bord (pfBlockerNG)', 'descr' => 'Permettre l\'accès au widget de pfBlockerNG sur le tableau de bord'),
+			'page-firewall-pfblockerng' => array('name' => 'WebCfg - Pare-feu : pfBlockerNG', 'descr' => 'Autoriser l\'accès aux pages de pfBlockerNG'),
+			'page-dashboard-pfblockerng' => array('name' => 'WebCfg - Widget du tableau de bord (pfBlockerNG)', 'descr' => 'Autoriser l\'accès au widget de pfBlockerNG sur le tableau de bord'),
 		),
 		'pt_BR' => array(
 			'page-firewall-pfblockerng' => array('name' => 'WebCfg - Firewall: pfBlockerNG', 'descr' => 'Permitir acesso às páginas do pfBlockerNG'),

@@ -41,21 +41,22 @@ final class PrivilegeTextsTest extends TestCase
 	}
 
 	#[DataProvider('languages')]
-	public function testThePrivilegesHaveTheTextsOfTheLanguageFiles(string $language): void
+	public function testThePrivilegesHaveTheTextsOfTheLanguageFiles(string $locale): void
 	{
 		$GLOBALS['config'] = [];
-		config_set_path('system/language', $language);
+		config_set_path('system/language', $locale);
 		$before = array_keys(get_defined_vars());
-		$GLOBALS['priv_list'] = [];
+		$GLOBALS['priv_list'] = ['page-all' => ['name' => 'WebCfg - All pages']];	// what pfSense has by then
+		$this->expectOutputString('');
 		require self::ROOT . 'etc/inc/priv/pfblockerng.priv.inc';
 		$this->assertSame(['before', 'priv_list'], array_values(array_diff(array_keys(get_defined_vars()), $before)), 'the file leaves no variable behind in pfSense');
 
-		$this->assertSame(array_keys(self::PRIVILEGES), array_keys($GLOBALS['priv_list']));
+		$this->assertSame(['page-all', ...array_keys(self::PRIVILEGES)], array_keys($GLOBALS['priv_list']), 'the privileges of pfSense stay');
 		foreach (self::PRIVILEGES as $privilege => $key) {
 			foreach (['name', 'descr'] as $part) {
 				$text = pfb_text("{$key}.{$part}");
 				$this->assertNotSame("{$key}.{$part}", $text, 'a key without a text');
-				$this->assertSame($text, $GLOBALS['priv_list'][$privilege][$part], "{$privilege}: {$part}");
+				$this->assertSame($text, $GLOBALS['priv_list'][$privilege][$part], "{$privilege}: {$part}: put the text of the language file into src/etc/inc/priv/pfblockerng.priv.inc too");
 			}
 		}
 	}
