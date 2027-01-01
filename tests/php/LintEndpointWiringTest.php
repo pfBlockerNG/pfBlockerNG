@@ -41,6 +41,15 @@ final class LintEndpointWiringTest extends TestCase
 		$this->assertSame('insufficient privilege', $python['body']['error']);
 	}
 
+	/** Issue #6760: the check of the other Custom Lists has the privilege of their page. */
+	public function testRealPageDispatchesAListToTheCheckOfItsSave(): void
+	{
+		$list = ['lang' => 'list', 'content' => 'a b', 'type' => ['dnsbl'], 'new' => 'typed'];
+		$page = 'pfblockerng/pfblockerng_feed_edit.php';
+		$this->assertSame(['diagnostics' => []], $this->request($list, ['REQUEST_METHOD' => 'POST'], [$page => TRUE])['body']);
+		$this->assertSame('insufficient privilege', $this->request($list, ['REQUEST_METHOD' => 'POST'], [$page => FALSE])['body']['error']);
+	}
+
 	public function testRealPageRejectsArrayAndOversizeContent(): void
 	{
 		$array = $this->request(

@@ -273,7 +273,7 @@ events.push(function() {
 		if ($('#contentkind').val() === 'regex') {
 			<?=pfb_editor_mount_regex($editor, PfbConfig::read('dnsbl/pfb_regex_cap') === PfbToggle::On)?>
 		} else {
-			<?=pfb_editor_mount_lists(['text'], $editor)?>
+			<?=pfb_editor_mount_custom_list($editor, $gtype)?>
 		}
 	}
 	$('#contentkind').on('change', syncContent);

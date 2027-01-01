@@ -25,7 +25,8 @@
 // written to disk; a clean result here is advisory, not authoritative (save-time
 // validation on the Custom Source/Edit-Hooks pages stays the real gate). Two-tier privilege
 // model below: lang=regex only repeats the same pfb-core --check-regex the save of a
-// Custom Source already runs, so it rides that page's own priv; lang=sh/py exec a real
+// Custom Source already runs, and lang=list (issue #6760) the check of the lines that the save
+// of every other Custom List runs, so they ride that page's own priv; lang=sh/py exec a real
 // interpreter's parser, the same diag_command.php-equivalent trust class
 // pfblockerng_edit_hooks.php gates on (issue #1669).
 //
@@ -44,7 +45,9 @@ $pfb_lint_response = pfb_lint_response(
 	$_SERVER,
 	$_POST,
 	static fn (string $page): bool => isAllowedPage($page),
-	static fn (string $lang, string $content, bool $cap): array => pfb_lint_diagnostics($lang, $content, $cap)
+	static fn (string $lang, string $content, bool $cap): array => $lang === 'list'
+		? pfb_feed_text_diagnostics(['text' => $content] + $_POST)
+		: pfb_lint_diagnostics($lang, $content, $cap)
 );
 http_response_code($pfb_lint_response['status']);
 foreach ($pfb_lint_response['headers'] as $header) {

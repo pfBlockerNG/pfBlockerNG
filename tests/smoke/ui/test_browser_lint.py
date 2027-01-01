@@ -65,6 +65,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from .conftest import mask_page_identity, wait_for_document_ready
+from .test_traffic_simulator import CONTRAST, DARK_THEME
 
 sync_api = pytest.importorskip("playwright.sync_api", reason="playwright not installed (Tier-B browser dep)")
 expect = sync_api.expect
@@ -218,19 +219,104 @@ def test_regex_editor_offline_bracket_lint_marks_instantly(
 
 
 def test_the_check_follows_the_content_that_is_selected(browser_page: Page, webui: WebUI) -> None:
-    """Only regular expressions are checked, and the text stays when the content changes (issue #6162)."""
+    """The text stays when the content changes (issue #6162), and is checked as what it is then (issue #6760)."""
     page = browser_page
     content = _regex_editor(page, webui)
-    _clear_and_type(content, "ads(")
-    expect(_lint_markers(content)).to_have_count(1, timeout=LINT_TIMEOUT_MS)
+    _clear_and_type(content, "^ads[0-9]")
+    for kind, wrong in (("domains", 1), ("regex", 0), ("tlds", 1)):
+        page.select_option("#contentkind", kind)
+        expect(page.locator(".cm-editor")).to_have_count(1)
+        expect(content).to_have_text("^ads[0-9]")
+        expect(_lint_markers(content)).to_have_count(wrong, timeout=LINT_TIMEOUT_MS)
 
-    page.select_option("#contentkind", "domains")
-    expect(page.locator(".cm-editor")).to_have_count(1)
-    expect(content).to_have_text("ads(")
-    expect(page.locator(".cm-gutter-lint")).to_have_count(0)
 
-    page.select_option("#contentkind", "regex")
-    expect(_lint_markers(content)).to_have_count(1, timeout=LINT_TIMEOUT_MS)
+MIXED = [
+    "example.com",
+    ".example.net",
+    "||example.org^",
+    "@@||ok.example.org^$important",
+    r"/^ads[0-9]+\./",
+    "# a comment",
+    "",
+    "! another",
+    "name.example # why",
+]
+
+
+@pytest.mark.parametrize(
+    ("gtype", "kind", "lines", "wrong"),
+    [
+        (
+            "ipv4",
+            "",
+            ["192.0.2.1", "# note", "", "192.0.2.0/24 # x", "example.com", "2001:db8::1", "AS64500", "a/b"],
+            [6, 7, 8],
+        ),
+        ("ipv6", "", ["2001:db8::/32", "example.com", "192.0.2.1", "x y"], [3, 4]),
+        ("dnsbl", "domains", [*MIXED, "bad name", "/^bad(?=x)/"], [10, 11]),
+        ("dnsbl", "tlds", ["xyz", ".lan", "co.uk # two", "||lan^"], [4]),
+    ],
+)
+def test_a_custom_list_marks_while_typing_what_its_save_refuses(
+    browser_page: Page, webui: WebUI, gtype: str, kind: str, lines: list[str], wrong: list[int]
+) -> None:
+    """Issue #6760: the check while typing and the save tell the same lines in the same words."""
+    page = browser_page
+    _open(page, webui, f"/pfblockerng/pfblockerng_feed_edit.php?type={gtype}&new=typed")
+    if kind:
+        page.select_option("#contentkind", kind)
+    content = page.locator(".cm-content")
+    _clear_and_type(content, "\n".join(lines))
+    markers = _lint_markers(content)
+    expect(markers).to_have_count(len(wrong), timeout=LINT_TIMEOUT_MS)
+    told = []
+    for marker, line in zip(markers.all(), wrong, strict=True):
+        at, of = marker.bounding_box(), content.locator(".cm-line").nth(line - 1).bounding_box()
+        assert at is not None
+        assert of is not None
+        assert of["y"] - 1 <= at["y"] + at["height"] / 2 <= of["y"] + of["height"] + 1, f"no marker beside line {line}"
+        marker.hover()
+        tooltip = page.locator(".cm-tooltip-lint")
+        expect(tooltip).to_contain_text(f"line {line}", timeout=JS_TIMEOUT_MS)
+        told.append(tooltip.inner_text().strip())
+        page.mouse.move(0, 0)
+        expect(tooltip).to_have_count(0, timeout=JS_TIMEOUT_MS)
+
+    page.fill("#name", "Lint_6760")
+    page.click("#save")
+    errors = page.locator(".input-errors li")
+    expect(errors).to_have_count(len(wrong), timeout=JS_TIMEOUT_MS * 3)
+    assert [text.strip() for text in errors.all_inner_texts()] == [f"Lint_6760: {text}" for text in told]
+
+
+def test_a_mixed_list_of_domains_shows_each_line_as_what_it_is(
+    browser_page: Page, webui: WebUI, screenshot_dir: Path
+) -> None:
+    """Issue #6760: no line of it is marked, and each part has a colour of its own, readable in both themes."""
+    page = browser_page
+    for theme in ("light", "dark"):
+        _open(page, webui, SOURCE_PAGE)
+        if theme == "dark":
+            page.evaluate(DARK_THEME)
+        content = page.locator(".cm-content")
+        with page.expect_response("**/pfblockerng_lint.php", timeout=LINT_TIMEOUT_MS) as answer:
+            _clear_and_type(content, "\n".join(MIXED))
+        assert answer.value.json() == {"diagnostics": []}
+        expect(_lint_markers(content)).to_have_count(0)
+        colors = {}
+        for text in ("example.com", "||", "$important", MIXED[4], "# a comment"):
+            part = content.locator("span", has_text=re.compile(f"^{re.escape(text)}$")).first
+            colors[text] = part.evaluate("e => getComputedStyle(e).color")
+            contrast = part.evaluate(CONTRAST)
+            assert contrast >= 4.5, (theme, text, colors[text], contrast)
+        assert len(set(colors.values())) == len(colors), colors
+        content.page.keyboard.press("ControlOrMeta+End")
+        content.press_sequentially("\nbad name", delay=20)
+        marker = _lint_markers(content)
+        expect(marker).to_have_count(1, timeout=LINT_TIMEOUT_MS)
+        marker.hover()
+        expect(page.locator(".cm-tooltip-lint")).to_contain_text("bad name", timeout=JS_TIMEOUT_MS)
+        _shot(page, screenshot_dir, f"lint_mixed_list_{theme}")
 
 
 def test_regex_editor_offline_lint_accepts_quantifier_before_flag_letter(

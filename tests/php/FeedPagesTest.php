@@ -1494,7 +1494,53 @@ final class FeedPagesTest extends TestCase
 		$id = pfb_feed_save(self::post(['new' => 'typed', 'text' => 'ads', 'contentkind' => $content]), 'dnsbl')['id'];
 		$page = self::page('feed_edit', ['type' => 'dnsbl', 'id' => $id])->saveHtml();
 		$this->assertStringContainsString($limit, $page);
-		$this->assertStringContainsString('mountLists(', $page);
+		$this->assertStringContainsString('fromTextareaCustomList(', $page);
+	}
+
+	/** Scenario, issue #6760: the live check asks Core what the save asks. GIVEN a stored list that a group uses, or a new one for groups with a rule of their
+	 *  own WHEN its editor is checked while one types THEN Core gets the same feeds and groups as at the save, AND nothing is stored. */
+	#[TestWith(['ipv4', ['id' => self::TYPED, 'name' => 'Typed']])]
+	#[TestWith(['ipv6', ['new' => 'typed', 'name' => 'List', 'groups' => ['A']]])]
+	#[TestWith(['dnsbl', ['id' => self::TYPED, 'name' => 'Typed', 'contentkind' => 'tlds']])]
+	#[TestWith(['dnsbl', ['new' => 'typed', 'name' => 'List', 'contentkind' => 'domains', 'groups' => ['A']]])]
+	public function testTheLiveCheckAsksCoreWhatTheSaveAsks(string $gtype, array $post): void
+	{
+		self::store([self::own(), self::typed('x y', ['name' => 'Typed'])], ['A' => [self::use(self::TYPED, $gtype === 'dnsbl' ? ['action' => 'NoAAAA'] : [])]], $gtype);
+		if ($gtype !== 'dnsbl') {
+			config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS[$gtype] . '/config/0/action', 'Exempt');
+		}
+		$this->answers['ValidateSettings'] = ['status' => 400, 'body' => ['error' => ['code' => 'invalid_argument', 'message' => 'x', 'fieldErrors' => []]], 'error' => NULL];
+		$before = $GLOBALS['config'];
+		$asked = function (callable $ask): string {
+			$this->calls = [];
+			$ask();
+			$params = array_column(array_filter($this->calls, static fn(array $call): bool => $call[0] === 'ValidateSettings'), 1);
+			$this->assertCount(1, $params);
+			$json = json_encode($params[0], JSON_THROW_ON_ERROR);
+			return str_replace(array_diff(array_column($params[0]['changes'][array_key_first($params[0]['changes'])]['feeds'], 'id'), [self::OWN, self::TYPED]), 'new', $json);
+		};
+		$save = $asked(static fn(): array => pfb_feed_save(self::post($post + ['text' => "a b\n# c", 'cron' => 'Weekly']), $gtype));
+		$this->assertStringContainsString($gtype === 'dnsbl' ? 'noaaaa' : 'Exempt', $save);
+		$this->assertSame($save, $asked(static fn(): array => pfb_feed_text_diagnostics(['type' => $gtype, 'text' => "a b\n# c"] + $post)));
+		$this->assertSame($before, $GLOBALS['config']);
+	}
+
+	/** The live check tells the lines of its own list, in the words of the save, and nothing else: not what another list has, nor what the form lacks yet. */
+	public function testTheLiveCheckTellsTheLinesOfItsList(): void
+	{
+		self::store([self::typed('x')], [], 'dnsbl');
+		$fault = static fn(string $field, string $code, array $params): array => ['field' => "changes.feeds/dnsbl.{$field}", 'message' => 'm', 'code' => $code, 'params' => $params];
+		$this->answers['ValidateSettings'] = ['status' => 400, 'body' => ['error' => ['code' => 'invalid_argument', 'message' => 'x', 'fieldErrors' => [
+			$fault('feeds[0].text', 'typed_line', ['line' => 1, 'value' => 'other']), $fault('feeds[1].name', 'other', []),
+			$fault('feeds[1].text', 'typed_line', ['line' => 2, 'value' => 'a/b']), $fault('feeds[1].text', 'typed_regex', ['line' => 3, 'detail' => 'missing closing )'])]]], 'error' => NULL];
+		$this->assertSame([['line' => 2, 'message' => 'line 2: a/b is no domain name and no rule that DNSBL can use.', 'severity' => 'error'],
+			['line' => 3, 'message' => 'line 3 is not a regular expression that DNSBL can use: missing closing )', 'severity' => 'error']],
+			pfb_feed_text_diagnostics(['type' => 'dnsbl', 'new' => 'typed', 'text' => "a\na/b\n/(/"]));
+		$this->calls = [];
+		foreach ([['type' => 'dnsbl', 'id' => self::OWN], ['type' => 'dnsbl', 'id' => 'gone'], ['type' => 'x', 'new' => 'typed'], ['type' => ['dnsbl'], 'new' => 'typed'], ['type' => 'dnsbl'], []] as $none) {
+			$this->assertSame([], pfb_feed_text_diagnostics($none + ['text' => 'a/b']));
+		}
+		$this->assertSame([], $this->calls, 'Core is not asked about what is no Custom List');
 	}
 
 	/** Every page over feeds and groups whose texts hold markup: it shows them as they are, and as nothing else. */

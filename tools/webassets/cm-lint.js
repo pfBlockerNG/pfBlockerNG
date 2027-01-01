@@ -44,9 +44,14 @@ export function diagnosticsToCm(doc, diagnostics) {
 
 // Exported separately from serverLint() so tests can exercise the async source function
 // directly (a fake {state: {doc}} "view", no EditorView/DOM needed).
-export function serverLintSource(url, lang, extraParams) {
+// maxLength is the length of a text above which nothing is asked: the save alone checks it then.
+export function serverLintSource(url, lang, extraParams, maxLength = Infinity) {
   return (view) =>
     new Promise((resolve) => {
+      if (view.state.doc.length > maxLength) {
+        resolve([]);
+        return;
+      }
       const content = view.state.doc.toString();
       if (content === "") {
         resolve([]);
@@ -82,8 +87,8 @@ export function serverLintSource(url, lang, extraParams) {
     });
 }
 
-export function serverLint(url, lang, extraParams) {
-  return [lintGutter(), linter(serverLintSource(url, lang, extraParams))];
+export function serverLint(url, lang, extraParams, maxLength) {
+  return [lintGutter(), linter(serverLintSource(url, lang, extraParams, maxLength))];
 }
 
 // Offline bracket lint (issue #1732 scope C): walks the Lezer error nodes the
