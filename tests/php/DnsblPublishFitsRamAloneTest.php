@@ -454,15 +454,19 @@ final class DnsblPublishFitsRamAloneTest extends TestCase
 		$this->assertGreaterThan((int) ($exact * 0.9), $figure, 'and stays within 10% of it');
 	}
 
-	public function testARuleRepeatedManyTimesDoesNotInflateTheSampledFigure(): void
+	public function testARuleRepeatedManyTimesNeitherInflatesNorCancelsTheSampledFigure(): void
 	{
 		// The sample takes the rule with all its copies or not at all, and scales what it takes.
+		$names = "{$this->tmp}/names.raw";
+		file_put_contents($names, implode("\n", self::names(2000)) . "\n");
 		$file = "{$this->tmp}/repeated.raw";
 		file_put_contents($file, implode("\n", self::names(2000)) . "\n" . str_repeat("||rule.example.com^\n", 2000));
 		$exact = 2000 * self::BYTES_PER_ENTRY + self::ABP_LINE_BYTES + 1999 * self::ABP_COPY_BYTES;
 		$this->assertSame($exact, pfb_unbound_py_distinct_lines_bytes([$file]), 'before-state: the exact charge');
 		for ($seed = 1; $seed <= 20; $seed++) {
-			$this->assertLessThanOrEqual($exact, pfb_unbound_py_distinct_lines_bytes([$file], [], [5, $seed]), "one line in five, seed {$seed}");
+			$figure = pfb_unbound_py_distinct_lines_bytes([$file], [], [5, $seed]);
+			$this->assertLessThanOrEqual($exact, $figure, "one line in five, seed {$seed}");
+			$this->assertGreaterThanOrEqual(pfb_unbound_py_distinct_lines_bytes([$names], [], [5, $seed]), $figure, "no less than the names alone, seed {$seed}");
 		}
 	}
 }
