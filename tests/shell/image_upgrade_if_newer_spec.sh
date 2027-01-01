@@ -13,6 +13,7 @@ Describe 'image-upgrade.sh --if-newer'
   CURRENT='Your system is up to date'
 
   # refresh IF_NEWER MANIFEST OFFERED|CURRENT INSTALLED DECISION [TO]
+  # MANIFEST: the JSON, '' = the tag does not exist, unreadable = the tag exists, down = no answer at all
   refresh() {
     PFB_MANIFEST="$2" PFB_INSTALLED="$4" sh -c '
       set -e
@@ -20,9 +21,14 @@ Describe 'image-upgrade.sh --if-newer'
       warn() { printf "WARNING: %s\n" "$*" >&2; }
       die() { printf "ERROR: %s\n" "$*" >&2; exit 1; }
       oras() {
-        [ "$*" = "manifest fetch ghcr.io/example/pfsense-ce:26.10" ] || exit 9
-        [ -n "$PFB_MANIFEST" ] || return 1
-        printf "%s\n" "$PFB_MANIFEST"
+        case "$*:$PFB_MANIFEST" in
+          "manifest fetch ghcr.io/example/pfsense-ce:26.10:{"*) printf "%s\n" "$PFB_MANIFEST" ;;
+          "manifest fetch ghcr.io/example/pfsense-ce:26.10:"*) return 1 ;;
+          "repo tags ghcr.io/example/pfsense-ce:unreadable") printf "2.9\n26.10\n" ;;
+          "repo tags ghcr.io/example/pfsense-ce:down") return 1 ;;
+          "repo tags ghcr.io/example/pfsense-ce:") printf "2.9\n26.100\n" ;;
+          *) exit 9 ;;
+        esac
       }
       ssh_guest() {
         eval "set -- $*"
@@ -30,7 +36,8 @@ Describe 'image-upgrade.sh --if-newer'
           "pkg query %v") [ "$4" = pfSense ] && [ -n "$PFB_INSTALLED" ] && printf "%s\r\n" "$PFB_INSTALLED" ;;
           "pkg version -t")
             # b < r and dates sort as text, which is enough for the builds used here
-            if [ "$4" = "$5" ]; then echo "="
+            if [ "$5" = broken ]; then return 1
+            elif [ "$4" = "$5" ]; then echo "="
             elif [ "$(printf "%s\n" "$4" "$5" | LC_ALL=C sort | head -1)" = "$4" ]; then echo "<"
             else echo ">"; fi ;;
           *) exit 9 ;;
@@ -78,10 +85,20 @@ Describe 'image-upgrade.sh --if-newer'
     The output should not include 'PUBLISHES'
   End
 
-  It 'publishes when the tag cannot be read'
+  It 'publishes when the tag does not exist yet'
     When call refresh 1 '' "$OLD" "$INSTALLED" run-os
     The status should be success
     The output should equal "PUBLISHES build=$INSTALLED"
+  End
+
+  Describe 'an unreadable record'
+    Parameters:value unreadable down
+    It "fails when the published build cannot be read ($1)"
+      When call refresh 1 "$1" "$OLD" "$INSTALLED" run-os
+      The status should be failure
+      The stderr should include 'could not read the build of ghcr.io/example/pfsense-ce:26.10'
+      The output should equal ''
+    End
   End
 
   It 'publishes the same build again without --if-newer'
@@ -107,6 +124,20 @@ Describe 'image-upgrade.sh --if-newer'
     When call refresh 1 "$(manifest "$OLD")" "$OLD" '' run-os
     The status should be failure
     The stderr should include 'could not read'
+    The output should equal ''
+  End
+
+  It 'takes no notice text for a build'
+    When call refresh 1 "$(manifest "$OLD")" "$OLD" 'pkg: some notice' run-os
+    The status should be failure
+    The stderr should include 'could not read'
+    The output should equal ''
+  End
+
+  It 'fails when the builds cannot be compared'
+    When call refresh 1 "$(manifest broken)" "$OLD" "$INSTALLED" run-os
+    The status should be failure
+    The stderr should include 'could not compare'
     The output should equal ''
   End
 

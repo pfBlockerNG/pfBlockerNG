@@ -3,8 +3,8 @@
 Extracts the REAL step scripts from the workflow YAML and executes them with
 fake `gh`/`git`/`oras`/`box-facts.sh` binaries, pinning:
 
-  - the gather step boots the newest non-beta image per channel plus every
-    published beta entry — never an unpublished beta tag;
+  - the gather step boots the newest non-beta CE and Plus image plus every
+    published beta entry of both — never an unpublished beta tag;
   - the plan step feeds only status=ok facts to scripts/reconcile-plan.py (the
     REAL planner runs) and writes one plan per channel;
   - the dispatch step turns republish/publish_new actions into fully-specified
@@ -12,7 +12,8 @@ fake `gh`/`git`/`oras`/`box-facts.sh` binaries, pinning:
     tuple (a republish replaces only an older build) and honours DRY_RUN;
   - the matrix-PR step turns matrix_pr_add/ga_flip actions into tracker/* PRs
     against ci-metadata with sibling field carry-over, dedups against existing
-    entries, and honours DRY_RUN.
+    entries, and honours DRY_RUN;
+  - the last step fails the job when an image may be behind.
 """
 
 from __future__ import annotations
@@ -477,7 +478,7 @@ printf "%s" "$REFRESHES" | jq -r "$last"
         (tmp_path / "facts" / "plan-CE.json").write_text('{"actions": ' + actions + "}", encoding="utf-8")
         env |= {"REFRESHES": refreshes}
         return subprocess.run(
-            ["bash", "-c", _step_script("Fail when an image may be behind")],
+            ["sh", "-e", "-c", _step_script("Fail when an image may be behind")],  # the container job's shell
             cwd=tmp_path,
             env=env,
             check=False,

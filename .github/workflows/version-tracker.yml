@@ -5,7 +5,7 @@ name: Version Tracker
 # triggering the release artifact build AND the CI image-refresh + smoke
 # fan-out (ADR-04 Accepted, so these are LIVE, not gated).
 #
-# DETECT = THE BOX, APPLY = HUMAN-MERGED (issue #1823): the best-effort
+# DETECT = THE BOX, APPLY = HUMAN-MERGED (issue #1823): the
 # `reconcile` job boots the newest published CE and Plus smoke images daily (the
 # CE one also answers for unified pfSense, 26.10 and later), reads the truth
 # from the box (`/etc/version`, `pfSense-repoc -p`, `pfSense-upgrade -c`), and reconciles the matrix + published images against
@@ -300,7 +300,7 @@ jobs:
       # branch lookup (issue #1839). The route matrix is the never-deduped view.
       - name: Resolve the route matrix (never deduped)
         id: matrix
-        continue-on-error: true   # best-effort, like every data step in this job
+        continue-on-error: true   # the last step reports what could not be checked
         run: |
           set -eu
           # The reader pretty-prints; compact it — a multi-line step output
@@ -418,7 +418,6 @@ jobs:
 
       # ── Plan: pure decision from facts + matrix ─────────────────────────────
       - name: Plan reconciliation
-        id: plan
         if: steps.probe_gate.outputs.probe_disabled != 'true'
         env:
           ROUTE_MATRIX: ${{ steps.matrix.outputs.route }}
@@ -447,7 +446,7 @@ jobs:
 
       # ── Act 1: dispatch image-refresh direct legs ───────────────────────────
       - name: Dispatch planned image legs
-        if: steps.probe_gate.outputs.probe_disabled != 'true' && steps.plan.outcome == 'success'
+        if: steps.probe_gate.outputs.probe_disabled != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -527,7 +526,7 @@ jobs:
       # matrix_pr_ga_flip: beta entry whose final build was seen → status flip.
       # Contract pinned by tests/test_version_tracker_reconcile_contract.py.
       - name: Configure pfblockerng-bot signing
-        if: steps.probe_gate.outputs.probe_disabled != 'true' && steps.plan.outcome == 'success'
+        if: steps.probe_gate.outputs.probe_disabled != 'true'
         continue-on-error: true
         env:
           PFB_BOT_SIGNING_KEY: ${{ secrets.PFB_BOT_SIGNING_KEY }}
@@ -546,7 +545,7 @@ jobs:
           git config commit.gpgsign true
 
       - name: Open matrix PRs for planned actions
-        if: steps.probe_gate.outputs.probe_disabled != 'true' && steps.plan.outcome == 'success'
+        if: steps.probe_gate.outputs.probe_disabled != 'true'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -698,7 +697,7 @@ jobs:
           BAD=0
           # An unmatched pattern stays as it is and is reported: no image of that channel was booted.
           for S in facts/CE/*/status facts/Plus/*/status; do
-            [ "$(cat "$S")" = ok ] || { echo "::error::${S%/status}: could not look for a newer pfSense build"; BAD=1; }
+            [ "$(cat "$S")" = ok ] || { echo "::error::${S%/status}: no image was booted, or it could not look for a newer pfSense build"; BAD=1; }
           done
           for PLAN in facts/plan-*.json; do
             [ -f "$PLAN" ] || continue

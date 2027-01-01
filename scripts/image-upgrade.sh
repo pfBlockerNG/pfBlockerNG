@@ -37,7 +37,8 @@
 # wait for pfSense's boot verification to make the new boot environment
 # permanent on disk (fall back to an explicit bectl activate; fail closed —
 # issue #1858) -> read the installed build (--if-newer stops here when the
-# published image already holds it or a newer one) -> power off cleanly -> compress on Proxmox -> stream back ->
+# published image already holds it or a newer one; a package-only refresh is
+# not compared) -> power off cleanly -> compress on Proxmox -> stream back ->
 # boot the exported artifact once and refuse to publish it under a tag whose
 # family it does not come up with, or whose pkg ABI disagrees with its own
 # kernel or the caller's --expect-freebsd-major (issues #1858, #2242) -> push
@@ -1276,8 +1277,7 @@ pfb_promote_be
 # pfb_installed_build BEGIN
 # --- read the installed build; stop when it is not newer (issue #4491) ------
 # /etc/version says 26.10-RC for every release candidate; the version of the pfSense package names the build.
-# The build that the update check offered is no substitute: that check runs with the old version's tool. On
-# 2026-12-22 it offered 26.10.b.20261214.2139, and the upgrade installed 26.10.r.20261218.1846.
+# The update check runs with the old version's tool and can offer an older build than the upgrade installs.
 BUILD=$(ssh_guest "pkg query '%v' pfSense" 2>/dev/null | tr -d '\r')
 case "$BUILD" in
     '' | *[!0-9A-Za-z._,-]*)
@@ -1286,7 +1286,8 @@ case "$BUILD" in
         BUILD="" ;;
 esac
 if [ "$IF_NEWER" -eq 1 ] && [ "$SKIP_OS_UPGRADE" -eq 0 ]; then
-    PUBLISHED_BUILD=$(image_published_build "${IMAGE}:${TAG}")
+    PUBLISHED_BUILD=$(image_published_build "${IMAGE}:${TAG}") \
+        || die "could not read the build of ${IMAGE}:${TAG}, so nothing is published"
     if [ -n "$PUBLISHED_BUILD" ]; then
         case "$(ssh_guest "pkg version -t '$BUILD' '$PUBLISHED_BUILD'" 2>/dev/null | tr -d '\r')" in
             '>') ;;

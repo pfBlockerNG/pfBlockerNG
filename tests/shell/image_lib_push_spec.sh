@@ -3,7 +3,8 @@
 # annotation set, plus the optional FULL_VERSION argument becoming the
 # io.github.pfblockerng.pfsense-version annotation (issue #1820: the
 # version-tracker's patch/GA detection compares it — via `oras manifest fetch` —
-# against the newest released build on the Netgate versions page).
+# against the newest released build on the Netgate versions page), and the
+# optional BUILD argument becoming io.github.pfblockerng.pfsense-build (#4491).
 #
 # Hermetic: stubs oras (records its argv) — nothing is pushed.
 
@@ -27,7 +28,7 @@ OEOF
   BeforeEach 'setup'
   AfterEach 'teardown'
 
-  # push [full-version] — source the lib and run image_oci_push against the stub.
+  # push [full-version] [build] — source the lib and run image_oci_push against the stub.
   push() {
     PATH="${BIN}:${PATH}" sh -c '
       log() { :; }; warn() { :; }; die() { printf "%s\n" "$*" >&2; exit 1; }

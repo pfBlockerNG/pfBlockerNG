@@ -17,6 +17,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 _SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "reconcile-plan.py"
 _spec = importlib.util.spec_from_file_location("reconcile_plan", _SCRIPT)
 assert _spec is not None and _spec.loader is not None
@@ -238,6 +240,22 @@ class TestRepublishNewerBranch:
             {"type": "republish", "family": "26.03", "branch": "26_03_2", "reason": "newer-branch"},
         ]
 
+    def test_release_candidate_replaces_the_beta_with_the_same_number(self) -> None:
+        candidate = "26_03_2_rc\t\tpfSense+ 26.03.2 (RC)\n"
+        beta = "26_03_2\t\tpfSense+ 26.03.2 (beta)\n"
+        assert _plan([PLUS_2603], {"26.03": True}, [_boot("26.03", "26.03.2-BETA", beta + candidate)]) == [
+            {"type": "republish", "family": "26.03", "branch": "26_03_2_rc", "reason": "newer-branch"},
+        ]
+        assert _plan([PLUS_2603], {"26.03": True}, [_boot("26.03", "26.03.2-RC", beta + candidate)]) == []
+
+    @pytest.mark.parametrize(
+        "description", ["Latest Development Snapshots ({})", "pfSense+ {} (devel)", "pfSense+ {} (alpha)"]
+    )
+    def test_development_snapshots_are_not_followed(self, description: str) -> None:
+        # Neither for the image's own version nor as a proposal for a new one
+        repoc = "".join(f"b{v}\t\t{description.format(v)}\n" for v in ("26.03.2", "26.11"))
+        assert _plan([PLUS_2603], {"26.03": True}, [_boot("26.03", "26.03.1-RELEASE", repoc)]) == []
+
     def test_the_highest_of_several_newer_branches_wins(self) -> None:
         # Netgate lists prereleases first
         repoc = "26_03_2\t\tpfSense+ 26.03.2 (RC)\n26_03_3\t\tpfSense+ 26.03.3 (current)\n"
@@ -293,6 +311,9 @@ class TestUnifiedPfSense:
         actions = self._plan("26_10_1\t\tpfSense 26.10.1 (beta)\n26_10\t\tpfSense 26.10 (current)\n")
         assert self._rebuild("26_10_1") in actions
         assert len([a for a in actions if a["type"] == "republish"]) == 1
+
+    def test_the_release_candidate_wins_over_the_leftover_beta(self) -> None:
+        assert self._plan("26_10_b\t\tpfSense 26.10 (beta)\n" + self.RC) == [self._rebuild("26.10")]
 
     def test_a_new_version_is_proposed_for_the_matrix(self) -> None:
         actions = self._plan(self.RC + "27.01\t\tpfSense 27.01 (beta)\n")
@@ -358,6 +379,16 @@ class TestGaFlip:
         assert all(not (a["type"] == "republish" and a["family"] == "26.07") for a in actions)
         # the status flip is still proposed — the built image IS the GA build
         assert {"type": "matrix_pr_ga_flip", "family": "26.07"} in actions
+
+    def test_an_image_already_on_the_final_only_flips_the_status(self) -> None:
+        # Until someone merges the flip: another refresh would find nothing and fail every day
+        repoc = REPOC_PLUS + "26_07 (release)\t\tCurrent Stable Version (26.07)\n"
+        actions = _plan(
+            [PLUS_2603, PLUS_2607_BETA],
+            {"26.03": True, "26.07": True},
+            [_boot("26.03", "26.03.1-RELEASE", repoc), _boot("26.07", "26.07-RELEASE", repoc)],
+        )
+        assert actions == [{"type": "matrix_pr_ga_flip", "family": "26.07"}]
 
     def test_stable_branch_for_beta_family_republishes_and_flips(self) -> None:
         # GA lands as a NEW stable pinned branch while the matrix still says

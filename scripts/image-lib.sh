@@ -148,10 +148,14 @@ image_oci_push() {
 }
 
 # image_published_build REF — echo the pfSense build recorded on the published image;
-# nothing when the tag, the record or the registry's answer is missing.
+# nothing when the tag or the record does not exist. Fails when that cannot be read.
 image_published_build() {
-    oras manifest fetch "$1" 2>/dev/null |
-        jq -r '.annotations["io.github.pfblockerng.pfsense-build"] // empty'
+    if _manifest=$(oras manifest fetch "$1"); then
+        printf '%s\n' "$_manifest" | jq -r '.annotations["io.github.pfblockerng.pfsense-build"] // empty'
+    else
+        _tags=$(oras repo tags "${1%:*}") || return 1
+        ! printf '%s\n' "$_tags" | grep -Fqx "${1##*:}"
+    fi
 }
 
 # image_gather_facts OUTFILE RUNNER — read the LIVE box's version facts through

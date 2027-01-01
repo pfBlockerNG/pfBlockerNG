@@ -64,8 +64,11 @@ _BRANCH_NAME_RE = re.compile(r"[0-9A-Za-z][0-9A-Za-z._-]*")
 _DESC_VERSION_RE = re.compile(r"\(([0-9][0-9A-Za-z.-]*)\)\s*$")
 # Current Netgate listings put the version before the status, e.g. pfSense 26.10 (beta).
 _PRODUCT_VERSION_RE = re.compile(r"pfSense(?: CE|\+)? ([0-9]+(?:\.[0-9]+)+)(?: \([A-Za-z][A-Za-z0-9 -]*\))?")
-# Non-final build markers in /etc/version or a branch description.
-_PRERELEASE_RE = re.compile(r"BETA|ALPHA|RC|DEVEL|\.[abr]\.", re.IGNORECASE)
+# Stages of one version number, oldest first, and their markers in /etc/version or a branch description.
+_KINDS = ("devel", "beta", "rc", "stable")
+_DEVEL_RE = re.compile(r"ALPHA|DEV|\.a\.", re.IGNORECASE)
+_BETA_RE = re.compile(r"BETA|\.b\.", re.IGNORECASE)
+_RC_RE = re.compile(r"\bRC|\.r\.", re.IGNORECASE)
 # The pfSense-upgrade -c "update available" line, e.g.
 # "26.07.b.20260727.1443 version of pfSense is available" (probed live).
 _UPGRADE_AVAILABLE_RE = re.compile(r"version of pfSense is available", re.IGNORECASE)
@@ -86,9 +89,17 @@ def version_key(version: str) -> tuple[int, ...]:
     return tuple(key)
 
 
-def _rank(version: str, prerelease: bool) -> tuple[tuple[int, ...], bool]:
-    """Sort key of a version: by number, a final release above its prereleases."""
-    return version_key(version), not prerelease
+def _kind(text: str) -> str:
+    """Stage of the version that `text` names; one without a marker is final."""
+    for kind, marker in (("devel", _DEVEL_RE), ("beta", _BETA_RE), ("rc", _RC_RE)):
+        if marker.search(text):
+            return kind
+    return "stable"
+
+
+def _rank(branch: dict[str, str]) -> tuple[tuple[int, ...], int]:
+    """Sort key of a version: by number, then by stage."""
+    return version_key(branch["version"]), _KINDS.index(branch["kind"])
 
 
 def parse_repoc(text: str) -> list[dict[str, str]]:
@@ -98,8 +109,8 @@ def parse_repoc(text: str) -> list[dict[str, str]]:
       26.07\t\tBeta Version (26.07)
       26_03_1 (release) (default)\t\tCurrent Stable Version (26.03.1)
     name = first column minus trailing "(...)" annotations; version = the
-    parenthesized token at the END of the description; kind = beta when the
-    description carries a pre-release marker. Rows that do not yield a valid
+    parenthesized token at the END of the description; kind = the stage that
+    the description names. Rows that do not yield a valid
     version token are dropped (chokepoint).
     """
     branches: list[dict[str, str]] = []
@@ -118,7 +129,7 @@ def parse_repoc(text: str) -> list[dict[str, str]]:
                 "name": name,
                 "version": version,
                 "family": family_of(version),
-                "kind": "beta" if _PRERELEASE_RE.search(desc) else "stable",
+                "kind": _kind(desc),
             }
         )
     return branches
@@ -153,6 +164,7 @@ def plan(
             by_key[key] = action
 
     all_branches: list[dict[str, str]] = []
+    final_images: set[str] = set()  # beta entries whose image already holds the final release
     for boot in boots:
         family = boot["family"]
         booted_version = boot.get("etc_version", "").strip()
@@ -188,7 +200,8 @@ def plan(
         branches = [
             branch | {"from": family}
             for branch in parsed
-            if (channel == "pfSense") == (version_key(branch["family"]) >= (26, 10))
+            if branch["kind"] != "devel"  # development snapshots are not followed
+            and (channel == "pfSense") == (version_key(branch["family"]) >= (26, 10))
         ]
         all_branches.extend(branches)
 
@@ -197,19 +210,19 @@ def plan(
         if channel != "pfSense" and _UPGRADE_AVAILABLE_RE.search(boot.get("upgrade_check", "")):
             add({"type": "republish", "family": family, "branch": "", "reason": "upgrade-check"})
 
-        for br in sorted(branches, key=lambda b: _rank(b["version"], b["kind"] == "beta"), reverse=True):
+        for br in sorted(branches, key=_rank, reverse=True):
             if (
                 booted_version  # CR5: an unestablished box version compares as (0,) — never act on it
                 and br["family"] == family
-                and _rank(br["version"], br["kind"] == "beta")
-                > _rank(booted_version, bool(_PRERELEASE_RE.search(booted_version)))
+                and _rank(br) > _rank({"version": booted_version, "kind": _kind(booted_version)})
             ):
                 # Newer patch, prerelease or not (or the GA final of this very family),
                 # on a new pinned branch — probed live: patches are branch switches.
                 add({"type": "republish", "family": family, "branch": br["name"], "reason": "newer-branch"})
 
         # Rule: a booted beta image reporting a FINAL build → GA status flip.
-        if family in beta_families and booted_version and not _PRERELEASE_RE.search(booted_version):
+        if family in beta_families and booted_version and _kind(booted_version) == "stable":
+            final_images.add(family)
             add({"type": "matrix_pr_ga_flip", "family": family})
 
     # Rule: the branch list names no build, so a prerelease that moved on looks the same. Offer every
@@ -222,7 +235,7 @@ def plan(
                 newest = fam == max(matrix_families, key=version_key)
                 add({"type": "error" if newest else "warn", "family": fam, "message": "no repo branch found"})
                 continue
-            br = max(offered, key=lambda b: _rank(b["version"], b["kind"] == "beta"))
+            br = max(offered, key=_rank)
             add(
                 {
                     "type": "republish",
@@ -242,15 +255,16 @@ def plan(
                     "type": "matrix_pr_add",
                     "family": br["family"],
                     "branch": br["name"],
-                    "status": "beta" if br["kind"] == "beta" else "active",
+                    "status": "active" if br["kind"] == "stable" else "beta",
                 }
             )
         elif br["family"] in beta_families and br["kind"] == "stable":
             # GA final published as a stable branch while the matrix still says
             # beta: flip the status, and refresh the beta image ONLY when its
             # tag exists (an unpublished entry is publish_new's job — a
-            # republish leg against a nonexistent tag is a dead dispatch).
-            if published.get(br["family"], False):
+            # republish leg against a nonexistent tag is a dead dispatch)
+            # and does not hold the final yet (the leg would find nothing and fail).
+            if published.get(br["family"], False) and br["family"] not in final_images:
                 add({"type": "republish", "family": br["family"], "branch": br["name"], "reason": "ga-final"})
             add({"type": "matrix_pr_ga_flip", "family": br["family"]})
 
