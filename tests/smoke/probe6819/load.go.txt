@@ -1,0 +1,97 @@
+// load asks count names of a kind from a DNS server over UDP with some workers, each waiting for its answer, and prints the rate,
+// the latency and what the answers were.
+package main
+
+import (
+	"encoding/binary"
+	"fmt"
+	"net"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+func name(kind string, i int) string {
+	switch kind {
+	case "exact": // the two exact kinds have no name in common, nor have the wildcard ones
+		return fmt.Sprintf("e%07x.stats%d.com", i*7, i%9973)
+	case "exact2":
+		return fmt.Sprintf("e%07x.stats%d.com", (i+30000)*7, (i+30000)%9973)
+	case "wild":
+		return fmt.Sprintf("www.w%07x.stats%d.com", i*7, i%9973)
+	case "wild2":
+		return fmt.Sprintf("www.w%07x.stats%d.com", (i+30000)*7, (i+30000)%9973)
+	}
+	return fmt.Sprintf("n%07x%x.p6819none%d.com", i*7, time.Now().UnixNano()&0xffffff, i%997)
+}
+
+func query(id uint16, q string) []byte {
+	b := binary.BigEndian.AppendUint16(nil, id)
+	b = append(b, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0)
+	for l := range strings.SplitSeq(q, ".") {
+		b = append(append(b, byte(len(l))), l...)
+	}
+	return append(b, 0, 0, 1, 0, 1)
+}
+
+func main() {
+	count, _ := strconv.Atoi(os.Args[3])
+	workers, _ := strconv.Atoi(os.Args[4])
+	each := make([]time.Duration, count)
+	null, other, lost := make([]int, workers), make([]int, workers), make([]int, workers)
+	wires := make([][]byte, count)
+	for i := range wires {
+		wires[i] = query(uint16(i), name(os.Args[2], i*7919%count))
+	}
+	var wg sync.WaitGroup
+	start := time.Now()
+	for w := range workers {
+		wg.Go(func() {
+			c, err := net.Dial("udp", os.Args[1])
+			if err != nil {
+				panic(err)
+			}
+			buf := make([]byte, 2048)
+			for i := w; i < count; i += workers {
+				t := time.Now()
+				for {
+					c.Write(wires[i])
+					c.SetReadDeadline(time.Now().Add(2 * time.Second))
+					n, err := c.Read(buf)
+					for err == nil && binary.BigEndian.Uint16(buf) != uint16(i) {
+						n, err = c.Read(buf)
+					}
+					if err != nil {
+						lost[w]++
+						if lost[w] > 50 {
+							panic("no answers")
+						}
+						continue
+					}
+					if n > 4 && strings.HasSuffix(string(buf[:n]), "\x00\x04\x00\x00\x00\x00") {
+						null[w]++
+					} else {
+						other[w]++
+					}
+					break
+				}
+				each[i] = time.Since(t)
+			}
+		})
+	}
+	wg.Wait()
+	took := time.Since(start)
+	slices.Sort(each)
+	sum := func(v []int) (n int) {
+		for _, x := range v {
+			n += x
+		}
+		return
+	}
+	us := func(d time.Duration) float64 { return float64(d.Nanoseconds()/100) / 10 }
+	fmt.Printf(`{"qps":%.0f,"p50_us":%.1f,"p99_us":%.1f,"null":%d,"other":%d,"lost":%d}`+"\n",
+		float64(count)/took.Seconds(), us(each[count/2]), us(each[count*99/100]), sum(null), sum(other), sum(lost))
+}
