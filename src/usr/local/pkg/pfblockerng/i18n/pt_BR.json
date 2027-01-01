@@ -1139,7 +1139,7 @@
 	"dnsbl.redirect_exception.help": "Opcional. Nome de um alias de firewall existente. Os hosts/sub-redes deste alias contornam o redirecionamento de DNS.",
 	"dnsbl.redirect_exception.label": "Alias de exceção do redirecionamento de DNS",
 	"dnsbl.regex_cap.help": "Descarta expressões regulares com mais de 200 caracteres dos feeds e das **Listas personalizadas**. Padrão: **Desabilitado**.",
-	"dnsbl.regex_cap.help.limits": "Quando desabilitado, um padrão válido de até 1.024 bytes é usado, dentro dos outros limites de cada regra, como 5.000 instruções. A página de uma **Lista personalizada** os informa. Um feed usado para bloquear também tem limites para o conjunto de seus padrões: 10.000 regras e 50.000 instruções.",
+	"dnsbl.regex_cap.help.limits": "Quando desabilitado, um padrão válido de até 1.024 bytes é usado, dentro dos outros limites de cada regra, como 5.000 instruções. A página de uma **Lista personalizada** os informa. Uma **Lista personalizada** de domínios, assim como qualquer feed usado para bloquear, também tem limites para o conjunto de seus padrões: 10.000 regras e 50.000 instruções.",
 	"dnsbl.regex_cap.help.order": "Os padrões das **Listas personalizadas** são verificados antes das regras dos feeds.",
 	"dnsbl.regex_cap.help.slow": "As regras lentas são informadas no log do resolvedor, nunca removidas.",
 	"dnsbl.regex_cap.label": "Limitar expressões regulares a 200 caracteres",

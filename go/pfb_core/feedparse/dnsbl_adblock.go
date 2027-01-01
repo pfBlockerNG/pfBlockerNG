@@ -169,7 +169,7 @@ func (t *ICANNTLDs) host(token string) (string, bool) {
 
 var (
 	abpCommentRE  = regexp.MustCompile(`(?s)[ \t\n\v\f\r]#.*$`)
-	abpRegexRE    = regexp.MustCompile(`^((?:@@)?/.+?/(?:\$\S*)?)\s+#.*$`)
+	abpRegexRE    = regexp.MustCompile(`^((?:@@)?/.+?/(?:\$.*?)?)\s+#.*$`)
 	abpHostPortRE = regexp.MustCompile(`^([^:/]+)(?::([0-9]{1,5}))?/?$`)
 	abpMaskRE     = regexp.MustCompile(`^(\||://)?([^|^$*/]+)[|^](\$important)?$`)
 )

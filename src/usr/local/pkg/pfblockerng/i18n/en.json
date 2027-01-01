@@ -1139,7 +1139,7 @@
 	"dnsbl.redirect_exception.help": "Optional. Name of an existing Firewall Alias. Hosts/subnets in this alias bypass the DNS redirect.",
 	"dnsbl.redirect_exception.label": "DNS Redirect Exception Alias",
 	"dnsbl.regex_cap.help": "Drop regular expressions longer than 200 characters from feeds and from **Custom Lists**. Default: **Disabled**.",
-	"dnsbl.regex_cap.help.limits": "When this is disabled, a valid pattern of up to 1,024 bytes is used, within the other limits on each rule such as 5,000 instructions; the page of a **Custom List** names them. A feed that is used to block also has limits for all its patterns together: 10,000 rules and 50,000 instructions.",
+	"dnsbl.regex_cap.help.limits": "When this is disabled, a valid pattern of up to 1,024 bytes is used, within the other limits on each rule such as 5,000 instructions; the page of a **Custom List** names them. A **Custom List** of domains, and any feed that is used to block, also has limits for all its patterns together: 10,000 rules and 50,000 instructions.",
 	"dnsbl.regex_cap.help.order": "The patterns of **Custom Lists** are checked before feed rules.",
 	"dnsbl.regex_cap.help.slow": "Slow rules are reported in the resolver log, never removed.",
 	"dnsbl.regex_cap.label": "Limit Regex Length to 200 Characters",

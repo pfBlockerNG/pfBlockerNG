@@ -43,7 +43,7 @@ final class DnsblPageNamesAndHelpTest extends TestCase
 	/** Each help says what the code does; the second text is what it said before, which the code does not do. */
 	#[TestWith(['dnsbl.checks.scope', 'While DNSBL blocking is off, for example during a pause by **DNSBL Control**, none of these checks blocks a name, with or without a Group Policy.', 'still run'])]
 	#[TestWith(['dnsbl.checks.exact', 'A DS or DNSKEY query for a name that only an exact entry lists goes to the resolver.', NULL])]
-	#[TestWith(['dnsbl.regex_cap.help.limits', 'A feed that is used to block also has limits for all its patterns together: 10,000 rules and 50,000 instructions.', NULL])]
+	#[TestWith(['dnsbl.regex_cap.help.limits', 'A **Custom List** of domains, and any feed that is used to block, also has limits for all its patterns together: 10,000 rules and 50,000 instructions.', 'A feed that is used to block'])]
 	#[TestWith(['dnsbl.ips.help', 'unless **List Action** is **Disabled**. **Deny Both**, **Deny Inbound** and **Deny Outbound** add a firewall rule that blocks them; **Alias Deny** and **Alias Native** add no rule.', 'and a firewall rule will be added'])]
 	#[TestWith(['dnsbl.idn.help.confusable', 'unless **Block Clearly-Malicious Homoglyphs** is disabled. With **Block Suspicious or Malformed IDNs** enabled, those are blocked too.', 'block only cross-script'])]
 	#[TestWith(['group.order.help.detail', 'With several **Primary** groups, the last one in the list is processed first.', NULL])]

@@ -59,7 +59,7 @@ func reloadRuleCompiled(r rule) bool {
 }
 
 // compilesRegex is whether build() compiles the regex rules of f: one that denies, and a Custom List also on Permit, where its rules are allows.
-func compilesRegex(f dnsbl.Feed) bool { return f.Mode != "permit" || f.Provenance == "user" }
+func compilesRegex(f dnsbl.Feed) bool { return f.Mode != "permit" || f.Provenance == RULE_PROV_USER }
 
 // IsRegexRule reports whether a feed's staged row is a regex rule build() compiles for a compilesRegex feed: an ABP regex
 // rule, block or allow, that is no $badfilter and that no domain can stand for. The per-feed stage counts a download's
