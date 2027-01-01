@@ -603,9 +603,8 @@ pfb-core --check-settings [--current-settings PATH] [--list-scripts PATH] < docu
   clean or convert (a group name, a feed header, a legacy token, an integer outside its range) is accepted only where the
   settings in force hold the same value in the same place: the same field, and for a list entry the entry stored under the same
   key, each of which stands for one entry. Anywhere else it is validated as given. So an added or changed value gets the verdict and
-  the field errors `SaveSettings` gives it, except for the references below, that a retired field is still dropped and a read-only projection still
-  checked, where `SaveSettings` refuses both by name, and that white space around the address of a feed or a mirror is refused (`pattern_mismatch`), where
-  `SaveSettings` takes it off. The check does not know the platform either: `SaveSettings` also refuses
+  the field errors `SaveSettings` gives it, except for the references below, and that a retired field is still dropped and a read-only projection still
+  checked, where `SaveSettings` refuses both by name. The check does not know the platform either: `SaveSettings` also refuses
   an alias in a User Group or a Schedule in a Group Policy on a platform without them, and one a change adds that the platform does not hold
   (`platform_without_aliases`, `platform_without_schedules`, `missing_alias`, `missing_schedule`).
   One more case differs: when an added entry takes the name or header that a stored one is cleaned to, `SaveSettings` refuses the
@@ -887,7 +886,7 @@ and groups refer to it. Firewall rule options and the DNSBL build options stay w
 | `updateFrequency` | enum `Never` `01hour` `02hours` `03hours` `04hours` `06hours` `08hours` `12hours` `EveryDay` `Weekly`, `Never` | of a typed feed: how often its domain names are looked up. While the text of an IP type has a domain name, `Never` is refused; else it says nothing |
 | `ownTime`, `weekday`, `hour`, `minute` | bool, `false`; as in [`schedule`](#projection-schedule) | a time of its own instead of the Default Schedule |
 | `format` | enum `auto` `rsync`, and `regex` in an IP type; `auto` | of a downloaded feed only |
-| `url` | string without control characters or `<>"`, no userinfo, a local file as `file://`; `""` | of a downloaded feed only. A save takes the white space off both ends. Required and without `_API_KEY_` while an entry of a group has the feed on |
+| `url` | string without control characters or `<>"`, no userinfo, a local file as `file://`; `""` | of a downloaded feed only. Core takes the white space off both ends. Required and without `_API_KEY_` while an entry of a group has the feed on |
 | `mirrors` | list keyed by `url` of `{url}` (checked and trimmed as `url` is, but `_API_KEY_` is not refused; no address twice, `url` included), `[]` | of a downloaded feed only, not beside `credentials`, `credential`, `basicUser`, `basicPassword` or `headers` (`mirrors_with_credentials`; the last three without a `credential` are `credential_set_missing`). Tried in order after `url` when `url` fails (issue #6713) |
 | `credentials` | secret string: the URL's userinfo (only beside a `scheme://` url; no `/`, `?`, `#`), `""` | of a downloaded feed only; with the format `rsync`, the login of the rsync daemon |
 | `credential` | string `[A-Za-z0-9_-]{0,64}`, `""` | of a downloaded feed only: the id of a [credential set](#projection-credentials), `""` for none; not beside `credentials`, nor with the format `rsync` |

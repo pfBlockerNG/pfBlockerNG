@@ -997,12 +997,8 @@ func applyAs(p Projection, base map[string]any, given map[string]json.RawMessage
 			continue
 		}
 		v, why := decode(f, given[name])
-		if f.Trim && why == nil {
-			if trimmed := strings.TrimSpace(v.(string)); !whole {
-				v = trimmed
-			} else if admit && v != trimmed && v != base[name] {
-				why = patternMismatch.With(`^(\P{Z}(.*\P{Z})?)?$`)
-			}
+		if f.Trim && why == nil && !(whole && admit && v == base[name]) {
+			v = strings.TrimSpace(v.(string))
 		}
 		if why != nil {
 			errs = append(errs, at(prefix+"."+name, why))
@@ -1057,9 +1053,16 @@ func decodeList(f Field, current []any, raw json.RawMessage, prefix string, admi
 				base, held = current[i].(map[string]any), true
 			}
 		}
-		item, ierrs := applyAs(items, base, fields, place, admit, whole, left)
-		if ierrs == nil && f.Check != nil {
-			ierrs = under(place+".", f.Check(item))
+		read := func(items Projection) (map[string]any, []FieldError) {
+			item, errs := applyAs(items, base, fields, place, admit, whole, left)
+			if errs == nil && f.Check != nil {
+				errs = under(place+".", f.Check(item))
+			}
+			return item, errs
+		}
+		item, ierrs := read(items)
+		if ierrs != nil && whole && !admit {
+			item, ierrs = read(Projection{Fields: untrimmed(f.Items)})
 		}
 		if ierrs == nil && admit && !held && f.Admit != nil {
 			ierrs = under(place+".", f.Admit(item))
@@ -1079,6 +1082,15 @@ func decodeList(f Field, current []any, raw json.RawMessage, prefix string, admi
 		errs = left.under(prefix, f.CheckList(list))
 	}
 	return list, errs
+}
+
+// untrimmed is fields without their Trim, those of their items too.
+func untrimmed(fields []Field) []Field {
+	fields = slices.Clone(fields)
+	for i := range fields {
+		fields[i].Trim, fields[i].Items = false, untrimmed(fields[i].Items)
+	}
+	return fields
 }
 
 // nonWord is what PHP's /\W/ strips without the u flag: every byte that is not an ASCII letter, digit or underscore (an

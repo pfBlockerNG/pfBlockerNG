@@ -4,13 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
-	"strings"
 	"testing"
 )
 
 // GIVEN a feed whose address, or a mirror's, has white space around it, which the download trims
-// WHEN saved, or tried without the write, THEN it is refused for what it is without the white space; a check against the settings in force, which cannot
-// trim what its caller stores, refuses the white space (issue #6809).
+// WHEN saved, tried without the write, or checked against the settings in force THEN it is refused for what it is without the white space (issue #6809).
 func TestWhiteSpaceAroundAFeedAddressHidesNothing(t *testing.T) {
 	for _, space := range []string{" ", "\u00a0"} {
 		for _, c := range []struct{ more, want string }{
@@ -23,11 +21,8 @@ func TestWhiteSpaceAroundAFeedAddressHidesNothing(t *testing.T) {
 		} {
 			doc := fmt.Sprintf(`{"feeds": [%s]}`, feedJSON(feedA, "A", c.more))
 			errs, _, _ := Check(Production(), changes(t, `{"feeds/ipv4": `+doc+`}`), changes(t, `{}`))
-			field, _, _ := strings.Cut(c.want, " ")
-			if got, want := refusals(t, "Check", "feeds/ipv4", &ValidationError{Fields: errs}), []string{"feeds[0]." + field + " pattern_mismatch"}; !reflect.DeepEqual(got, want) {
-				t.Errorf("Check of %s = %v, want %v", c.more, got, want)
-			}
-			for call, got := range map[string][]string{"Save": saveShared(t, sharedStore(t), "feeds/ipv4", doc), "Validate": dryRunShared(t, sharedStore(t), "feeds/ipv4", doc)} {
+			for call, got := range map[string][]string{"Save": saveShared(t, sharedStore(t), "feeds/ipv4", doc), "Validate": dryRunShared(t, sharedStore(t), "feeds/ipv4", doc),
+				"Check": refusals(t, "Check", "feeds/ipv4", &ValidationError{Fields: errs})} {
 				if want := []string{"feeds[0]." + c.want}; !reflect.DeepEqual(got, want) {
 					t.Errorf("%s of %s = %v, want %v", call, c.more, got, want)
 				}
@@ -53,12 +48,12 @@ func TestAFeedAddressIsStoredWithoutWhiteSpaceAroundIt(t *testing.T) {
 	}
 }
 
-// GIVEN stored addresses with a login behind white space, from before this check WHEN the settings load, or a change of something else is checked, THEN
+// GIVEN stored addresses with a login behind white space, or that repeat another but for it, from before this check WHEN the settings load, or a change of something else is checked, THEN
 // they are taken, as all settings would fail with them.
 func TestAStoredLoginBehindASpaceStillLoads(t *testing.T) {
 	doc := func(more string) map[string]map[string]json.RawMessage {
 		return changes(t, fmt.Sprintf(`{"feeds/ipv4": {"feeds": [%s, %s]}}`, feedJSON(feedA, "A", `, "url": " https://u:p@a.example/l"`),
-			feedJSON(feedB, "B", `, "url": "https://b.example/list", "mirrors": [{"url": " https://u:p@m.example/l"}]`+more)))
+			feedJSON(feedB, "B", `, "url": "https://b.example/list", "mirrors": [{"url": " https://u:p@m.example/l"}, {"url": "https://b.example/list "}]`+more)))
 	}
 	stored := doc("")
 	for name, current := range map[string]map[string]map[string]json.RawMessage{"load": nil, "check": stored} {
@@ -68,13 +63,21 @@ func TestAStoredLoginBehindASpaceStillLoads(t *testing.T) {
 	}
 }
 
-// GIVEN feeds that are valid only without the white space around their address WHEN checked against the settings in force THEN they are refused, as
-// Core would not load them.
-func TestACheckTakesNoAddressThatOnlyTrimmingMakesValid(t *testing.T) {
-	for _, more := range []string{`, "url": " https://a.example/l", "credentials": "u:p"`, `, "typed": true, "text": "192.0.2.1", "url": " "`} {
+// GIVEN feeds that are valid only without the white space around their address, which the platform stores as it was given WHEN checked against the
+// settings in force THEN they are taken, and Core loads them without it.
+func TestWhatACheckTakesLoadsWithoutWhiteSpace(t *testing.T) {
+	for more, want := range map[string]string{
+		`, "url": " https://a.example/l\u00a0", "credentials": "u:p"`: "https://a.example/l",
+		`, "typed": true, "text": "192.0.2.1", "url": " "`:            "",
+	} {
 		doc := changes(t, fmt.Sprintf(`{"feeds/ipv4": {"feeds": [%s]}}`, feedJSON(feedA, "A", more)))
-		if errs, _, _ := Check(Production(), doc, changes(t, `{}`)); errs == nil {
-			t.Errorf("%s is taken", more)
+		for name, current := range map[string]map[string]map[string]json.RawMessage{"load": nil, "check": changes(t, `{}`)} {
+			errs, _, values := Check(Production(), doc, current)
+			if errs != nil {
+				t.Errorf("%s of %s: refused: %v", name, more, errs)
+			} else if got := items(values["feeds/ipv4"], "feeds")[0]["url"]; got != want {
+				t.Errorf("%s of %s: url = %q, want %q", name, more, got, want)
+			}
 		}
 	}
 }
