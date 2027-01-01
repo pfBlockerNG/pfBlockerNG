@@ -42,6 +42,18 @@ final class DnsStatsReviewTest extends TestCase
 		}
 	}
 
+	/** GIVEN the feed of a block by an Adblock rule with an asterisk WHEN its filter button is pressed THEN the filter finds its rows (issue #6796). */
+	public function testTheFilterOfAFeedWithAnAsteriskFindsItsRows(): void
+	{
+		pfb_test_load_alerts_page_functions();
+		$feed = 'Mine#ads*.example.com';
+		$html = pfb_stats_panel('dnsblfeed', ['', '', FALSE, ''], [$feed => 3], 'max', [])['html'];
+		$this->assertSame(1, preg_match('/<button [^>]*value="([^"]*)"/', $html, $button));
+		$value = pfb_filter(html_entity_decode($button[1]), PFB_FILTER_HTML, 'alerts filter');
+		$this->assertTrue(pfb_match_filter_field([15 => $feed], [15 => $value]));
+		$this->assertFalse(pfb_match_filter_field([15 => 'Mine#adsss.example.com'], [15 => $value]));
+	}
+
 	public function testReplyDomainAndSourceIpFilterSplitOnlyAtTheIpSuffix(): void
 	{
 		$source = $this->pageSource();

@@ -40,6 +40,8 @@ func TestAnAsteriskStandsForAnyTextOfAName(t *testing.T) {
 		{"||ab*ba.example.com^", []string{"abba.example.com", "abxba.example.com"}, []string{"aba.example.com"}}, // the pieces never share a letter
 		{"||**.example.com^", []string{"a.example.com"}, []string{"example.com"}},
 		{"||*.stats.", []string{"a.stats.com"}, []string{"stats.com", "a.stats"}},
+		{"||pixel*.stats. $important", []string{"pixel1.stats.com"}, []string{"pixel1.stats"}},
+		{"||. ads*.example.com^", []string{"ads1.example.com"}, []string{"example.com"}},
 		{"|| ads*.example.com ^", []string{"ads1.example.com"}, []string{"example.com"}}, // as a name without an asterisk is read
 		{"||Track*.Example.com^|$important", []string{"track1.example.com"}, []string{"example.com"}},
 	} {
@@ -68,8 +70,8 @@ func TestAnExceptionWithAnAsteriskOpensTheNames(t *testing.T) {
 	expectAsked(t, "exceptions", b.open(t), map[string]string{
 		"email.microsoftb2b.com": real, "a.email.microsoftb2b.com": real, "microsoftb2b.com": "block",
 		"t2.tracker.net":     "block",
-		"exact1.example":     real, // from the start to the end of the name alone
-		"a.exact1.example":   "block",
+		"exact1.example":     real, // from the start to the end of the name alone, and of the names below www. alone, as without an asterisk
+		"www.exact1.example": real, "a.exact1.example": "block", "www.a.exact1.example": "block",
 		"track1.example.org": "block", "track91.example.org": real,
 	})
 
@@ -134,6 +136,7 @@ func TestRulesWithAnAsteriskUseNoneOfTheLimitsOfExpressions(t *testing.T) {
 // GIVEN rules with an asterisk that no name can match, or that would match every name, WHEN they are built THEN each is counted for the log.
 func TestARuleWithAnAsteriskThatCannotBeUsedIsCounted(t *testing.T) {
 	rows := []string{"||*^", "||*.*^", "|| .*. ^", "||**.loan^", "||ads*.exa mple.com^", "||ads*..example.com^", "||ads*.müller*.de^", "||10.0.*^", "@@||*^", "||*.loan^",
+		"@@||*.loan^", "@@|*.loan^|$important",
 		"||" + strings.Repeat("a", 64) + "*.example^"}
 	s := builtSnapshot(t, dnsbl.Set{BuiltinLogFlag: "1", Feeds: []dnsbl.Feed{feedOf("Base", rows...)}})
 	n := 0
@@ -142,6 +145,14 @@ func TestARuleWithAnAsteriskThatCannotBeUsedIsCounted(t *testing.T) {
 	}
 	if n != len(rows) || s.regexDB.len()+s.allowRegexDB.len()+s.entries() != 0 {
 		t.Errorf("%d counted, %d served; want %d and none", n, s.regexDB.len()+s.allowRegexDB.len()+s.entries(), len(rows))
+	}
+}
+
+// GIVEN a list whose blocks all have an asterisk WHEN it is served THEN the number of its entries, which the log and the status show, has them.
+func TestTheRulesWithAnAsteriskAreCountedAsEntries(t *testing.T) {
+	s := builtSnapshot(t, dnsbl.Set{BuiltinLogFlag: "1", Feeds: []dnsbl.Feed{feedOf("Base", "||ads*.example.com^", "||x*.example.com^", "@@||y*.example.com^", "/^ads[0-9]+x/")}})
+	if s.entries() != 2 {
+		t.Errorf("%d entries, want 2", s.entries())
 	}
 }
 

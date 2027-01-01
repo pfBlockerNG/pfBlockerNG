@@ -389,6 +389,7 @@ function pfb_stats_panel(string $stat_type, array $stype, array $summary, $pfbma
 								$subdata = explode(',', $data, 2);
 								$filter_value = $subdata[1];
 							}
+							$filter_value = str_replace('*', '\*', $filter_value);	// the filter is an expression, and the feed of an Adblock rule can have an asterisk
 
 							if ($stat_type != 'ipdirection') {
 								// issue #1069: filter_value/data are log-derived -- HTML-encode

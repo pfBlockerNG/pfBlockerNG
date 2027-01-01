@@ -318,14 +318,20 @@ func parseAbp(line, provenance, feed, group, log string, tally rejectTally) *rul
 		target := RULE_TARGET_DOMAIN
 		var dom, bucket string
 		if strings.Contains(host, "*") {
-			if strings.HasSuffix(anchor, ".") && !ended {
-				host += "*" // no '^' ends the name there: more labels follow
+			if open := strings.TrimRightFunc(anchor, pysem.IsSpace); strings.HasSuffix(open, ".") && !ended {
+				host = open + "*" // no '^' ends the name there: more labels follow
 			}
 			target = RULE_TARGET_MASK
 			dom, bucket = maskVerdict(host, isExact)
-			if below, ok := newNameMask(dom).allBelow(); ok && isBlock && provenance == RULE_PROV_FEED {
-				target, isSubdomains = RULE_TARGET_DOMAIN, true // '||*.domain^' is '.domain^', which has the checks of a feed's wildcard
-				dom, bucket = normaliseVerdict(below, false)
+			if below, ok := newNameMask(dom).allBelow(); ok && provenance == RULE_PROV_FEED {
+				name, refused := normaliseVerdict(below, false) // no feed speaks for a whole TLD
+				if isBlock {
+					target, isSubdomains = RULE_TARGET_DOMAIN, true // '||*.domain^' is '.domain^', which has the checks of a feed's wildcard
+					dom = name
+				} else if name == "" {
+					dom = ""
+				}
+				bucket = refused
 			}
 		} else if dnsblIsNumericHost(host) {
 			return nil

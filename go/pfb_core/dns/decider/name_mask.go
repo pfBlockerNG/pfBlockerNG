@@ -27,22 +27,22 @@ func (m *nameMask) allBelow() (string, bool) {
 	return strings.CutPrefix(m.pieces[1], ".")
 }
 
-// match reports whether the mask takes in name, in lower case, or for one that is not exact a name above it.
+// match reports whether the mask takes in name, in lower case, or a name above it: for an exact one only the name behind "www.", as an exact entry does.
 func (m *nameMask) match(name string) bool {
 	last := len(m.pieces) - 1
 	if !strings.HasSuffix(name, m.pieces[last]) {
 		return false
 	}
 	name = name[:len(name)-len(m.pieces[last])]
-	for {
+	for below := false; ; {
 		if rest, ok := strings.CutPrefix(name, m.pieces[0]); ok && holdsInOrder(rest, m.pieces[1:last]) {
 			return true
 		}
-		dot := strings.IndexByte(name, '.')
-		if m.exact || dot < 0 {
+		label, above, found := strings.Cut(name, ".")
+		if !found || m.exact && (label != "www" || below) {
 			return false
 		}
-		name = name[dot+1:]
+		name, below = above, true
 	}
 }
 
@@ -59,7 +59,7 @@ func holdsInOrder(text string, pieces []string) bool {
 
 // maskVerdict is normaliseVerdict of a name with an asterisk: the text of its mask. One that no name can match, or that every name does, is refused.
 func maskVerdict(host string, exact bool) (text, bucket string) {
-	host = pysem.Lower(strings.Trim(strings.TrimFunc(host, pysem.IsSpace), "."))
+	host = pysem.Lower(strings.TrimFunc(host, func(r rune) bool { return r == '.' || pysem.IsSpace(r) }))
 	for strings.Contains(host, "**") {
 		host = strings.ReplaceAll(host, "**", "*")
 	}
