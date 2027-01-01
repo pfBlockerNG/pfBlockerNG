@@ -17,6 +17,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 _SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "reconcile-plan.py"
 _spec = importlib.util.spec_from_file_location("reconcile_plan", _SCRIPT)
 assert _spec is not None and _spec.loader is not None
@@ -73,9 +75,6 @@ class TestParseRepoc:
             {"name": "26.10", "version": "26.10", "family": "26.10", "kind": "beta"},
         ]
         assert _plan([PLUS_2603], {"26.03": True}, [_boot("26.03", "26.03.1-RELEASE", repoc)]) == []
-        unified = dict(PLUS_2603, pfsense_version="26.10", channel="pfSense", status="beta")
-        boot = _boot("26.10", "26.10.b.20261203.0444", repoc)
-        assert _plan([unified], {"26.10": True}, [boot], channel="pfSense") == []
 
     def test_live_plus_output_parses_both_rows(self) -> None:
         branches = rp.parse_repoc(REPOC_PLUS)
@@ -226,14 +225,123 @@ class TestRepublishNewerBranch:
         actions = _plan([PLUS_2603], {"26.03": True}, [_boot("26.03", "26.03.1-RELEASE", REPOC_PLUS)])
         assert all(a["type"] != "republish" for a in actions)
 
-    def test_beta_branch_never_counts_as_newer_for_a_stable_family(self) -> None:
-        # 26.07 beta is numerically newer than 26.03.1 but a DIFFERENT family —
-        # and beta rows must never drive a stable family's republish
+    def test_beta_branch_of_another_family_never_republishes_this_one(self) -> None:
+        # 26.07 beta is numerically newer than 26.03.1 but a DIFFERENT family
         actions = _plan(
             [PLUS_2603, PLUS_2607_BETA], {"26.03": True, "26.07": True}, [_boot("26.03", "26.03.1-RELEASE", REPOC_PLUS)]
         )
         republishes = [a for a in actions if a["type"] == "republish"]
         assert republishes == []
+
+    def test_prerelease_patch_of_the_family_is_newer(self) -> None:
+        repoc = "26_03_2\t\tpfSense+ 26.03.2 (RC)\n26_03_1 (release) (default)\t\tpfSense+ 26.03.1 (current)\n"
+        actions = _plan([PLUS_2603], {"26.03": True}, [_boot("26.03", "26.03.1-RELEASE", repoc)])
+        assert actions == [
+            {"type": "republish", "family": "26.03", "branch": "26_03_2", "reason": "newer-branch"},
+        ]
+
+    def test_release_candidate_replaces_the_beta_with_the_same_number(self) -> None:
+        candidate = "26_03_2_rc\t\tpfSense+ 26.03.2 (RC)\n"
+        beta = "26_03_2\t\tpfSense+ 26.03.2 (beta)\n"
+        assert _plan([PLUS_2603], {"26.03": True}, [_boot("26.03", "26.03.2-BETA", beta + candidate)]) == [
+            {"type": "republish", "family": "26.03", "branch": "26_03_2_rc", "reason": "newer-branch"},
+        ]
+        assert _plan([PLUS_2603], {"26.03": True}, [_boot("26.03", "26.03.2-RC", beta + candidate)]) == []
+
+    @pytest.mark.parametrize(
+        "description", ["Latest Development Snapshots ({})", "pfSense+ {} (devel)", "pfSense+ {} (alpha)"]
+    )
+    def test_development_snapshots_are_not_followed(self, description: str) -> None:
+        # Neither for the image's own version nor as a proposal for a new one
+        repoc = "".join(f"b{v}\t\t{description.format(v)}\n" for v in ("26.03.2", "26.11"))
+        assert _plan([PLUS_2603], {"26.03": True}, [_boot("26.03", "26.03.1-RELEASE", repoc)]) == []
+
+    def test_the_highest_of_several_newer_branches_wins(self) -> None:
+        # Netgate lists prereleases first
+        repoc = "26_03_2\t\tpfSense+ 26.03.2 (RC)\n26_03_3\t\tpfSense+ 26.03.3 (current)\n"
+        actions = _plan([PLUS_2603], {"26.03": True}, [_boot("26.03", "26.03.1-RELEASE", repoc)])
+        assert actions == [
+            {"type": "republish", "family": "26.03", "branch": "26_03_3", "reason": "newer-branch"},
+        ]
+
+    def test_final_replaces_the_prerelease_with_the_same_number(self) -> None:
+        # Without this, following a prerelease patch would keep the image on it after its final release
+        prerelease = "26_03_2\t\tpfSense+ 26.03.2 (RC)\n"
+        booted = _boot("26.03", "26.03.2-RC", prerelease)
+        assert _plan([PLUS_2603], {"26.03": True}, [booted]) == []
+        booted["repoc"] = prerelease + "26_03_2_final (release)\t\tpfSense+ 26.03.2 (current)\n"
+        assert _plan([PLUS_2603], {"26.03": True}, [booted]) == [
+            {"type": "republish", "family": "26.03", "branch": "26_03_2_final", "reason": "newer-branch"},
+        ]
+
+
+# ── Unified pfSense (26.10 and later) ─────────────────────────────────────────
+
+
+class TestUnifiedPfSense:
+    """Scenario (issue #4491): Netgate refuses the device ID of a unified image, so it cannot
+    look for updates itself.
+      Given the CE image, which Netgate does answer, lists the unified branches
+      Then every unified image is planned from that list and rebuilt from the CE image
+    """
+
+    CE_CURRENT = "2_9_2 (release) (default)\t\tpfSense CE 2.9.2 (current)\n"
+    RC = "26.10\t\tpfSense 26.10 (RC)\n"
+    ROW = dict(PLUS_2603, pfsense_version="26.10", channel="pfSense", status="beta", image_name="pfsense-ce")
+
+    def _plan(self, repoc: str, *, published: bool = True, check: str = UPGRADE_CURRENT) -> list[dict[str, str]]:
+        boot = _boot("2.9", "2.9.2-RELEASE", repoc + self.CE_CURRENT, check)
+        return _plan([self.ROW], {"26.10": published}, [boot], channel="pfSense")
+
+    def _rebuild(self, branch: str) -> dict[str, str]:
+        return {"type": "republish", "family": "26.10", "branch": branch, "from": "2.9", "reason": "rebuild-if-newer"}
+
+    def test_published_prerelease_is_offered_for_rebuild_from_the_ce_image(self) -> None:
+        # The branch list does not name the build, so the refresh itself compares builds
+        assert self._plan(self.RC) == [self._rebuild("26.10")]
+
+    def test_an_update_of_the_ce_image_is_not_a_unified_action(self) -> None:
+        assert self._plan(self.RC, check=UPGRADE_AVAILABLE) == [self._rebuild("26.10")]
+
+    def test_the_final_wins_over_the_leftover_prerelease_and_flips_the_status(self) -> None:
+        actions = self._plan(self.RC + "26_10\t\tpfSense 26.10 (current)\n")
+        assert actions == [self._rebuild("26_10"), {"type": "matrix_pr_ga_flip", "family": "26.10"}]
+
+    def test_the_highest_patch_wins_prerelease_or_not(self) -> None:
+        actions = self._plan("26_10_1\t\tpfSense 26.10.1 (beta)\n26_10\t\tpfSense 26.10 (current)\n")
+        assert self._rebuild("26_10_1") in actions
+        assert len([a for a in actions if a["type"] == "republish"]) == 1
+
+    def test_the_release_candidate_wins_over_the_leftover_beta(self) -> None:
+        assert self._plan("26_10_b\t\tpfSense 26.10 (beta)\n" + self.RC) == [self._rebuild("26.10")]
+
+    def test_a_new_version_is_proposed_for_the_matrix(self) -> None:
+        actions = self._plan(self.RC + "27.01\t\tpfSense 27.01 (beta)\n")
+        assert {"type": "matrix_pr_add", "family": "27.01", "branch": "27.01", "status": "beta"} in actions
+
+    def test_the_first_build_starts_from_the_ce_image(self) -> None:
+        actions = self._plan(self.RC, published=False)
+        assert actions == [self._rebuild("26.10")]
+
+    def test_the_newest_version_without_a_branch_is_an_error(self) -> None:
+        # Nobody can tell whether a newer build exists, so the daily run must not look healthy
+        assert [(a["type"], a["family"]) for a in self._plan("")] == [("error", "26.10")]
+
+    def test_an_older_version_that_left_the_list_only_warns(self) -> None:
+        # Netgate lists only the newest versions, so this is the normal end of a version
+        rows = [self.ROW, dict(self.ROW, pfsense_version="27.01")]
+        boot = _boot("2.9", "2.9.2-RELEASE", "27.01\t\tpfSense 27.01 (beta)\n" + self.CE_CURRENT)
+        actions = _plan(rows, {"26.10": True, "27.01": True}, [boot], channel="pfSense")
+        assert [(a["type"], a["family"]) for a in actions] == [("warn", "26.10"), ("republish", "27.01")]
+
+
+class TestUnreadBranchRow:
+    def test_a_branch_row_in_an_unknown_format_is_an_error(self) -> None:
+        # Netgate changed this format once (#4494): the rows were dropped and the image fell behind unnoticed
+        repoc = "26_03_1 (release) (default)\t\tpfSense+ 26.03.1 (current)\n26.07\t\tNext: v26.07\n"
+        actions = _plan([PLUS_2603], {"26.03": True}, [_boot("26.03", "26.03.1-RELEASE", repoc)])
+        assert [a["type"] for a in actions] == ["error"]
+        assert "Next: v26.07" in actions[0]["message"]
 
 
 # ── Rule: GA detection for beta entries ───────────────────────────────────────
@@ -271,6 +379,16 @@ class TestGaFlip:
         assert all(not (a["type"] == "republish" and a["family"] == "26.07") for a in actions)
         # the status flip is still proposed — the built image IS the GA build
         assert {"type": "matrix_pr_ga_flip", "family": "26.07"} in actions
+
+    def test_an_image_already_on_the_final_only_flips_the_status(self) -> None:
+        # Until someone merges the flip: another refresh would find nothing and fail every day
+        repoc = REPOC_PLUS + "26_07 (release)\t\tCurrent Stable Version (26.07)\n"
+        actions = _plan(
+            [PLUS_2603, PLUS_2607_BETA],
+            {"26.03": True, "26.07": True},
+            [_boot("26.03", "26.03.1-RELEASE", repoc), _boot("26.07", "26.07-RELEASE", repoc)],
+        )
+        assert actions == [{"type": "matrix_pr_ga_flip", "family": "26.07"}]
 
     def test_stable_branch_for_beta_family_republishes_and_flips(self) -> None:
         # GA lands as a NEW stable pinned branch while the matrix still says

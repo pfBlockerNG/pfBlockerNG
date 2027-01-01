@@ -207,16 +207,20 @@ After `supported-versions.json` is updated on `ci-metadata`, the next
    pair by building an installable `.pkg`. One dispatch per BUILD entry.
 2. **`image-refresh.yml`** (`Upgrade pfSense smoke images`) — the generation engine of
    the daily reconcile loop (issue #1823). The reconcile job in `version-tracker.yml`
-   boots the newest published image(s) per channel, reads the truth from the box
+   boots the newest published CE and Plus images, reads the truth from the box
    (`/etc/version`, `pfSense-repoc -p`, `pfSense-upgrade -c` as the second source), and
    dispatches each planned move as a fully-specified `direct_leg` (patch republish under
-   the same floating tag, first build of a merged beta entry, GA-final refresh). Each
+   the same floating tag, first build of a merged beta entry, GA-final refresh). Unified
+   pfSense images (26.10 and later) are planned from the CE box and rebuilt from the CE
+   image, because Netgate refuses their device ID (issue #4491); that leg runs daily and
+   publishes only when the upgrade gave a newer build (`--if-newer`). Each
    leg runs `scripts/image-upgrade.sh --type ce|plus` (with `--branch <name>` for branch
    switches — every pfSense version move is one), applies the health gate, and publishes
    to GHCR **only on gate pass** (fail-closed). A `self_refresh=true` dispatch is the
-   manual operator re-publish; a bare dispatch plans nothing. Published images carry the
-   full `/etc/version` as the `io.github.pfblockerng.pfsense-version` OCI annotation
-   (provenance).
+   manual operator re-publish; a bare dispatch plans nothing. Images that this
+   script publishes carry the full `/etc/version` as the
+   `io.github.pfblockerng.pfsense-version` OCI annotation and, when it could be read, the
+   exact installed build as `io.github.pfblockerng.pfsense-build`.
 3. **`smoke.yml`** — runs the ADR-04 live-VM smoke suite across **all** `ci: true`
    entries — **CE and Plus** (ADR-24) — in parallel (`fail-fast: false`). The
    **`all-smoke-passed` AND-gate** fails if any single leg fails — one failed leg makes the

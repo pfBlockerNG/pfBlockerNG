@@ -25,7 +25,8 @@
 # -> boot it under QEMU/KVM there (read-write, with internet) ->
 # [optional: pkg update -f + verified pkg upgrade, reboot, wait SSH back] ->
 # check for an available OS upgrade (pfSense-upgrade -c). Current and no
-# verified package apply -> exit 0 without publishing. Current after a
+# verified package apply -> exit 0 without publishing (an error with --if-newer
+# or when --to names another version). Current after a
 # verified package apply (or /etc/version already moved, e.g. BETA->RC) ->
 # publish without running pfSense-upgrade or the version-change poll.
 # Otherwise run pfSense-upgrade over an SSH jump -> wait for /etc/version
@@ -35,7 +36,9 @@
 # or pfctl live ruleset; confirms it boots and works on the NEW version) ->
 # wait for pfSense's boot verification to make the new boot environment
 # permanent on disk (fall back to an explicit bectl activate; fail closed —
-# issue #1858) -> power off cleanly -> compress on Proxmox -> stream back ->
+# issue #1858) -> read the installed build (--if-newer stops here when the
+# published image already holds it or a newer one; a package-only refresh is
+# not compared) -> power off cleanly -> compress on Proxmox -> stream back ->
 # boot the exported artifact once and refuse to publish it under a tag whose
 # family it does not come up with, or whose pkg ABI disagrees with its own
 # kernel or the caller's --expect-freebsd-major (issues #1858, #2242) -> push
@@ -148,6 +151,9 @@
 #                    only the ABI-vs-kernel self-consistency check applies.
 #   --keep           keep the work dirs (image copies, console log) afterwards
 #   --force          overwrite the target tag if it already exists
+#   --if-newer       like --force, but exit 0 without publishing when the upgrade gave no
+#                    newer pfSense build than the target tag records, and fail when the
+#                    box finds neither an upgrade nor a package update
 #
 # Auth: as in image-publish.sh (local oras login, or SMOKE_GHCR_USER/SMOKE_GHCR_TOKEN).
 
@@ -207,6 +213,7 @@ FACTS_OUT=""
 EXPECT_FREEBSD_MAJOR=""
 KEEP=0
 FORCE=0
+IF_NEWER=0
 
 # Proxmox SSH coordinates (env fallbacks; --proxmox overrides).
 image_px_defaults
@@ -259,6 +266,7 @@ while [ $# -gt 0 ]; do
             shift 2 ;;
         --keep)            KEEP=1; shift ;;
         --force)           FORCE=1; shift ;;
+        --if-newer)        FORCE=1; IF_NEWER=1; shift ;;
         -h|--help)         sed -n '2,/^# Auth:/p' "$0"; exit 0 ;;
         *)                 die "unknown option: $1" ;;
     esac
@@ -1175,10 +1183,17 @@ NEW_VER=""
 if [ "$_decision" = fail-closed ]; then
     die "post-apply version probe empty; not publishing a guess at '${OLD_VER}'"
 fi
+# pfb_nothing_new BEGIN
 if [ "$_decision" = nothing-to-publish ]; then
+    # The tracker saw a newer build, or the target is another version: "up to date" contradicts both,
+    # and success here would leave the old image in place.
+    if [ "$IF_NEWER" -eq 1 ] || { [ -n "$TO" ] && [ "$TO" != "$(image_version_tag "$OLD_VER")" ]; }; then
+        die "box at '${OLD_VER}' reports no upgrade to ${TO} (branch '${BRANCH}')"
+    fi
     log "no OS upgrade available — box is current at '${OLD_VER}'; nothing to publish."
     exit 0
 fi
+# pfb_nothing_new END
 if [ "$_decision" = skip-os ]; then
     NEW_VER="${_post_pkg_ver:-$OLD_VER}"
     SKIP_OS_UPGRADE=1
@@ -1259,6 +1274,32 @@ done
 # --- wait until the upgrade is permanent on disk (issue #1858) -------------
 pfb_promote_be
 
+# pfb_installed_build BEGIN
+# --- read the installed build; stop when it is not newer (issue #4491) ------
+# /etc/version says 26.10-RC for every release candidate; the version of the pfSense package names the build.
+# The update check runs with the old version's tool and can offer an older build than the upgrade installs.
+BUILD=$(ssh_guest "pkg query '%v' pfSense" 2>/dev/null | tr -d '\r')
+case "$BUILD" in
+    '' | *[!0-9A-Za-z._,-]*)
+        [ "$IF_NEWER" -eq 0 ] || die "could not read the installed pfSense build, so it cannot be compared"
+        warn "could not read the installed pfSense build; publishing without a record of it"
+        BUILD="" ;;
+esac
+if [ "$IF_NEWER" -eq 1 ] && [ "$SKIP_OS_UPGRADE" -eq 0 ]; then
+    PUBLISHED_BUILD=$(image_published_build "${IMAGE}:${TAG}") \
+        || die "could not read the build of ${IMAGE}:${TAG}, so nothing is published"
+    if [ -n "$PUBLISHED_BUILD" ]; then
+        case "$(ssh_guest "pkg version -t '$BUILD' '$PUBLISHED_BUILD'" 2>/dev/null | tr -d '\r')" in
+            '>') ;;
+            '=' | '<')
+                log "${IMAGE}:${TAG} already holds build ${PUBLISHED_BUILD}, and the upgrade gave ${BUILD}; nothing to publish."
+                exit 0 ;;
+            *) die "could not compare build ${BUILD} with the published ${PUBLISHED_BUILD}" ;;
+        esac
+    fi
+fi
+# pfb_installed_build END
+
 # --- optional: gather box facts for the activation PR (issue #1837) --------
 # Best-effort: the publish must not depend on it.
 if [ -n "$FACTS_OUT" ]; then
@@ -1313,7 +1354,8 @@ pfb_verify_artifact "$REMOTE_DIR/out.qcow2" "$TAG"
 log "pushing ${IMAGE}:${TAG} (local oras)"
 # Shared push — identical to image-publish.sh --type ${TYPE} ${TAG} (same image
 # ref, qcow2 title, description and artifact-type). NEW_VER stamps the full
-# pfSense version annotation the tracker's patch/GA detection compares against.
-image_oci_push "$OUT" "$IMAGE" "$TAG" "$ARTIFACT_TYPE" "$DESCRIPTION" "$QCOW_NAME" "$NEW_VER"
+# pfSense version annotation the tracker's patch/GA detection compares against;
+# BUILD the exact build, which --if-newer compares.
+image_oci_push "$OUT" "$IMAGE" "$TAG" "$ARTIFACT_TYPE" "$DESCRIPTION" "$QCOW_NAME" "$NEW_VER" "$BUILD"
 
 log "done. ${IMAGE}:${TAG} published; ${IMAGE}:${FROM} kept."

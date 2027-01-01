@@ -109,16 +109,18 @@ image_version_tag() {
     esac
 }
 
-# image_oci_push FILE IMAGE TAG ATYPE DESCRIPTION TITLE [FULL_VERSION] — push the
+# image_oci_push FILE IMAGE TAG ATYPE DESCRIPTION TITLE [FULL_VERSION] [BUILD] — push the
 # local qcow2 FILE to IMAGE:TAG as a qcow2 OCI artifact with the standard
 # annotations, stored under the layer title TITLE so a pull always sees a
 # predictable *.qcow2 name. A non-empty FULL_VERSION (the image's full pfSense
 # /etc/version, e.g. 2.8.1-RELEASE, vs the floating major.minor TAG) is stamped
 # as io.github.pfblockerng.pfsense-version — the version-tracker's patch/GA
-# detection reads it via `oras manifest fetch` (issue #1820).
+# detection reads it via `oras manifest fetch` (issue #1820). A non-empty BUILD
+# (e.g. 26.10.r.20261229.1131; /etc/version says 26.10-RC for every RC build) is
+# stamped as io.github.pfblockerng.pfsense-build, which --if-newer compares (#4491).
 # Identical call shape in both scripts => identical artifacts. `oras` runs locally.
 image_oci_push() {
-    _f=$1; _image=$2; _tag=$3; _atype=$4; _desc=$5; _title=$6; _full=${7:-}
+    _f=$1; _image=$2; _tag=$3; _atype=$4; _desc=$5; _title=$6; _full=${7:-}; _build=${8:-}
     _dir=$(dirname "$_f")
     _pushname=$_title
     # Ensure an on-disk file whose basename equals TITLE (the stored layer title
@@ -136,10 +138,24 @@ image_oci_push() {
         if [ -n "$_full" ]; then
             set -- "$@" --annotation "io.github.pfblockerng.pfsense-version=$_full"
         fi
+        if [ -n "$_build" ]; then
+            set -- "$@" --annotation "io.github.pfblockerng.pfsense-build=$_build"
+        fi
         oras push "$@" \
             "${_image}:${_tag}" \
             "${_pushname}:application/vnd.qemu.qcow2"
     )
+}
+
+# image_published_build REF — echo the pfSense build recorded on the published image;
+# nothing when the tag or the record does not exist. Fails when that cannot be read.
+image_published_build() {
+    if _manifest=$(oras manifest fetch "$1"); then
+        printf '%s\n' "$_manifest" | jq -r '.annotations["io.github.pfblockerng.pfsense-build"] // empty'
+    else
+        _tags=$(oras repo tags "${1%:*}") || return 1
+        ! printf '%s\n' "$_tags" | grep -Fqx "${1##*:}"
+    fi
 }
 
 # image_gather_facts OUTFILE RUNNER — read the LIVE box's version facts through

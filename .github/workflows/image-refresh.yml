@@ -25,6 +25,9 @@ name: Upgrade pfSense smoke images
 #   6. Boot-environment promotion: wait for pfSense's own boot verification to
 #      make the new BE permanent on disk (fallback: explicit bectl activate);
 #      die if the disk would still boot the pre-upgrade system (issue #1858).
+#      With --if-newer, stop here when the published image already holds the
+#      installed build or a newer one (issue #4491). A package-only refresh is
+#      not compared.
 #   7. Clean shutdown → compress to qcow2 (zstd) → stream back.
 #   8. Artifact verification: boot the exported qcow2 once and refuse to push
 #      it under a tag whose family it does not come up with (issue #1858).
@@ -165,7 +168,7 @@ jobs:
                  and ([.variant, .label, .pfsense_version, .freebsd_version, .php_version,
                        .py_flavor, .image_name, .branch, .target, .from]
                       | all(test("[^0-9A-Za-z._@:-]") | not))
-                 and (.force_flag == "" or .force_flag == "--force")
+                 and (.force_flag == "" or .force_flag == "--force" or .force_flag == "--if-newer")
               then [.] else [] end' 2>/dev/null || printf '[]')"
             if [ "$(printf '%s' "$INCLUDE" | jq 'length')" -eq 0 ]; then
               echo "::warning::direct_leg rejected (malformed or missing fields)"
@@ -561,6 +564,7 @@ jobs:
           SMOKE_PY_FLAVOR: ${{ matrix.py_flavor }}
         run: |
           set -eu
+          [ -s box-facts.env ] || { echo "no box facts, so nothing was published or it cannot be told; not booting an image"; exit 0; }
           # Run-body export, not an env: map value (issue #2231).
           export SMOKE_SSH_KEY="$GITHUB_WORKSPACE/smoke_key"
           LOCAL_DATA_NAME="${{ inputs.sanity_local_data_name }}"

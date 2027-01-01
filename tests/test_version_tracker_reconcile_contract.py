@@ -3,16 +3,17 @@
 Extracts the REAL step scripts from the workflow YAML and executes them with
 fake `gh`/`git`/`oras`/`box-facts.sh` binaries, pinning:
 
-  - the gather step boots the newest non-beta image per channel plus every
-    published beta entry — never an unpublished beta tag;
+  - the gather step boots the newest non-beta CE and Plus image plus every
+    published beta entry of both — never an unpublished beta tag;
   - the plan step feeds only status=ok facts to scripts/reconcile-plan.py (the
     REAL planner runs) and writes one plan per channel;
   - the dispatch step turns republish/publish_new actions into fully-specified
     image-refresh direct legs carrying the target's exact php_version/py_flavor
-    tuple (force only when from == target) and honours DRY_RUN;
+    tuple (a republish replaces only an older build) and honours DRY_RUN;
   - the matrix-PR step turns matrix_pr_add/ga_flip actions into tracker/* PRs
     against ci-metadata with sibling field carry-over, dedups against existing
-    entries, and honours DRY_RUN.
+    entries, and honours DRY_RUN;
+  - the last step fails the job when an image may be behind.
 """
 
 from __future__ import annotations
@@ -22,6 +23,8 @@ import os
 import subprocess
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 from tests._workflow_steps import extract_after, extract_between, extract_job, extract_step
 
@@ -222,11 +225,18 @@ exit 0
         )
         return _log(tmp_path, "facts.log"), proc.stdout + proc.stderr
 
-    def test_unified_beta_boot_uses_the_ce_image_identity(self, tmp_path: Path) -> None:
-        row = {key: value for key, value in UNIFIED_BETA.items() if key != "image_name"}
-        facts_log, _ = self._run(tmp_path, [row], "ghcr.io/pfblockerng/pfsense-ce:26.10")
-        assert "--variant ce --image ghcr.io/pfblockerng/pfsense-ce --tag 26.10" in facts_log
-        assert (tmp_path / "facts" / "pfSense" / "26.10" / "status").read_text().strip() == "ok"
+    def test_unified_image_is_not_booted(self, tmp_path: Path) -> None:
+        # Netgate refuses its device ID, so a boot can never tell whether it is current (issue #4491)
+        facts_log, _ = self._run(
+            tmp_path,
+            BUILD_MATRIX + [UNIFIED_BETA],
+            "ghcr.io/pfblockerng/pfsense-ce:2.8 ghcr.io/pfblockerng/pfsense-ce:26.10",
+        )
+        assert "--tag 2.8" in facts_log
+        assert "--tag 26.10" not in facts_log
+        assert json.loads((tmp_path / "facts" / "pfSense-published.json").read_text(encoding="utf-8")) == {
+            "26.10": True
+        }
 
     def test_boots_newest_stable_per_channel(self, tmp_path: Path) -> None:
         facts_log, _ = self._run(
@@ -311,6 +321,20 @@ class TestPlanStep:
         assert {"type": "matrix_pr_add", "family": "26.07", "branch": "26.07", "status": "beta"} in plan["actions"]
         assert all(a.get("family") != "26.99" for a in plan["actions"])
 
+    def test_unified_channel_is_planned_from_the_ce_box(self, tmp_path: Path) -> None:
+        (tmp_path / "scripts").mkdir()
+        (tmp_path / "scripts" / "reconcile-plan.py").write_text(
+            (ROOT / "scripts" / "reconcile-plan.py").read_text(encoding="utf-8"), encoding="utf-8"
+        )
+        (tmp_path / "facts").mkdir()
+        (tmp_path / "facts" / "CE-published.json").write_text('{"2.8": true}', encoding="utf-8")
+        (tmp_path / "facts" / "pfSense-published.json").write_text('{"26.10": true}', encoding="utf-8")
+        self._facts(tmp_path, "CE", "2.8", "ok", "26.10\t\tpfSense 26.10 (RC)\n", "2.8.1-RELEASE")
+        _run_step(tmp_path, PLAN_STEP, {"ROUTE_MATRIX": json.dumps([BUILD_MATRIX[0], UNIFIED_BETA])})
+        plan = json.loads((tmp_path / "facts" / "plan-pfSense.json").read_text(encoding="utf-8"))
+        assert [(a["type"], a["family"], a["from"]) for a in plan["actions"]] == [("republish", "26.10", "2.8")]
+        assert json.loads((tmp_path / "facts" / "plan-CE.json").read_text(encoding="utf-8")) == {"actions": []}
+
 
 class TestDispatchStep:
     """Scenario: planned image actions become image-refresh direct legs."""
@@ -341,7 +365,7 @@ class TestDispatchStep:
         )
         return _log(tmp_path, "gh.log"), _log(tmp_path, "gh-fields.log")
 
-    def test_republish_becomes_forced_direct_leg(self, tmp_path: Path) -> None:
+    def test_republish_becomes_direct_leg(self, tmp_path: Path) -> None:
         gh_log, fields = self._run(
             tmp_path, [{"type": "republish", "family": "26.03", "branch": "26_03_1", "reason": "newer-branch"}]
         )
@@ -351,10 +375,17 @@ class TestDispatchStep:
         assert leg["from"] == "26.03"
         assert leg["target"] == "26.03"
         assert leg["branch"] == "26_03_1"
-        assert leg["force_flag"] == "--force"
+        assert leg["force_flag"] == "--if-newer"
         assert leg["image_name"] == "pfsense-plus"
         assert leg["php_version"] == "8.5"
         assert leg["py_flavor"] == "py311"
+
+    def test_republish_from_another_version_replaces_only_an_older_build(self, tmp_path: Path) -> None:
+        _, fields = self._run(
+            tmp_path, [{"type": "republish", "family": "26.07", "branch": "26.07", "from": "26.03", "reason": "x"}]
+        )
+        leg = json.loads(fields.strip().removeprefix("direct_leg="))
+        assert (leg["from"], leg["target"], leg["force_flag"]) == ("26.03", "26.07", "--if-newer")
 
     def test_publish_new_leg_builds_from_stable_without_force(self, tmp_path: Path) -> None:
         _, fields = self._run(
@@ -387,6 +418,24 @@ class TestDispatchStep:
         assert "::error::26.07: mislabeled image" in proc.stdout
         assert "workflow run" not in _log(tmp_path, "gh.log")
 
+    def test_a_failed_dispatch_fails_the_step_after_trying_every_leg(self, tmp_path: Path) -> None:
+        # No image-refresh run exists for the last step to report (issue #4491)
+        env = os.environ | _write_fakes(tmp_path)
+        (tmp_path / "gh").write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$GH_LOG"\nexit 1\n', encoding="utf-8")
+        (tmp_path / "facts").mkdir()
+        actions = [{"type": "republish", "family": f, "branch": "", "reason": "x"} for f in ("26.03", "26.07")]
+        (tmp_path / "facts" / "plan-Plus.json").write_text(json.dumps({"actions": actions}), encoding="utf-8")
+        proc = subprocess.run(
+            ["bash", "-c", _step_script(DISPATCH_STEP)],
+            cwd=tmp_path,
+            env=env | {"ROUTE_MATRIX": json.dumps(BUILD_MATRIX + [BETA_2607]), "DRY_RUN": "false"},
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        assert proc.returncode == 1
+        assert _log(tmp_path, "gh.log").count("workflow run image-refresh.yml") == 2
+
     def test_dry_run_dispatches_nothing(self, tmp_path: Path) -> None:
         gh_log, _ = self._run(
             tmp_path,
@@ -394,6 +443,84 @@ class TestDispatchStep:
             dry_run="true",
         )
         assert "workflow run" not in gh_log
+
+
+class TestBehindStep:
+    """Scenario (issue #4491): the daily run fails when an image may be behind, because only a failed
+    scheduled run opens a tracking issue (nightly-failure-alert.yml)."""
+
+    def _run(
+        self,
+        tmp_path: Path,
+        *,
+        status: str = "ok",
+        booted: tuple[str, ...] = ("CE/2.8", "Plus/26.07"),
+        actions: str = "[]",
+        refreshes: str = "[]",
+    ) -> subprocess.CompletedProcess[str]:
+        env = os.environ | _write_fakes(tmp_path)
+        # `gh run list ... --json url,conclusion --jq EXPR`: apply the step's own jq expression
+        (tmp_path / "gh").write_text(
+            """#!/bin/sh
+case "$*" in
+  "run list --repo owner/repo --workflow image-refresh.yml --branch devel --created >="*) ;;
+  *) exit 9 ;;
+esac
+for a in "$@"; do last=$a; done
+printf "%s" "$REFRESHES" | jq -r "$last"
+""",
+            encoding="utf-8",
+        )
+        (tmp_path / "facts").mkdir()
+        for image in booted:
+            (tmp_path / "facts" / image).mkdir(parents=True)
+            (tmp_path / "facts" / image / "status").write_text(status + "\n", encoding="utf-8")
+        (tmp_path / "facts" / "plan-CE.json").write_text('{"actions": ' + actions + "}", encoding="utf-8")
+        env |= {"REFRESHES": refreshes}
+        return subprocess.run(
+            ["sh", "-e", "-c", _step_script("Fail when an image may be behind")],  # the container job's shell
+            cwd=tmp_path,
+            env=env,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+
+    def test_passes_when_every_image_was_checked(self, tmp_path: Path) -> None:
+        proc = self._run(
+            tmp_path,
+            actions='[{"type": "warn", "family": "2.7", "message": "m"}]',
+            refreshes='[{"url": "u1", "conclusion": "success"}, {"url": "u2", "conclusion": ""}]',
+        )
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+
+    def test_fails_when_an_image_could_not_be_checked(self, tmp_path: Path) -> None:
+        proc = self._run(tmp_path, status="unavailable")
+        assert proc.returncode == 1
+        assert "::error::facts/CE/2.8" in proc.stdout
+
+    def test_fails_on_a_plan_error(self, tmp_path: Path) -> None:
+        proc = self._run(tmp_path, actions='[{"type": "error", "family": "2.8", "message": "m"}]')
+        assert proc.returncode == 1
+
+    @pytest.mark.parametrize("booted", [(), ("CE/2.8",), ("Plus/26.07",)])
+    def test_fails_when_a_channel_had_no_image_to_check(self, tmp_path: Path, booted: tuple[str, ...]) -> None:
+        # Lost registry access, a missing SSH key or an unreadable matrix boots nothing at all
+        proc = self._run(tmp_path, booted=booted)
+        assert proc.returncode == 1
+        assert "::error::" in proc.stdout
+
+    def test_a_failure_reaches_the_job(self) -> None:
+        reconcile = extract_job(WORKFLOW.read_text(encoding="utf-8"), "reconcile")
+        for name in (GATHER_STEP, PLAN_STEP, DISPATCH_STEP, "Fail when an image may be behind"):
+            assert "continue-on-error" not in extract_step(reconcile, name), name
+        # an earlier failure must not hide what this step reports
+        assert "!cancelled()" in extract_step(reconcile, "Fail when an image may be behind")
+
+    def test_fails_when_a_refresh_failed_since_yesterday(self, tmp_path: Path) -> None:
+        proc = self._run(tmp_path, refreshes='[{"url": "https://example.invalid/run/1", "conclusion": "failure"}]')
+        assert proc.returncode == 1
+        assert "https://example.invalid/run/1" in proc.stdout
 
 
 class TestMatrixPrStep:

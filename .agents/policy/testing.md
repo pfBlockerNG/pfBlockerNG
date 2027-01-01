@@ -8,6 +8,11 @@ smoke seat and the result cited in the PR; a dev seat never reports runtime
 behaviour it only reasoned about. Cross-box roles and VM leasing: lab
 `docs/ROLES.md`.
 
+**Live test images follow pfSense** (owner, 2026-12-31): the daily Version Tracker run moves the image of the newest
+CE and Plus version, and of every version from 26.10 on that Netgate still offers, to each new build, betas and
+release candidates included (#4491). The nightly live tests of `devel` run on these images; those of 4.0 only for an
+RC or stable release or by hand; 3.3 has no live tests.
+
 ## Test coverage (mandatory) — the five principles
 
 Tests = how change proves itself. **Five non-negotiable principles govern every change — unit, integration, E2E, smoke, UI. Each a hard gate: change violating any one is NOT done, no matter what line-coverage number says.**
