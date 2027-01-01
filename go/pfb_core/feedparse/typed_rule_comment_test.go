@@ -24,7 +24,12 @@ func rowsOf(line string, cfg feedparse.DNSBLConfig) (rows []string) {
 }
 
 // blocks is whether a DNS server with the feeds blocks each of names.
-func blocks(t *testing.T, feeds []dnsbl.Feed, names ...string) (blocked []bool) {
+func blocks(t *testing.T, feeds []dnsbl.Feed, names ...string) []bool {
+	t.Helper()
+	return blocksInSet(t, dnsbl.Set{Feeds: feeds}, names...)
+}
+
+func blocksInSet(t *testing.T, set dnsbl.Set, names ...string) (blocked []bool) {
 	t.Helper()
 	resolved := netip.MustParseAddr("192.0.2.80")
 	forward := func(query []byte) []byte {
@@ -42,7 +47,8 @@ func blocks(t *testing.T, feeds []dnsbl.Feed, names ...string) (blocked []bool) 
 	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
 	dns, policy := coretest.Settings()
 	psl := []byte("// ===BEGIN ICANN DOMAINS===\ncom\nnet\norg\n// ===END ICANN DOMAINS===\n// ===BEGIN PRIVATE DOMAINS===\n// ===END PRIVATE DOMAINS===\n")
-	if _, err := decider.WriteSnapshot(path, dnsbl.Set{BuiltinLogFlag: "1", PSL: psl, Feeds: feeds}, dns, policy); err != nil {
+	set.BuiltinLogFlag, set.PSL = "1", psl
+	if _, err := decider.WriteSnapshot(path, set, dns, policy); err != nil {
 		t.Fatal(err)
 	}
 	f, err := decider.Open(decider.Options{StatsDir: t.TempDir(), LogDir: t.TempDir(), Snapshot: path, DNS: dns, Policy: policy})

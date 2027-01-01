@@ -177,7 +177,8 @@ var (
 // RuleWithoutComment is a line of a Custom List without the comment behind its Adblock rule, which starts at a # after a space: of an
 // expression between slashes, behind the closing slash and its options (issue #6787). Any other line stays as it is.
 func RuleWithoutComment(line string) string {
-	if strings.HasPrefix(line, "||") || strings.HasPrefix(line, "@@|") {
+	if strings.HasPrefix(line, "||") || strings.HasPrefix(line, "@@|") ||
+		(strings.HasPrefix(line, "*$") || strings.HasPrefix(line, "@@*$") || abpSubdomainMaskRE.MatchString(line)) && strings.Contains(line, "denyallow=") {
 		return phpTrim(abpCommentRE.ReplaceAllString(line, ""))
 	}
 	return abpRegexRE.ReplaceAllString(line, "$1")

@@ -44,8 +44,9 @@ import (
 const (
 	snapshotMagic = "pfbDNSBL"
 	// snapshotVersion changes with the stream's shape or meaning: a file of another version is refused.
-	snapshotVersion = 1
-	snapshotChunk   = 4096
+	snapshotVersionWithoutDenyAllow = 1
+	snapshotVersion                 = 2
+	snapshotChunk                   = 4096
 )
 
 // snapshotTotalRAM is the RAM the worker's gate measures; a test's seam.
@@ -121,6 +122,9 @@ type fileWhite struct {
 }
 
 type fileRegex struct {
+	DenyAllow               []string
+	DomainMode              conditionalDomainMode
+	Top1m                   bool
 	Name, Pattern           string // Pattern: the compiled program's text
 	Important               bool
 	Band                    int
@@ -140,6 +144,15 @@ type fileBucket struct {
 
 type fileSafeSearch struct{ Host, A, AAAA, List string }
 
+func regexUsesTop1m(db *regexDB) bool {
+	for _, entry := range db.items() {
+		if entry.top1m {
+			return true
+		}
+	}
+	return false
+}
+
 // WriteSnapshot builds the decider's snapshot from set, the DNSBL set Publish published (its Result.Set), and the dns and
 // policy/dnsbl settings of the same Update, with the Group Policies (none, or one argument), and writes it to path. A box the reload's RAM gate says
 // cannot hold the build, a failure or a panic is an error, and path keeps the file it had. regexes is what GetDNSStatus counts once the file is
@@ -157,7 +170,11 @@ func WriteSnapshot(path string, set dnsbl.Set, dns, policy map[string]any, polic
 			return 0, l.fault(err)
 		}
 		if i == 0 {
-			base, s.top1m = s, nil // it permits only in a policy
+			base = s
+			// Baseline needs the shared set only where a filtered zone or conditional block uses it.
+			if !regexUsesTop1m(s.regexDB) {
+				s.top1m = nil // a filtered zone carries its own reference
+			}
 			continue
 		}
 		s.policyID, s.off = l.ID, l.Off
@@ -521,7 +538,8 @@ func encodeTables(enc *gob.Encoder, s *snapshot) error {
 	}
 	for i, db := range []*regexDB{s.regexDB, s.allowRegexDB, s.userRegexDB, s.userAllowRegexDB} {
 		for name, e := range db.items() {
-			hdr.Regex[i] = append(hdr.Regex[i], fileRegex{name, e.text(), e.important, e.band, e.groupOwner, e.groupOrigin, e.log})
+			hdr.Regex[i] = append(hdr.Regex[i], fileRegex{Name: name, Pattern: e.text(), Important: e.important, Band: e.band, GroupOwner: e.groupOwner,
+				GroupOrigin: e.groupOrigin, Log: e.log, DenyAllow: e.denyAllow, DomainMode: e.domainMode, Top1m: e.top1m})
 		}
 	}
 	for _, key := range slices.SortedFunc(maps.Keys(s.rejects), func(a, b [2]string) int { return slices.Compare(a[:], b[:]) }) {
@@ -644,8 +662,8 @@ func decodeSnapshot(path string) (*snapshot, error) {
 	if string(head[:len(snapshotMagic)]) != snapshotMagic {
 		return nil, errors.New("not a DNSBL snapshot")
 	}
-	if v := binary.BigEndian.Uint32(head[len(snapshotMagic):]); v != snapshotVersion {
-		return nil, fmt.Errorf("version %d, want %d", v, snapshotVersion)
+	if v := binary.BigEndian.Uint32(head[len(snapshotMagic):]); v != snapshotVersion && v != snapshotVersionWithoutDenyAllow {
+		return nil, fmt.Errorf("version %d, want %d or %d", v, snapshotVersionWithoutDenyAllow, snapshotVersion)
 	}
 	h := xxh3.New128()
 	h.Write(head)
@@ -824,7 +842,13 @@ func (s *snapshot) takeHeader(hdr snapshotHeader) error {
 	}
 	for i, dst := range []*regexDB{s.regexDB, s.allowRegexDB, s.userRegexDB, s.userAllowRegexDB} {
 		for _, row := range hdr.Regex[i] {
-			entry := &regexEntry{important: row.Important, band: row.Band, groupOwner: row.GroupOwner, groupOrigin: row.GroupOrigin, log: row.Log}
+			entry := &regexEntry{important: row.Important, band: row.Band, groupOwner: row.GroupOwner, groupOrigin: row.GroupOrigin, log: row.Log,
+				denyAllow: row.DenyAllow, domainMode: row.DomainMode, top1m: row.Top1m}
+			if row.DomainMode != 0 {
+				entry.domain = row.Pattern
+				dst.set(row.Name, entry)
+				continue
+			}
 			if strings.HasPrefix(row.Pattern, "|") {
 				entry.mask = newNameMask(row.Pattern)
 				dst.set(row.Name, entry)

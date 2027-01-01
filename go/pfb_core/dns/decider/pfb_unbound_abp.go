@@ -60,6 +60,7 @@ type ruleSignature struct {
 }
 
 type rule struct {
+	denyAllow    []string
 	kind         string
 	target       string
 	keyOrPattern string
@@ -155,9 +156,8 @@ func dnsblOptName(opt string) string {
 }
 
 // dnsblClassifyOptions returns ok == false where Python returns None.
-func dnsblClassifyOptions(optsStr, closedDomainAnchor string) (dnsOpts []string, important, badfilter, ok bool) {
+func dnsblClassifyOptions(optsStr string) (dnsOpts, denyAllow []string, important, badfilter, ok bool) {
 	var kept []string
-	var hasDenyAllow bool
 	for _, raw := range strings.Split(optsStr, ",") {
 		raw = strings.TrimFunc(raw, pysem.IsSpace)
 		if raw == "" {
@@ -165,56 +165,61 @@ func dnsblClassifyOptions(optsStr, closedDomainAnchor string) (dnsOpts []string,
 		}
 		name := dnsblOptName(raw)
 		if slices.Contains(DNSBL_PAGE_CONTEXT_OPTS, name) || slices.Contains(DNSBL_NON_DNS_MODIFIERS, name) {
-			return nil, false, false, false
+			return nil, nil, false, false, false
 		}
 		if name == "important" {
 			important = true
 			kept = append(kept, name)
 			continue
 		}
-		if name == "denyallow" && closedDomainAnchor != "" && !hasDenyAllow {
+		if name == "denyallow" && denyAllow == nil {
 			_, value, _ := strings.Cut(raw, "=")
-			domains, ok := disjointDenyAllow(closedDomainAnchor, value)
-			if !ok {
-				return nil, false, false, false
+			denyAllow = parseDenyAllow(value)
+			if denyAllow == nil {
+				return nil, nil, false, false, false
 			}
-			hasDenyAllow = true
-			kept = append(kept, name+"="+strings.Join(domains, "|"))
+			kept = append(kept, name+"="+strings.Join(denyAllow, "|"))
 			continue
 		}
 		if name == "badfilter" {
 			badfilter = true
 			continue // excluded from the signature by design
 		}
-		return nil, false, false, false
+		return nil, nil, false, false, false
 	}
 	slices.Sort(kept)
-	return kept, important, badfilter, true
+	return kept, denyAllow, important, badfilter, true
 }
 
 var denyAllowDomainRE = regexp.MustCompile(`\A(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)*[A-Za-z][A-Za-z0-9-]*[A-Za-z]\z`)
 
-// Disjoint exclusions need no query-time predicate. Overlapping domains must stay unsupported until the matcher can enforce them.
-func disjointDenyAllow(anchor, value string) ([]string, bool) {
+func parseDenyAllow(value string) []string {
 	domains := strings.Split(value, "|")
 	for i, domain := range domains {
-		if !denyAllowDomainRE.MatchString(domain) || !dnsblWithinWireCaps(domain) {
-			return nil, false
+		name, wildcard := strings.CutSuffix(domain, ".*")
+		check := name
+		if wildcard {
+			check += ".com" // the labels before the placeholder are ordinary hostname labels
 		}
-		name := strings.ToLower(domain)
-		if name == anchor || strings.HasSuffix(name, "."+anchor) || strings.HasSuffix(anchor, "."+name) {
-			return nil, false
+		if !denyAllowDomainRE.MatchString(check) || !dnsblWithinWireCaps(domain) {
+			return nil
 		}
-		domains[i] = name
+		domains[i] = strings.ToLower(domain)
 	}
 	slices.Sort(domains)
-	return slices.Compact(domains), true
+	return slices.Compact(domains)
 }
 
 // AdGuard's extended markers are cosmetic too (issue #4272), in lockstep with feedparse's isABPRuleLine().
 var DNSBL_ELEMENT_HIDING_MARKERS = []string{"##", "#@#", "#?#", "#%#", "#$#", "#$?#", "#@$?#", "#@?#", "#@%#", "#@$#"}
 
 func dnsblParseAbpRegex(stripped string) (kind, inner, optsStr string, ok bool) {
+	if opts, found := strings.CutPrefix(stripped, "*$"); found && strings.Contains(opts, "denyallow=") {
+		return DNSBL_KIND_BLOCK, ".*", opts, true
+	}
+	if opts, found := strings.CutPrefix(stripped, "@@*$"); found && strings.Contains(opts, "denyallow=") {
+		return DNSBL_KIND_ALLOW, ".*", opts, true
+	}
 	var body string
 	if strings.HasPrefix(stripped, "@@/") {
 		kind, body = DNSBL_KIND_ALLOW, stripped[2:]
@@ -251,7 +256,8 @@ func dnsblIsAbpRuleLine(line string) bool {
 	if strings.HasPrefix(line, ",") {
 		return false
 	}
-	if strings.HasPrefix(line, "||") || strings.HasPrefix(line, "@@") || dnsblSubdomainMaskRE.MatchString(line) {
+	if strings.HasPrefix(line, "||") || strings.HasPrefix(line, "@@") ||
+		strings.HasPrefix(line, "*$") && strings.Contains(line, "denyallow=") || dnsblSubdomainMaskRE.MatchString(line) {
 		return true
 	}
 	if strings.Contains(line, "#") {
@@ -299,15 +305,21 @@ func parseAbp(line, provenance, feed, group, log string, tally rejectTally) *rul
 	}
 
 	if kind, inner, optsStr, ok := dnsblParseAbpRegex(s); ok {
-		var dnsOpts []string
+		signature := "/" + inner + "/"
+		matchAll := strings.HasPrefix(s, "*$") || strings.HasPrefix(s, "@@*$")
+		if matchAll {
+			signature = "*"
+		}
+		var dnsOpts, denyAllow []string
 		var important, badfilter bool
 		if optsStr != "" {
-			dnsOpts, important, badfilter, ok = dnsblClassifyOptions(optsStr, "")
-			if !ok {
+			dnsOpts, denyAllow, important, badfilter, ok = dnsblClassifyOptions(optsStr)
+			if !ok || matchAll && denyAllow == nil {
 				return nil
 			}
 		}
 		return &rule{
+			denyAllow:    denyAllow,
 			kind:         kind,
 			target:       RULE_TARGET_REGEX,
 			keyOrPattern: inner,
@@ -318,7 +330,7 @@ func parseAbp(line, provenance, feed, group, log string, tally rejectTally) *rul
 			group:        group,
 			log:          log,
 			// issue #4286: the slashes keep a regex apart from a domain rule with the same text.
-			signature: ruleSignature{"/" + inner + "/", strings.Join(dnsOpts, ",")},
+			signature: ruleSignature{signature, strings.Join(dnsOpts, ",")},
 			wildcard:  false,
 		}
 	}
@@ -374,15 +386,11 @@ func parseAbp(line, provenance, feed, group, log string, tally rejectTally) *rul
 			}
 			return nil
 		}
-		var dnsOpts []string
+		var dnsOpts, denyAllow []string
 		var important, badfilter bool
 		if optsStr != "" {
 			var ok bool
-			var closedDomainAnchor string
-			if hasSeparator && tail == "" && target == RULE_TARGET_DOMAIN {
-				closedDomainAnchor = dom
-			}
-			dnsOpts, important, badfilter, ok = dnsblClassifyOptions(optsStr, closedDomainAnchor)
+			dnsOpts, denyAllow, important, badfilter, ok = dnsblClassifyOptions(optsStr)
 			if !ok {
 				return nil
 			}
@@ -397,7 +405,11 @@ func parseAbp(line, provenance, feed, group, log string, tally rejectTally) *rul
 		} else if isExact {
 			dnsOpts = append([]string{"<exact>"}, dnsOpts...) // apart from '@@||domain^' likewise
 		}
+		if target == RULE_TARGET_DOMAIN && hasSeparator && disjointDenyAllow(dom, denyAllow) {
+			denyAllow = nil // keep the normal indexes when the rule and its exclusions have no name in common
+		}
 		return &rule{
+			denyAllow:      denyAllow,
 			kind:           kind,
 			target:         target,
 			keyOrPattern:   dom,
@@ -629,6 +641,9 @@ type allowDomainRule struct {
 }
 
 type regexRule struct {
+	denyAllow  []string
+	domainMode conditionalDomainMode
+	top1m      bool
 	pattern    string
 	mask       *nameMask // instead of the pattern, of a rule with an asterisk
 	kind       string
@@ -714,6 +729,7 @@ func reconcile(rules []rule, tlds map[string]map[string]string, exclusion map[st
 					result.importantRules = true // any feed regex engages numeric path
 				}
 				rr := regexRule{
+					denyAllow:  r.denyAllow,
 					pattern:    r.keyOrPattern,
 					mask:       mask,
 					kind:       r.kind,

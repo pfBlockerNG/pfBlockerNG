@@ -104,6 +104,10 @@ type rejectTally map[[2]string]map[string]int
 // regexEntry is a regexDB / allowRegexDB / userRegexDB / userAllowRegexDB payload. Every builder sets group_owner
 // and group_origin, so Python's .get(key, "") reads need no has* flag.
 type regexEntry struct {
+	denyAllow   []string
+	domain      string
+	domainMode  conditionalDomainMode
+	top1m       bool
 	re          *regexp.Regexp
 	mask        *nameMask // instead of re, of an Adblock rule with an asterisk
 	important   bool
@@ -115,6 +119,9 @@ type regexEntry struct {
 
 // text is the rule as the snapshot's file holds it: only an expression begins with the flags it is served with.
 func (e *regexEntry) text() string {
+	if e.domainMode != 0 {
+		return e.domain
+	}
 	if e.mask != nil {
 		return e.mask.text
 	}

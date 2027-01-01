@@ -1,0 +1,104 @@
+package feedparse_test
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedparse"
+)
+
+func TestDenyAllowConditionalRules(t *testing.T) {
+	tests := []struct {
+		name, mode, provenance string
+		rules                  []string
+		blocked, passed        string
+		top1m                  bool
+	}{
+		{
+			name:    "exclusion leaves a separate block",
+			rules:   []string{"||example.org^$denyallow=skip.example.org", "||force.skip.example.org^"},
+			blocked: "example.org x.example.org force.skip.example.org notskip.example.org",
+			passed:  "skip.example.org x.skip.example.org",
+		},
+		{
+			name:    "same anchor keeps each condition",
+			rules:   []string{"||example.org^$denyallow=a.example.org|c.example.org,important", "||example.org^$denyallow=b.example.org|c.example.org"},
+			blocked: "a.example.org b.example.org",
+			passed:  "c.example.org",
+		},
+		{
+			name:    "exception applies outside the excluded subtree",
+			rules:   []string{"||example.org^", "@@||example.org^$denyallow=keep.example.org"},
+			blocked: "keep.example.org child.keep.example.org",
+			passed:  "example.org x.example.org",
+		},
+		{
+			name:    "wildcard ICANN suffix",
+			rules:   []string{"*$denyallow=example.*"},
+			blocked: "notexample.com example.sub.com other.org example.invalid",
+			passed:  "example.com below.example.co.uk",
+		},
+		{
+			name:    "wildcard hostname",
+			rules:   []string{"||ad*.example.org^$denyallow=ads.example.org"},
+			blocked: "advert.example.org",
+			passed:  "ads.example.org sub.ads.example.org",
+		},
+		{
+			name:    "subdomains only",
+			rules:   []string{".example.org^$denyallow=skip.example.org"},
+			blocked: "x.example.org",
+			passed:  "example.org skip.example.org",
+		},
+		{
+			name:    "regex",
+			rules:   []string{`/(^|\.)ad[sx]\.example\.org$/$denyallow=ads.example.org`},
+			blocked: "adx.example.org",
+			passed:  "ads.example.org",
+		},
+		{
+			name: "custom permit",
+			mode: "permit", provenance: "user",
+			rules:   []string{"||example.org^$denyallow=skip.example.org"},
+			blocked: "skip.example.org",
+			passed:  "example.org x.example.org",
+		},
+		{
+			name:    "filtered group keeps TOP1M",
+			top1m:   true,
+			rules:   []string{"||example.org^$denyallow=skip.example.org,important"},
+			blocked: "example.org x.example.org",
+			passed:  "popular.example.org skip.example.org",
+		},
+	}
+	for i, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := feedparse.DNSBLConfig{ABPFeed: true, Custom: tc.provenance == "user", ParseMode: feedparse.ParseStrict, ICANN: feedparse.AnyTLD}
+			feed := dnsbl.Feed{Name: fmt.Sprintf("Rules_%d", i), Group: "DNSBL_Rules", LogFlag: "1", Mode: tc.mode, Provenance: tc.provenance, Top1m: tc.top1m}
+			for _, rule := range tc.rules {
+				rows := rowsOf(rule, cfg)
+				if len(rows) != 1 {
+					t.Errorf("staged %d rows for %q, want one", len(rows), rule)
+				}
+				feed.Rows = append(feed.Rows, rows...)
+			}
+			feeds := []dnsbl.Feed{feed}
+			if tc.mode == "permit" {
+				feeds = append(feeds, dnsbl.Feed{Name: "Deny", Group: "DNSBL_Deny", LogFlag: "1", Mode: "deny", Rows: []string{"||example.org^"}})
+			}
+			wantBlocked := strings.Fields(tc.blocked)
+			names := append(wantBlocked, strings.Fields(tc.passed)...)
+			for i := range names {
+				names[i] += "."
+			}
+			set := dnsbl.Set{Feeds: feeds, Top1mEnabled: tc.top1m, Top1m: []string{"popular.example.org"}}
+			for i, got := range blocksInSet(t, set, names...) {
+				if want := i < len(wantBlocked); got != want {
+					t.Errorf("%s blocked = %t, want %t", names[i], got, want)
+				}
+			}
+		})
+	}
+}

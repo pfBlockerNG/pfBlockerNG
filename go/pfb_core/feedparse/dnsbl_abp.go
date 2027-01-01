@@ -70,7 +70,8 @@ func isABPRuleLine(line string) bool {
 	if strings.HasPrefix(line, ",") {
 		return false
 	}
-	if strings.HasPrefix(line, "||") || strings.HasPrefix(line, "@@") || abpSubdomainMaskRE.MatchString(line) {
+	if strings.HasPrefix(line, "||") || strings.HasPrefix(line, "@@") ||
+		strings.HasPrefix(line, "*$") && strings.Contains(line, "denyallow=") || abpSubdomainMaskRE.MatchString(line) {
 		return true
 	}
 	if strings.Contains(line, "#") {

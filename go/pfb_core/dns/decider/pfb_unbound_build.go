@@ -211,10 +211,14 @@ func dnsblCompileRegexRules(regexRules []regexRule, staticCap bool) (*regexDB, i
 	log := &refusalLog{}
 	kind := ""
 	for _, rule := range regexRules {
-		if rule.mask != nil { // named by its text, and reported as a name of its group is
+		if rule.mask != nil || rule.domainMode != 0 {
 			name := orDefault(rule.feed, "DNSBL") + "#" + strings.TrimPrefix(rule.pattern, "||")
+			if len(rule.denyAllow) > 0 {
+				name += fmt.Sprintf("$denyallow=%s,%d,%t", strings.Join(rule.denyAllow, "|"), rule.domainMode, rule.top1m)
+			}
 			if held, ok := db.get(name); !ok || held.band < rule.band {
-				db.set(name, &regexEntry{mask: rule.mask, important: rule.important, band: rule.band, groupOwner: rule.group, groupOrigin: "custom",
+				db.set(name, &regexEntry{mask: rule.mask, domain: rule.pattern, domainMode: rule.domainMode, denyAllow: rule.denyAllow,
+					top1m: rule.top1m, important: rule.important, band: rule.band, groupOwner: rule.group, groupOrigin: "custom",
 					log: orDefault(rule.log, "0")})
 			}
 			continue
@@ -234,6 +238,7 @@ func dnsblCompileRegexRules(regexRules []regexRule, staticCap bool) (*regexDB, i
 		}
 		db.set(fmt.Sprintf("%s#%d", feed, admitted), &regexEntry{
 			re:          compiled,
+			denyAllow:   rule.denyAllow,
 			important:   rule.important,
 			band:        rule.band,
 			groupOwner:  rule.group,
@@ -604,7 +609,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 					if r == nil || r.badfilter {
 						continue
 					}
-					if r.target != RULE_TARGET_DOMAIN {
+					if r.target != RULE_TARGET_DOMAIN || len(r.denyAllow) > 0 {
 						r.kind = DNSBL_KIND_ALLOW
 						permits = append(permits, *r)
 						continue
@@ -731,7 +736,26 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 	userAllowRegexDB := &regexDB{}
 	regexCount := 0
 	var feedBlock, userBlock, feedAllow, userAllow []regexRule
+	appendPattern := func(rule regexRule) {
+		list := &feedBlock
+		if rule.provenance == RULE_PROV_USER {
+			list = &userBlock
+		}
+		if rule.kind == DNSBL_KIND_ALLOW {
+			list = &feedAllow
+			if rule.provenance == RULE_PROV_USER {
+				list = &userAllow
+			}
+		}
+		*list = append(*list, rule)
+	}
 	emit := func(r rule) {
+		appendConditionalDomain := func(name string, mode conditionalDomainMode, filtered bool) {
+			importantRules = true
+			appendPattern(regexRule{pattern: name, domainMode: mode, denyAllow: r.denyAllow, top1m: filtered,
+				kind: r.kind, band: dnsblRuleBand(r), important: r.important, provenance: r.provenance,
+				feed: r.feed, group: r.group, log: r.log})
+		}
 		result := reconcile([]rule{r}, nil, exclusion, rejects)
 		importantRules = importantRules || result.importantRules
 
@@ -756,10 +780,22 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 					cls = DNSBL_CLASS_DATA
 				}
 			}
-			idx := indexFor(orDefault(b.feed, "DNSBL"), orDefault(b.group, "DNSBL"))
+			feed, group := orDefault(b.feed, "DNSBL"), orDefault(b.group, "DNSBL")
+			_, filtered := top1mRows[feedGroup{feed, group}]
+			if len(r.denyAllow) > 0 {
+				mode := conditionalExact
+				if cls == DNSBL_CLASS_ZONE {
+					mode = conditionalSubtree
+					if b.subdomainsOnly {
+						mode = conditionalChildren
+					}
+				}
+				appendConditionalDomain(b.key, mode, filtered)
+				continue
+			}
+			idx := indexFor(feed, group)
 			// issue #3539: an unset ABP log is Null Blocking ("0"), never VIP.
 			payload := blockEntry{log: orDefault(b.log, "0"), index: idx, important: b.important, band: b.band}
-			_, filtered := top1mRows[feedGroupIndexDB[idx]]
 			if cls == DNSBL_CLASS_ZONE {
 				payload.subdomainsOnly = b.subdomainsOnly
 				addZone(b.key, share(payload), filtered)
@@ -779,30 +815,30 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 				}
 				a.wildcard = wildcard
 			}
+			if len(r.denyAllow) > 0 {
+				mode := conditionalExactWWW
+				if a.wildcard {
+					mode = conditionalSubtree
+				}
+				appendConditionalDomain(a.domain, mode, false)
+				continue
+			}
 			whiteAdd(whiteDB, a.domain, whiteEntry{wildcard: a.wildcard, important: a.important, band: a.band, hasBand: true})
 		}
 
 		for _, r := range result.blockRegexIrreducible {
-			if r.provenance == RULE_PROV_USER {
-				userBlock = append(userBlock, r)
-			} else {
-				feedBlock = append(feedBlock, r)
-			}
+			appendPattern(r)
 		}
 		for _, r := range result.allowRegexIrreducible {
-			if r.provenance == RULE_PROV_USER {
-				userAllow = append(userAllow, r)
-			} else {
-				if r.mask != nil && pslFeedPolicyActive { // issue #6003: the setting for a feed's entries at a public suffix
-					if name, ok := r.mask.allBelow(); ok {
-						if policy := suffixPolicy(name); policy == "ignore" || policy == "apex" {
-							tallyReject(rejects, orDefault(r.feed, "DNSBL"), orDefault(r.group, "DNSBL"), "suffix_drop")
-							continue
-						}
+			if r.provenance == RULE_PROV_FEED && r.mask != nil && pslFeedPolicyActive { // issue #6003
+				if name, ok := r.mask.allBelow(); ok {
+					if policy := suffixPolicy(name); policy == "ignore" || policy == "apex" {
+						tallyReject(rejects, orDefault(r.feed, "DNSBL"), orDefault(r.group, "DNSBL"), "suffix_drop")
+						continue
 					}
 				}
-				feedAllow = append(feedAllow, r)
 			}
+			appendPattern(r)
 		}
 	}
 	for _, feedRow := range abpRows {

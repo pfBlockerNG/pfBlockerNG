@@ -83,6 +83,8 @@ func (r *regexRuntime) warnSlow(name string, elapsedMs, warnMs float64, label st
 // per-list line (per load) when the rules of the pass summed over the warn ceiling. A pass that stops on its first
 // match reports what it timed.
 type regexScan struct {
+	top1m     map[string]struct{}
+	hashes    *nameHashes
 	rt        *regexRuntime
 	label     string
 	rules     int
@@ -102,8 +104,13 @@ func newRegexScan(rt *regexRuntime, group string, user bool) regexScan {
 }
 
 func (s *regexScan) search(name string, rule *regexEntry, qName string) bool {
+	if rule.domainMode != 0 {
+		return rule.domainMode.matches(rule.domain, qName) &&
+			(!rule.top1m || !top1mListed(qName, s.top1m) && !s.hashes.top1mLists(qName)) &&
+			!denyAllowExcludes(qName, rule.denyAllow)
+	}
 	if rule.mask != nil { // too cheap to time
-		return rule.mask.match(qName)
+		return rule.mask.match(qName) && (len(rule.denyAllow) == 0 || !denyAllowExcludes(qName, rule.denyAllow))
 	}
 	matched, elapsedMs := s.rt.timedSearch(rule.re, qName)
 	s.rt.warnSlow(name, elapsedMs, REGEX_WARN_MS_DEFAULT, s.label)
@@ -112,7 +119,7 @@ func (s *regexScan) search(name string, rule *regexEntry, qName string) bool {
 	if elapsedMs > s.slowestMs {
 		s.slowest, s.slowestMs = name, elapsedMs
 	}
-	return matched
+	return matched && (len(rule.denyAllow) == 0 || !denyAllowExcludes(qName, rule.denyAllow))
 }
 
 func (s *regexScan) report() {
@@ -211,11 +218,11 @@ func scanBlockBand(qName string, cfg evaluateConfig, dataDB, zoneDB map[string]*
 		// Each match is timed (ADR-07): a rule over the warn ceiling logs once, a list over it in total logs once, the
 		// same policy as the discovery scan; no rule is removed from the live DBs.
 		if cfg.userRegexDB {
-			scan := newRegexScan(cfg.regex, "DNSBL_Regex", true)
+			scan := cfg.blockScan(true)
 			best, bestMeta = bestBlockRegex(userRegexDB, regexCandidates(userRegexDB, qName), qName, &scan, best, bestMeta)
 		}
 		if cfg.regexDB {
-			scan := newRegexScan(cfg.regex, "DNSBL_Regex", false)
+			scan := cfg.blockScan(false)
 			best, bestMeta = bestBlockRegex(regexDB, regexCandidates(regexDB, qName), qName, &scan, best, bestMeta)
 		}
 	}
@@ -382,8 +389,17 @@ type evaluateConfig struct {
 	merged                      bool   // a layer whose verdicts are merged with those of others: any but a Baseline that is alone
 	// top1mOff: a policy before this layer turned TOP1M off, so what its list took out of dataDB, top1mSpared, blocks again.
 	top1mOff    bool
+	top1m       map[string]struct{}
 	top1mSpared map[string]*blockEntry
 	hashes      *nameHashes
+}
+
+func (cfg evaluateConfig) blockScan(user bool) regexScan {
+	scan := newRegexScan(cfg.regex, "DNSBL_Regex", user)
+	if !cfg.top1mOff {
+		scan.top1m, scan.hashes = cfg.top1m, cfg.hashes
+	}
+	return scan
 }
 
 // turnOff is cfg without the features that the policies before the layer turned off. CNAME Validation, No-AAAA and SafeSearch are
@@ -552,7 +568,7 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 			if !l.loaded {
 				continue
 			}
-			scan := newRegexScan(cfg.regex, "DNSBL_Regex", l.isUser)
+			scan := cfg.blockScan(l.isUser)
 			if name, rule := firstRegexMatch(l.db, qName, &scan); rule != nil {
 				isFound = true
 				feed = name
@@ -731,6 +747,7 @@ func (m *pfbUnbound) evaluateCfg(snap *snapshot) evaluateConfig {
 		importantRules:              snap.importantRules || snap.policyID != "", // the plain path has no bands to set a Permit of its own against
 		policyID:                    snap.policyID,
 		top1mSpared:                 snap.top1mSpared,
+		top1m:                       snap.top1m,
 		hashes:                      snap.hashes,
 		builtinLogFlag:              snap.builtinLogFlag,
 		regex:                       m.regexRuntime,
