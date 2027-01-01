@@ -116,12 +116,19 @@ if ($typed) {
 	$section->addInput($url_input)->setHelp($locked ? pfb_text_html('feed.address.help.catalog') : pfb_text_html('feed.address.help', array('file' => '/var/db/pfblockerng/list.txt')));
 	if (!$locked) {
 		$formats = array('auto' => pfb_text('feed.format.auto'), 'regex' => pfb_text('feed.format.regex'), 'rsync' => pfb_text('feed.format.rsync'));
-		$section->addInput(new Form_Select('format', pfb_text('feed.format.label'), $shown['format'], array_intersect_key($formats, array_flip(pfb_shared_feed_formats($gtype)))))
-			->setHelp(($gtype === 'dnsbl' ? '' : pfb_text_html('feed.format.help.regex') . ' ') . pfb_text_html('feed.format.help.rsync', array('address' => 'rsync://user:password@host/module/path')));
+		$help = array(
+			'auto'  => $gtype === 'dnsbl' ? pfb_text_html('feed.format.help.auto.dnsbl', array('label' => $formats['auto'])) : pfb_text_html('feed.format.help.auto.ip', array('label' => $formats['auto'])),
+			'regex' => pfb_text_html('feed.format.help.regex', array('label' => $formats['regex'])),
+			'rsync' => pfb_text_html('feed.format.help.rsync', array('label' => $formats['rsync'], 'address' => 'rsync://user:password@host/module/path')),
+		);
+		$offered = array_flip(pfb_shared_feed_formats($gtype));
+		$section->addInput(new Form_Select('format', pfb_text('feed.format.label'), $shown['format'], array_intersect_key($formats, $offered)))
+			->setHelp(pfb_text_html('feed.format.help') . '<div class="infoblock"><ul><li>' . implode('</li><li>', array_intersect_key($help, $offered)) . '</li></ul></div>');
 	}
-	$section->addInput(new Form_Select('state', pfb_text('feed.state.label'), $shown['state'],
-		array('Enabled' => pfb_text('feed.state.normal'), 'Hold' => pfb_text('feed.state.hold'))))
-		->setHelp(pfb_text_html('feed.state.help.hold'));
+	$modes = array('Enabled' => pfb_text('feed.state.normal'), 'Hold' => pfb_text('feed.state.hold'));
+	$section->addInput(new Form_Select('state', pfb_text('feed.state.label'), $shown['state'], $modes))
+		->setHelp(pfb_text_html('feed.state.help') . '<div class="infoblock"><ul><li>' . pfb_text_html('feed.state.help.normal', array('label' => $modes['Enabled']))
+			. '</li><li>' . pfb_text_html('feed.state.help.hold', array('label' => $modes['Hold'])) . '</li></ul></div>');
 	$tls = pfb_feed_tls_cells($shown);
 	$no_tls = $shown['credential'] !== '';
 	$tls_box = static function (string $cell, string $label, string $help, string $warning, string $set) use ($section, $tls, $no_tls): void {

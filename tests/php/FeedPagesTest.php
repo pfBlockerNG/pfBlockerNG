@@ -1638,7 +1638,7 @@ final class FeedPagesTest extends TestCase
 		self::store([self::own(), self::typed()], ['G' => []]);
 		self::store([], ['D' => []], 'dnsbl');
 		$feed = self::text(self::page('feed_edit', ['type' => 'ipv4', 'id' => self::OWN]));
-		$this->assertStringContainsString('Download once downloads the feed once and keeps the list. It is only downloaded again when its download is lost, or when Force Download on Update is set to All feeds or All downloadable data.', $feed);
+		$this->assertStringContainsString('Download once: downloads the feed once and keeps the list. It is only downloaded again when its download is lost, or when Force Download on Update is set to All feeds or All downloadable data.', $feed);
 		$this->assertStringContainsString('Never skips the scheduled checks. The feed is only downloaded again when its download is lost, or when Force Download on Update is set to All feeds or All downloadable data.', $feed);
 		$filter = 'With Private and Reserved Address Filter on, the private and reserved addresses of a domain name are left out';
 		$this->assertStringNotContainsString($filter, $feed);
@@ -1722,6 +1722,36 @@ final class FeedPagesTest extends TestCase
 		$this->assertStringNotContainsString($evil, $page->saveHtml());
 		$this->assertSame('2', self::page('category_edit', ['type' => 'ipv4', 'act' => 'add', 'atype' => self::OPEN, 'into' => ''])->querySelector('[name=rowid]')->getAttribute('value'));
 		$this->assertCount(0, self::page('category_edit', ['type' => 'ipv4', 'rowid' => '0'])->querySelectorAll('#pfb_add_to'), 'nothing to choose in a group that is opened by itself');
+	}
+
+	/** Issue #6731: the help of Download Mode explains both choices, and its first sentence and default stay visible. */
+	public function testTheHelpOfDownloadModeHasAnItemForEachChoice(): void
+	{
+		$mode = self::page('feed_edit', ['type' => 'dnsbl'])->querySelector('select[name=state]')->parentElement;
+		$texts = static fn(string $css): array => array_map(static fn($e): string => trim($e->textContent), iterator_to_array($mode->querySelectorAll($css)));
+		$this->assertSame(['Normal', 'Download once'], $texts('option'));
+		$this->assertSame($texts('option'), $texts('.infoblock > ul > li > strong:first-child'));
+		$this->assertCount(2, $texts('.infoblock li'));
+		$mode->querySelector('.infoblock')->remove();
+		$this->assertMatchesRegularExpression('~When the feed is downloaded\.\s+Default: Normal\.~', $mode->textContent, 'what stays visible');
+	}
+
+	/** Issue #6731: the help of Format has one item for each choice that the menu of the tab has, in its order and under its name. */
+	#[TestWith(['ipv4', ['Auto' => 'one address, network or range per line', 'Regex' => 'several on one line', 'RSync' => 'rsync://user:password@host/module/path']])]
+	#[TestWith(['ipv6', ['Auto' => 'one address, network or range per line', 'Regex' => 'several on one line', 'RSync' => 'rsync://user:password@host/module/path']])]
+	#[TestWith(['dnsbl', ['Auto' => 'domain names', 'RSync' => 'rsync://user:password@host/module/path']])]
+	public function testTheHelpOfFormatHasAnItemForEachChoice(string $gtype, array $choices): void
+	{
+		$format = self::page('feed_edit', ['type' => $gtype])->querySelector('select[name=format]')->parentElement;
+		$texts = static fn(string $css): array => array_map(static fn($e): string => trim($e->textContent), iterator_to_array($format->querySelectorAll($css)));
+		$this->assertSame(array_keys($choices), $texts('option'));
+		$this->assertSame(array_keys($choices), $texts('.infoblock > ul > li > strong:first-child'));
+		$this->assertCount(count($choices), $texts('.infoblock li'));
+		foreach (array_values($choices) as $i => $says) {
+			$this->assertStringContainsString($says, $texts('.infoblock li')[$i]);
+		}
+		$format->querySelector('.infoblock')->remove();
+		$this->assertStringContainsString('Default: Auto.', $format->textContent, 'what stays visible');
 	}
 
 	/** Issue #1777: UT1's categories have a name and a description in each language that the page offers, of the package's own file. */
