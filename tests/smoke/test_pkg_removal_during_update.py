@@ -119,6 +119,8 @@ def parked_update(repo_vm: SmokeVM) -> Iterator[tuple[SmokeVM, str]]:
     """A live DNSBL block, a live IP alias, and an Update parked in its pre hook (it holds the locks)."""
     vm = repo_vm
     domain = h.unique_domain("removal6747")
+    # Keep Settings carries the lists and their downloaded files into the next test, so each test names its own.
+    tag = domain.split("-")[1][:8]
     try:
         pkg_delete(vm)
         write_repo_conf(vm, OURS_REPO_DIR, ours_priority=repo_priority(vm, NETGATE_REPO_NAME) + 100)
@@ -131,15 +133,18 @@ def parked_update(repo_vm: SmokeVM) -> Iterator[tuple[SmokeVM, str]]:
         h.inject(
             vm,
             h.DnsblCase(
-                aliasname="Removal6747",
-                feed_url=h.write_local_feed(vm, "removal_dnsbl.txt", f"{domain}\n"),
+                aliasname=f"Removal{tag}",
+                feed_url=h.write_local_feed(vm, f"removal_dnsbl_{tag}.txt", f"{domain}\n"),
                 mode=h.DnsblMode.VIP,
-                header="removal-dnsbl",
+                header=f"removal-dnsbl-{tag}",
                 hsts=False,
             ),
         )
+        h.set_ip_suppression(vm, enabled=False)  # its default drops the documentation ranges
         ip = h.IpCase(
-            aliasname="Rem6747", feed_url=h.write_local_feed(vm, "removal_ip.txt", "198.51.100.7\n"), header="removalip"
+            aliasname=f"Rem{tag}",
+            feed_url=h.write_local_feed(vm, f"removal_ip_{tag}.txt", "198.51.100.7\n"),
+            header=f"removalip{tag}",
         )
         h.inject(vm, ip)
         h.reload(vm)
