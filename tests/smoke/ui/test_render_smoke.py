@@ -2259,12 +2259,18 @@ def test_feeds_dnsbl_tab_drops_the_decommissioned_antisocial_feed(
 
 
 @pytest.mark.parametrize(
-    ("gtype", "header", "sibling"), [("ipv4", "MS_1", "TheGreatWall_DoH_IP"), ("dnsbl", "MS_2", "Abuse_ThreatFox")]
+    ("gtype", "header", "sibling"),
+    [
+        ("ipv4", "MS_1", "TheGreatWall_DoH_IP"),
+        ("dnsbl", "MS_2", "Abuse_ThreatFox"),
+        ("dnsbl", "Phishing_Army", "PhishingArmy"),
+        ("dnsbl", "PhishingArmy_agr", "PhishingArmy"),
+    ],
 )
-def test_feeds_tab_does_not_offer_the_feeds_of_bbcan177(
+def test_feeds_tab_does_not_offer_a_withdrawn_feed(
     webui: WebUI, php_error_log_guard: PhpErrorLogGuard, gtype: str, header: str, sibling: str
 ) -> None:
-    """Their provider asked to discontinue MS_1 and MS_2 (#4232). Each was the only feed of its group."""
+    """MS_1 and MS_2 went at their provider's request (#4232), Phishing Army's Extended list as a copy (#6799)."""
     path = f"/pfblockerng/pfblockerng_feeds.php?type={gtype}"
     resp = webui.get(path)
     result = evaluate_render(path, resp.status_code, resp.text, ("Pre-defined Feeds",))
