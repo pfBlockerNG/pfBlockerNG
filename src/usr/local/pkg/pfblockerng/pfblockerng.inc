@@ -8440,7 +8440,7 @@ function pfb_package_registration_restore(?string $xml_file = NULL): ?string {
 }
 
 /**
- * Recovery of a package removal that aborted (pfb_dns_proxy_deinstall() left the Resolver moved): put back what pfSense took
+ * Recovery of a package removal that stopped (pfb_package_removal_stopped()): put back what pfSense took
  * before the hook ran, so the proxy keeps serving the moved Resolver and a later removal can finish. Everything comes from what
  * config.xml stores; none of it is an apply.
  *
@@ -8451,7 +8451,8 @@ function pfb_package_registration_restore(?string $xml_file = NULL): ?string {
  * 3. Write the rc scripts pfSense unlinked (the filter and DNSBL scripts too, whatever pfSense's own load of this file wrote).
  * 4. Write the DNSBL module's ini again from the stored settings when the proxy hosts the module, in 'enabled' mode: the
  *    removal's pass runs 'disabled', and nothing but a regenerated ini may carry that over.
- * 5. Start the proxy through its service, then wait for it (start_service() returns first): it keeps serving as it is when it
+ * 5. Start an enabled Resolver that does not run (pfb_removal_resolver_start()).
+ * 6. Start the proxy through its service, then wait for it (start_service() returns first): it keeps serving as it is when it
  *    survived. Start the filter daemon and the DNSBL web server only when config.xml says they run (apply's own conditions)
  *    and they do not: pfSense stopped all three, and which of them was running before is not recorded.
  *
@@ -8493,7 +8494,9 @@ function pfb_package_removal_recover(): array {
 			}
 		}
 
-		pfb_removal_resolver_start();
+		if (!pfb_removal_resolver_start()) {
+			$failed[] = 'the DNS Resolver could not be started';
+		}
 
 		if ($why === NULL) {
 			// No snapshot to serve (a block or corrupt stored marker makes the rc script refuse; a Resolver already put back needs no proxy)
@@ -8516,11 +8519,13 @@ function pfb_package_removal_recover(): array {
 	return $failed;
 }
 
-/** The Update that a removal ended can have left the Resolver stopped in the middle of a restart, and no later step has to restart it. */
-function pfb_removal_resolver_start(): void {
-	if (config_path_enabled('unbound') && !is_service_running('unbound')) {
-		services_unbound_configure(FALSE);
+/** The Update that a removal ended can have left the Resolver stopped in the middle of a restart, and no later step has to restart it. FALSE: it is enabled and still does not run. */
+function pfb_removal_resolver_start(): bool {
+	if (!config_path_enabled('unbound') || is_service_running('unbound')) {
+		return TRUE;
 	}
+	services_unbound_configure(FALSE);
+	return is_service_running('unbound');
 }
 
 /**
@@ -8528,7 +8533,7 @@ function pfb_removal_resolver_start(): void {
  * the Resolver is still moved to the DNS proxy, config.xml did not take the removal of Unbound's python
  * settings ($pfb['python_removal_failed']), or config.xml could not be read under its lock to check ($pfb['removal_check_failed']:
  * said first, because nothing else is known then). Put back what pfSense took, then say so. FALSE is the hook's answer, which keeps
- * the package installed.
+ * the package installed (pfSense 26.10 deletes its files all the same).
  */
 function pfb_package_removal_stopped(string $blocked = ''): bool {
 	global $pfb;
@@ -8539,7 +8544,7 @@ function pfb_package_removal_stopped(string $blocked = ''): bool {
 	$tail = ($failed === [] ? ', and its service entries were registered again' : ', but the recovery did not complete: ' . implode('; ', $failed));
 	if ($blocked !== '') {
 		// pkg(8) of pfSense 26.10 deletes the files whatever the hook answers, hence "no longer listed"
-		$text = "pfBlockerNG removal was stopped: {$blocked}. pfBlockerNG's files and settings were left in place{$tail}. If an Update is " .
+		$text = "pfBlockerNG removal was stopped: {$blocked}. This removal step left pfBlockerNG's files and settings in place{$tail}. If an Update is " .
 		    'running, wait until it has ended. Then remove the package again; if it is no longer listed, install it again first. If it ' .
 		    'stops again, restart the firewall first.';
 	} elseif (!empty($pfb['removal_check_failed']) && pfb_dns_proxy_saved() === NULL) {
@@ -8577,7 +8582,8 @@ function pfb_package_removal_stopped(string $blocked = ''): bool {
 		    "{$tail}. Once config.xml can be written, remove the package again.";
 	}
 	pfb_logger("\n{$text}", 2);
-	file_notice('pfBlockerNG DNS Proxy', $text, 'pfBlockerNG', '/services_unbound.php', 2);
+	[$title, $page] = $blocked !== '' ? ['pfBlockerNG removal', '/pkg_mgr_installed.php'] : ['pfBlockerNG DNS Proxy', '/services_unbound.php'];
+	file_notice($title, $text, 'pfBlockerNG', $page, 2);
 	update_status("{$text}\n");
 	return FALSE;
 }
@@ -33604,7 +33610,7 @@ function pfblockerng_php_pre_deinstall_command(): bool {
 	update_status('Waiting for the locks of a pfBlockerNG Update...');
 	if (!pfb_feed_pass_acquire($pfb_contended, PFB_REMOVAL_LOCK_WAIT) || !pfb_schedule_dispatch_begin(PFB_REMOVAL_LOCK_WAIT, $pfb_contended)) {
 		update_status(" not taken.\n");
-		return pfb_package_removal_stopped('another process holds a lock of the pfBlockerNG Update, or the lock file could not be opened (see the pfBlockerNG log)');
+		return pfb_package_removal_stopped('another process holds a lock of the pfBlockerNG Update, or the lock file could not be opened (see the pfBlockerNG log and the system log)');
 	}
 	update_status(" done.\n");
 
@@ -33637,11 +33643,13 @@ function pfblockerng_php_pre_deinstall_command(): bool {
 		return pfb_package_removal_stopped();
 	}
 	pfb_top1m_teardown_call();
-	pfb_removal_resolver_start();
 
 	// issue #3216: the disable pass above mirrors its progress to the pkg output and can end
 	// mid-line -- close it so the teardown rows below start on their own line.
 	pfb_stdout_close_line();
+	if (!pfb_removal_resolver_start()) {
+		update_status("The DNS Resolver could not be started. See Status > System Logs > System > DNS Resolver.\n");
+	}
 
 	// Live-object teardown always runs regardless of $pfb['keep'], so that uninstalling
 	// with the default keep=on still removes active pf tables, boot hooks, owned firewall
@@ -33654,6 +33662,12 @@ function pfblockerng_php_pre_deinstall_command(): bool {
 		foreach ($pfb_tables as $pfb_table) {
 			pfb_pfctl_table_op($pfb_table, 'kill');
 		}
+	}
+
+	// The marker of a GeoIP swap that the ended Update left unfinished would stop every pass of a later install (issue #6747).
+	// The country files go with it, as they can be of two generations: a later install makes them again from MaxMind's.
+	if (!pfb_geoip_generation_ready()) {
+		rmdir_recursive($pfb['ccdir']);
 	}
 
 	// #738 F7: marker must not survive uninstall (see pfb_deinstall_clear_pending_changes()).
