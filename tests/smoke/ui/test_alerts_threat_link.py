@@ -48,10 +48,10 @@ def test_threat_lookup_link_carries_the_whole_name(webui: WebUI, smoke_vm: helpe
     plain = helpers.unique_domain("uitl")
     first = helpers.unique_domain("uitlf")
     names = (plain, f"{first}#.example.net")
-    dnsbl_before = helpers.config_get(vm, CFG_DNSBL_ENABLE)
+    dnsbl_before = helpers.config_get_state(vm, CFG_DNSBL_ENABLE)
     backups = _backup_seeded_files(vm, (DNSBL_LOG, DNS_REPLY_LOG))
     try:
-        helpers.set_dnsbl_enabled(vm, True)
+        helpers.config_set(vm, CFG_DNSBL_ENABLE, "on")
         _append(vm, DNSBL_LOG, "".join(_dnsbl_line(domain=name, group="UitlGroup", feed="UitlFeed") for name in names))
         replies = (_dns_reply_line("reply", "A", "A", "300", n, "127.0.0.1", "203.0.113.9", "US") for n in names)
         _append(vm, DNS_REPLY_LOG, "".join(replies))
@@ -83,5 +83,28 @@ def test_threat_lookup_link_carries_the_whole_name(webui: WebUI, smoke_vm: helpe
         try:
             errors = _restore_seeded_files(vm, backups)
         finally:
-            helpers.config_set(vm, CFG_DNSBL_ENABLE, dnsbl_before)
+            helpers.config_restore_state(vm, CFG_DNSBL_ENABLE, dnsbl_before)
+        assert not errors, f"seeded log restore failed: {errors!r}"
+
+
+def test_wildcard_cname_offers_the_evaluated_zone(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """The Wildcard Blocking row offers a TLD Exclusion for the zone."""
+    asked = helpers.unique_domain("uitlcname")
+    zone = helpers.unique_domain("uitlzone")
+    dnsbl_before = helpers.config_get_state(smoke_vm, CFG_DNSBL_ENABLE)
+    backups = _backup_seeded_files(smoke_vm, (DNSBL_LOG,))
+    try:
+        helpers.config_set(smoke_vm, CFG_DNSBL_ENABLE, "on")
+        line = _dnsbl_line(domain=asked, group="UitlGroup", feed="UitlFeed", block_mode="TLD_CNAME", final_domain=zone)
+        _append(smoke_vm, DNSBL_LOG, line)
+        response = webui.get(f"{ALERTS_PAGE}?view=alert")
+        assert response.status_code == 200 and not looks_like_login_page(response.text)
+        row = html.unescape(row_containing(response.text, asked))
+        assert f'id="DNSBLWT|add|{zone}|UitlFeed|TLD"' in row
+        assert f"Add [ {zone} ] to the TLD Exclusion list" in row
+    finally:
+        try:
+            errors = _restore_seeded_files(smoke_vm, backups)
+        finally:
+            helpers.config_restore_state(smoke_vm, CFG_DNSBL_ENABLE, dnsbl_before)
         assert not errors, f"seeded log restore failed: {errors!r}"

@@ -585,7 +585,6 @@ final class AlertsDomainListsTest extends TestCase
 
 	/** Issue #5904: a row of Confusable blocking has a label with what it looks like as its evaluated domain, which is no name: its icons take the name that was asked for. */
 	#[TestWith(['Python'])]
-	#[TestWith(['Python_CNAME'])]
 	#[TestWith(['Homoglyph_Alert'])]
 	public function testAConfusableRowActsOnTheNameThatWasAskedFor(string $mode): void
 	{
@@ -605,6 +604,7 @@ final class AlertsDomainListsTest extends TestCase
 	#[TestWith(['ads.shop.example', 'DNSBL_CNAME', 'tracker.example', '.shop.example', 'delete_domainwildcard|.shop.example'])]
 	#[TestWith(['ads.shop.example', 'DNSBL_CNAME', 'x.tracker.example', '.tracker.example', 'delete_domainwildcard|.tracker.example'])]
 	#[TestWith(['ads.shop.example', 'DNSBL_CNAME', 'X.Tracker.example', 'x.tracker.example', 'delete_domain|x.tracker.example'])]
+	#[TestWith(['ads.shop.example', 'Python_CNAME', 'xn--pple-43d.com', 'xn--pple-43d.com', 'delete_domain|xn--pple-43d.com'])]
 	#[TestWith(['ads.shop.example', 'TLD_CNAME', 'tracker.example', '.tracker.example', 'delete_domainwildcard|.tracker.example'])]
 	#[TestWith(['ads.shop.example', 'TLD_CNAME', 'tracker.example', 'tracker.example', ''])]
 	#[TestWith(['ads.shop.example', 'DNSBL', 'x.tracker.example', 'x.tracker.example', ''])]

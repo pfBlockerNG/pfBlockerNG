@@ -195,6 +195,9 @@ func TestEvaluateDomainIdnArms(t *testing.T) {
 	evCheck(t, "A10 Confusable block attributes the malicious dual form", evEval(malicious, "com", false, cfg, matcherContainers{}),
 		dd{isFound: true, nullBlocking: true, logType: "0", bType: "Python", pType: "Python", feed: "Homoglyph", group: "DNSBL_Homoglyph", bEval: "xn--pple-43d [аpple] Cyrillic Latin", groupOwner: "DNSBL_Homoglyph", groupOrigin: "builtin"})
 
+	evCheck(t, "a Confusable CNAME block attributes the full target", evaluateDomain(malicious, "shop.example", "com", true, cfg, matcherContainers{}),
+		dd{isFound: true, nullBlocking: true, logType: "0", bType: "Python_CNAME", pType: "Python", feed: "Homoglyph", group: "DNSBL_Homoglyph", bEval: malicious, groupOwner: "DNSBL_Homoglyph", groupOrigin: "builtin"})
+
 	cfg = evCfgAll()
 	cfg.idnMode = IdnModeAll
 	evCheck(t, "A11 All-IDN blocks any xn-- query", evEval("xn--any1234.uuid1011.com", "com", false, cfg, matcherContainers{}),
