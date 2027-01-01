@@ -2380,10 +2380,8 @@ def test_alerts_rows_render_whitelist_icons_oracle(
 
     The fallback block's ``$supp_ip`` is only ever PRINTED for ``$rtype ==
     'Block'`` rows (convert_ip_log()'s icon assembly drops it for
-    Permit/Match rows), so the only row class whose icons the fallback gate
-    (``!(Block && !geoip) && !$mask_v4_host``) visibly renders is a
-    **GeoIP Block row** with an eval mask outside {/32, /24, /25-/31} -- that
-    is what pins path (b).
+    Permit/Match rows), so the fallback gate takes the **GeoIP Block rows**
+    alone, whatever the mask -- that is what pins path (b).
 
     Given: neither icon marker is rendered before the synthetic rows exist.
     When:
@@ -2393,11 +2391,11 @@ def test_alerts_rows_render_whitelist_icons_oracle(
         (b) a synthetic GeoIP Block ``ip_block.log`` row (alias ``pfB_Europe_v4``
             -- the continent prefix makes ``$pfb_geoip`` TRUE, which excludes the
             row from the Exempt-icon gate) for ``203.0.113.88``, evaluated
-            against a ``/23`` (so ``$mask_v4_host``/``$mask_unlock`` are both
-            FALSE and the row reaches the FALLBACK gate), listed in a GeoIP
-            continent-folder feed file, is appended.
-        (c) the same for ``203.0.113.89`` and the GeoIP tab's Proxy and Satellite
-            list (alias ``pfB_PS_v4``), which no Exempt group and no unlock opens.
+            against a ``/23``, listed in a GeoIP continent-folder feed file, is
+            appended.
+        (c) the same for ``203.0.113.89``, evaluated against a ``/24``, and the
+            GeoIP tab's Proxy and Satellite list (alias ``pfB_PS_v4``), which no
+            Exempt group and no unlock opens.
     Then:
         (a) the trash-can un-whitelist icon renders for ``203.0.113.77`` --
             ``DNSBLWT|delete_ipwhitelist|203.0.113.77`` (the Exempt gate's
@@ -2442,7 +2440,7 @@ def test_alerts_rows_render_whitelist_icons_oracle(
         f"{ts},100,em0,WAN,block,4,6,TCP,"
         f"{satellite_host},10.0.0.12,12345,443,"
         "in,US,pfB_PS_v4,"
-        "203.0.113.0/23,pfB_798PsFeed_v4,Unknown,Unknown,Unknown,,,+\n"
+        "203.0.113.0/24,pfB_798PsFeed_v4,Unknown,Unknown,Unknown,,,+\n"
     )
 
     ip_block_log = helpers.IP_BLOCK_LOG
@@ -2463,15 +2461,16 @@ def test_alerts_rows_render_whitelist_icons_oracle(
     original_block_size = block_size_result.stdout.strip()
 
     try:
-        # GIVEN: both rows' evaluated IPs exist in their folder feed files (the
+        # GIVEN: the rows' evaluated IPs exist in their folder feed files (the
         # Exempt-icon test's docstring NB applies here too: convert_ip_log()
         # re-validates every row against the on-disk feeds and strips the icon
-        # from a "Not listed!" row; the GeoIP row validates against ccdir).
+        # from a "Not listed!" row; the continent's row validates against ccdir, the one
+        # of Proxy and Satellite against the deny folder).
         seed_result = vm.ssh(
             f"mkdir -p /var/db/pfblockerng/core/deny /usr/local/share/pfb_core/geoip/cc && "
             f"printf '{trash_host}/32\\n' > {deny_feed} && "
             f"printf '203.0.113.0/23\\n' > {geo_feed} && "
-            f"printf '203.0.113.0/23\\n' > {satellite_feed}",
+            f"printf '203.0.113.0/24\\n' > {satellite_feed}",
             timeout=15,
         )
         assert seed_result.returncode == 0, (

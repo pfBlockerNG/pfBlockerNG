@@ -280,8 +280,11 @@ final class AlertsIpUnlockIconTest extends TestCase
 		$this->assertStringNotContainsString('IPLCK|198.51.100.90', $html);
 	}
 
-	/** An unlock and an Exempt group leave every list of the GeoIP tab as it is, Proxy and Satellite included, so the page offers neither for one. */
-	public function testNoListOfTheGeoipTabOffersAnUnlockOrExempt(): void
+	/**
+	 * An unlock and an Exempt group leave every list of the GeoIP tab as it is, Proxy and Satellite included, so the page offers neither for one.
+	 * It offers the Permit aliases, whatever the size of the entry.
+	 */
+	public function testTheListsOfTheGeoipTabOfferAPermitAliasAlone(): void
 	{
 		$page = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_alerts.php');
 		$this->assertSame(1, preg_match('/^\$continents\s*=.*;$/m', $page, $line), 'where the page sets its list');
@@ -292,13 +295,15 @@ final class AlertsIpUnlockIconTest extends TestCase
 		})(['continents' => $lists]);
 
 		$this->assertContains('pfB_PS', $lists);
-		file_put_contents("{$this->denydir}/Listed.txt", "192.0.2.11\n2001:db8::5\n");
-		foreach (['_v4' => [], '_v6' => [5 => 6, 8 => '2001:db8::5', 9 => '2001:db8:2::1', 15 => '2001:db8::5']] as $family => $row) {
+		file_put_contents("{$this->denydir}/Listed.txt", "192.0.2.11\n192.0.2.0/24\n192.0.0.0/16\n2001:db8::5\n");
+		$GLOBALS['clists'] = array_fill_keys(['ipwhitelist4', 'ipwhitelist6'], ['options' => ['pfB_Allowed']]);
+		foreach ([['_v4', []], ['_v4', [15 => '192.0.2.0/24']], ['_v4', [15 => '192.0.0.0/16']], ['_v6', [5 => 6, 8 => '2001:db8::5', 9 => '2001:db8:2::1', 15 => '2001:db8::5']]] as [$family, $row]) {
 			$this->assertStringContainsString('PFBIPSUP|', $this->render($this->rawFields($row + [14 => "pfB_Feeds{$family}", 16 => 'Listed']), 'Block'), 'a feed');
 			foreach ($lists as $alias) {
 				$html = $this->render($this->rawFields($row + [14 => $alias . $family, 16 => 'Listed']), 'Block');
 				$this->assertStringContainsString($alias . $family, $html, 'the row is shown');
 				$this->assertDoesNotMatchRegularExpression('/IPULCK\||IPLCK\||PFBIPSUP\|/', $html, $alias . $family);
+				$this->assertStringContainsString('PFBIPWHITE|' . ($row[8] ?? '192.0.2.11') . '|pfB_Allowed', $html, $alias . $family . ' by ' . ($row[15] ?? 'an address'));
 			}
 		}
 	}

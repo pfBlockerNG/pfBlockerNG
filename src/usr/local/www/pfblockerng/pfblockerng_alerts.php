@@ -2924,10 +2924,8 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 	}
 
 	// IPv4 or IPv6 event
-	$pfb_ipv4 = FALSE;
 	$vtype = 6;
 	if ($fields[4] == 4) {
-		$pfb_ipv4 = TRUE;
 		$vtype = 4;
 	}
 
@@ -2936,7 +2934,6 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 	$hostname = $attribution['hostname'];
 	$pfb_geoip = $attribution['pfb_geoip'];
 	$fields[15] = $attribution['field15'];
-	$mask = $attribution['mask'];
 	$feed_new = $attribution['feed_new'];
 	$eval_new = $attribution['eval_new'];
 	$alias_new = $attribution['alias_new'];
@@ -2963,17 +2960,6 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 	}
 	else {
 		$fields[18] = '';
-	}
-
-	// v4-only, /32|/24 -- ADR-53 (issue #422) narrowed this to feed ONLY the
-	// legacy whitelist-fallback quirk gate below (issue #1412 moved the
-	// Unlock/Lock icon gate onto the family/mask-agnostic condition the
-	// Exempt icon already uses, so $mask_unlock -- its only other
-	// reader -- is retired).
-	$mask_v4_host = FALSE;
-
-	if ($pfb_ipv4 && ($mask == '/32' || $mask == '/24')) {
-		$mask_v4_host = TRUE;
 	}
 
 	$table = $fields[13];
@@ -3059,8 +3045,7 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 	}
 
 	// Unlock/Lock Icon -- ADR-53 parity (#1412): same eligibility as the
-	// Exempt icon above (any family, any mask -- $mask_v4_host /
-	// the retired $mask_unlock were v4-only /24|/32 restrictions), and the
+	// Exempt icon above (any family, any mask), and the
 	// SAME exact-host token the Exempt "+" posts ($host), never the
 	// possibly-CIDR $eval_ip a feed match can report; $ip_unlock is keyed by
 	// that same exact host (Core holds each unlock under the posted host,
@@ -3084,11 +3069,8 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 		}
 	}
 
-	// IP Whitelist Icon -- rows handled by the Exempt-icon gate above
-	// (Block, non-GeoIP) never reach this branch any more; the
-	// !$mask_v4_host leg preserves today's behaviour unchanged for the
-	// rest (Match rows, GeoIP rows, Permit-alias rows).
-	if ($of_a_list && !($rtype == 'Block' && !$pfb_geoip) && !$mask_v4_host) {
+	// IP Whitelist Icon -- a block by a list of the GeoIP tab, which no Exempt group opens: a Permit alias alone helps
+	if ($of_a_list && $rtype == 'Block' && $pfb_geoip) {
 		if ($clists['ipwhitelist' . $vtype]) {
 
 			$supp_ip_wl = pfb_whitelist_trash_icon($clists['ipwhitelist' . $vtype], $host, $vtype, $h_eval_ip);
