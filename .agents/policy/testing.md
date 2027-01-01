@@ -10,8 +10,9 @@ behaviour it only reasoned about. Cross-box roles and VM leasing: lab
 
 **Live test images follow pfSense** (owner, 2026-12-31): the daily Version Tracker run moves the image of the newest
 CE and Plus version, and of every version from 26.10 on that Netgate still offers, to each new build, betas and
-release candidates included (#4491). The nightly live tests of `devel` run on these images; those of 4.0 only for an
-RC or stable release or by hand; 3.3 has no live tests.
+release candidates included (#4491). The nightly live tests of `devel` run on these images; those of 4.0 for an
+RC or stable release, by hand, and every Sunday and after each new build on the newest version, together with one small
+test of a 3.3 package (`release-line-smoke.yml`).
 
 ## Test coverage (mandatory) — the five principles
 

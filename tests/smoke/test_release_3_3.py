@@ -2,7 +2,7 @@
 
 That branch has no live tests, so ``release-line-smoke.yml`` builds its package and runs this module from
 ``devel`` against it, on the newest pfSense image. The marker is its own: no other run selects this module, as
-the package of ``devel`` has neither the Update command nor the PHP lookup used here.
+the package of ``devel`` runs its Update in Core and does not have the PHP lookup used here.
 
 One Update has two lists that hold a network, then a feed that cannot be downloaded and whose host has an
 address in the listed IPv6 network, then one more list. The Update looks up which list holds that address; this
@@ -86,7 +86,13 @@ def test_update_goes_on_after_the_failed_feed(
     found = f"[ {V6_HOST} ] Firewall IP block found in: [ Net6_v6 | {V6_NET} ] for HOST:{failed_host}!"
     assert found in log, f"error.log does not name the list that holds {V6_HOST}: {log[-1500:]}"
 
-    h.apply_filter_sync(smoke_vm)
+    # The Update asks pfSense to reload the filter and does not wait for it. Starting a reload here would hide an
+    # Update that did not ask.
+    h.wait_until(
+        lambda: smoke_vm.ssh(h.PFCTL, "-t", "pfB_Later6_v6", "-T", "show").returncode == 0,
+        timeout=90,
+        what="the Update's own filter reload creates the tables",
+    )
     for alias, net in (("pfB_Net4_v4", V4_NET), ("pfB_Net6_v6", V6_NET), ("pfB_Later6_v6", LATER_NET)):
         members = h.pfctl_table_members(smoke_vm, alias)
         assert members == [net], f"{alias}: expected [{net!r}], got {members}"

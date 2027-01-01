@@ -109,10 +109,13 @@ def test_a_failure_on_a_new_build_opens_one_issue_with_the_version_and_the_run(
     tmp_path: Path, open_for: str, opens: bool
 ) -> None:
     job = JOBS["new-build-issue"]
-    # Only a run that image-refresh.yml started: nightly-failure-alert.yml reports the Sunday run.
+    # Only a run that image-refresh.yml started, also when a person runs it again: nightly-failure-alert.yml reports
+    # the Sunday run.
     assert job["if"] == (
-        "failure() && github.event_name == 'workflow_dispatch' && github.triggering_actor == 'github-actions[bot]'"
+        "failure() && github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]'"
     )
+    # The default keeps one waiting run and cancels it for a newer one, and its report with it.
+    assert RELEASE_LINES["concurrency"]["queue"] == "max"
     assert set(job["needs"]) == set(JOBS) - {"new-build-issue"}
     url = "https://github.com/o/r/actions/runs/5"
     title = "[nightly-red] Release line live tests failed on a new build of pfSense"

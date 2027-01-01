@@ -16,6 +16,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
+  queue: max
   cancel-in-progress: false
 
 jobs:
@@ -122,7 +123,7 @@ jobs:
     # started with its own token, so that run opens its issue itself. New builds are rare: a person closes it.
     name: Open an issue for a failure on a new build
     needs: [prepare, release-4-0, ci-image, build-3-3, release-3-3]
-    if: failure() && github.event_name == 'workflow_dispatch' && github.triggering_actor == 'github-actions[bot]'
+    if: failure() && github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]'
     runs-on: ubuntu-latest
     permissions:
       issues: write
