@@ -281,11 +281,13 @@ def test_html_in_the_comment_of_a_custom_list_is_shown_as_text(custom_list: str,
         clists = {"ipsuppression": data} if custom_list == "suppression" else {"ipwhitelist4": {"Permit": data, "options": ["Permit"]}}
         return alerts_row({"denydir/Feed_v4": [entry]}, entry=entry, feed="Feed_v4", clists=clists)
 
-    comment = '# R&D &lt; "><img src=x onerror=alert(6759)>'
+    comment = '# R&D "><img src=x onerror=alert(6759)>'
     page = row(comment)
 
     assert f"[ {address} {comment} ]" in (page.icons["DNSBLWT"]["title"] or "")
     assert page.elements == row("# note").elements
+    # A comment that was entered on Alerts is stored escaped.
+    assert f'[ {address} # R&D "lab" ]' in (row("# R&amp;D &quot;lab&quot;").icons["DNSBLWT"]["title"] or "")
 
 
 @pytest.mark.parametrize("mode", ["non_unified", "Unified"])
