@@ -119,9 +119,8 @@ func TestWhomPfbDNSBypassesIsExempt(t *testing.T) {
 			t.Fatalf("addbypass: %v %v %q %v", applied, live, text, err)
 		}
 	}
-	bypass(true)
-	exempt("a bypass", "192.0.2.77/32", "198.51.100.0/24")
 	bypass(true, "1")
+	exempt("a timed bypass", "192.0.2.77/32", "198.51.100.0/24")
 	exempt("and its end", "198.51.100.0/24")
 
 	r.layers = nil // without a policy, only the bypass has the worker look again
@@ -133,6 +132,9 @@ func TestWhomPfbDNSBypassesIsExempt(t *testing.T) {
 	r.settled()
 	if want := []netip.Prefix{netip.MustParsePrefix("192.0.2.77/32")}; !slices.Equal(r.h.bypass.List, want) {
 		t.Fatalf("once pfB-DNS has stopped, %v is bypassed; want %v", r.h.bypass.List, want)
+	}
+	if applied, live, text, err := r.h.gateway.Control("removebypass", "192.0.2.77"); !applied || live || err != nil {
+		t.Fatalf("removebypass: %v %v %q %v", applied, live, text, err)
 	}
 	bypass(false, "1")
 	at(18*time.Hour - 1500*time.Millisecond)
