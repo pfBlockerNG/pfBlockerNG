@@ -70,7 +70,7 @@ func (d *Database) ASN(ip string) (string, error) {
 			label = " ASN"
 		}
 		value := strings.Map(func(r rune) rune {
-			if strings.ContainsRune("|:｜：", r) {
+			if strings.ContainsRune("|:", r) {
 				return ' '
 			}
 			if strings.ContainsRune(`"{},`, r) {
