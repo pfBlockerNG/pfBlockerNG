@@ -473,8 +473,9 @@ its subdomains.” A public suffix itself (like `com` or `co.uk`) is never
 wildcarded that way.
 
 **TLD Exclusion List** takes names *out* of that wildcard process (it is not
-a whitelist). **TLD Blacklist** still blocks whole suffixes (for example
-`xyz`).
+a whitelist). It also keeps an Adblock rule for a listed domain, such as
+`||example.com^`, from blocking the subdomains, with Wildcard Blocking on or
+off. **TLD Blacklist** still blocks whole suffixes (for example `xyz`).
 
 - [ ] If you already used wildcard/TLD in v3, confirm the same names still
       block after a DNSBL update

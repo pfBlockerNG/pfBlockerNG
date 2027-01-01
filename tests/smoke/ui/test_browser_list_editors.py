@@ -126,7 +126,6 @@ def _prep_whitelist(page: Page) -> None:
 
 
 def _prep_tld_exclusion(page: Page) -> None:
-    _gate(page, "tld_wildcard")
     _expand(page, "TLD_Exclusion")
 
 
