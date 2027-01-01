@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
 )
@@ -29,7 +31,7 @@ func TestATemporaryUnlockLiftsTheBlockOfTheFeedsAlone(t *testing.T) {
 	eng, _, _ := spoaOver(t, db, &csBackend{values: spoaWith("")})
 	holes := newIPHoles(store, filepath.Join(t.TempDir(), "ip-unlocks.pending"), t.Logf)
 	eng.sets = store
-	eng.holes.Store(holes)
+	eng.holes = holes
 	eng.Reload()
 	blocks := func(when, first string) {
 		t.Helper()
@@ -48,6 +50,14 @@ func TestATemporaryUnlockLiftsTheBlockOfTheFeedsAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	blocks("unlocked", "")
+	if got := spoaBlock(t, eng, "198.51.100.7", "pfB_Bad_v4"); got != "" {
+		t.Errorf("198.51.100.7, asked for one alias, is blocked by %q, want it let in", got)
+	}
+	eng.crowdSec = func(context.Context, netip.Addr, spoa.Message, bool) ([]spoa.Action, bool) { return nil, true }
+	if _, blocked, _ := eng.Handle(context.Background(), []spoa.Message{{Name: "pfb-check", Args: []spoa.KV{{Key: "src-ip", Value: spoa.IPValue(netip.MustParseAddr("198.51.100.7"))}}}}); !blocked {
+		t.Error("an unlocked address that CrowdSec bans is let in")
+	}
+	eng.crowdSec = nil
 	if got := spoaBlock(t, eng, "198.51.100.8", "pfB_Worse_v4"); got != "" {
 		t.Errorf("198.51.100.8 is blocked by %q, whose feed alone holds it, want it let in", got)
 	}
@@ -70,7 +80,7 @@ func TestAnUnlockLiftsNothingWhereTheSetsCannotBeRead(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "index.json"), "{")
 	eng, _, _ := spoaOver(t, db, &csBackend{values: spoaWith("")})
 	eng.sets = store
-	eng.holes.Store(holes)
+	eng.holes = holes
 	eng.Reload()
 	if got := spoaBlock(t, eng, "198.51.100.8", ""); got != "pfB_Bad_v4" {
 		t.Errorf("198.51.100.8 is blocked by %q, want pfB_Bad_v4", got)
@@ -130,7 +140,7 @@ func TestHAProxyFollowsAnUnlockAndALock(t *testing.T) {
 	h, _ := newHoles(t, store, nil, &fakeTables{}, t.TempDir())
 	eng, _, _ := spoaOver(t, db, &csBackend{values: spoaWith("")})
 	eng.sets = store
-	eng.holes.Store(h)
+	eng.holes = h
 	eng.Reload()
 	stop, stopped := make(chan struct{}), make(chan struct{})
 	go func() { // for the race detector
@@ -169,4 +179,34 @@ func TestHAProxyFollowsAnUnlockAndALock(t *testing.T) {
 			}
 		}
 	}
+}
+
+// GIVEN two unlocked addresses WHEN one is locked, the other unlocked for longer and a third unlocked, and Core cannot store it THEN HAProxy is told of the
+// lock alone: the firewall has the first address back in its tables, and was not asked for the third (#6786).
+func TestAChangeOfTheUnlocksThatIsNotStoredOnlyBlocks(t *testing.T) {
+	now := time.Unix(time.Now().Unix(), 0)
+	clock := useWallClock(t, now)
+	dir := filepath.Join(t.TempDir(), "sets")
+	holes := newIPHoles(resources.Open(dir), filepath.Join(t.TempDir(), "ip-unlocks.pending"), t.Logf)
+	if err := holes.hold([]update.IPHole{hole("192.0.2.1", "pfB_Abuse_v4", now.Add(time.Hour)), hole("192.0.2.2", "pfB_Abuse_v4", now.Add(time.Hour))}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, dir, "no folder")
+	if err := holes.hold([]update.IPHole{hole("192.0.2.2", "pfB_Abuse_v4", now.Add(3*time.Hour)), hole("192.0.2.3", "pfB_Abuse_v4", now.Add(time.Hour))}); err == nil {
+		t.Fatal("hold = nil, want the error of the store")
+	}
+	wantUnlocked := func(when string, want map[string]bool) {
+		t.Helper()
+		for address, unlocked := range want {
+			if got := holes.unlocked(netip.MustParseAddr(address)); got != unlocked {
+				t.Errorf("%s: %s unlocked = %t, want %t", when, address, got, unlocked)
+			}
+		}
+	}
+	wantUnlocked("not stored", map[string]bool{"192.0.2.1": false, "192.0.2.2": true, "192.0.2.3": false})
+	clock.set(now.Add(2 * time.Hour))
+	wantUnlocked("after the stored end", map[string]bool{"192.0.2.2": false})
 }

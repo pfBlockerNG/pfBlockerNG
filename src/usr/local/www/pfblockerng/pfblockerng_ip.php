@@ -711,9 +711,8 @@ $section->addInput(new Form_Input(
 	'text',
 	$pconfig['spoa_aliases'] ?? '',
 	['placeholder' => pfb_text('ip.spoa_aliases.placeholder')]
-))->setHelp(pfb_text_html('ip.spoa_aliases.help')
-	. '<div class="infoblock"><p>' . pfb_text_html('ip.spoa_aliases.help.limits') . '</p>'
-	. '<p>' . pfb_text_html('ip.spoa_aliases.help.argument') . '</p></div>');
+))->setHelp(pfb_text_html('ip.spoa_aliases.help') . ' ' . pfb_text_html('ip.spoa_aliases.help.limits')
+	. '<div class="infoblock">' . pfb_text_html('ip.spoa_aliases.help.argument') . '</div>');
 
 // #4777: the saved address, never a refused submission the form shows again
 $coreListen = (string) PfbConfig::read('ip/spoa_listen');

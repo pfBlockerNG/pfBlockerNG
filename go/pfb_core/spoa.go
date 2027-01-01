@@ -51,7 +51,7 @@ type spoaEngine struct {
 	store    *settings.Store                                                                                 // nil: the lists stay off
 	crowdSec func(ctx context.Context, ip netip.Addr, msg spoa.Message, listsBan bool) ([]spoa.Action, bool) // nil: no CrowdSec
 	sets     *resources.Store                                                                                // the sets of the last Update; nil: no unlock lifts a list
-	holes    atomic.Pointer[ipHoles]                                                                         // the temporary IP unlocks; nil: none yet
+	holes    *ipHoles                                                                                        // the temporary IP unlocks; nil: there are none
 	logf     func(string, ...any)
 
 	reloadMu sync.Mutex
@@ -359,7 +359,7 @@ func (e *spoaEngine) lookup(snap *spoaSnapshot, ip netip.Addr, aliasOverride str
 		tree = snap.byAlias[aliasOverride]
 	}
 	m, ok := tree.Lookup(ip)
-	if holes := e.holes.Load(); ok && holes != nil && holes.unlocked(ip) {
+	if ok && e.holes != nil && e.holes.unlocked(ip) {
 		m, ok = snap.keptMatch(ip, aliasOverride)
 	}
 	if ok {

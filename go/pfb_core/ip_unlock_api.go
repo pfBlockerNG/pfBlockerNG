@@ -124,7 +124,7 @@ type ipHoles struct {
 	logf       func(string, ...any)
 	after      func(time.Duration) <-chan time.Time
 	answerWait time.Duration
-	live       atomic.Pointer[[]update.IPHole] // the unlocks the store holds, for each request of HAProxy from a listed client
+	live       atomic.Pointer[map[netip.Addr]int64] // when the last unlock of an address ends: what each request of HAProxy from a listed client asks
 
 	mu   sync.Mutex // the pending file, seq, next and unpunched
 	seq  int        // the Sets kept so far: a try drops the pending file only when no Set came after it read it
@@ -152,26 +152,40 @@ func newIPHoles(store *resources.Store, pending string, logf func(string, ...any
 	if err != nil {
 		logf("the temporary IP unlocks cannot be read: HAProxy is told of none: %v", err)
 	}
-	h.live.Store(&held)
+	live := lastEnds(held)
+	h.live.Store(&live)
 	return h
 }
 
-// hold stores held as the unlocks Core holds.
+// hold stores held as the unlocks Core holds. When it cannot, HAProxy is told of what ended all the same, and of nothing that is new: a Lock has put its
+// address back by now, and no table is open for a new unlock.
 func (h *ipHoles) hold(held []update.IPHole) error {
 	err := update.SetIPHoles(h.store, held)
-	if err == nil {
-		held = slices.Clone(held)
-		h.live.Store(&held)
+	live := lastEnds(held)
+	if err != nil {
+		before := *h.live.Load()
+		for a, end := range live {
+			live[a] = min(end, before[a])
+		}
 	}
+	h.live.Store(&live)
 	return err
 }
 
 // unlocked is whether an unlock that has not ended has ip. It reads no file.
 func (h *ipHoles) unlocked(ip netip.Addr) bool {
-	return slices.ContainsFunc(update.LiveIPHoles(*h.live.Load(), clockNow()), func(o update.IPHole) bool {
-		a, err := netip.ParseAddr(o.Address)
-		return err == nil && a == ip.Unmap()
-	})
+	return (*h.live.Load())[ip.Unmap()] > clockNow().Unix()
+}
+
+// lastEnds is when the last unlock of each address in held ends, in Unix seconds.
+func lastEnds(held []update.IPHole) map[netip.Addr]int64 {
+	ends := map[netip.Addr]int64{}
+	for _, o := range held {
+		if a, err := netip.ParseAddr(o.Address); err == nil {
+			ends[a] = max(ends[a], o.Expires)
+		}
+	}
+	return ends
 }
 
 // start runs the worker until ctx ends or close, and has it carry out a Set a stopped Core kept, and check the unlocks after an

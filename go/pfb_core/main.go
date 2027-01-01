@@ -574,6 +574,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	// The CrowdSec bouncer: it runs whenever the settings ask for it (#4303 slice C), and the last one answers the SPOA listener
 	var bouncerHost *crowdSecHost // it and spoaEng: nil in DNS-only mode
 	var spoaEng *spoaEngine
+	var holes *ipHoles // nil without --resource-dir, and in DNS-only mode
 	if !*dnsOnly {
 		bouncerLog := func(level slog.Leveler) slog.Handler { return syslogport.CrowdSec(level, stderr) }
 		bouncerCtx, endBouncer := context.WithCancel(ctx)
@@ -584,7 +585,10 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		// binds, or without --jobs-fd on Core's own (#5093)
 		spoaEng = newSPOAEngine(ctx, dbDir, store, logger.Printf)
 		spoaEng.crowdSec = bouncerHost.checkSPOA
-		spoaEng.sets = resourceStore
+		if resourceStore != nil {
+			holes = newIPHoles(resourceStore, filepath.Join(*stateDir, "ip-unlocks.pending"), logger.Printf)
+			spoaEng.sets, spoaEng.holes = resourceStore, holes
+		}
 		spoaEng.Reload()
 		defer spoaEng.close()
 		if *jobsFD < 0 {
@@ -665,10 +669,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	if host != nil {
 		wake = host.platformChanged
 	}
-	var holes *ipHoles // nil without --resource-dir
-	if resourceStore != nil && !*dnsOnly {
-		holes = newIPHoles(resourceStore, filepath.Join(*stateDir, "ip-unlocks.pending"), logger.Printf)
-		spoaEng.holes.Store(holes)
+	if holes != nil {
 		onUpdateDone = append(onUpdateDone, holes.updated) // a queued Set is tried once an Update ends, and the unlocks are checked
 	}
 	sched, gate := newUpdates(updateCmd, maintenanceCmd, *zoneinfo, *stateDir, loop, store, lanes, logger.Printf, wake, onUpdateDone...) // nil without --update-cmd
