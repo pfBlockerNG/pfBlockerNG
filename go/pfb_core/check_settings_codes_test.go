@@ -107,7 +107,7 @@ func TestCheckSettingsAnswersACodeWithEachRefusal(t *testing.T) {
 		{"", ipv4Feed(`"url":"https://a.example/l","bindAddressV6":"x"`), feed + "bindAddressV6", "invalid_bind_address_family", "",
 			"must be an IPv6 address or empty"},
 		{`{}`, `{"feeds/ipv4":{"groups":[{"name":"Top"}]}}`, "feeds/ipv4.groups[0].name", "reserved_group_name", `{"name":"Top"}`,
-			`"Top" is reserved: pfBlockerNG builds the alias pfB_Top_v4/_v6 itself`},
+			`"Top" is reserved: pfBlockerNG uses the name pfB_Top for an alias or a rule of its own`},
 		{"", ipv4Feed(`"url":"host::module","credentials":"u:p"`), feed + "credentials", "credentials_need_scheme", "", "need a scheme:// url"},
 		{"", ipv4Feed(`"url":"https://u:hunter2@a.example/l"`), feed + "url", "credentials_in_url", "",
 			"holds credentials: put them in credentials"},

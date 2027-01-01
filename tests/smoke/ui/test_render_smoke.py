@@ -313,6 +313,11 @@ PAGE_TABLE: tuple[Page, ...] = (
     Page(
         "threats_host", "/pfblockerng/pfblockerng_threats.php?host=203.0.113.5", ("Threat Source IP", "Threat Lookups")
     ),
+    Page(
+        "threats_domain_service",
+        "/pfblockerng/pfblockerng_threats.php?domain=_sip._tcp.{domain}",
+        ("Threat Domain", "Source IP"),
+    ),
     Page("threats_port", "/pfblockerng/pfblockerng_threats.php?port=8443", ("Threat Port",)),
     Page("wizard", "/wizard.php?xml=pfblockerng_wizard.xml&stepid=0", ("Do Not Show This Again",)),
     # ADR-12 Update Hooks (pre/post update-command list). Reached as the Update -> Hooks sub-tab;
@@ -4124,6 +4129,7 @@ THREATS_PAGE = "/pfblockerng/pfblockerng_threats.php"
 THREATS_REJECTS: tuple[tuple[str, str, str], ...] = (
     ("invalid_host", "host=not-an-ip", "Invalid IP Address, cannot proceed!"),
     ("invalid_port", "port=99999", "Invalid Port cannot proceed!"),
+    ("invalid_domain", "domain=host%20.example.com", "Invalid Domain name, cannot proceed!"),
     ("no_request", "", "No Requests found, cannot proceed!"),
 )
 # The lookup-page chrome titles ("Threat <title> Lookup") that MUST be absent on a

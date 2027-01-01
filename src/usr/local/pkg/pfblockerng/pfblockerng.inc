@@ -11922,14 +11922,14 @@ function pfb_rule_alias_packets(array $filter_rules, array $pf_rules): array {
 	$crowdsec_trackers = pfb_crowdsec_tracker_ids();
 
 	foreach ($filter_rules as $rule) {
-		if (strpos($rule['descr'], 'pfB_DNSBL_Ping') !== FALSE || strpos($rule['descr'], 'pfB_DNSBL_Permit') !== FALSE) {
+		if (preg_match('/^pfB_DNSBL_(?:Ping|Permit)(?:\s|$)/', $rule['descr']) === 1) {	// not the rule of a group whose name starts alike
 			continue;
 		}
 
 		$tracked_rules[$rule['tracker']] = array('packets' => 0);
 
 		foreach (array('source', 'destination') as $side) {
-			if (isset($rule[$side]['address']) && (stripos($rule[$side]['address'], 'pfb_') !== FALSE
+			if (isset($rule[$side]['address']) && (str_starts_with($rule[$side]['address'], PFB_MANAGED_FILTER_PFX)
 			    || (in_array($rule[$side]['address'], PFB_CROWDSEC_TABLES, TRUE)
 			    && in_array((int) $rule['tracker'], $crowdsec_trackers, TRUE)))) {
 				$alias = $rule[$side]['address'];
@@ -18926,6 +18926,9 @@ function pfb_counters_clear(bool $ip, bool $dnsbl): ?string {
 function pfb_sweep_legacy_tmp(string $tmp = '/tmp', ?int $owner = NULL): void {
 	foreach (array('dnsbl_unlock', 'dnsbl_unlock.data', 'pfb_debug', 'pfb_continent', 'pfb_states') as $name) {
 		@unlink("{$tmp}/{$name}");
+	}
+	foreach (preg_grep('/_(?:\d{4}-\d{2}-\d{2}|[A-Z][a-z]{2}_\d{1,2})\.orig$/D', glob("{$tmp}/Error_*.orig") ?: []) as $copy) {	// of a feed without domains, by its date
+		@unlink($copy);
 	}
 	$dir = "{$tmp}/geoip_cc";
 	$stat = @lstat($dir);

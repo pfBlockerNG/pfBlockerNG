@@ -32,7 +32,7 @@ var (
 	hookCredentialSets    = reason.New("hook_credential_sets", "only a Starlark (.star) hook has credential sets")
 	notAQuarterHour       = reason.New("not_a_quarter_hour", "must be 0, 15, 30 or 45")
 	continentsIncomplete  = reason.New("continents_incomplete", "must hold each of the %d continents once", "count")
-	reservedGroupName     = reason.New("reserved_group_name", "%[1]q is reserved: pfBlockerNG builds the alias pfB_%[1]s_v4/_v6 itself", "name")
+	reservedGroupName     = reason.New("reserved_group_name", "%[1]q is reserved: pfBlockerNG uses the name pfB_%[1]s for an alias or a rule of its own", "name")
 	urlRequired           = reason.New("url_required", "required unless the feed is disabled")
 	localPath             = reason.New("local_path", "a local file is a file:// url")
 	apiKeyPlaceholder     = reason.New("api_key_placeholder", "holds the _API_KEY_ placeholder: add the API key or disable the feed")

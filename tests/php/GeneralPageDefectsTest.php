@@ -14,6 +14,8 @@ use PHPUnit\Framework\TestCase;
  *   - issue #6393: Back in the setup wizard and Apply Filter on Alerts work in every language of pfSense, which posts the
  *     translated label of a button as its value (View on Update: ForcedDownloadHelpTest);
  *   - issue #6398: the GeoIP page selects its own continent tab in every language of the MaxMind data;
+ *   - issue #5765: Threat Lookup opens for a name with an underscore, which a DNS Reply row can have;
+ *   - issue #6500: a button on Update after the wizard starts no second Update;
  *   - issue #6749: the help of Keep Settings on General gives the steps that download all feeds again.
  */
 final class GeneralPageDefectsTest extends TestCase
@@ -53,6 +55,37 @@ final class GeneralPageDefectsTest extends TestCase
 			'a domain' => [['domain' => 'lookup.example.com'], 'Threat Domain Lookup'],
 			'a port' => [['port' => '8443'], 'Threat Port Lookup'],
 		];
+	}
+
+	#[DataProvider('names')]
+	public function testTheDomainLookupOpensForANameOfTheLog(string $domain, bool $opens): void
+	{
+		$this->assertSame($opens ? [] : ['Invalid Domain name, cannot proceed!'], array_column($this->threats(['domain' => $domain])['boxes'], 0));
+	}
+
+	/** @return list<array{string, bool}> */
+	public static function names(): array
+	{
+		return [['_dmarc.example.com', TRUE], ['_sip._tcp.example.com', TRUE], ['my_host.example.com', TRUE], ['_.example.com', TRUE],
+			['host .example.com', FALSE], ['host..example.com', FALSE], ['-host.example.com', FALSE], [str_repeat('a', 64) . '.example.com', FALSE], ['a"<b>.example.com', FALSE]];
+	}
+
+	/** Issue #6500: pfSense posts the form of the page to its address, `?wizard=reload` included. */
+	public function testAButtonAfterTheWizardStartsNoUpdate(): void
+	{
+		$region = pfb_test_page_region(self::WWW . 'pfblockerng_update.php', "\$pconfig = array();\nif (\$_POST) {", '// Validate user-supplied scope');
+		$get = $_GET;
+		try {
+			$_GET = ['wizard' => 'reload'];
+			$_POST = [];
+			$this->assertSame(['run' => '', 'pfb_scope' => 'both', 'pfb_force_parse' => 'on'], pfb_test_page_eval($region, [])['pconfig'], 'the wizard opens the page');
+			$_POST = ['log_view' => 'View'];
+			$scope = pfb_test_page_eval($region, []);
+			$this->assertSame(['log_view' => 'View'], $scope['pconfig']);
+			$this->assertFalse($scope['pfb_wizard']);
+		} finally {
+			$_GET = $get;
+		}
 	}
 
 	/** @param array<string, string> $request */

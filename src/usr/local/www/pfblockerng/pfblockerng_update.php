@@ -77,9 +77,9 @@ if ($_POST) {
 	$pconfig = $_POST;
 }
 
-// Wizard handler: both scopes, forced parse.
+// Wizard handler: both scopes, forced parse. A button of the page posts to the same address and starts none.
 $pfb_wizard = FALSE;
-if (isset($_GET) && isset($_GET['wizard']) && $_GET['wizard'] == 'reload') {
+if (!$_POST && ($_GET['wizard'] ?? '') === 'reload') {
 	$pconfig['run']            = '';
 	$pconfig['pfb_scope']      = 'both';
 	$pconfig['pfb_force_parse'] = 'on';	// reparse cached lists, no re-download
