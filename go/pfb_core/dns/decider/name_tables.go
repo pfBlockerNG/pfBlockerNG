@@ -21,8 +21,8 @@ type nameReader struct {
 	name []byte
 }
 
-// pieces is what was written to it, in pieces of 1 MiB. A buffer that grows copies all it has at once, tens of MiB, and the garbage
-// collector stops every query until such a copy ends.
+// pieces is what was written to it, in pieces of 1 MiB. A bytes.Buffer doubles instead, which with 10 million names takes the peak of a
+// load from 410 to 548 MiB, and copies tens of MiB at once, which holds queries up.
 type pieces [][]byte
 
 func (p *pieces) Write(b []byte) (int, error) {
