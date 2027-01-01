@@ -182,7 +182,7 @@ func TestACLMissingIncludeIsPickedUpWhenItAppears(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "late.conf"), []byte("access-control: 10.0.0.0/8 deny\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if !a.Refresh() {
+	if !settle(a) {
 		t.Error("Refresh() after the missing include appeared: got changed=false, want true")
 	}
 	checkLookup(t, a, "10.1.1.1", ACLDrop)
@@ -279,7 +279,7 @@ func TestACLUnreadableIncludeKeepsLastGoodRulesUntilTheModeReturns(t *testing.T)
 		t.Fatalf("test premise: chmod 0644 must change mode only; unreadable mode %v mtime %v size %d, restored mode %v mtime %v size %d",
 			after.Mode(), after.ModTime(), after.Size(), restored.Mode(), restored.ModTime(), restored.Size())
 	}
-	if !a.Refresh() {
+	if !settle(a) {
 		t.Error("Refresh() after chmod 0644 and no other edit: got changed=false, want true")
 	}
 	if got := strings.Count(log.joined(), "acl: loaded "); got != 2 {
@@ -436,7 +436,7 @@ func TestACLRefreshWatchesEveryIncludedFileAndGlob(t *testing.T) {
 	}
 
 	rewriteFile(t, filepath.Join(dir, "access_lists.conf"), "access-control: 10.1.0.0/16 refuse\n")
-	if !a.Refresh() {
+	if !settle(a) {
 		t.Error("Refresh() after an included file changed: got changed=false, want true")
 	}
 	checkLookup(t, a, "10.1.0.1", ACLRefuse)
@@ -444,13 +444,13 @@ func TestACLRefreshWatchesEveryIncludedFileAndGlob(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "acl.d", "b.conf"), []byte("access-control: 10.3.0.0/16 deny\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if !a.Refresh() {
+	if !settle(a) {
 		t.Error("Refresh() after a file appeared that the glob matches: got changed=false, want true")
 	}
 	checkLookup(t, a, "10.3.0.1", ACLDrop)
 
 	rewriteFile(t, filepath.Join(dir, "acl.d", "a.conf"), "access-control: 10.2.0.0/16 refuse\n")
-	if !a.Refresh() {
+	if !settle(a) {
 		t.Error("Refresh() after a glob match changed: got changed=false, want true")
 	}
 	checkLookup(t, a, "10.2.0.1", ACLRefuse)
@@ -458,13 +458,13 @@ func TestACLRefreshWatchesEveryIncludedFileAndGlob(t *testing.T) {
 	if err := os.Remove(filepath.Join(dir, "acl.d", "b.conf")); err != nil {
 		t.Fatal(err)
 	}
-	if !a.Refresh() {
+	if !settle(a) {
 		t.Error("Refresh() after a glob match was removed: got changed=false, want true")
 	}
 	checkLookup(t, a, "10.3.0.1", ACLRefuse)
 
 	rewriteFile(t, filepath.Join(dir, "unbound.conf"), "include: "+filepath.Join(dir, "access_lists.conf")+"\n")
-	if !a.Refresh() {
+	if !settle(a) {
 		t.Error("Refresh() after unbound.conf stopped including the glob: got changed=false, want true")
 	}
 	checkAll(t, a, map[string]ACLAction{"10.1.0.1": ACLRefuse, "10.2.0.1": ACLRefuse})
@@ -584,4 +584,32 @@ func TestACLWideIncludeDAGHitsTheFileCap(t *testing.T) {
 			t.Errorf("want %q in the log; log:\n%s", want, log.joined())
 		}
 	})
+}
+
+// Unbound reads a row's words across lines. The walker reads one line, so a row whose netblock or action is not on it
+// fails the load with a logged reason, rather than a client Unbound answers being refused for a row that was skipped.
+func TestACLRowContinuedOnTheNextLineFailsTheLoad(t *testing.T) {
+	for _, row := range []string{
+		"access-control:\n10.0.0.0/8 allow\n",
+		"access-control: # note\n10.0.0.0/8 allow\n",
+		"access-control:\r\n10.0.0.0/8 allow\r\n",
+		"access-control: 10.0.0.0/8\nallow\n",
+		"access-control:10.0.0.0/8\nallow\n",
+		"access-control-view:\n10.0.0.0/8 lan\n",
+		"access-control: 10.0.0.0/8\u00a0allow\n", // only a space or a tab splits words, so this is one
+	} {
+		t.Run(strings.ReplaceAll(row, "\n", " "), func(t *testing.T) {
+			a, dir, log := newACLTree(t, map[string]string{"unbound.conf": row})
+			checkAll(t, a, map[string]ACLAction{"10.1.1.1": ACLForward, "192.0.2.1": ACLForward})
+			if got := strings.Count(log.joined(), "no good walk yet"); got != 1 || !strings.Contains(log.joined(), "access-control") {
+				t.Errorf("want one failed load that names access-control, got %d; log:\n%s", got, log.joined())
+			}
+			conf := filepath.Join(dir, "unbound.conf")
+			rewriteFile(t, conf, aclText("10.0.0.0/8 deny"))
+			settle(a)
+			rewriteFile(t, conf, row)
+			settle(a)
+			checkAll(t, a, map[string]ACLAction{"10.1.1.1": ACLDrop, "192.0.2.1": ACLRefuse}) // the last good rules
+		})
+	}
 }

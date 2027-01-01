@@ -39,3 +39,14 @@ func (x *ACL) Refresh() bool {
 }
 
 func (x *ACL) Lookup(client netip.Addr) ACLAction { return x.a.Lookup(client) }
+
+// settle refreshes until nothing changes any more, as the Outpost does once a second, and reports whether anything did.
+func settle(x *ACL) (changed bool) {
+	for x.Refresh() {
+		if changed {
+			return true // what is not stable never settles
+		}
+		changed = true
+	}
+	return changed
+}

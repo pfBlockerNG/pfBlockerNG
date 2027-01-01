@@ -111,6 +111,9 @@ func TestAConfigThatIsAPipeFailsTheWalkAtOnceUntilItIsAFile(t *testing.T) {
 	if err := os.WriteFile(conf, []byte(denyTen), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if !w.Refresh() || w.Section().State != platform.Failed {
+		t.Fatalf("before the new file settles: %+v, want the failed section", w.Section())
+	}
 	if !w.Refresh() || ten(w) != platform.Deny {
 		t.Errorf("a file in its place: %+v, want its row", w.Section())
 	}

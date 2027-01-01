@@ -125,7 +125,7 @@ func (p *platformSource) run(ctx context.Context) {
 		case <-leases.C:
 			changed = p.readLeases(ctx)
 		case <-acl.C:
-			if walker == nil || !walker.Refresh() {
+			if walker == nil || !walker.Refresh() || walker.Settling() {
 				continue // an untold Core is told again on the facts and lease clocks, not each second
 			}
 			if changed = p.setACLs(walker); !changed && p.resolverOff() {

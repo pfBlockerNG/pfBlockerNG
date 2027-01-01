@@ -16,14 +16,33 @@ var aclActions = map[string]platform.ACLAction{
 	"deny_non_local": platform.Allow, "refuse_non_local": platform.Allow,
 }
 
-// aclWords splits a row after its comment: Unbound's lexer splits on space and tab only. Only the part before the
-// comment must be UTF-8; the comment is Unbound's to skip.
-func aclWords(line string) ([]string, bool) {
-	line, _, _ = strings.Cut(line, "#")
-	if !utf8.ValidString(line) {
+// aclWords splits a row as Unbound's lexer does: a word ends at a space, tab, CR or quote; a quoted word, kept with its
+// quotes, ends at its closing quote (`"10.0.0.0/8"deny` is two words); a comment starts only where a word would, so a `#`
+// inside a word is part of it. ok is false on an unterminated quote, which Unbound refuses, or on non-UTF-8 before the
+// comment; the comment is Unbound's to skip.
+func aclWords(line string) (words []string, ok bool) {
+	rest := line
+	for rest != "" && rest[0] != '#' {
+		n := strings.IndexAny(rest, " \t\r\"'")
+		switch {
+		case n < 0:
+			n = len(rest)
+		case n == 0 && (rest[0] == '"' || rest[0] == '\''):
+			end := strings.IndexByte(rest[1:], rest[0])
+			if end < 0 {
+				return nil, false
+			}
+			n = end + 2
+		case n == 0:
+			rest = rest[1:]
+			continue
+		}
+		words, rest = append(words, rest[:n]), rest[n:]
+	}
+	if !utf8.ValidString(line[:len(line)-len(rest)]) {
 		return nil, false
 	}
-	return strings.FieldsFunc(line, func(r rune) bool { return r == ' ' || r == '\t' || r == '\r' }), true
+	return words, true
 }
 
 // unquote strips one pair of matching quotes: Unbound's lexer takes a double- or single-quoted word wherever a word goes.
@@ -61,6 +80,26 @@ func ruleHead(words []string) (key, netblock string, tail []string, ok bool) {
 	return key, words[1], words[2:], true
 }
 
+// rowContinues reports whether an ACL row is missing words Unbound would read from the next line.
+func rowContinues(line string) bool {
+	words, ok := aclWords(line)
+	if !ok || len(words) == 0 {
+		return false
+	}
+	key, glued, found := strings.Cut(words[0], ":")
+	if !found || !aclKeys[key] {
+		return false
+	}
+	values, required := len(words)-1, 1
+	if glued != "" {
+		values++
+	}
+	if key == "access-control" {
+		required = 2
+	}
+	return values < required
+}
+
 // parseACLLine accepts `access-control: <netblock> <action>`; a netblock glued to the keyword counts too, as Unbound 1.26.1 reads it.
 func parseACLLine(line string) (netip.Prefix, platform.ACLAction, bool) {
 	words, ok := aclWords(line)
@@ -92,17 +131,45 @@ func parseImplicitRow(line string) (netip.Prefix, bool) {
 	return parseNetblock(unquote(netblock))
 }
 
-// parseNetblock masks host bits and turns a bare address into a host prefix; zones are rejected.
+// parseNetblock masks host bits and turns a bare address into a host prefix; zones are rejected. The length is read as
+// Unbound's netblockstrtoaddr() reads it.
 func parseNetblock(s string) (netip.Prefix, bool) {
-	if strings.Contains(s, "/") {
-		p, err := netip.ParsePrefix(s)
-		return p.Masked(), err == nil
+	if addr, length, found := strings.Cut(s, "/"); found {
+		a, err := netip.ParseAddr(addr)
+		if err != nil || a.Zone() != "" {
+			return netip.Prefix{}, false
+		}
+		bits, ok := atoiLength(length, a.BitLen())
+		if !ok {
+			return netip.Prefix{}, false
+		}
+		return netip.PrefixFrom(a, bits).Masked(), true
 	}
 	a, err := netip.ParseAddr(s)
 	if err != nil || a.Zone() != "" {
 		return netip.Prefix{}, false
 	}
 	return netip.PrefixFrom(a, a.BitLen()), true
+}
+
+// atoiLength reads a prefix length with atoi(3)'s rules (leading blanks, one sign, digits up to the first non-digit:
+// `/08`, `/+8` and `/8x` are 8) and Unbound's checks after it: none over max, none negative, and zero written `0`.
+func atoiLength(s string, max int) (int, bool) {
+	digits := strings.TrimLeft(s, " \t\n\v\f\r")
+	negative := strings.HasPrefix(digits, "-")
+	if negative || strings.HasPrefix(digits, "+") {
+		digits = digits[1:]
+	}
+	n := 0
+	for i := 0; i < len(digits) && digits[i] >= '0' && digits[i] <= '9'; i++ {
+		if n = n*10 + int(digits[i]-'0'); n > max {
+			return 0, false
+		}
+	}
+	if (negative && n > 0) || (n == 0 && s != "0") {
+		return 0, false
+	}
+	return n, true
 }
 
 // sameFile reports whether b is still the file (inode, mtime, size, mode) a was.
