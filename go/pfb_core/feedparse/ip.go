@@ -82,12 +82,21 @@ func parseIPLine(rawLine string, cfg IPConfig) ipParsed {
 
 	parseError := false
 	if v4 && auto {
-		if m := iblockRe.FindStringSubmatch(line); m != nil {
-			line = m[1]
-		}
 		line, _, _ = strings.Cut(line, " ")
 		line, _, _ = strings.Cut(line, "#")
 		line = phpTrim(line)
+		columnEnd := strcspnLen(line, "\t,;|\"'")
+		firstColumn := line[:columnEnd]
+		if strings.Contains(firstColumn, "/") && strings.Contains(line[columnEnd:], "/") &&
+			ipv4Re(firstColumn, 0, func(end int) bool { return end == len(firstColumn) }) {
+			// A network before a slash-bearing column goes to the pattern parser without the later ranges.
+			parseError = true
+			if strings.Contains(rawLine, "-") {
+				rawLine = withoutIPv4Ranges(rawLine)
+			}
+		} else if m := iblockRe.FindStringSubmatch(res.line); m != nil {
+			line = m[1]
+		}
 	}
 
 	if v4 {
@@ -173,17 +182,6 @@ func parseIPLine(rawLine string, cfg IPConfig) ipParsed {
 	}
 
 	if v4 && auto {
-		// Read columns with a slash in both the first and a later column through the pattern parser.
-		columnEnd := strcspnLen(line, "\t,;|\"'")
-		firstColumn := line[:columnEnd]
-		if strings.Contains(firstColumn, "/") && strings.Contains(line[columnEnd:], "/") {
-			parseError = true
-			if strings.Contains(rawLine, "-") && ipv4Re(firstColumn, 0, func(end int) bool { return end == len(firstColumn) }) {
-				// The first network takes precedence over ranges in later columns or comments.
-				rawLine = withoutIPv4Ranges(rawLine)
-			}
-		}
-
 		if !parseError && strings.IndexByte(line, '-') >= 0 {
 			m := strings.Split(line, "-")
 			if len(m) == 2 && validateIPv4(m[0]) && validateIPv4(m[1]) {
@@ -588,9 +586,16 @@ func ipv4RangeMatch(s string) (a, b string, ok bool) {
 }
 
 func withoutIPv4Ranges(s string) string {
+	spaces := func(s string, i int, next func(int) bool) bool {
+		for i < len(s) && s[i] == ' ' {
+			i++
+		}
+		return next(i)
+	}
+	withSpaces := seq(quadV4, spaces, lit('-'), spaces, quadV4, notAhead(wordDot))
 	var out strings.Builder
 	last := 0
-	scanAll(rangeRe, wordDot, s, func(start, end int) bool {
+	scanAll(withSpaces, wordDot, s, func(start, end int) bool {
 		out.WriteString(s[last:start])
 		out.WriteByte(' ')
 		last = end
