@@ -474,8 +474,8 @@ final class AlertsAsnCsvTest extends TestCase
 	/**
 	 * The ASN filter (Alerts page "Filter" fields, keyed on the ASN column
 	 * position) continues to match against the new plain ASN token -- no
-	 * change needed to pfb_match_filter_field(), which already strips a
-	 * leading 'AS' from the query and regex-matches the raw field value.
+	 * change needed to pfb_match_filter_field(), which takes 'AS' out
+	 * of the query and of the field value before it compares them.
 	 */
 	public function testAsnFilterMatchesNewPlainAsnField(): void
 	{

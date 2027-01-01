@@ -151,6 +151,7 @@ $filterfieldsarray[2]	= array();
 foreach (array(81,82,83,84,85,86,87,88,89,90,91,92) as $field_2) {
 	$filterfieldsarray[2][$field_2] = '';
 }
+$filterfieldsempty	= $filterfieldsarray;
 
 // Core's log of the view, set by the view handler below and read through Core in the stats section much later
 $alert_log = '';
@@ -658,8 +659,6 @@ if (isset($_POST) && !empty($_POST)) {
 	// Filter Alerts based on user defined 'filter settings'
 	// pfSense posts the translated label of the button, so its presence says that it was pressed
 	if (isset($_POST['filterlogentries_submit']) && !empty($filter_type)) {
-
-		$pfb['filterlogentries'] = TRUE;
 
 		$f_arr = array();
 		foreach ($filter_type as $ftype => $value) {
@@ -2017,7 +2016,10 @@ function pfb_match_filter_field($flent, $fields) {
 	foreach ($fields ?? array() as $key => $field) {
 		$value = $key == 18 ? str_ireplace('AS', '', (string) $flent[$key]) : $flent[$key];
 		$found = @preg_match(pfb_alerts_filter_regex($key, $field), $value);
-		if ($found !== FALSE && (bool) $found === str_starts_with($field, '!')) {
+		if ($found === FALSE && preg_last_error() === PREG_INTERNAL_ERROR) {
+			continue;	// it does not compile; one that only runs into a limit of PCRE does not match
+		}
+		if ((bool) $found === str_starts_with($field, '!')) {
 			return FALSE;
 		}
 	}
@@ -2360,6 +2362,7 @@ function convert_dnsbl_log($mode, $fields) {
 
 	// SRC IP Address and Hostname
 	$hostname = array_key_exists($fields[3], $local_hosts) ? $local_hosts[$fields[3]] : '';
+	$logged = array(17 => $hostname);	// what the filter compares, where the cell is shortened or has markup
 	if (!empty($hostname)) {
 		$h_title		= '';
 		if (mb_strlen($hostname, 'UTF-8') >= 25) {
@@ -2380,6 +2383,7 @@ function convert_dnsbl_log($mode, $fields) {
 	if (strpos($f2, 'xn--') !== FALSE) {
 		$f2 = "{$f2} [" . idn_to_utf8($f2) . "]";
 	}
+	$logged[8] = $f2;
 	if (mb_strlen($f2, 'UTF-8') >= ($mode != 'Unified' ? 60 : 40)) {
 		$f2 = pfb_hsc(pfb_truncate($f2, ($mode != 'Unified' ? 59 : 39))) . "<small>...</small>";
 	} else {
@@ -2391,6 +2395,7 @@ function convert_dnsbl_log($mode, $fields) {
 		if (strpos($f7, 'xn--') !== FALSE) {
 			$f7		= "{$f7} [" . idn_to_utf8($f7) . "]";
 		}
+		$logged[8] .= " {$f7}";
 		if (mb_strlen($f7, 'UTF-8') >= ($mode != 'Unified' ? 52 : 32)) {
 			$f7		= pfb_hsc(pfb_truncate($f7, ($mode != 'Unified' ? 51 : 31))) . "<small>...</small>";
 		} else {
@@ -2438,6 +2443,7 @@ function convert_dnsbl_log($mode, $fields) {
 		}
 	}
 
+	$logged[19] = $fields[0] . (empty($fields[4]) ? '' : " | {$fields[4]}") . htmlspecialchars_decode($qtype_sfx);
 	if (!empty($fields[4])) {
 		if (mb_strlen($fields[4], 'UTF-8') >= 25) {
 			$f4 = pfb_hsc(pfb_truncate($fields[4], 24)) . "<small>...</small>";
@@ -2464,7 +2470,7 @@ function convert_dnsbl_log($mode, $fields) {
 		if (empty($filterfieldsarray[1])) {
 			return TRUE;
 		}
-		if (!pfb_match_filter_field(array_map('htmlspecialchars_decode', $pfbalertdnsbl), $filterfieldsarray[1])) {	// its cells are HTML
+		if (!pfb_match_filter_field($logged + array_map('htmlspecialchars_decode', $pfbalertdnsbl), $filterfieldsarray[1])) {	// its cells are HTML
 			return FALSE;
 		}
 		if ($dnsblfilterlimitentries != 0 && $counter[$mode == 'Unified' && !$pfb['filterlogentries'] ? 'Unified' : 'DNSBL'] >= $dnsblfilterlimitentries) {
@@ -3767,6 +3773,7 @@ if (!$alert_summary) {
 	if ($pfb['filterlogentries']) {
 		$filterstatus = SEC_OPEN;
 	}
+	$filterform = array_replace_recursive($filterfieldsempty, $filterfieldsarray);	// the empty fields are not in the lists
 	$section = new Form_Section(pfb_text('reports.filter.title'), 'alertfilter', COLLAPSIBLE|$filterstatus);
 	$form->add($section);
 }
@@ -3778,28 +3785,28 @@ if (!$alert_summary && $alert_filters !== 'reply') {
 		'filterlogentries_ipdate',
 		pfb_text('reports.filter.ip.date'),
 		'text',
-		$filterfieldsarray[0][99]
+		$filterform[0][99]
 	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.date')]));
 
 	$group->add(new Form_Input(
 		'filterlogentries_ipint',
 		pfb_text('reports.filter.ip.interface'),
 		'text',
-		$filterfieldsarray[0][2]
+		$filterform[0][2]
 	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.interface')]));
 
 	$group->add(new Form_Input(
 		'filterlogentries_iprule',
 		pfb_text('reports.filter.ip.rule_number_only'),
 		'text',
-		$filterfieldsarray[0][0]
+		$filterform[0][0]
 	))->setAttribute('title', pfb_text('reports.filter.enter_only', ['name' => pfb_text('reports.filter.name.rule_number')]));
 
 	$group->add(new Form_Input(
 		'filterlogentries_ipproto',
 		pfb_text('reports.filter.ip.protocol'),
 		'text',
-		$filterfieldsarray[0][6]
+		$filterform[0][6]
 	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.protocol')]));
 	$section->add($group);
 
@@ -3808,21 +3815,21 @@ if (!$alert_summary && $alert_filters !== 'reply') {
 		'filterlogentries_ipsrcip',
 		pfb_text('reports.filter.ip.source_address'),
 		'text',
-		$filterfieldsarray[0][7]
+		$filterform[0][7]
 	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.source_ip_address')]));
 
 	$group->add(new Form_Input(
 		'filterlogentries_ipsrchostname',
 		pfb_text('reports.filter.ip.source_hostname'),
 		'text',
-		$filterfieldsarray[0][17]
+		$filterform[0][17]
 	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.source_hostname')]));
 
 	$group->add(new Form_Input(
 		'filterlogentries_ipsrcport',
 		pfb_text('reports.filter.ip.source_port'),
 		'text',
-		$filterfieldsarray[0][9]
+		$filterform[0][9]
 	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.source_port')]));
 	$section->add($group);
 
@@ -3831,21 +3838,21 @@ if (!$alert_summary && $alert_filters !== 'reply') {
 		'filterlogentries_ipdstip',
 		pfb_text('reports.filter.ip.destination_address'),
 		'text',
-		$filterfieldsarray[0][8]
+		$filterform[0][8]
 	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.destination_ip_address')]));
 
 	$group->add(new Form_Input(
 		'filterlogentries_ipdsthostname',
 		pfb_text('reports.filter.ip.destination_hostname'),
 		'text',
-		$filterfieldsarray[0][16]
+		$filterform[0][16]
 	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.destination_hostname')]));
 
 	$group->add(new Form_Input(
 		'filterlogentries_ipdstport',
 		pfb_text('reports.filter.ip.destination_port'),
 		'text',
-		$filterfieldsarray[0][10]
+		$filterform[0][10]
 	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.destination_port')]));
 	$section->add($group);
 
@@ -3854,21 +3861,21 @@ if (!$alert_summary && $alert_filters !== 'reply') {
 		'filterlogentries_ipfeed',
 		pfb_text('reports.filter.ip.feed'),
 		'text',
-		$filterfieldsarray[0][15]
+		$filterform[0][15]
 	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.feed_name')]));
 
 	$group->add(new Form_Input(
 		'filterlogentries_ipalias',
 		pfb_text('reports.filter.ip.alias'),
 		'text',
-		$filterfieldsarray[0][13]
+		$filterform[0][13]
 	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.aliasname')]));
 
 	$group->add(new Form_Input(
 		'filterlogentries_ipgeoip',
 		pfb_text('reports.filter.ip.geoip'),
 		'text',
-		$filterfieldsarray[0][12]
+		$filterform[0][12]
 	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.geoip')]))
 	  ->setwidth(2);
 
@@ -3876,7 +3883,7 @@ if (!$alert_summary && $alert_filters !== 'reply') {
 		'filterlogentries_ipasn',
 		pfb_text('reports.filter.ip.asn'),
 		'text',
-		$filterfieldsarray[0][18]
+		$filterform[0][18]
 	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.asn')]))
 	  ->setwidth(2);
 	$section->add($group);
@@ -3887,14 +3894,14 @@ if (!$alert_summary && $alert_filters !== 'reply') {
 			'filterlogentries_dnsbldate',
 			pfb_text('reports.filter.dnsbl.date'),
 			'text',
-			$filterfieldsarray[1][99]
+			$filterform[1][99]
 		))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.date')]));
 
 		$group->add(new Form_Input(
 			'filterlogentries_dnsblint',
 			pfb_text('reports.filter.dnsbl.interface'),
 			'text',
-			$filterfieldsarray[1][2]
+			$filterform[1][2]
 		))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.interface')]));
 		$section->add($group);
 
@@ -3903,21 +3910,21 @@ if (!$alert_summary && $alert_filters !== 'reply') {
 			'filterlogentries_dnsbldomain',
 			pfb_text('reports.filter.dnsbl.domain'),
 			'text',
-			$filterfieldsarray[1][8]
+			$filterform[1][8]
 		))->setAttribute('title', pfb_text('reports.filter.by_domain'));
 
 		$group->add(new Form_Input(
 			'filterlogentries_dnsblsrcip',
 			pfb_text('reports.filter.dnsbl.source_address'),
 			'text',
-			$filterfieldsarray[1][7]
+			$filterform[1][7]
 		))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.source_ip_address')]));
 
 		$group->add(new Form_Input(
 			'filterlogentries_dnsblsrchostname',
 			pfb_text('reports.filter.dnsbl.source_hostname'),
 			'text',
-			$filterfieldsarray[1][17]
+			$filterform[1][17]
 		))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.source_hostname')]));
 		$section->add($group);
 
@@ -3926,14 +3933,14 @@ if (!$alert_summary && $alert_filters !== 'reply') {
 			'filterlogentries_dnsblfeed',
 			pfb_text('reports.filter.dnsbl.feed'),
 			'text',
-			$filterfieldsarray[1][15]
+			$filterform[1][15]
 		))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.feed_name')]));
 
 		$group->add(new Form_Input(
 			'filterlogentries_dnsblgroup',
 			pfb_text('reports.filter.dnsbl.group'),
 			'text',
-			$filterfieldsarray[1][13]
+			$filterform[1][13]
 		))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.group_name')]));
 		$section->add($group);
 
@@ -3943,26 +3950,26 @@ if (!$alert_summary && $alert_filters !== 'reply') {
 			'filterlogentries_dnsbltype',
 			$f19_title,
 			'text',
-			$filterfieldsarray[1][19]
+			$filterform[1][19]
 		))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => $f19_title]));
 
 		$group->add(new Form_Input(
 			'filterlogentries_dnsblmode',
 			pfb_text('reports.filter.dnsbl.blocking_mode'),
 			'text',
-			$filterfieldsarray[1][20]
+			$filterform[1][20]
 		))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.dnsbl_blocking_mode')]));
 		$group->add(new Form_Input(
 			'filterlogentries_dnsbltransport',
 			pfb_text('reports.filter.dnsbl.transport'),
 			'text',
-			$filterfieldsarray[1][21]
+			$filterform[1][21]
 		))->setAttribute('title', pfb_text('reports.filter.by_transport'));
 		$section->add($group);
 		$group = new Form_Group(NULL);
-		$group->add(new Form_Input('filterlogentries_dnsbllistenerip', pfb_text('reports.filter.dnsbl.receiving_ip'), 'text', $filterfieldsarray[1][22]))
+		$group->add(new Form_Input('filterlogentries_dnsbllistenerip', pfb_text('reports.filter.dnsbl.receiving_ip'), 'text', $filterform[1][22]))
 			->setAttribute('title', pfb_text('reports.filter.by_receiving_ip'));
-		$group->add(new Form_Input('filterlogentries_dnsbllistenerinterface', pfb_text('reports.filter.dnsbl.receiving_interface'), 'text', $filterfieldsarray[1][23]))
+		$group->add(new Form_Input('filterlogentries_dnsbllistenerinterface', pfb_text('reports.filter.dnsbl.receiving_interface'), 'text', $filterform[1][23]))
 			->setAttribute('title', pfb_text('reports.filter.by_receiving_interface'));
 		$section->add($group);
 	}
@@ -3975,14 +3982,14 @@ if (!$alert_summary && $alert_filters !== '') {
 		'filterlogentries_replydate',
 		pfb_text('reports.filter.reply.date'),
 		'text',
-		$filterfieldsarray[2][89]
+		$filterform[2][89]
 	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.dns_reply_date')]));
 
 	$group->add(new Form_Input(
 		'filterlogentries_replydomain',
 		pfb_text('reports.filter.reply.domain'),
 		'text',
-		$filterfieldsarray[2][85]
+		$filterform[2][85]
 	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.dns_reply_domain')]));
 	$section->add($group);
 
@@ -3991,21 +3998,21 @@ if (!$alert_summary && $alert_filters !== '') {
 		'filterlogentries_replysrcip',
 		pfb_text('reports.filter.reply.source_ip'),
 		'text',
-		$filterfieldsarray[2][86]
+		$filterform[2][86]
 	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.dns_reply_src_ip')]));
 
 	$group->add(new Form_Input(
 		'filterlogentries_replydstip',
 		pfb_text('reports.filter.reply.resolved_ip'),
 		'text',
-		$filterfieldsarray[2][87]
+		$filterform[2][87]
 	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.dns_resolved_ip')]));
 
 	$group->add(new Form_Input(
 		'filterlogentries_replygeoip',
 		pfb_text('reports.filter.reply.geoip'),
 		'text',
-		$filterfieldsarray[2][88]
+		$filterform[2][88]
 	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.dns_reply_geoip')]))
 	  ->setwidth(2);
 	$section->add($group);
@@ -4015,28 +4022,28 @@ if (!$alert_summary && $alert_filters !== '') {
 		'filterlogentries_replytype',
 		pfb_text('reports.filter.reply.type'),
 		'text',
-		$filterfieldsarray[2][81]
+		$filterform[2][81]
 	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.dns_reply_type')]));
 
 	$group->add(new Form_Input(
 		'filterlogentries_replyorec',
 		pfb_text('reports.filter.reply.original_record'),
 		'text',
-		$filterfieldsarray[2][82]
+		$filterform[2][82]
 	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.dns_reply_orig_record')]));
 
 	$group->add(new Form_Input(
 		'filterlogentries_replyrec',
 		pfb_text('reports.filter.reply.dns_record'),
 		'text',
-		$filterfieldsarray[2][83]
+		$filterform[2][83]
 	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.dns_reply_record')]));
 
 	$group->add(new Form_Input(
 		'filterlogentries_replyttl',
 		pfb_text('reports.filter.reply.ttl'),
 		'text',
-		$filterfieldsarray[2][84]
+		$filterform[2][84]
 	))->setAttribute('title', pfb_text('reports.filter.enter', ['name' => pfb_text('reports.filter.name.dns_reply_ttl')]));
 	$section->add($group);
 	$group = new Form_Group(NULL);
@@ -4044,13 +4051,13 @@ if (!$alert_summary && $alert_filters !== '') {
 		'filterlogentries_replytransport',
 		pfb_text('reports.filter.reply.transport'),
 		'text',
-		$filterfieldsarray[2][90]
+		$filterform[2][90]
 	))->setAttribute('title', pfb_text('reports.filter.by_transport'));
 	$section->add($group);
 	$group = new Form_Group(NULL);
-	$group->add(new Form_Input('filterlogentries_replylistenerip', pfb_text('reports.filter.reply.receiving_ip'), 'text', $filterfieldsarray[2][91]))
+	$group->add(new Form_Input('filterlogentries_replylistenerip', pfb_text('reports.filter.reply.receiving_ip'), 'text', $filterform[2][91]))
 		->setAttribute('title', pfb_text('reports.filter.by_receiving_ip'));
-	$group->add(new Form_Input('filterlogentries_replylistenerinterface', pfb_text('reports.filter.reply.receiving_interface'), 'text', $filterfieldsarray[2][92]))
+	$group->add(new Form_Input('filterlogentries_replylistenerinterface', pfb_text('reports.filter.reply.receiving_interface'), 'text', $filterform[2][92]))
 		->setAttribute('title', pfb_text('reports.filter.by_receiving_interface'));
 	$section->add($group);
 }

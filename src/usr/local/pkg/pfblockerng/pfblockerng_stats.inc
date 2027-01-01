@@ -356,7 +356,7 @@ function pfb_stats_panel(string $stat_type, array $stype, array $summary, $pfbma
 							    $stat_type == 'replytld2'|| $stat_type == 'replytld3' ) {
 								$filter_value = "\.{$data}$";
 							}
-							elseif ($stat_type == 'ipsrcport' || $stat_type == 'ipdstport' ||
+							elseif ($stat_type == 'ipsrcport' || $stat_type == 'ipdstport' || $stat_type == 'ipasn' ||
 								$stat_type == 'replyorec' || $stat_type == 'replyrec') {
 								$filter_value = "^{$data}$";
 							}
@@ -366,9 +366,6 @@ function pfb_stats_panel(string $stat_type, array $stype, array $summary, $pfbma
 								} else {
 									$filter_value = "^{$data}$";
 								}
-							}
-							elseif ($stat_type == 'ipasn') {
-								$filter_value = "^{$data}$";	// AS0 is not each ASN with a 0 in it
 							}
 							elseif ($stat_type == 'dnsbldomain') {
 								$split = strrpos($data, ',');

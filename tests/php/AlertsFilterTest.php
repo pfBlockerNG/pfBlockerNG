@@ -139,6 +139,43 @@ final class AlertsFilterTest extends TestCase
 		$this->assertTrue(pfb_match_filter_field([8 => 'a.example'], $filters[1]));
 	}
 
+	/** An expression that PCRE gives up on for one value does not match it: it is valid, so the page names no error. */
+	public function testAnExpressionThatRunsIntoTheLimitDoesNotMatch(): void
+	{
+		$limit = ini_set('pcre.backtrack_limit', '100');
+		$jit = ini_set('pcre.jit', '0');
+		try {
+			$filter = [85 => '^a*a*a*a*a*a*a*a*b$'];
+			$value = [85 => str_repeat('a', 60) . 'ba.example'];
+			$this->assertSame([], pfb_alerts_filter_errors([2 => $filter]));
+			$this->assertFalse(pfb_match_filter_field($value, $filter));
+			$this->assertTrue(pfb_match_filter_field($value, [85 => "!{$filter[85]}"]));
+		} finally {
+			ini_set('pcre.backtrack_limit', $limit);
+			ini_set('pcre.jit', $jit);
+		}
+	}
+
+	/** A ! in front lists the events that do not match. */
+	public function testAnInvertedFilterHidesWhatMatches(): void
+	{
+		$this->assertFalse(pfb_match_filter_field([13 => 'Ads'], [13 => '!ads']));
+		$this->assertTrue(pfb_match_filter_field([13 => 'Malware'], [13 => '!ads']));
+	}
+
+	/** The form has a text for each of its fields, also after the lists lost the empty ones. */
+	public function testTheFormHasATextForEachField(): void
+	{
+		$scope = pfb_test_page_eval(pfb_test_page_region(self::PAGE, "\$filterfieldsarray\t= array();", "// Core's log of the view"), []);
+		$empty = $scope['filterfieldsarray'];
+		$scope['filterfieldsarray'] = [0 => [13 => 'pfB_Top_v4']];
+		$shown = pfb_test_page_eval(pfb_test_page_statement(self::PAGE, '/\$filterform\s*=/'), $scope)['filterform'];
+		$this->assertSame('pfB_Top_v4', $shown[0][13]);
+		$shown[0][13] = '';
+		$this->assertSame($empty, $shown);
+		$this->assertSame(0, preg_match('/\$filterfieldsarray\[[0-2]\]\[\d+\](?!\s*=)/', (string) file_get_contents(dirname(__DIR__, 2) . '/' . self::PAGE)));
+	}
+
 	/** Every filter field of the page has a name for that message. */
 	public function testEveryFilterFieldHasAName(): void
 	{
