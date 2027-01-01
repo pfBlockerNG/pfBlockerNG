@@ -64,3 +64,52 @@ func TestNamesThatShareAHashAreReadAgainWithAnotherSeed(t *testing.T) {
 		t.Errorf("the second read: %v, %d seeds, want it served", err, len(seeds))
 	}
 }
+
+// sharesKey gives name the entry that table holds for listed, as if the two had the same 64-bit hash.
+func sharesKey[V any](h *nameHashes, table map[uint64]V, name, listed string) {
+	table[maphash.String(h.seed, name)] = table[maphash.String(h.seed, listed)]
+}
+
+// A name whose hash is that of a listed name has nothing of the listed name's rules, in the same table or in another one (issue #6819).
+func TestANameWithTheHashOfAListedOneIsNotTakenForIt(t *testing.T) {
+	for what, c := range map[string]struct {
+		share    func(h *nameHashes)
+		name, by string // by "": not blocked
+		top1mOff bool
+	}{
+		"an unlisted name and an exact block": {name: "other.example",
+			share: func(h *nameHashes) { sharesKey(h, h.data, "other.example", "exact.example") }},
+		"an unlisted name and a wildcard": {name: "sub.other.example",
+			share: func(h *nameHashes) { sharesKey(h, h.zone, "other.example", "wild.example") }},
+		"an unlisted name and a name that TOP1M spares": {name: "other.example", top1mOff: true,
+			share: func(h *nameHashes) { sharesKey(h, h.spared, "other.example", "spared.example") }},
+		"a blocked name and an allowed one": {name: "exact.example", by: "exact.example",
+			share: func(h *nameHashes) { sharesKey(h, h.white, "exact.example", "allowed.wild.example") }},
+		"a blocked name and a TOP1M one": {name: "host.example", by: "host.example",
+			share: func(h *nameHashes) { sharesKey(h, h.top1m, "host.example", "popular.example") }},
+		"a blocked name without its www. and a TOP1M one": {name: "www.sub.host.example", by: "host.example",
+			share: func(h *nameHashes) { sharesKey(h, h.top1m, "sub.host.example", "popular.example") }},
+	} {
+		s := loadedFrom(t, hashedSet())
+		s.settings = &pfbSettings{}
+		c.share(s.hashes)
+		cfg := (&pfbUnbound{}).evaluateCfg(s)
+		cfg.top1mOff = c.top1mOff
+		if d := evaluateDomain(c.name, c.name, "example", false, cfg, s.containers()); d.isFound != (c.by != "") || d.bEval != c.by || d.inWhitelist {
+			t.Errorf("%s: %s is blocked %t by %q, allowed %t; want it blocked by %q", what, c.name, d.isFound, d.bEval, d.inWhitelist, c.by)
+		}
+	}
+}
+
+// Two TOP1M names of one hash would be one entry with the check of one of them, so they are refused as in the other tables.
+func TestTOP1MNamesThatShareAHashAreRefused(t *testing.T) {
+	file := func(names ...string) string {
+		return craftedSnapshot(t, snapshotHeader{Top1m: len(names), BuiltinLogFlag: "1"}, names)
+	}
+	if s, err := loadSnapshotFile(file("a.example", "b.example")); err != nil || !s.hashes.top1mLists("a.example") || !s.hashes.top1mLists("b.example") {
+		t.Errorf("two TOP1M names: %v, want both loaded", err)
+	}
+	if _, err := loadSnapshotFile(file("a.example", "a.example")); err == nil || !strings.Contains(err.Error(), "share a hash") {
+		t.Errorf("a TOP1M name listed twice: %v, want it refused for a shared hash", err)
+	}
+}
