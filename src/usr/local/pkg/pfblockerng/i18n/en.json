@@ -2587,6 +2587,7 @@
 	"reports.filter.dnsbl.receiving_ip": "DNSBL - Receiving IP",
 	"reports.filter.dnsbl.source_address": "DNSBL - Source Address",
 	"reports.filter.dnsbl.source_hostname": "DNSBL - Source Hostname",
+	"reports.filter.dnsbl.stats_agent": "DNSBL: Statistics agent",
 	"reports.filter.dnsbl.transport": "DNSBL - Transport",
 	"reports.filter.enter": "Enter filter '{name}'.",
 	"reports.filter.enter_only": "Enter filter '{name}' only.",

@@ -649,6 +649,10 @@ if (isset($_POST) && !empty($_POST)) {
 						$_POST['filterlogentries_' . $final_type] = $_POST['filterlogentries_submit_' . $submit_type];
 					}
 
+					if ($submit_type === 'dnsblagent') {
+						unset($_POST['filterlogentries_dnsbltype']);
+					}
+
 					// Apply POST setting
 					$_POST['filterlogentries_submit'] = '1';
 				}
@@ -1951,7 +1955,7 @@ function pfb_alerts_filter_regex(int $key, string $field): string {
 	if ($key == 18) {
 		$field_regex = str_ireplace('AS', '', $field_regex);
 	}
-	return "/{$field_regex}/i";
+	return "/{$field_regex}/" . ($key === 24 ? '' : 'i');	// Stats counts distinct agent spellings.
 }
 
 // The name of a filter field, as the page shows it.
@@ -1982,7 +1986,7 @@ function pfb_alerts_filter_label(int $list, int $key): string {
 		'1.21'	=> pfb_text('reports.filter.dnsbl.transport'),
 		'1.22'	=> pfb_text('reports.filter.dnsbl.receiving_ip'),
 		'1.23'	=> pfb_text('reports.filter.dnsbl.receiving_interface'),
-		'1.24'	=> pfb_text('reports.filter.dnsbl.blocking_type'),
+		'1.24'	=> pfb_text('reports.filter.dnsbl.stats_agent'),
 		'1.99'	=> pfb_text('reports.filter.dnsbl.date'),
 		'2.81'	=> pfb_text('reports.filter.reply.type'),
 		'2.82'	=> pfb_text('reports.filter.reply.original_record'),
@@ -3975,6 +3979,9 @@ if (!$alert_summary && $alert_filters !== 'reply') {
 			->setAttribute('title', pfb_text('reports.filter.by_receiving_ip'));
 		$group->add(new Form_Input('filterlogentries_dnsbllistenerinterface', pfb_text('reports.filter.dnsbl.receiving_interface'), 'text', $filterform[1][23]))
 			->setAttribute('title', pfb_text('reports.filter.by_receiving_interface'));
+		if ($filterform[1][24] !== '') {
+			$group->add(new Form_Input('filterlogentries_dnsblagent', pfb_text('reports.filter.dnsbl.stats_agent'), 'text', $filterform[1][24]));
+		}
 		$section->add($group);
 	}
 }

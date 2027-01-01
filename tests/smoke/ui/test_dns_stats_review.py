@@ -178,3 +178,25 @@ def test_reply_stats_cut_table_shows_its_distinct_count(
             guard.assert_no_growth()
     finally:
         helpers.config_restore_state(smoke_vm, key, prior)
+
+
+@pytest.mark.ui_browser
+def test_stats_agent_filter_preserves_the_selected_value(
+    browser_page: Page, webui: WebUI, smoke_vm: helpers.SmokeVM
+) -> None:
+    """The Stats button filters by the counted agent and shows it in the Alerts form."""
+    first = "smk-agent-selected.example"
+    second = "smk-agent-other.example"
+    contents = "".join(
+        _csv(["DNSBL", "2030-01-15 09:00:00", domain, "192.0.2.1", agent, "DNSBL", "Group", domain, "Feed", "+", "A"])
+        for domain, agent in ((first, "app|device|curl|4"), (second, "app|device|Curl|4"))
+    )
+    with _stats_log(smoke_vm, "dnsbl.log", "pfbdnsblstat", contents):
+        _open(browser_page, webui, "/pfblockerng/pfblockerng_alerts.php?view=dnsbl_stat")
+        _show_stats_panel(browser_page, "dnsblagent")
+        button = browser_page.locator('#Alert_Stats_dnsblagent tbody button[value="^curl$"]')
+        with browser_page.expect_navigation(wait_until="domcontentloaded"):
+            button.click()
+        assert browser_page.locator('[name="filterlogentries_dnsblagent"]').input_value() == "^curl$"
+        assert browser_page.locator("tr").filter(has_text=first).count() > 0
+        assert browser_page.locator("tr").filter(has_text=second).count() == 0
