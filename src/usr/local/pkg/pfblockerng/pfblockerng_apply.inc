@@ -1834,7 +1834,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 		}
 		return FALSE;
 	}
-	if (!pfb_geoip_generation_ready()) {
+	// A removal reads no GeoIP list, and the Update it ended can have left the swap unfinished (issue #6747)
+	if (($pfb['hook_lifecycle'] ?? '') !== 'uninstall' && !pfb_geoip_generation_ready()) {
 		pfb_logger("\n sync aborted: GeoIP generation swap in progress; pending changes retained.\n", 1);
 		pfb_mark_pending_changes();
 		if ($pfb_feed_pass_owner) {
@@ -1874,6 +1875,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			unlock($pfb_listen_lock);
 		}
 	}
+
+	$pfb['pass_entered'] = TRUE;	// no guard above skipped this pass: what a package removal reads (issue #6747)
 
 	// issue #3288: opportunistically bring a legacy/still-fresh DNSBL policy
 	// state up to date under the held feed-pass lock, before this pass

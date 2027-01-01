@@ -73,10 +73,11 @@ final class AsnDownloadStopTest extends TestCase
 		$body = substr($source, (int) strpos($source, 'function pfblockerng_php_pre_deinstall_command'));
 		$keep = strpos($body, 'return TRUE;');
 		$stop = strpos($body, 'pfb_asn_download_stop();');
-		$hold = strpos($body, 'pfb_install_feed_pass_hold(');
+		$hold = strpos($body, 'pfb_feed_pass_acquire(');
 
 		$this->assertIsInt($stop, 'the removal ends the download');
 		$this->assertGreaterThan($keep, $stop, 'an upgrade leaves it running');
+		$this->assertIsInt($hold, 'the removal takes the lock');
 		$this->assertLessThan($hold, $stop);
 	}
 }

@@ -2537,7 +2537,7 @@ Unbound chroot (`pfblockerng.sh dnsbl_cache stage`), drops cache databases, and 
 services — the same files and daemon a pass publishes into — so it takes the same lock before it
 touches any of them (`pfb_install_feed_pass_hold()`, right after `pfb_global()`) and keeps it until
 the install process exits, which is what lets the post-install resync reenter the hold. The
-package operations (install here, uninstall below) are the only holders that **wait** rather
+package operations (install here, removal below) are the only holders that **wait** rather
 than skipping: `pfb_feed_pass_acquire()`'s optional `$timeout_s`
 (default `0.0` — the single non-blocking attempt every dispatcher must keep) is set to
 `PFB_INSTALL_FEED_PASS_WAIT` (300 s). The wait is bounded and failure is non-fatal, because a
@@ -2550,15 +2550,23 @@ live-punch paths do, but those stay non-blocking); that inverts the order every 
 uses, and cannot deadlock only because every other feed-pass acquire is non-blocking and every
 dispatcher acquire is bounded.
 
-**The uninstall holds it too (issue #3090).** `pfblockerng_php_pre_deinstall_command()` tears the
-same state down — stops the pfB services, removes the Unbound chroot module and generated DNSBL
-files, kills the pf tables — through a disable pass whose own feed-pass acquire is the
-non-blocking dispatcher shape: on contention it **defers**, and the teardown after it ran anyway.
-So the teardown branch takes the same hold first (`pfb_install_feed_pass_hold(PFB_INSTALL_FEED_PASS_WAIT,
-'uninstall')`, right after the #697 pkg-operation check so an upgrade never waits), the disable
-pass reenters it, and the same bounded wait / proceed-anyway-with-a-log policy applies — an
-uninstall may not be abandoned either. The `$op` argument only names the operation in the log
-lines (`Package uninstall proceeding WITHOUT the feed-pass lock`).
+**A removal ends the Update and takes both locks (issues #3090, #3107, #6747).** `pfblockerng_php_pre_deinstall_command()`
+tears the same state down, and only its disable pass takes the script names out of the DNS Resolver's stored
+settings, and the `pfB_` aliases and rules out of `config.xml`. That pass is skipped while a lock of an Update is
+taken, so the teardown must never follow a skipped pass: the Resolver would not start again. On a real removal
+(never on an upgrade or reinstall) the hook therefore:
+
+1. ends the running Update (`pfb_removal_update_end()`): TERM, then KILL after `PFB_REMOVAL_KILL_GRACE` (5 s), to the
+   processes that hold a lock file open (`fstat`) **and** run the package's own PHP program, and to what they started.
+   It spares Unbound, web server processes and the package operation itself, and holds pfSense's `config` lock
+   meanwhile, so no write of `config.xml` is cut short
+   (if that lock stays taken, the removal stops);
+2. takes the feed-pass lock and the dispatcher lock, waiting `PFB_REMOVAL_LOCK_WAIT` (60 s) for each;
+3. runs the disable pass, once more if it was skipped (`$pfb['pass_entered']` says whether it ran).
+
+If a lock stays taken or the pass stays skipped, the removal stops through `pfb_package_removal_stopped()`, with the
+reason and before any teardown. pfSense 26.10 runs the removal step twice in one `pkg delete`, so a stopped step
+notes its `pkg` process in `/var/run/pfb_removal_stopped` and the second step of that same process stays stopped.
 
 **The due-ledger** is a single JSON sidecar `pfb_due_ledger.json` under `$pfb['dbdir']`, one entry
 per job/feed: `{last_run, next_due, jitter}`. Pure, clock+seed-injectable helpers in
