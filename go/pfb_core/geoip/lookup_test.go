@@ -39,6 +39,18 @@ func TestASNIsTheBlobIptoasnPrinted(t *testing.T) {
 	}
 }
 
+func TestASNLogRecordKeepsProviderTextInItsField(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "asn.mmdb")
+	geoiptest.Write(t, db, []any{"en"}, []geoiptest.Network{{
+		Prefix: netip.MustParsePrefix("192.0.2.0/24"),
+		Record: map[string]any{"asn": "AS64500", "domain": "example.net", "name": "Transit | division: Europe ｜ Group：North"},
+	}})
+	const want = "  ASN:  AS64500 | domain:  example.net | name:  Transit division Europe Group North |"
+	if got, err := geoip.ASN(db, "192.0.2.1"); got != want || err != nil {
+		t.Errorf("ASN = %q, %v; want %q, nil", got, err, want)
+	}
+}
+
 // Issue #291: IPinfo Lite answers as the database it takes the place of: the country's code, not its name, and the ASN blob of asn.mmdb,
 // without Lite's country fields, with a domain or a name that Lite leaves out as an empty one, and "" for a network of no AS.
 func TestIPinfoLiteAnswersAsTheOtherDatabases(t *testing.T) {
