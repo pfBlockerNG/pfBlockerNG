@@ -360,9 +360,7 @@ func buildFromSet(set dnsbl.Set, settings *pfbSettings) (*buildResult, error) {
 		pslFeedIcannPolicy:   icannPolicy,
 		regexCap:             settings.regexCap,
 		builtinLogFlag:       set.BuiltinLogFlag,
-	}
-	if set.TLDWildcard { // the manifest lists them only while TLD Wildcard is on
-		config.tldWildcardExclusion = set.TLDExclusions
+		tldWildcardExclusion: set.TLDExclusions,
 	}
 	var manifest buildManifest
 	bodies := map[string][]string{}

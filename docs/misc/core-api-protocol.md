@@ -1496,7 +1496,7 @@ writable. `go/pfb_core/clientpolicy` holds the rules and works out the policies 
   | Field | Type, default |
   |---|---|
   | `dnsblGroups` | list of `{group}`: names of groups of `feeds/dnsbl`, or titles of Blacklist category providers of `schedule` |
-  | `tldWildcard`, `tldExclusions` | a switch; list of `{domain}`. Falling through, the policy's groups are blocked as Baseline's are. `off` is for the policy's own groups alone |
+  | `tldWildcard`, `tldExclusions` | a switch; list of `{domain}`. Falling through, the policy's groups are blocked as Baseline's are. `off` is for the policy's own groups alone, and the list still narrows their Adblock rules (#6742) |
   | `tldAllow`, `tldAllowList` | a switch; list of `{tld}`, of every kind of TLD |
   | `top1m`, `top1mCount`, `top1mInclusions` | a switch; 1 to 1000000, `1000`; list of `{tld}`, needed with `top1m`. A domain it lists is permitted against the feeds of the policy, of every later one and of Baseline. What the user blocks and what a setting blocks (`tldAllow`, `idnMode`) stays blocked, whichever policy has it (#6096) |
   | `idnMode`, `idnBlockMalicious`, `idnEscalateSuspicious` | as in `dns`; `idnMode` can fall through |
@@ -3134,7 +3134,7 @@ The manifest's rows, one per line:
 - `{"kind": "config", "builtinLogFlag", "top1mEnabled"}`, once;
 - `{"kind": "unlock" | "lock", "domain", "type", "expires"}` (a temporary unlock or
   lock, [SetTemporaryUnlocks](#settemporaryunlocks)) and
-  `{"kind": "tld_exclusion", "domain"}`, one per entry, the exclusions only while `dns.tldWildcard` is on (the kinds `whitelist` and
+  `{"kind": "tld_exclusion", "domain"}`, one per entry, whatever `dns.tldWildcard` says (the kinds `whitelist` and
   `tld_blacklist` are gone with their settings, issue #6162);
 - `{"kind": "feed", "position", "feed", "group", "logFlag", "provenance": "feed" | "user", "mode": "deny" | "permit" | "noaaaa",
   "top1m", "content", "resource", "generation", "digest", "entries"}` per feed: `position` from 1 is the order the build reads the
