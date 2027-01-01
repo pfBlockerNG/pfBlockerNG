@@ -114,7 +114,8 @@ func listMatch(stem string) ipMatch {
 }
 
 // wantedLists is what settings/spoa asks for: whether the lists are answered from, and the alias filter (empty: every deny
-// alias); filter is the set's key, sorted.
+// alias); filter is the set's key, sorted. No list answers while pfBlockerNG is off, though the lists' files
+// stay (#6815).
 func (e *spoaEngine) wantedLists() (lists bool, aliases map[string]bool, filter string) {
 	aliases = map[string]bool{}
 	if e.store == nil {
@@ -124,7 +125,8 @@ func (e *spoaEngine) wantedLists() (lists bool, aliases map[string]bool, filter 
 	if err != nil {
 		return false, aliases, ""
 	}
-	lists, _ = values["enabled"].(bool)
+	ingest, _ := e.store.GetClear("ingest") // nil when they are not initialized: the package is not off
+	lists = values["enabled"] == true && ingest["packageDisabled"] != true
 	csv, _ := values["aliases"].(string)
 	aliases = namesOf(csv)
 	return lists, aliases, strings.Join(slices.Sorted(maps.Keys(aliases)), ",")
