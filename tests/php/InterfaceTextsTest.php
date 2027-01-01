@@ -144,7 +144,8 @@ final class InterfaceTextsTest extends TestCase
 
 	public function testEveryKeyInUseHasAnEnglishTextAndNoKeyIsUnused(): void
 	{
-		$used = array_unique([...array_column(self::calls(), 'key'), ...self::PRIVILEGES]);
+		preg_match_all('/ data-text="([^"]+)"/', implode('', array_map('file_get_contents', (array) glob(self::SRC . '/usr/local/pkg/pfblockerng/haproxy/*.html'))), $visitor);
+		$used = array_unique([...array_column(self::calls(), 'key'), ...self::PRIVILEGES, ...$visitor[1]]);
 		sort($used, SORT_STRING);
 		$this->assertSame($used, array_keys(self::english()));
 	}
@@ -234,6 +235,7 @@ final class InterfaceTextsTest extends TestCase
 	public function testEveryLanguageFileFitsTheEnglishAndThePages(): void
 	{
 		$plain = array_column(array_filter(self::calls(), static fn(array $call): bool => $call['function'] === 'pfb_text'), 'key');
+		array_push($plain, ...preg_grep('/^(privilege|visitor)\./', array_keys(self::english())));	// shown as they are too
 		$files = glob(self::TEXTS . '/*.json') ?: [];
 		$this->assertNotSame([], $files);
 		foreach ($files as $file) {

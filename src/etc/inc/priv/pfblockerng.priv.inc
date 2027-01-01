@@ -23,7 +23,7 @@
 global $priv_list;
 
 // Issue #6691: pfSense loads this file on every page of the firewall, so it reads no language file: it holds copies of the `privilege.` texts
-// of i18n/. tests/php/PrivilegeTextsTest.php refuses a difference. A language without a row has the English texts.
+// of i18n/. tests/php/PrivilegeTextsTest.php refuses a difference. What a language leaves out is in English.
 // config.xml stores the key of a privilege, never its name: do not rename a key.
 $priv_list = array_replace($priv_list ?? array(), (static function (): array {
 	$texts = array(
@@ -36,12 +36,12 @@ $priv_list = array_replace($priv_list ?? array(), (static function (): array {
 			'page-dashboard-pfblockerng' => array('name' => 'WebCfg - Widget du tableau de bord (pfBlockerNG)', 'descr' => 'Autoriser l\'accès au widget de pfBlockerNG sur le tableau de bord'),
 		),
 		'pt_BR' => array(
-			'page-firewall-pfblockerng' => array('name' => 'WebCfg - Firewall: pfBlockerNG', 'descr' => 'Permitir acesso às páginas do pfBlockerNG'),
+			'page-firewall-pfblockerng' => array('descr' => 'Permitir acesso às páginas do pfBlockerNG'),
 			'page-dashboard-pfblockerng' => array('name' => 'WebCfg - Widget do painel (pfBlockerNG)', 'descr' => 'Permitir acesso ao widget do pfBlockerNG no painel'),
 		),
 	);
 	$language = (string) config_get_path('system/language', '');
-	return $texts[$language] ?? $texts[explode('_', $language)[0]] ?? $texts['en'];
+	return array_replace_recursive($texts['en'], $texts[explode('_', $language)[0]] ?? array(), $texts[$language] ?? array());
 })());
 
 // issue #1669 Part B / ADR-12 post-acceptance addendum (2026-07-24): DELIBERATELY do

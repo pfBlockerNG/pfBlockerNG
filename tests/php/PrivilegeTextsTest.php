@@ -36,7 +36,7 @@ final class PrivilegeTextsTest extends TestCase
 	public static function languages(): array
 	{
 		$files = array_map(static fn(string $file): string => basename($file, '.json'), (array) glob(self::ROOT . 'usr/local/pkg/pfblockerng/i18n/*.json'));
-		$all = array_unique(['', 'en_US', 'fr_FR', 'pt_BR', 'pt_PT', 'de_DE', 'zh_Hans_CN', '../en', ...$files]);
+		$all = array_unique(['', 'en_US', 'fr_FR', 'pt_BR', 'pt_PT', 'xx_XX', 'zh_Hans_CN', '../en', ...$files]);
 		return array_combine(array_map(static fn(string $language): string => "'{$language}'", $all), array_map(static fn(string $language): array => [$language], $all));
 	}
 
@@ -65,7 +65,7 @@ final class PrivilegeTextsTest extends TestCase
 	public function testTheLanguageOfPfsenseDecides(): void
 	{
 		$names = [];
-		foreach (['en_US', 'fr_FR', 'pt_BR', 'de_DE'] as $language) {
+		foreach (['en_US', 'fr_FR', 'pt_BR', 'xx_XX'] as $language) {
 			$GLOBALS['config'] = [];
 			config_set_path('system/language', $language);
 			$GLOBALS['priv_list'] = [];
@@ -73,6 +73,6 @@ final class PrivilegeTextsTest extends TestCase
 			$names[$language] = $GLOBALS['priv_list']['page-dashboard-pfblockerng']['name'];
 		}
 		$this->assertSame(['en_US' => 'WebCfg - Dashboard Widget (pfBlockerNG)', 'fr_FR' => 'WebCfg - Widget du tableau de bord (pfBlockerNG)',
-			'pt_BR' => 'WebCfg - Widget do painel (pfBlockerNG)', 'de_DE' => 'WebCfg - Dashboard Widget (pfBlockerNG)'], $names);
+			'pt_BR' => 'WebCfg - Widget do painel (pfBlockerNG)', 'xx_XX' => 'WebCfg - Dashboard Widget (pfBlockerNG)'], $names);
 	}
 }
