@@ -8,12 +8,13 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Four small defects of the pages:
+ * Small defects of the pages:
  *   - issue #6388: Threat Lookup gives pfSense its title and breadcrumb before pfSense prints them;
  *   - issue #6391: the certificate link on DNS > General opens the Certificates page of pfSense;
  *   - issue #6393: Back in the setup wizard and Apply Filter on Alerts work in every language of pfSense, which posts the
  *     translated label of a button as its value (View on Update: ForcedDownloadHelpTest);
- *   - issue #6398: the GeoIP page selects its own continent tab in every language of the MaxMind data.
+ *   - issue #6398: the GeoIP page selects its own continent tab in every language of the MaxMind data;
+ *   - issue #6749: the help of Keep Settings on General gives the steps that download all feeds again.
  */
 final class GeneralPageDefectsTest extends TestCase
 {
@@ -126,6 +127,36 @@ final class GeneralPageDefectsTest extends TestCase
 		$GLOBALS['pfb_test_info_boxes'] = [];
 		$scope = pfb_test_page_eval($code, []);
 		return ['head' => $scope['pfb_head'], 'boxes' => $GLOBALS['pfb_test_info_boxes'], 'ended' => $scope['pfb_ended'] ?? FALSE];
+	}
+
+	// ----- issue #6749: the help of Keep Settings -----
+
+	/** Each step is an item of a numbered list, and names the controls as the Update page labels them. */
+	public function testTheKeepSettingsHelpListsTheStepsThatDownloadAllFeedsAgain(): void
+	{
+		$name = static fn(string $key): string => '<strong>' . pfb_text_html($key) . '</strong>';
+		$this->assertStringEndsWith('<div class="infoblock"><p>To download all feeds again, with pfBlockerNG on:</p><ol>'
+			. "<li>Open {$name('tab.update')}.</li>"
+			. "<li>Set {$name('update.scope.label')} to {$name('update.scope.both')}.</li>"
+			. "<li>Turn on {$name('update.parse.label')}.</li>"
+			. "<li>Set {$name('update.download.label')} to {$name('update.download.feeds')}.</li>"
+			. "<li>Click {$name('update.run.label')}.</li>"
+			. '</ol></div>', self::keepSettingsHelp());
+	}
+
+	/** Both sentences stand before the info block, so they show without opening it. */
+	public function testTheKeepSettingsHelpSaysWhatDeletesTheLists(): void
+	{
+		$this->assertStringStartsWith('<p><strong>Keep Settings</strong> keeps the settings and downloaded lists when the package is removed.'
+			. ' Turning pfBlockerNG off or updating the package does not delete them.</p>'
+			. '<p><span class="text-danger"><strong>Warning:</strong></span> With <strong>Keep Settings</strong> off, removing the package, including removal'
+			. ' during a major pfSense upgrade, deletes its settings, logs and lists.</p><div class="infoblock">', self::keepSettingsHelp());
+	}
+
+	private static function keepSettingsHelp(): string
+	{
+		$statement = pfb_test_page_statement(self::WWW . 'pfblockerng_general.php', '~\$section->addInput\(new Form_Checkbox\(\s*\'pfb_keep\'~');
+		return pfb_test_page_eval("\$field = {$statement}", ['section' => new Form_Section(NULL), 'pconfig' => ['pfb_keep' => 'on']])['field']->help;
 	}
 
 	// ----- issue #6391: the certificate link -----
