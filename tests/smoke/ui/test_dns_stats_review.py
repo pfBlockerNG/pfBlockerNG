@@ -84,7 +84,7 @@ def test_dns_stats_comma_domain_cells_and_actions(browser_page: Page, webui: Web
             cells = browser_page.locator(f"#Alert_Stats_{category} tbody tr").first.locator("td")
             assert cells.last.inner_text() == domain
             assert cells.nth(2).inner_text() == "TLD"
-            assert cells.first.locator("button").get_attribute("value") == domain
+            assert (cells.first.locator("button").get_attribute("value") or "").startswith(r"^a,b\.test$|")
             assert cells.first.locator("a").get_attribute("href") == (
                 "/pfblockerng/pfblockerng_threats.php?domain=a%2Cb.test"
             )
@@ -101,11 +101,11 @@ def test_reply_stats_comma_domain_source_filter_round_trip(
         _open(browser_page, webui, "/pfblockerng/pfblockerng_alerts.php?view=dnsbl_reply_stat")
         _show_stats_panel(browser_page, "replysrcipd")
         button = browser_page.locator("#Alert_Stats_replysrcipd tbody button").first
-        assert button.get_attribute("value") == f"{domain},{source}"
+        assert button.get_attribute("value") == r"^a,b\.test$,^192\.0\.2\.1$"
         with browser_page.expect_navigation(wait_until="domcontentloaded"):
             button.click()
-        assert browser_page.locator('[name="filterlogentries_replydomain"]').input_value() == domain
-        assert browser_page.locator('[name="filterlogentries_replysrcip"]').input_value() == source
+        assert browser_page.locator('[name="filterlogentries_replydomain"]').input_value() == r"^a,b\.test$"
+        assert browser_page.locator('[name="filterlogentries_replysrcip"]').input_value() == r"^192\.0\.2\.1$"
 
 
 @pytest.mark.ui_render

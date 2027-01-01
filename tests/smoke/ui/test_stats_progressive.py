@@ -138,7 +138,9 @@ def test_stats_progressive_shell_real_payload_and_lazy_panels(
             row = page.locator(f"#Alert_Stats_{prefix}domain tbody tr").first
             assert row.locator("td").last.inner_text() == domain
             assert row.locator("td").nth(1).inner_text().strip() == "3"
-            assert row.locator("button").get_attribute("value") == domain
+            literal = re.escape(domain).replace("\\-", "-")
+            exact = f"^{literal}$" if prefix == "reply" else rf"^{literal}$|^{literal}\x20"
+            assert row.locator("button").get_attribute("value") == exact
             if prefix == "dnsbl":
                 assert row.locator("a").get_attribute("href") == (
                     "/pfblockerng/pfblockerng_threats.php?domain=" + domain.replace(",", "%2C")
@@ -161,7 +163,7 @@ def test_stats_progressive_shell_real_payload_and_lazy_panels(
             if prefix == "reply":
                 _reveal(page, "replysrcipd")
                 button = page.locator("#Alert_Stats_replysrcipd tbody button").first
-                assert button.get_attribute("value") == f"{domain},192.0.2.1"
+                assert button.get_attribute("value") == rf"^{literal}$,^192\.0\.2\.1$"
             else:
                 _reveal(page, "dnsbldomain")
                 button = page.locator("#Alert_Stats_dnsbldomain tbody button").first
@@ -171,12 +173,12 @@ def test_stats_progressive_shell_real_payload_and_lazy_panels(
             fields = parse_qs(posted.value.post_data or "")
             assert fields["__csrf_magic"][0]
             assert fields[f"filterlogentries_submit_{'replysrcipd' if prefix == 'reply' else 'dnsbldomain'}"] == [
-                f"{domain},192.0.2.1" if prefix == "reply" else domain
+                rf"^{literal}$,^192\.0\.2\.1$" if prefix == "reply" else exact
             ]
             field = page.locator(f'[name="filterlogentries_{prefix}domain"]')
-            _expect()(field).to_have_value(domain)
+            _expect()(field).to_have_value(exact)
             if prefix == "reply":
-                _expect()(page.locator('[name="filterlogentries_replysrcip"]')).to_have_value("192.0.2.1")
+                _expect()(page.locator('[name="filterlogentries_replysrcip"]')).to_have_value(r"^192\.0\.2\.1$")
             _expect()(field).to_have_css("background-color", "rgb(25, 118, 210)")
             field.fill("")
             _expect()(field).not_to_have_css("background-color", "rgb(25, 118, 210)")
