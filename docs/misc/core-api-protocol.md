@@ -878,7 +878,7 @@ and groups refer to it. Firewall rule options and the DNSBL build options stay w
 | `id` (key) | UUID in lower case | that of the [feeds catalog](#the-feeds-bundle) for a feed of the catalog, else a random one. It names the feed's files, so a new name of the feed moves nothing |
 | `catalogFeed` | UUID or `""`; `""` | of a variant: the catalog feed it was made from |
 | `name` | string `[A-Za-z0-9_]+` | unique in the type, not `DNSBLIP` or a GeoIP continent alias; what logs and reports show |
-| `typed`, `text` | bool, `false`; UTF-8 string, `""` | a feed whose content is typed (a Custom List, issue #6130), and that content. In a DNSBL one, a domain with a leading dot is itself and all its subdomains, and may be a top-level domain, `.lan`. As Deny, one that the Public Suffix List has (`.com`, `.co.uk`; `.github.io` while `pslIncludePrivate` is on) is itself alone. Without the dot it is, as Permit, itself and its `www.` name, and as Deny itself alone: `tldWildcard` and `tldExclusions` are for downloaded feeds. Under an Adblock header a line with a leading dot is refused |
+| `typed`, `text` | bool, `false`; UTF-8 string, `""` | a feed whose content is typed (a Custom List, issue #6130), and that content. In a DNSBL one, a domain with a leading dot is itself and all its subdomains, and may be a top-level domain, `.lan`. As Deny, one that the Public Suffix List has (`.com`, `.co.uk`; `.github.io` while `pslIncludePrivate` is on) is itself alone. Without the dot it is, as Permit, itself and its `www.` name, and as Deny itself alone: `tldWildcard` and `tldExclusions` are for downloaded feeds, but `tldExclusions` also narrows a `\|\|name^` rule typed here. Under an Adblock header a line with a leading dot is refused |
 | `content` (DNSBL only) | enum `domains`, `regex`, `tlds`; `domains` | what the `text` of a typed feed is a list of (issue #6162); a download has `domains`. `regex`: a line is an RE2 pattern and an optional description after a `#`. `tlds`: a line is a domain name suffix, which blocks or allows every name under it and itself, on the Public Suffix List or not; what follows a `#` is a comment |
 | `state` | enum `enabled` `hold`, `enabled` | of a downloaded feed only. On and off belong to a group's entry. A save that sends the former `flex` is refused (`not_allowed`, issue #6582) |
 | `skipCertificateCheck` | bool, `false` | of a downloaded feed only, not beside `credential` (`not_with_a_credential_set`): any certificate is taken, over TLS 1.2 or later (issue #6582) |
@@ -1492,7 +1492,7 @@ writable. `go/pfb_core/clientpolicy` holds the rules and works out the policies 
 - **What a policy decides.** Its fields are named as Baseline's own in `dns` and `policy/dnsbl` where they say the same. A switch is
   `fallthrough` (the default: the policy says nothing of the feature), `on`, or `off`: the feature is off for the client in every later
   policy and in Baseline too. A list counts only while its switch is on, except `tldExclusions`, which also counts
-  while `tldWildcard` is off. A switch that is on needs an entry in its list:
+  while `tldWildcard` is off. A switch that is on needs an entry in its list, except `tldWildcard`:
 
   | Field | Type, default |
   |---|---|

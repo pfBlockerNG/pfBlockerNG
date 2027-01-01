@@ -284,7 +284,7 @@ $section->addInput($feature('tldWildcard'))
 	->setHelp(pfb_text_html('policy.tld_wildcard.help')
 		. '<div class="infoblock">' . pfb_text_html('policy.tld_wildcard.help.detail') . '</div>');
 $section->addInput($lines('tldExclusions'))->setHelp(pfb_text_html('policy.tld_exclusions.help', ['setting' => $label('tldWildcard')])
-	. ' ' . pfb_text_html('dnsbl.tld_exclusions.help.adblock.own_domain'));
+	. '<div class="infoblock">' . pfb_text_html('dnsbl.tld_exclusions.help.adblock.own_domain') . '</div>');
 $section->addInput($feature('tldAllow'))
 	->setHelp(pfb_text_html('policy.tld_allow.help')
 		. '<div class="infoblock">' . pfb_text_html('policy.tld_allow.help.psl') . '</div>');

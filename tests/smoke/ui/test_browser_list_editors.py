@@ -17,10 +17,7 @@ immediately-PRECEDING sibling) and the textarea itself is set ``display: none`` 
 asserted per field, never one alone (a half-mounted editor sitting next to a still-visible
 textarea is exactly the kind of defect a source-only pin would miss).
 
-Some of the fields are gated behind a checkbox that ``.hide()``/``.show()``s their whole
-section (``tld_wildcard`` -- default OFF on a fresh box), on
-top of the ``COLLAPSIBLE|SEC_CLOSED`` panel-body collapse every field's section also
-carries; ``_gate`` and ``_expand`` drive those two independent layers.
+``_expand`` opens the ``COLLAPSIBLE|SEC_CLOSED`` panel body that a field's section may have.
 """
 
 from __future__ import annotations

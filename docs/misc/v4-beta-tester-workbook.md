@@ -483,8 +483,9 @@ example `xyz`).
 
 - [ ] If you already used wildcard/TLD in v3, confirm the same names still
       block after a DNSBL update
-- [ ] Optional: add a test suffix to TLD Exclusion, update, and confirm only
-      the exact listed names under it are blocked
+- [ ] Optional: with a feed of plain domains, add a test suffix to TLD
+      Exclusion, update, and confirm only the exact listed names under it are
+      blocked
 
 ### Feed Line Parsing
 

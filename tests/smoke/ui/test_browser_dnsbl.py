@@ -24,7 +24,7 @@ so the references cannot rot as pfblockerng_dnsbl.php grows (issue #788):
 
 All three gating controls default OFF on a fresh box (``tld_wildcard``/``tld_allow``
 default ``''`` -> unchecked; ``action`` defaults
-``Disabled``), so the on-load handler pass leaves every dependent section HIDDEN
+``Disabled``), so the on-load handler pass leaves every dependent section but ``TLD_Exclusion`` HIDDEN
 -- the BEFORE state each test asserts before flipping the control, then asserts
 the AFTER (shown), then flips back to re-hide (both branches, per CLAUDE.md
 "Test coverage"). The section ids ride the section's OUTER panel div (the element
