@@ -471,9 +471,9 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 	// zoneRanked holds the zone keys that need more than one entry, lowest rank first: a '.host^' or TOP1M-filtered
 	// winner leaves names to the next one. Linked once every row is in.
 	zoneRanked := map[string][]*blockEntry{}
+	conditionalZones := map[string][]*blockEntry{}
 	covers := func(high, low *blockEntry) bool {
-		return (!high.subdomainsOnly || low.subdomainsOnly) && (!high.hasTop1m || low.hasTop1m) &&
-			(len(high.denyAllow) == 0 || slices.Equal(high.denyAllow, low.denyAllow))
+		return (!high.subdomainsOnly || low.subdomainsOnly) && (!high.hasTop1m || low.hasTop1m)
 	}
 	addZone := func(key string, entry *blockEntry, filtered bool) {
 		if entry.band == PRIO_USER_BLOCK {
@@ -484,6 +484,10 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 			zone := *entry
 			zone.top1m, zone.hasTop1m = top1m, true
 			entry = share(zone)
+		}
+		if len(entry.denyAllow) > 0 {
+			conditionalZones[key] = append(conditionalZones[key], entry)
+			return
 		}
 		ranked := zoneRanked[key]
 		if ranked == nil {
@@ -879,6 +883,39 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 	regexDBUpdate(sourceBlocks, userRegexDB) // a source of patterns is read before the patterns of a domain source, as the Regex List was
 	userRegexDB = sourceBlocks
 	regexDBUpdate(userAllowRegexDB, sourceAllows)
+
+	// Distinct exclusions cannot use the ordinary incremental pruning. Rank once per affected anchor.
+	for key, conditional := range conditionalZones {
+		ranked := zoneRanked[key]
+		if held := zoneDB[key]; len(ranked) == 0 && held != nil {
+			ranked = append(ranked, held)
+		}
+		ranked = append(ranked, conditional...)
+		slices.SortStableFunc(ranked, func(a, b *blockEntry) int {
+			switch {
+			case outranks(a, b):
+				return 1
+			case outranks(b, a):
+				return -1
+			default:
+				return 0
+			}
+		})
+		seen := map[*blockEntry]struct{}{}
+		first := len(ranked)
+		for _, entry := range slices.Backward(ranked) {
+			if _, duplicate := seen[entry]; duplicate {
+				continue
+			}
+			seen[entry] = struct{}{}
+			first--
+			ranked[first] = entry
+			if !entry.subdomainsOnly && !entry.hasTop1m && len(entry.denyAllow) == 0 {
+				break
+			}
+		}
+		zoneRanked[key] = ranked[first:]
+	}
 
 	// Each entry leaves what it does not block to the next lower one: the names TOP1M lists (issue #3648), or the key
 	// itself (issue #4284), or the exclusions on this rule.

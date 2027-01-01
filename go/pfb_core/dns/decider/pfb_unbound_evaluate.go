@@ -133,8 +133,8 @@ func (s *regexScan) report() {
 // log text only, no decision reads it. (2) Candidates keep list order, where Python iterates a set (hash order, which
 // varies with PYTHONHASHSEED): when two rules of one list match at the SAME band, the one scanned first holds the
 // meta, so the feed, group, group_owner and group_origin the band re-scan re-attributes to can differ from Python's
-// pick; the band, and so the decision, cannot. Go needs its own walk of regexp/syntax for the same skip. Upgrade
-// when scanning a large list shows up in a profile. The returned slice is the list's own; never modify it.
+// pick; the band, and so the decision, cannot. General patterns keep their list order, followed by literal hostname
+// candidates from the closest suffix out. The slice may share the index's storage; never modify it.
 func regexCandidates(regexDB *regexDB, qName string) []string {
 	if regexDB == nil {
 		return nil
