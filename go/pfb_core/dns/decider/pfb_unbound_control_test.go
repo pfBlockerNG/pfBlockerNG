@@ -741,6 +741,9 @@ func TestTxtControlReplyTextSuccessAndFailure(t *testing.T) {
 		q := ctlTxt(t, m, MODULE_EVENT_NEW, tc.name, RR_TYPE_TXT, "127.0.0.1")
 		opWantState(t, tc.name, q.extState[MODULE_ID], MODULE_FINISHED)
 		opSections(t, tc.name, q, []string{tc.answer}, nil)
+		if !ctlBlacklist(m) {
+			t.Errorf("%s: DNSBL blocking is off, want it to remain on", tc.name)
+		}
 	}
 }
 
