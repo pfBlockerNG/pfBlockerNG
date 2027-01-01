@@ -497,7 +497,7 @@ func (u *updater) top1mWhitelist() {
 		Inclusions: settingItems(p["top1mInclusions"], "tld"), Count: num(p, "top1mCount")})
 	if !res.Published {
 		u.sinks.Line(true, "Core Updater: TOP1M whitelist not rebuilt: %s\n", res.Reason)
-		u.did(work, Failure{Resource: work, Stage: "parse", Code: "top1m_whitelist_failed", Message: "the last TOP1M whitelist stays: " + res.Reason})
+		u.did(work, Failure{Resource: work, Stage: "parse", Code: "top1m_whitelist_failed", Message: "the last TOP1M whitelist, if there is one, stays: " + res.Reason})
 	}
 }
 

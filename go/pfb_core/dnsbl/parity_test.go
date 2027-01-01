@@ -40,7 +40,6 @@ type parityGroup struct {
 type parityAnswer struct {
 	Feeds  []parityFeedOut `json:"feeds,omitempty"`
 	Groups []parityGroup   `json:"groups,omitempty"`
-	Error  string          `json:"error,omitempty"`
 }
 
 // stagedLine is a staged line: a JSON string, or {"b64": bytes}.
@@ -122,21 +121,18 @@ func TestAssemblerMatchesTheParityFixture(t *testing.T) {
 
 			store := resources.Open(t.TempDir())
 			res, err := dnsbl.Publish(store, set)
-			var got parityAnswer
 			if err != nil {
-				got.Error = err.Error()
-			} else {
-				got.Feeds = parityFeeds(t, store)
-				reply, err := store.Get(dnsbl.ManifestID, nil)
-				if err != nil {
-					t.Fatal(err)
-				}
-				var meta struct{ Groups []parityGroup }
-				if err := json.Unmarshal(reply.Metadata, &meta); err != nil {
-					t.Fatal(err)
-				}
-				got.Groups = meta.Groups
+				t.Fatal(err)
 			}
+			reply, err := store.Get(dnsbl.ManifestID, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var meta struct{ Groups []parityGroup }
+			if err := json.Unmarshal(reply.Metadata, &meta); err != nil {
+				t.Fatal(err)
+			}
+			got := parityAnswer{Feeds: parityFeeds(t, store), Groups: meta.Groups}
 			if !reflect.DeepEqual(got, c.Expect) {
 				g, _ := json.Marshal(got)
 				w, _ := json.Marshal(c.Expect)

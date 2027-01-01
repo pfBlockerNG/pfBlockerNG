@@ -1902,7 +1902,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `set_not_read` | apply | the set could not be read back to load it; the firewall keeps what it had. For `geo-catalog`: the catalog could not be read, and the last one stays |
 | `set_unpublishable` | apply | the name of the group is reserved or too long for a firewall table |
 | `staging_space_low` | download, parse | the disk has less room than the archive takes, so it is not unpacked |
-| `top1m_whitelist_failed` | parse | the TOP1M whitelist was not built; the last one stays |
+| `top1m_whitelist_failed` | parse | the TOP1M whitelist was not built; the last one stays, and without one TOP1M permits nothing |
 | `unsafe_member_name` | download | the archive holds a file that would leave its folder |
 | `validators_retire_failed` | download | what Core keeps to ask for changes only could not be dropped |
 | `whois_partial` | download | some entries of the AS or domain list could not be resolved; the others are in the list |
@@ -3157,7 +3157,7 @@ body's current generation and its applied baseline, so a body can move on betwee
 fetch: `GetResourceBody` then answers `not_found`, and the client keeps the set it serves and tries again at its next poll.
 A feed's rows are a set: order and repeats inside a feed are not kept (owner, 2026-11-23). A row the store cannot hold
 (empty, not UTF-8, a control character, a leading `#`, over 1 MiB) is left out and counted for the Core Updater. TOP1M on
-without a TOP1M list, or a PSL text without its four section markers, publishes nothing, as today's writer fails closed. The generation of `dnsbl/manifest` is the `dnsbl.generation`
+without a TOP1M list publishes an empty `dnsbl/top1m`, which permits nothing (#6791). A PSL text without its four section markers publishes nothing. The generation of `dnsbl/manifest` is the `dnsbl.generation`
 of the apply request ([Update command, version 2](#update-command-version-2)).
 
 **Request.** `{"resources": {"<id>": <cursor>, ...}}`. A cursor is `{}` (none) or `{"generation": "<decimal string>", "digest":

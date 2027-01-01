@@ -113,7 +113,7 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 			switch {
 			case err == nil:
 				set.Top1m = slices.DeleteFunc(strings.Split(string(b), "\n"), func(l string) bool { return l == "" })
-			case !errors.Is(err, fs.ErrNotExist): // a missing list fails the publication, as today's writer does
+			case !errors.Is(err, fs.ErrNotExist): // without a list, TOP1M permits nothing (#6791)
 				return out, err
 			}
 		}

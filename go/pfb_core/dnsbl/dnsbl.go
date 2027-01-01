@@ -73,7 +73,7 @@ type SafeSearch struct {
 // Set is everything Publish writes. A nil SafeSearch or PSL publishes no body for it.
 type Set struct {
 	BuiltinLogFlag string
-	Top1mEnabled   bool     // dnsbl/top1m is published exactly while it is on, and then Top1m must not be nil
+	Top1mEnabled   bool     // dnsbl/top1m is published exactly while it is on
 	Top1m          []string // filtered and sorted in place
 	Unlock         []Unlock
 	TLDWildcard    bool // dns.tldWildcard: TLDExclusions is published only while it is on
@@ -252,8 +252,8 @@ func Members(rows []string) (members []string, dropped int) {
 }
 
 // Publish writes set into store: each body, then dnsbl/manifest naming them, then it removes every other dnsbl/* id the
-// store holds. Publishing the same set again advances no generation. TOP1M on without a list, a PSL text without its
-// markers, or a manifest row longer than a member may be, refuses the whole set before anything is written.
+// store holds. Publishing the same set again advances no generation. TOP1M on without a list publishes an
+// empty one, which permits nothing. A PSL text without its markers, or a manifest row longer than a member may be, refuses the whole set before anything is written.
 func Publish(store *resources.Store, set Set) (Result, error) {
 	res := Result{Dropped: map[string]int{}}
 	var feeds []Feed
@@ -274,9 +274,6 @@ func Publish(store *resources.Store, set Set) (Result, error) {
 	}
 	var top1m *body
 	if set.Top1mEnabled {
-		if set.Top1m == nil {
-			return res, errors.New("TOP1M is on but no TOP1M list is given")
-		}
 		top1m = &body{id: Top1mID, rows: set.Top1m}
 		bodies = append(bodies, top1m)
 	}

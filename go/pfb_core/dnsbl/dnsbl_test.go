@@ -501,15 +501,14 @@ func TestAFailedPublishWritesNothing(t *testing.T) {
 	}
 }
 
-// Scenario: TOP1M on with no list refuses the set, as today's writer fails closed on a missing source; TOP1M off
-// publishes no TOP1M body, whatever list is given.
+// Scenario: TOP1M on with no list publishes an empty TOP1M body (#6791); TOP1M off publishes none, whatever list is given.
 func TestTop1mFollowsItsSwitch(t *testing.T) {
 	store := resources.Open(t.TempDir())
-	if _, err := dnsbl.Publish(store, dnsbl.Set{Top1mEnabled: true}); err == nil {
-		t.Error("TOP1M on with no list was accepted")
+	if _, err := dnsbl.Publish(store, dnsbl.Set{Top1mEnabled: true}); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := store.Get(dnsbl.ManifestID, nil); !errors.Is(err, resources.ErrNotFound) {
-		t.Errorf("after the refusal, Get(manifest) = %v, want not found", err)
+	if got := body(t, store, dnsbl.Top1mID); len(got) != 0 {
+		t.Errorf("TOP1M on with no list: dnsbl/top1m = %q, want it empty", got)
 	}
 	if _, err := dnsbl.Publish(store, dnsbl.Set{Top1m: []string{"t.example"}}); err != nil {
 		t.Fatal(err)
