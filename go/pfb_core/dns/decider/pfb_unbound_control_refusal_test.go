@@ -2,8 +2,8 @@ package decider
 
 import "testing"
 
-// Scenario (#4459 review): a command Core's API sends that the decider refuses changes nothing, since the API reports the refusal
-// as not applied. (The legacy DNS-TXT channel keeps Python's behaviour, pinned by the oracle scenarios.)
+// Scenario (#4459 review, #5677): a command that the decider refuses changes nothing, since its answer is that it was not applied. The oracle
+// scenarios have the same of the legacy DNS-TXT channel.
 // Given a disable timer still running after a manual enable,
 // When a second timed disable is refused (previous call still in progress), or a disable or an addbypass names an out-of-range
 // lifetime,

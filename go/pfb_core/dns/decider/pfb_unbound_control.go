@@ -68,15 +68,15 @@ func (e *controlEdit) listed(ip string) bool {
 	return ok
 }
 
-// bypass puts ip on the Group Policy bypass list, or takes it off, and has h hold that.
-func (e *controlEdit) bypass(h *Held, ip string, on bool) {
+// bypass puts ip on the Group Policy bypass list, for a time if timed, or takes it off, and has h hold that.
+func (e *controlEdit) bypass(h *Held, ip string, on, timed bool) {
 	if on {
 		e.writeGpListDB()[ip] = 0
 	} else {
 		delete(e.writeGpListDB(), ip)
 	}
 	_, configured := e.live.gpConfigured[ip]
-	h.setBypass(ip, heldBypass{on: on, configured: configured})
+	h.setBypass(ip, heldBypass{on: on, configured: configured}, timed)
 }
 
 // publishControl stores what the edit changed as the next snapshot; the caller holds publishMu.
@@ -224,7 +224,8 @@ func (m *pfbUnbound) controlSleep(end time.Time) {
 }
 
 // controlAddbypass is python_control_addbypass's body once the sleep that ends at end is over: the IP leaves the Group Policy
-// bypass list, unless the settings list it (issue #4584), where Python removed it all the same.
+// bypass list, unless the settings list it (issue #4584) or an earlier command with no time put it there (issue #5678), where Python removed
+// it all the same.
 func (m *pfbUnbound) controlAddbypass(bIP string, end time.Time) bool {
 	m.publishMu.Lock()
 	defer m.publishMu.Unlock()
@@ -232,7 +233,7 @@ func (m *pfbUnbound) controlAddbypass(bIP string, end time.Time) bool {
 		return false
 	}
 	edit := newControlEdit(m)
-	if _, configured := edit.live.gpConfigured[bIP]; configured || !edit.listed(bIP) {
+	if _, configured := edit.live.gpConfigured[bIP]; configured || !edit.listed(bIP) || m.held.bypassed(bIP) {
 		return false
 	}
 	delete(edit.writeGpListDB(), bIP)
@@ -243,14 +244,9 @@ func (m *pfbUnbound) controlAddbypass(bIP string, end time.Time) bool {
 // pfbApplyControlCommand is pfb_apply_control_command: the single DNSBL-control handler. controlCommand is the
 // dot-split token list both transports build; the IP and the duration are validated here, never trusted from the
 // transport. It returns (applied, message). It holds publishMu while it edits and publishes, so the check for a running
-// timer and the start of one are one step, as the Python callers' GIL-held sequence is not.
+// timer and the start of one are one step, as the Python callers' GIL-held sequence is not. A refused command changes nothing (#4459,
+// #5677), where Python kept what it had changed by then.
 func (m *pfbUnbound) pfbApplyControlCommand(controlCommand []string) (bool, string) {
-	return m.applyControl(controlCommand, true)
-}
-
-// applyControl is pfbApplyControlCommand; with keepRefused false a refused command's edit is dropped, so a refusal changes nothing
-// (Core's API, #4459), where Python's handler kept what the command had changed before it refused (the DNS-TXT channel).
-func (m *pfbUnbound) applyControl(controlCommand []string, keepRefused bool) (bool, string) {
 	m.publishMu.Lock()
 	if m.retired.Load() {
 		m.publishMu.Unlock()
@@ -258,10 +254,9 @@ func (m *pfbUnbound) applyControl(controlCommand []string, keepRefused bool) (bo
 	}
 	edit := newControlEdit(m)
 	controlRcd, controlMsg := m.applyControlCommand(edit, controlCommand)
-	if !controlRcd && !keepRefused {
-		edit = newControlEdit(m)
+	if controlRcd {
+		m.publishControl(edit)
 	}
-	m.publishControl(edit)
 	m.publishMu.Unlock()
 	if edit.openStats {
 		m.openDnsblStatsDbIfWanted(edit.readSettings())
@@ -340,7 +335,7 @@ func (m *pfbUnbound) applyControlCommand(edit *controlEdit, controlCommand []str
 					if duration := controlDuration(controlCommand[3]); duration != 0 {
 						// Ensure thread is not active
 						if !m.controlThread(bypassTimer + key) {
-							edit.bypass(m.held, key, true)
+							edit.bypass(m.held, key, true, true)
 							m.controlStartThread(bypassTimer+key, time.Duration(duration)*time.Second)
 							controlMsg = fmt.Sprintf("%s for %d second(s)", controlMsg, duration)
 						} else {
@@ -353,12 +348,12 @@ func (m *pfbUnbound) applyControlCommand(edit *controlEdit, controlCommand []str
 					}
 				} else {
 					// Add bypass called without duration
-					edit.bypass(m.held, key, true)
+					edit.bypass(m.held, key, true, false)
 				}
 			} else {
 				if edit.listed(key) {
 					controlMsg = fmt.Sprintf("Python_control: Remove bypass for IP: [ %s ]", bIP)
-					edit.bypass(m.held, key, false)
+					edit.bypass(m.held, key, false, false)
 				} else {
 					controlMsg = fmt.Sprintf("Python_control: IP not in Group Policy: [ %s ]", bIP)
 				}
@@ -384,6 +379,6 @@ func (f *Frontend) Control(command ...string) (bool, string, error) {
 	if !m.snapshot.Load().settings.pythonControl {
 		return false, "", ErrControlOff
 	}
-	applied, message := m.applyControl(append([]string{"python_control"}, command...), false)
+	applied, message := m.pfbApplyControlCommand(append([]string{"python_control"}, command...))
 	return applied, message, nil
 }

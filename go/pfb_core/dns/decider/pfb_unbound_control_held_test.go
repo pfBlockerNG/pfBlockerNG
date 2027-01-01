@@ -143,3 +143,45 @@ func TestTheTimerOfAReplacedBypassEndsNothing(t *testing.T) {
 		t.Error("the replaced command's timer ended the newer bypass")
 	}
 }
+
+// Scenario (#5678): a timed bypass that ends leaves a client that an earlier command with no time exempted as that command had it.
+// Given a bypass with no time, then a timed one for the same client, and maybe another decider that took what is held,
+// When the timer ends,
+// Then the client stays bypassed, until a command takes the bypass off.
+func TestATimedBypassThatEndsLeavesAnEarlierOneWithNoTime(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		next bool
+	}{{"the same decider", false}, {"the next decider", true}} {
+		t.Run(c.name, func(t *testing.T) {
+			var held Held
+			dns, policy := controlSettings()
+			f, timers := controlFrontend(t)
+			f.Hold(&held, dns, policy)
+			for _, command := range [][]string{{"addbypass", "127.0.0.1"}, {"addbypass", "127.0.0.1", "60"}} {
+				if applied, msg, err := f.Control(command...); !applied || err != nil {
+					t.Fatalf("%v = (%t, %q, %v)", command, applied, msg, err)
+				}
+			}
+			if c.next {
+				f.Close()
+				f, timers = controlFrontend(t)
+				f.Hold(&held, dns, policy)
+			}
+			timers.fire(t, 0)
+			if blockedBy(t, f, "ads.example") {
+				t.Error("the timer ended the bypass with no time")
+			}
+			f.Close()
+			f, _ = controlFrontend(t)
+			f.Hold(&held, dns, policy)
+			if blockedBy(t, f, "ads.example") {
+				t.Error("the next decider does not have the bypass with no time")
+			}
+			f.Control("removebypass", "127.0.0.1")
+			if !blockedBy(t, f, "ads.example") {
+				t.Error("removebypass left the client bypassed")
+			}
+		})
+	}
+}
