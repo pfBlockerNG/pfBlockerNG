@@ -25,14 +25,14 @@ func FuzzABPRegexRule(f *testing.F) {
 		if inner == "" || strings.Contains(opts, "/$") || line != rule+"$"+opts && (line != rule || opts != "") {
 			t.Fatalf("%q reads as %s of %q with the options %q", line, kind, inner, opts)
 		}
-		kept, important, badfilter, ok := dnsblClassifyOptions(opts)
+		kept, important, badfilter, ok := dnsblClassifyOptions(opts, "")
 		if !ok {
 			return
 		}
 		if slices.Contains(kept, "important") != important || slices.ContainsFunc(kept, func(o string) bool { return o != "important" }) || badfilter && !strings.Contains(opts, "badfilter") {
 			t.Fatalf("the options %q read as %q, important %t, badfilter %t", opts, kept, important, badfilter)
 		}
-		again, imp, bad, ok := dnsblClassifyOptions(strings.Join(kept, ","))
+		again, imp, bad, ok := dnsblClassifyOptions(strings.Join(kept, ","), "")
 		if !ok || imp != important || bad || !slices.Equal(again, kept) {
 			t.Fatalf("the kept options %q of %q read as %q", kept, opts, again)
 		}

@@ -155,8 +155,9 @@ func dnsblOptName(opt string) string {
 }
 
 // dnsblClassifyOptions returns ok == false where Python returns None.
-func dnsblClassifyOptions(optsStr string) (dnsOpts []string, important, badfilter, ok bool) {
+func dnsblClassifyOptions(optsStr, closedDomainAnchor string) (dnsOpts []string, important, badfilter, ok bool) {
 	var kept []string
+	var hasDenyAllow bool
 	for _, raw := range strings.Split(optsStr, ",") {
 		raw = strings.TrimFunc(raw, pysem.IsSpace)
 		if raw == "" {
@@ -171,6 +172,16 @@ func dnsblClassifyOptions(optsStr string) (dnsOpts []string, important, badfilte
 			kept = append(kept, name)
 			continue
 		}
+		if name == "denyallow" && closedDomainAnchor != "" && !hasDenyAllow {
+			_, value, _ := strings.Cut(raw, "=")
+			domains, ok := disjointDenyAllow(closedDomainAnchor, value)
+			if !ok {
+				return nil, false, false, false
+			}
+			hasDenyAllow = true
+			kept = append(kept, name+"="+strings.Join(domains, "|"))
+			continue
+		}
 		if name == "badfilter" {
 			badfilter = true
 			continue // excluded from the signature by design
@@ -179,6 +190,25 @@ func dnsblClassifyOptions(optsStr string) (dnsOpts []string, important, badfilte
 	}
 	slices.Sort(kept)
 	return kept, important, badfilter, true
+}
+
+var denyAllowDomainRE = regexp.MustCompile(`\A(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)*[A-Za-z][A-Za-z0-9-]*[A-Za-z]\z`)
+
+// Disjoint exclusions need no query-time predicate. Overlapping domains must stay unsupported until the matcher can enforce them.
+func disjointDenyAllow(anchor, value string) ([]string, bool) {
+	domains := strings.Split(value, "|")
+	for i, domain := range domains {
+		if !denyAllowDomainRE.MatchString(domain) || !dnsblWithinWireCaps(domain) {
+			return nil, false
+		}
+		name := strings.ToLower(domain)
+		if name == anchor || strings.HasSuffix(name, "."+anchor) || strings.HasSuffix(anchor, "."+name) {
+			return nil, false
+		}
+		domains[i] = name
+	}
+	slices.Sort(domains)
+	return slices.Compact(domains), true
 }
 
 // AdGuard's extended markers are cosmetic too (issue #4272), in lockstep with feedparse's isABPRuleLine().
@@ -272,7 +302,7 @@ func parseAbp(line, provenance, feed, group, log string, tally rejectTally) *rul
 		var dnsOpts []string
 		var important, badfilter bool
 		if optsStr != "" {
-			dnsOpts, important, badfilter, ok = dnsblClassifyOptions(optsStr)
+			dnsOpts, important, badfilter, ok = dnsblClassifyOptions(optsStr, "")
 			if !ok {
 				return nil
 			}
@@ -311,7 +341,7 @@ func parseAbp(line, provenance, feed, group, log string, tally rejectTally) *rul
 		if isExact && !ended {
 			return nil // the start of a URL ('@@|data:text^'): a skip like the other non-DNS exceptions (issue #4470)
 		}
-		host, tail, _ := strings.Cut(anchor, "^")
+		host, tail, hasSeparator := strings.Cut(anchor, "^")
 		if strings.Contains(host, "/") || strings.Contains(tail, "/") || strings.Trim(tail, "^") != "" {
 			return nil
 		}
@@ -348,7 +378,11 @@ func parseAbp(line, provenance, feed, group, log string, tally rejectTally) *rul
 		var important, badfilter bool
 		if optsStr != "" {
 			var ok bool
-			dnsOpts, important, badfilter, ok = dnsblClassifyOptions(optsStr)
+			var closedDomainAnchor string
+			if hasSeparator && tail == "" && target == RULE_TARGET_DOMAIN {
+				closedDomainAnchor = dom
+			}
+			dnsOpts, important, badfilter, ok = dnsblClassifyOptions(optsStr, closedDomainAnchor)
 			if !ok {
 				return nil
 			}

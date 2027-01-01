@@ -1,0 +1,56 @@
+package feedparse_test
+
+import (
+	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedparse"
+)
+
+func TestDenyAllowOutsideDomainAnchor(t *testing.T) {
+	for _, provenance := range []string{"feed", "user"} {
+		t.Run(provenance, func(t *testing.T) {
+			cfg := feedparse.DNSBLConfig{ABPFeed: true, Custom: provenance == "user", ParseMode: feedparse.ParseStrict}
+			line := "||example.org^$denyallow=OtherExample.org|other.net"
+			rows := rowsOf(line, cfg)
+			if len(rows) != 1 || decider.IgnoredRule(rows[0]) {
+				t.Errorf("valid rule ignored: %q", line)
+			}
+			feed := dnsbl.Feed{Name: "Mine", Group: "DNSBL_Mine", LogFlag: "1", Provenance: provenance, Mode: "deny", Rows: rows}
+			names := []string{"example.org.", "a.example.org.", "otherexample.org.", "other.net."}
+			for i, got := range blocks(t, []dnsbl.Feed{feed}, names...) {
+				if want := i < 2; got != want {
+					t.Errorf("%s blocked = %t, want %t", names[i], got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestDenyAllowBadfilterKeepsUnmodifiedRule(t *testing.T) {
+	feed := dnsbl.Feed{
+		Name: "Mine", Group: "DNSBL_Mine", LogFlag: "1", Provenance: "feed", Mode: "deny",
+		Rows: []string{
+			"||example.org^",
+			"||example.org^$denyallow=other.net,badfilter",
+			"||example.net^$denyallow=other.org|third.com",
+			"||example.net^$denyallow=third.com|other.org,badfilter",
+		},
+	}
+	names := []string{"example.org.", "example.net."}
+	for i, got := range blocks(t, []dnsbl.Feed{feed}, names...) {
+		if want := i == 0; got != want {
+			t.Errorf("%s blocked = %t, want %t", names[i], got, want)
+		}
+	}
+}
+
+func TestDenyAllowMalformedExclusionsStayInactive(t *testing.T) {
+	for _, value := range []string{"", "other.net|", ".other.net", "other.net|~third.net", "other.net|not a hostname", "other_name.net"} {
+		line := "||example.org^$denyallow=" + value
+		if !decider.IgnoredRule(line) {
+			t.Errorf("malformed exclusion was ignored by the parser but activated the rule: %q", line)
+		}
+	}
+}
