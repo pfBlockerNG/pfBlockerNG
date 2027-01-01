@@ -19573,11 +19573,10 @@ function pfb_unbound_py_manifest_settings(): array {
 
 	// issue #1255: with the TLD-Wildcard toggle off, tld_wildcard_blacklist is empty even if
 	// configured. tld_wildcard_exclusion is there either way: it narrows Adblock rules too
-	// (issue #6742). The public-suffix oracle itself (tld_master) no
-	// longer rides the manifest at all: it is a SHIPPED file (unbound_py_psl) gated by the same
-	// toggle's ini flag (python_tld_wildcard), mirroring HSTS (unbound_py_hsts /
-	// python_hsts) -- see pfb_unbound_python()'s ini emit and pfb_unbound.py's
-	// _dnsbl_config_from_manifest().
+	// (issue #6742). The public-suffix oracle itself (tld_master) no longer rides the manifest
+	// at all: it is a SHIPPED file (unbound_py_psl) gated by the same toggle's ini flag
+	// (python_tld_wildcard), mirroring HSTS (unbound_py_hsts / python_hsts) -- see
+	// pfb_unbound_python()'s ini emit and pfb_unbound.py's _dnsbl_config_from_manifest().
 	$tld_wildcard_blacklist = array();
 	if (!empty($pfb['dnsbl_tld_wildcard'])) {
 		$tld_wildcard_blacklist = pfb_text_area_decode($pfb['dnsblconfig']['tld_wildcard_blacklist'], TRUE, FALSE, TRUE) ?: array();
