@@ -22,8 +22,8 @@ so the references cannot rot as pfblockerng_dnsbl.php grows (issue #788):
 * ``enable_python_noaaaa()``: ``#pfb_noaaaa`` gates the ``Python_noaaaa_list``
   section.
 * ``enable_python_gp()``: ``#pfb_gp`` gates the ``Python_Group_Policy`` section.
-* ``enable_tld()``: ``#tld_wildcard`` gates BOTH the ``TLD_Exclusion`` and
-  ``TLD_BW_list`` sections at once.
+* ``enable_tld()``: ``#tld_wildcard`` gates the ``TLD_BW_list`` section; ``TLD_Exclusion``
+  stays visible, because its list also narrows Adblock rules (issue #6742).
 * ``enable_tld_allow()``: ``#tld_allow`` ``.show()``/``.hide()``s the
   ``tld_allow_pickers`` section and ``disableInput()``s ``pfb_psl_allow_private``.
 * ``enable_dnsblip()`` (bound to ``#action`` click): the ``#action`` List-Action
@@ -32,7 +32,7 @@ so the references cannot rot as pfblockerng_dnsbl.php grows (issue #788):
 
 All six gating controls default OFF on a fresh box (``pfb_regex``/``pfb_noaaaa``/
 ``pfb_gp``/``tld_wildcard``/``tld_allow`` default ``''`` -> unchecked; ``action`` defaults
-``Disabled``), so the on-load handler pass leaves every dependent section HIDDEN
+``Disabled``), so the on-load handler pass leaves every dependent section but ``TLD_Exclusion`` HIDDEN
 -- the BEFORE state each test asserts before flipping the control, then asserts
 the AFTER (shown), then flips back to re-hide (both branches, per CLAUDE.md
 "Test coverage"). The section ids ride the section's OUTER panel div (the element
@@ -220,17 +220,16 @@ def test_group_policy_checkbox_toggles_group_policy_section(
     _assert_checkbox_gates_section(page, "pfb_gp", "Python_Group_Policy", screenshot_dir, "dnsbl_gp")
 
 
-def test_tld_checkbox_toggles_both_tld_sections(
+def test_tld_checkbox_toggles_the_tld_blacklist_alone(
     browser_page: Page,
     webui: WebUI,
     screenshot_dir: Path,
 ) -> None:
-    """`#tld_wildcard` gates BOTH the `TLD_Exclusion` and `TLD_BW_list` sections.
+    """`#tld_wildcard` gates the `TLD_BW_list` section and not `TLD_Exclusion`.
 
-    ``enable_tld()`` (pfblockerng_dnsbl.php:3067-3075) ``.show()``/``.hide()``s
-    the two collapsible TLD sections together off the one checkbox. Branch
-    coverage with the before-state asserted (CLAUDE.md): start unchecked -> BOTH
-    sections hidden, check -> BOTH shown, uncheck -> BOTH hidden again.
+    Issue #6742: the TLD Exclusion List also narrows Adblock rules, so it can be edited with
+    Wildcard Blocking off, on, and off again. ``enable_tld()`` ``.show()``/``.hide()``s the
+    TLD Blacklist: start unchecked -> hidden, check -> shown, uncheck -> hidden again.
     """
     page = browser_page
     _open(page, webui, DNSBL_PAGE)
@@ -253,27 +252,29 @@ def test_tld_checkbox_toggles_both_tld_sections(
         box.evaluate("el => el.click()")
         expect(box).not_to_be_checked(timeout=JS_TIMEOUT_MS)
 
-    # BEFORE: checkbox off -> the on-load handler pass left both sections hidden.
+    # BEFORE: checkbox off -> the exclusions can be edited, and the blacklist is hidden.
     expect(box).not_to_be_checked(timeout=JS_TIMEOUT_MS)
-    expect(excl).to_be_hidden(timeout=JS_TIMEOUT_MS)
+    expect(excl).to_be_visible(timeout=JS_TIMEOUT_MS)
+    _expand_section(page, "TLD_Exclusion")
+    expect(page.locator("#tld_wildcard_exclusion")).to_be_enabled(timeout=JS_TIMEOUT_MS)
     expect(bwl).to_be_hidden(timeout=JS_TIMEOUT_MS)
     expect(psl_row).to_be_visible(timeout=JS_TIMEOUT_MS)
     expect(psl_row).to_be_disabled(timeout=JS_TIMEOUT_MS)
-    _shot(page, screenshot_dir, "dnsbl_tld_before_hidden")
+    _shot(page, screenshot_dir, "dnsbl_tld_wildcard_off")
 
-    # CHECK -> the handler .show()s both sections; PSL row enables.
+    # CHECK -> the handler .show()s the blacklist; PSL row enables.
     box.evaluate("el => el.click()")
     expect(box).to_be_checked(timeout=JS_TIMEOUT_MS)
     expect(excl).to_be_visible(timeout=JS_TIMEOUT_MS)
     expect(bwl).to_be_visible(timeout=JS_TIMEOUT_MS)
     expect(psl_row).to_be_visible(timeout=JS_TIMEOUT_MS)
     expect(psl_row).to_be_enabled(timeout=JS_TIMEOUT_MS)
-    _shot(page, screenshot_dir, "dnsbl_tld_after_shown")
+    _shot(page, screenshot_dir, "dnsbl_tld_wildcard_on")
 
-    # UNCHECK -> both re-hidden; PSL row disables (still visible).
+    # UNCHECK -> the blacklist is re-hidden; PSL row disables (still visible).
     box.evaluate("el => el.click()")
     expect(box).not_to_be_checked(timeout=JS_TIMEOUT_MS)
-    expect(excl).to_be_hidden(timeout=JS_TIMEOUT_MS)
+    expect(excl).to_be_visible(timeout=JS_TIMEOUT_MS)
     expect(bwl).to_be_hidden(timeout=JS_TIMEOUT_MS)
     expect(psl_row).to_be_visible(timeout=JS_TIMEOUT_MS)
     expect(psl_row).to_be_disabled(timeout=JS_TIMEOUT_MS)

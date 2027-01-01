@@ -2711,7 +2711,7 @@ $section->addInput(new Form_Checkbox(
 );
 
 $tld_wildcard_text = 'Block listed domains and their subdomains. '
-		. pfb_list_section_help_note(['TLD Exclusion List', 'TLD Blacklist'], TRUE)
+		. pfb_list_section_help_note(['TLD Blacklist'], TRUE)
 		. '<div id="dnsbl_tld_info" class="infoblock">
 
 		<strong>Definition: Public suffix</strong> -
@@ -3577,7 +3577,9 @@ $form->add($section);
 
 $section = new Form_Section('TLD Exclusion List', 'TLD_Exclusion', COLLAPSIBLE|SEC_CLOSED);
 $tld_exclusion_text = 'Domains or suffixes to exclude from <strong>Wildcard Blocking</strong>; they are blocked only as listed.
+			The list also narrows Adblock rules, whether <strong>Wildcard Blocking</strong> is on or off: with the entry <code>example.com</code>, the rule <code>||example.com^</code> blocks <code>example.com</code> but not its subdomains.
 			<div class="infoblock">
+				For an Adblock rule, only an entry for the domain of the rule itself counts, not one for its TLD or public suffix.<br />
 				Enter one <strong>domain name or TLD</strong> per line.<br />
 				No Regex Entries and no leading/trailing \'dot\' allowed!<br />
 				You may use "<strong>#</strong>" after any domain or TLD to add comments.<br />
@@ -3858,11 +3860,9 @@ function enable_dnsvip_auto() {
 
 function enable_tld() {
 	if ($('#tld_wildcard').prop('checked')) {
-		$('#TLD_Exclusion').show();
 		$('#TLD_BW_list').show();
 		disableInput('pfb_psl_include_private', false);
 	} else {
-		$('#TLD_Exclusion').hide();
 		$('#TLD_BW_list').hide();
 		disableInput('pfb_psl_include_private', true);
 	}
