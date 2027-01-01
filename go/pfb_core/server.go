@@ -29,7 +29,7 @@ import (
 
 const (
 	apiVersion               = "v1"
-	defaultMaxBody           = 1 << 20
+	defaultMaxBody           = 16 << 20 // a check of settings has the texts of all Custom Lists of a type (issue #6793)
 	defaultMaxHeaderBytes    = 16 << 10
 	defaultReadHeaderTimeout = 5 * time.Second
 	defaultReadTimeout       = 10 * time.Second

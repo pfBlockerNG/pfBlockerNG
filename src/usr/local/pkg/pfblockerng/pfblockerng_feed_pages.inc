@@ -301,7 +301,7 @@ function pfb_feed_posted(array $post, string $gtype, array $stored, array $with)
 
 /**
  * Why Core would refuse the $feeds and $groups of $gtype as a page is about to store them (its dry run, `ValidateSettings`), [] when it
- * accepts them or gives no verdict: then the page's own checks decide.
+ * accepts them. No verdict is a refusal too: the page cannot tell a wrong line itself (issue #6793).
  *
  * @param list<mixed> $feeds the stored form
  * @param list<mixed> $groups the stored form
@@ -324,10 +324,15 @@ function pfb_feeds_refusals(string $gtype, array $feeds, array $groups, array $m
 		}
 	}
 	$native = ['feeds' => array_values($native['feeds']), 'groups' => array_values(array_map(static fn(array $g): array => ['entries' => array_values($g['entries'])] + $g, $native['groups']))];
-	$reply = pfb_core_call('ValidateSettings', ['changes' => ["feeds/{$gtype}" => $native] + $more], NULL, PFB_CORE_VALIDATE_TIMEOUT);
-	$error = $reply['body']['error'] ?? [];
-	if ($reply['status'] !== 400 || ($error['code'] ?? NULL) !== 'invalid_argument') {
+	$reply = pfb_core_call('ValidateSettings', ['changes' => ["feeds/{$gtype}" => $native] + $more]);
+	$why = pfb_core_failure_text($reply);
+	if ($why === NULL) {
 		return [];
+	}
+	$error = $reply['body']['error'] ?? [];
+	if (($error['code'] ?? NULL) !== 'invalid_argument') {
+		$text = ($error['code'] ?? NULL) === 'payload_too_large' ? pfb_text('feed.error.too_large') : pfb_text('feed.error.unchecked', ['reason' => $why]);
+		return [['of' => [], 'line' => 0, 'text' => $text]];
 	}
 	$told = [];
 	foreach (is_array($error['fieldErrors'] ?? NULL) ? $error['fieldErrors'] : [] as $fault) {

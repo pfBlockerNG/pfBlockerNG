@@ -564,7 +564,8 @@ waits on the pair from this one answer, at most 20 s plus one status call, and o
 both waits for nothing.
 
 Validation: before the Outpost persists a change, it calls [`ValidateSettings`](#validatesettings) with it. An
-`invalid_argument` blocks the change, with nothing persisted. When Core does not answer, the Outpost's own checks decide.
+`invalid_argument` blocks the change, with nothing persisted. Without a verdict of Core (no answer, or another error), a page saves no feeds and groups (issue #6793);
+for the other settings its own checks decide.
 
 ### ValidateSettings
 
@@ -3416,7 +3417,7 @@ A read-only method takes no `requestId` and is never replayed.
 
 | Limit | Value |
 |---|---|
-| Request body | 1 MiB (`payload_too_large` above) |
+| Request body | 16 MiB (`payload_too_large` above) |
 | Resources per `GetResources` call | 16 (`invalid_argument` above) |
 | Request header | 16 KiB |
 | Reading the header | 5 s; a client that has not sent it by then is disconnected |

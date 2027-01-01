@@ -515,14 +515,15 @@ final class FeedPagesTest extends TestCase
 		'The Custom Lists of this type are too large together, so nothing was saved. Make them shorter, or host a large list on a server and add it as a feed.'])]
 	public function testASaveThatCoreDidNotCheckIsRefused(array $answer, string $says): void
 	{
-		$before = $GLOBALS['config'];
+		$before = self::stored('ipv4');
 		$this->answers['ValidateSettings'] = $answer;
 		$post = self::post(['new' => 'typed', 'text' => '1.1.1.1']);
 		$this->assertSame([$says], pfb_feed_save($post, 'ipv4')['errors']);
-		$this->assertSame($before, $GLOBALS['config']);
+		$this->assertSame($before, self::stored('ipv4'));
 
 		$this->answers['ValidateSettings'] = ['status' => 200, 'body' => [], 'error' => NULL];
 		$this->assertSame([], pfb_feed_save($post, 'ipv4')['errors']);
+		$this->assertNotSame($before, self::stored('ipv4'));
 	}
 
 	public function testAFailedWriteIsAnError(): void
