@@ -193,6 +193,29 @@ func DamageTree(t testing.TB, path string) {
 	}
 }
 
+// ShareTree writes a database to path whose last 24 nodes have the next one on both sides, so a few hundred bytes hold 2^24 networks. write
+// writes one of the network 1.0.0.0/24 alone.
+func ShareTree(t testing.TB, path string, write func(t testing.TB, path, rows string), rows string) {
+	t.Helper()
+	write(t, path, rows)
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for node := 120 - 24; node < 120; node++ {
+		at := node * 8
+		child := min(binary.BigEndian.Uint32(body[at:]), binary.BigEndian.Uint32(body[at+4:]))
+		if node == 119 { // the record, beside nothing
+			child = max(binary.BigEndian.Uint32(body[at:]), binary.BigEndian.Uint32(body[at+4:]))
+		}
+		binary.BigEndian.PutUint32(body[at:], child)
+		binary.BigEndian.PutUint32(body[at+4:], child)
+	}
+	if err := os.WriteFile(path, body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // bits is the length of p in the tree, which holds the IPv4 addresses as ::/96.
 func bits(p netip.Prefix) int { return p.Bits() + 128 - p.Addr().BitLen() }
 

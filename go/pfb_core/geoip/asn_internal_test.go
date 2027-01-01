@@ -255,3 +255,14 @@ func TestTheNetworksOfOtherSourcesAreNotJoined(t *testing.T) {
 		})
 	}
 }
+
+// A small crafted database whose nodes share their subtrees has an unlimited number of networks: it is read to a limit, and refused (#6750).
+func TestACraftedASNDatabaseIsNotReadForever(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "asn.mmdb")
+	geoiptest.ShareTree(t, db, geoiptest.WriteASN, "1.0.0.0,1.0.0.255,AS64500,Example\n")
+	n := 0
+	err := EachASNetwork(db, func(string, string, netip.Prefix) { n++ })
+	if err == nil || n > 1<<20 {
+		t.Errorf("%d networks and %v, want an error after at most %d", n, err, 1<<20)
+	}
+}

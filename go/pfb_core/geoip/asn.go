@@ -50,7 +50,11 @@ func EachASNetwork(db string, each func(asn, name string, network netip.Prefix))
 		}
 	}
 	seen := map[uintptr]record{} // networks share records: each is decoded once
+	n := 0
 	for res := range reader.Networks() {
+		if n++; n > maxNetworks(reader) {
+			return errors.New("the database has too many networks for its size")
+		}
 		if err := res.Err(); err != nil { // a damaged tree: such a result has offset 0, which is a record's too
 			return err
 		}
@@ -77,6 +81,10 @@ func EachASNetwork(db string, each func(asn, name string, network netip.Prefix))
 	done(open...)
 	return nil
 }
+
+// maxNetworks is how many networks of a database are read: more than any real one has for its nodes (up to about 18 where it stores equal
+// subtrees once). In a crafted one, nodes that share their subtrees give a few hundred bytes more networks than can ever be read (#6750).
+func maxNetworks(r *maxminddb.Reader) int { return max(1<<20, 32*int(r.Metadata.NodeCount)) }
 
 // ip2locationAS is a record of IP2Location's ASN database, whose fields are GeoLite2's.
 type ip2locationAS struct {

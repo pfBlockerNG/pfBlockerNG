@@ -146,6 +146,9 @@ func TestADatabaseThatCannotBeReadKeepsThePreviousGeneration(t *testing.T) {
 		},
 		"cut short":    func(t *testing.T, db string) { os.Truncate(db, 100) },
 		"damaged tree": func(t *testing.T, db string) { geoiptest.DamageTree(t, db) },
+		"crafted tree of 2^24 networks": func(t *testing.T, db string) {
+			geoiptest.ShareTree(t, db, geoiptest.WriteCountries, "1.0.0.0/24,CN,CN\n")
+		},
 		"damaged tree of IPv4 networks alone": func(t *testing.T, db string) {
 			geoiptest.WriteCountries(t, db, "1.0.0.0/8,CN,CN\n3.0.0.0/8,US,US\n")
 			geoiptest.DamageTree(t, db)
