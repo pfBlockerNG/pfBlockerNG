@@ -3553,8 +3553,8 @@ page's own checks decide. A save's other side effects wait for the written confi
 baseline and requests the TOP1M rebuild only after `write_config()` succeeded. After
 a written save they call `pfb_core_settings_changed(NULL, TRUE)` (`SettingsChanged`); the quarter-hour maintenance calls it
 unforced (compare, then notify), and an HA receive forced with `pending_apply` (`pendingApply: true`). The Groups pages and the DNSBL Category (Blacklist) page notify the same way after their written saves, pinned
-by `CoreSettingsFeedPageSavesTest`. Other saves than those of feeds and groups work
-while Core is down. A failed notice is logged once per outage and kept in
+by `CoreSettingsFeedPageSavesTest`. The saves of a feed and of a group, and a save of the Groups page with a group
+that exempts, need an answer of Core (issue #6793); other saves of these pages, and the delete of a feed, work while Core is down. A failed notice is logged once per outage and kept in
 `/var/db/pfb_outpost/core_settings_failed` until one succeeds; DNS General shows it as a notice. Pinned by
 `CoreSettingsBackendTest`, `CoreSettingsChangedTest`, `CoreSettingsPageSavesTest` and `CoreSettingsValidateTimeoutTest`.
 

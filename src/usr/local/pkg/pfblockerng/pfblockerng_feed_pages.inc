@@ -363,7 +363,7 @@ function pfb_feeds_faults(string $gtype, array $feeds, array $groups, array $mor
 	return array_map(static fn(array $r): string => (($r['of']['name'] ?? '') === '' ? '' : "{$r['of']['name']}: ") . $r['text'], pfb_feeds_refusals($gtype, $feeds, $groups, $more));
 }
 
-/** Store the $feeds and $groups of $gtype in one write of config.xml named $done; a page asks pfb_feeds_faults() first. @return list<string> why not, as plain texts */
+/** Store the $feeds and $groups of $gtype in one write of config.xml named $done; a save asks pfb_feeds_faults() first, the delete of a feed does not. @return list<string> why not, as plain texts */
 function pfb_feeds_write(string $gtype, array $feeds, array $groups, string $done): array {
 	config_set_path('installedpackages/' . PFB_FEEDS_SECTIONS[$gtype] . '/config', array_values($feeds));
 	config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS[$gtype] . '/config', array_values($groups));

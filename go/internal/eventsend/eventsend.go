@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	Batch  = 500              // events of one call: well under Core's 1 MiB body limit
+	Batch  = 500              // events of one call: well under Core's body limit
 	Queued = 10000            // events kept while Core takes none, the call under way aside: the oldest are dropped first
 	wait   = 30 * time.Second // one call, past Core's own 25 s for a method
 )

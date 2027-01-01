@@ -16354,7 +16354,7 @@ function pfb_ip_prefetch(array $asks): void {
 			$new[$key] = $ask;
 		}
 	}
-	foreach (array_chunk($new, 2000, TRUE) as $rows) {	// a request well under Core's 1 MiB body limit
+	foreach (array_chunk($new, 2000, TRUE) as $rows) {	// a request well under Core's body limit
 		$reply = pfb_core_call('CheckListed', array('rows' => array_values($rows)), NULL, PFB_CORE_PAGE_TIMEOUT);
 		if ($reply['status'] == 0) {
 			$memo[''] = array();
