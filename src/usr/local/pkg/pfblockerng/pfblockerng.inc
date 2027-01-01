@@ -4314,6 +4314,22 @@ function pfb_redact_url($url) {
 }
 
 
+// Issue #6797: tell a web page from the list of a feed. Some IPv4 feeds are web pages: one that holds an address is a list.
+function pfb_is_web_page($file, $vtype) {
+	$head = (string) @file_get_contents($file, FALSE, NULL, 0, 65536);
+	if (!preg_match('/\A(?:\xEF\xBB\xBF)?(?:\s+|<!--.*?-->)*+<(?:!doctype\s+)?html\b/is', $head)) {
+		return FALSE;
+	}
+	if ($vtype == '') {
+		return TRUE;	// DNSBL
+	}
+
+	// Not every match counts: 'a::after' in the style of a page reads as an IPv6 address, and '1.5.5.5.5' in a drawing as an IPv4 one
+	$address = ($vtype == '_v6') ? '/\b[23][\da-f]{3}:[\da-f]{0,4}:/i' : '/(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?!\w|\.\d)/';
+	return !preg_match($address, (string) @file_get_contents($file));
+}
+
+
 // Function to download feeds
 function pfb_download($list_url, $file_dwn, $pflex=FALSE, $header, $format, $logtype, $vtype='', $timeout=300, $type='', $username='', $password='', $srcint=FALSE) {
 	global $pfb;
@@ -4525,6 +4541,13 @@ function pfb_download($list_url, $file_dwn, $pflex=FALSE, $header, $format, $log
 		// Validate File Mime-type
 		$file_type = pfb_filter(array("{$file_dwn_esc}", "{$file_download}", "{$list_download}"), PFB_FILTER_FILE_MIME, 'pfb_download');
 		if (!$file_type) {
+			return FALSE;
+		}
+
+		// A feed that answers with a web page is a failed download
+		if ($type == '' && pfb_is_web_page($file_download, $vtype)) {
+			pfb_logger("\n  Web page received instead of a list\n", 2);
+			unlink_if_exists($file_download);
 			return FALSE;
 		}
 
