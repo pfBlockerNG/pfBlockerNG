@@ -340,7 +340,8 @@ func (b *Bundle) checkFeed(c catalog, f feed, discontinued bool) error {
 		return fmt.Errorf("%s: %q is not a web address", f.Header, f.URL)
 	}
 	if len(f.Mirrors) > 0 {
-		if f.Credential != "" || f.Basic[0] != "" || f.Basic[1] != "" || len(f.Headers) > 0 || login(f.URL) {
+		if f.Credential != "" || f.Basic[0] != "" || f.Basic[1] != "" || len(f.Headers) > 0 || login(f.URL) ||
+			strings.Contains(f.URL, "_API_KEY_") {
 			return fmt.Errorf("%s: a feed with credentials or headers has no mirrors", f.Header)
 		}
 		for i, m := range f.Mirrors {

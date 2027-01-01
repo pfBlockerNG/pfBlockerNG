@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
-from .. import helpers
 from .test_browser_feeds import _open, _shot
 
 sync_api = pytest.importorskip("playwright.sync_api", reason="playwright not installed (Tier-B browser dep)")
@@ -22,34 +20,11 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.ui_browser
 
 FEED_EDIT = "/pfblockerng/pfblockerng_feed_edit.php"
-FEEDS_SECTION = "installedpackages/pfblockerngfeedsv4/config"
-
-
-@pytest.fixture
-def clean_ipv4_feeds(smoke_vm: helpers.SmokeVM) -> Iterator[None]:
-    """Preserve and restore IPv4 feeds around the browser mirror test."""
-    backup = helpers.php_eval(
-        smoke_vm,
-        f"echo base64_encode(serialize(config_get_path({helpers._php_str(FEEDS_SECTION)})));",
-    )
-    assert backup.returncode == 0, backup.stderr
-    saved = backup.stdout.strip()
-    try:
-        yield
-    finally:
-        restore = (
-            f"$prior = unserialize(base64_decode({helpers._php_str(saved)}));\n"
-            f"if ($prior === NULL) {{ config_del_path({helpers._php_str(FEEDS_SECTION)}); }}\n"
-            f"else {{ config_set_path({helpers._php_str(FEEDS_SECTION)}, $prior); }}\n"
-            "write_config('pfBlockerNG smoke: restore feeds after mirror test');\n"
-        )
-        helpers.php_eval(smoke_vm, restore)
 
 
 def test_feed_editor_add_remove_and_gate_mirrors(
     browser_page: Page,
     webui: WebUI,
-    clean_ipv4_feeds: None,
     screenshot_dir: Path,
 ) -> None:
     """pfSense's script adds, deletes and empties the rows; with a login, Save refuses and keeps them."""

@@ -293,9 +293,9 @@ The receiver's own `syncscope` is not consulted.
 
 1. **Validate before computing.** Each present section is an array. Each leaf is a string or an
    empty array; a non-empty array where the receiver's schema has a scalar, or a scalar where it
-   has a container, fails. One leaf is a list: a feed row's `headers` (#4983) is
-   `{"item": [{"name", "value"}, ...]}`, an empty value as an empty array, and the receiver takes the
-   sender's whole list. Rows in `pfblockernglistsv4`, `pfblockernglistsv6`, and `pfblockerngdnsbl`
+   has a container, fails. Two leaves are lists, of which the receiver takes the
+   sender's whole list: a feed row's `headers` (#4983), `{"item": [{"name", "value"}, ...]}`, an empty
+   value as an empty array, and its `mirrors` (#6713), `{"item": [<address>, ...]}`. Rows in `pfblockernglistsv4`, `pfblockernglistsv6`, and `pfblockerngdnsbl`
    are arrays; an empty row is ignored, as `pfblockerng_category.php:144-152` already removes it.
    Every other row has a non-empty `aliasname` that passes the editor rule (no `\W`,
    `pfblockerng_category_edit.php:586-592`) and is unique within its section, on both the sender's
@@ -873,7 +873,7 @@ sync removes them from the receiver's rows, which go back to their own source an
 - **Lists and global settings only (legacy)** never carried the Suppression lists, as they were IP settings. So the receiver keeps its own
   Exempt groups with their sources and leaves out those of the sender, whatever the sender's version (`pfb_sync_exempt_local()`). A
   source of theirs is one with a source of the sender only when both are the same feed of the catalog, or when their address or text,
-  format, state, interface, use of credentials, headers and scripts are all equal. It then has the sender's settings, the schedule
+  mirrors, format, state, interface, use of credentials, headers and scripts are all equal. It then has the sender's settings, the schedule
   included. Otherwise it stays a source of its own, with a number behind its
   name where the name is taken. When the sender's section of a type is absent or empty, the receiver keeps all its groups and sources of that
   type. A section with an empty list, which the empty section of an older sender becomes, clears all but the Exempt groups, as before.

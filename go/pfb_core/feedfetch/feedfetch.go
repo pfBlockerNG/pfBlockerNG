@@ -21,6 +21,7 @@
 package feedfetch
 
 import (
+	"cmp"
 	"context"
 	"crypto/x509"
 	"fmt"
@@ -91,6 +92,7 @@ type Fetcher struct {
 // Request is one feed's source as the Outpost translated it.
 type Request struct {
 	URL                string        // http(s):// or ftp://, a self-hosted http URL, file://, or for Rsync rsync:// or host::module
+	FeedURL            string        // the feed's own address when URL is that of a mirror: it says whether the list is an ET IQRisk one
 	Rsync              bool          // the feed's format is rsync
 	Username, Password string        // Basic credentials, sent to the feed's origin only (or its move from http to https); the login of ftp and of an rsync daemon
 	Headers            []string      // extra "Name: value" headers, sent to the feed's origin only, as credentials are
@@ -287,7 +289,8 @@ func (f *Fetcher) ingest(ctx context.Context, feed Feed, req Request) Result {
 		return Result{Status: t.status, Reason: err.Error()}
 	}
 	archive := body != staged
-	if strings.Contains(req.URL, "iprepdata.txt") {
+	isIQRisk := strings.Contains(cmp.Or(req.FeedURL, req.URL), "iprepdata.txt")
+	if isIQRisk {
 		// ET IQRisk is split after the finish, as the former PHP pfb_download() ran processet() on the finished copy. Its failure
 		// keeps last-known-good: the published copy is replaced only by the split's outcome.
 		et, err := f.iqrisk(ctx, feed, body)
@@ -313,7 +316,7 @@ func (f *Fetcher) ingest(ctx context.Context, feed Feed, req Request) Result {
 	if err := publish(feed, body, sum, t.lastMod); err != nil {
 		return Result{Status: t.status, Reason: err.Error()}
 	}
-	keepRaw = archive || strings.Contains(req.URL, "iprepdata.txt")
+	keepRaw = archive || isIQRisk
 	if fromProbe {
 		// The probe's validators describe the body just published (#3911).
 		for _, v := range [...]string{".etag", ".lastmod", ".size"} {

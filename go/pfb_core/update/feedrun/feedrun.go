@@ -106,8 +106,8 @@ const lastListStays = "The feed's last list, if any, stays"
 var step = func(name string) {}
 
 // Run gets l as job wants it and parses it if that is needed. The run works in a run folder of its own and reaches the list's folder only
-// through its commit; a failed run leaves the folder as it was, but for a failed download, which drops the validators and leaves its mark
-// (#2820). The caller runs Recover on the folder before it reads a list's files. When the run makes no new list and a setting that the list
+// through its commit; a failed run leaves the folder as it was, but for a failed download, which drops the validators (but see runMirrors)
+// and leaves its mark (#2820). The caller runs Recover on the folder before it reads a list's files. When the run makes no new list and a setting that the list
 // was made with changed, the saved copy is parsed with it (issue #6095); the result stays that of the run, unless only that parse failed.
 func (s *Stage) Run(ctx context.Context, l *feedset.List, job Job) Result {
 	result := s.run(ctx, l, job)

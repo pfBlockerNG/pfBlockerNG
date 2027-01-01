@@ -182,10 +182,6 @@ final class FeedMirrorsTest extends TestCase
 		$credSet = pfb_feed_save(self::post(['url' => 'https://mine.example/{token}', 'credential' => 'paid', 'mirrors' => ['https://m.example/list']]), 'ipv4');
 		$this->assertNotSame([], $credSet['errors']);
 
-		// Feed with headers refuses mirrors
-		$headers = pfb_feed_save(self::post(['url' => 'https://mine.example/list', 'credential' => 'paid', 'headers' => 'X-Key: {token}', 'mirrors' => ['https://m.example/list']]), 'ipv4');
-		$this->assertNotSame([], $headers['errors']);
-
 		// A refused Save keeps every row as it was typed, and says why.
 		$typed = ['https://m1.example/list', '', 'https://m2.example/list'];
 		$dom = self::renderEditor(['type' => 'ipv4', 'new' => 'download'], self::post(['type' => 'ipv4', 'new' => 'download', 'save' => 'Save', 'url' => 'https://user:pass@mine.example/list', 'mirrors' => $typed]));
@@ -344,6 +340,19 @@ final class FeedMirrorsTest extends TestCase
 
 		$repeatsUrl = ['mirrors' => [['url' => 'https://own.example/list']]] + $base;
 		$this->assertSame(['feeds/ipv4.feeds[0].mirrors[0].url'], array_column(pfb_shared_feed_faults($repeatsUrl, 'ipv4', 'feeds/ipv4.feeds[0]', $none, []), 'field'));
+
+		foreach ([['credential' => 'paid'], ['basicUser' => 'u'], ['basicPassword' => 'p'], ['headers' => [['name' => 'X-Key', 'value' => 'k']]]] as $login) {
+			$with = $login + ['mirrors' => [['url' => 'https://m1.example/list']]] + $base;
+			$this->assertNotSame([], pfb_shared_feed_faults($with, 'ipv4', 'feeds/ipv4.feeds[0]', $none, []), (string) key($login));
+		}
+
+		// A login that a stored mirror has is no address without it, and what would read back as another address is refused.
+		$stored = pfb_shared_feed_native(['id' => self::OWN, 'name' => 'Own', 'url' => 'https://own.example/list', 'mirrors' => ['item' => ['https://u:p@m.example/list']]], 'ipv4', $none);
+		$this->assertSame([['url' => 'https://u:p@m.example/list']], $stored['mirrors']);
+		foreach (['https://u:p@m.example/list', 'https://m.example/?a&amp;b', '/var/db/pfblockerng/x.txt'] as $url) {
+			$unread = ['mirrors' => [['url' => $url]]] + $base;
+			$this->assertSame(['feeds/ipv4.feeds[0].mirrors[0].url'], array_column(pfb_shared_feed_faults($unread, 'ipv4', 'feeds/ipv4.feeds[0]', $none, []), 'field'), $url);
+		}
 
 		$dupMirror = ['mirrors' => [['url' => 'https://m1.example/list'], ['url' => 'https://m1.example/list']]] + $base;
 		$this->assertSame(['feeds/ipv4.feeds[0].mirrors[1].url'], array_column(pfb_shared_feed_faults($dupMirror, 'ipv4', 'feeds/ipv4.feeds[0]', $none, []), 'field'));

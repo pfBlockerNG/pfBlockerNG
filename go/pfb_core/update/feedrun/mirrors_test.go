@@ -520,8 +520,8 @@ func TestMirrorAtInternalAddressIsRefused(t *testing.T) {
 	if got.Outcome != Changed || parsedList(t, stage, &feed) != "203.0.113.88\n" {
 		t.Fatalf("run = %+v, list = %q; want internal mirror refused and next mirror used", got, parsedList(t, stage, &feed))
 	}
-	if !strings.Contains(updateLog.String(), "internal.example") || !strings.Contains(updateLog.String(), "good.example") {
-		t.Errorf("update log = %q, want both refused internal mirror and winning mirror", updateLog.String())
+	if log := updateLog.String(); !strings.Contains(log, "internal.example/secret: feed host resolves to a non-permitted address") || !strings.Contains(log, "good.example") {
+		t.Errorf("update log = %q, want the refusal of the internal mirror and the winning mirror", log)
 	}
 
 	// When the internal mirror is the only mirror, all fail and the list stays untouched.
@@ -837,6 +837,31 @@ func TestETIQRiskMirror304KeepsRawAfterPrimaryPDF(t *testing.T) {
 	}
 }
 
+// GIVEN an ET IQRisk feed whose address fails and a mirror that has the list under another name
+// WHEN the mirror answers THEN only the selected category is listed, as with the feed's own address, and a later parse finds the others (#6713).
+func TestAMirrorOfAnETIQRiskFeedIsSplitWhateverItsName(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/reputation.csv" {
+			_, _ = w.Write([]byte("192.0.2.10,1,127\n198.51.100.40,15,127\n"))
+			return
+		}
+		http.Error(w, "gone", http.StatusNotFound)
+	}))
+	defer srv.Close()
+	stage := testStage(t)
+	stage.Fetcher.ETDir = t.TempDir()
+	stage.Fetcher.ETBlock = []string{"ET_Cnc"}
+	feed := testFeed("ipv4", "enabled", "auto", srv.URL+"/iprepdata.txt")
+	feed.Mirrors = []string{hostURL(srv.URL, "feed.example", "/reputation.csv")}
+	if got := runs(stage, feed, "none"); got.Outcome != Changed || parsedList(t, stage, &feed) != "192.0.2.10\n" {
+		t.Fatalf("run = %+v with the list %q, want ET_Cnc's address alone", got, parsedList(t, stage, &feed))
+	}
+	stage.Fetcher.ETBlock = []string{"ET_P2P"}
+	if got := runs(stage, feed, "parse"); got.Outcome != Reparsed || parsedList(t, stage, &feed) != "198.51.100.40\n" {
+		t.Errorf("parse = %+v with the list %q, want ET_P2P's address alone", got, parsedList(t, stage, &feed))
+	}
+}
+
 // GIVEN a feed whose .txt address fails and whose mirror has no file extension
 // WHEN the mirror answers THEN its list is read as one of the feed's own address is, and a later parse of the saved copy finds it as it was (#6713).
 func TestAMirrorsListIsReadAsTheFeedsOwn(t *testing.T) {
@@ -962,7 +987,7 @@ func TestAllAddressesFailMarksTheFeedForRetry(t *testing.T) {
 			t.Fatalf("run = %+v, want failed at fetch", got)
 		}
 		if stage.ToRetry(&feed) == noRetry {
-			t.Errorf("ToRetry = %v with NoRetry = %v", !noRetry, noRetry)
+			t.Errorf("ToRetry = %v with NoRetry = %v", noRetry, noRetry)
 		}
 	}
 }

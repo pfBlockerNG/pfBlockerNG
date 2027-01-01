@@ -52,6 +52,10 @@ func TestBundleMirrorsValidation(t *testing.T) {
 			plain(c)["url"] = "https://u:p@c.example/list"
 			plain(c)["mirrors"] = []any{"https://m.example/list"}
 		},
+		`C: a feed with credentials or `: func(c tree) {
+			plain(c)["url"] = "https://c.example/_API_KEY_/list"
+			plain(c)["mirrors"] = []any{"https://m.example/list"}
+		},
 		`"https://u:p@m.example/list" has a login`: func(c tree) { plain(c)["mirrors"] = []any{"https://u:p@m.example/list"} },
 		`"https://m.example/list" is there twice`: func(c tree) {
 			plain(c)["mirrors"] = []any{"https://m.example/list", "https://m.example/list"}

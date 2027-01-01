@@ -69,7 +69,7 @@ func (u *updater) startVariants() error {
 			continue
 		}
 		base := *l
-		base.Stem = l.Base
+		base.Stem, base.Mirrors = l.Base, nil // a copy of a mirror does not stand for what the address has
 		another := s.stage.OfAnotherSource(&base)
 		if l.Never && another {
 			continue

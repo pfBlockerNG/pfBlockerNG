@@ -62,6 +62,9 @@ func refuse(stage, reason string) *Result {
 // download asks the source of a feed. A check asks first whether anything changed, and downloads only then.
 func (r *run) download() *Result {
 	request, reason := r.Request(r.asked)
+	if r.mirror {
+		request.FeedURL = r.list.Source
+	}
 	if reason == "credential_missing" {
 		r.mark() // the quarter hour after the value is there makes up for it (issue #4983)
 	}
@@ -435,8 +438,8 @@ func (s *Stage) sourceIdentity(l *feedset.List) (string, bool) {
 	return hex.EncodeToString(sum[:]), true
 }
 
-// mirrorsOf returns Source and Mirrors, the addresses in the order Core tries them, when a download feed has mirrors and no credentials (the
-// single guard keeping credentials off mirrors).
+// mirrorsOf returns Source and Mirrors, the addresses in the order Core tries them, when a download feed has mirrors and no credentials: the
+// settings refuse both together, and this keeps a run from sending credentials to a mirror whatever they hold.
 func mirrorsOf(l *feedset.List) []string {
 	if l.Origin != feedset.Download || l.Request != nil || l.Username != "" || l.Password != "" || len(l.Mirrors) == 0 {
 		return nil
