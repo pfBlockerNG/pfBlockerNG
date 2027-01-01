@@ -8,8 +8,8 @@ use PHPUnit\Framework\TestCase;
 
 /** Issue #6676 -- the actions of a row of the Feeds page are plain icons, with their words for a mouse and for a screen reader. */
 #[CoversFunction('pfb_feeds_rows_html')]
-#[CoversFunction('pfb_feed_title')]
-#[CoversFunction('pfb_feed_name_line_html')]
+#[CoversFunction('pfb_feed_shown_name')]
+#[CoversFunction('pfb_feed_info_html')]
 #[CoversFunction('pfb_feed_account_html')]
 #[CoversFunction('pfb_feed_address_html')]
 #[CoversFunction('pfb_feeds_add_html')]
@@ -32,7 +32,7 @@ final class FeedsPageActionsTest extends TestCase
 		file_put_contents($GLOBALS['pfb']['feeds'], pfb_test_feeds_bundle(['credentials' => ['paid' => ['label' => ['i18n' => 'd'], 'register' => 'https://paid.example/', 'fields' => ['token' => ['label' => ['i18n' => 'd'], 'secret' => TRUE]]]],
 			'ipv4' => ['G' => ['description' => ['i18n' => 'd'], 'cron' => 'EveryDay', 'feeds' => [
 				['id' => self::KEY, 'header' => 'Key', 'url' => 'https://key.example/?k=_API_KEY_', 'feed' => 'Key', 'register' => 'https://key.example/register',
-					'alternate' => [['id' => self::CUT, 'header' => 'Key_30d', 'url' => 'https://key.example/30d'], ['id' => self::ENDED_CUT, 'header' => 'Key_7d', 'url' => 'https://key.example/7d', 'status' => 'discontinued']]],
+					'alternate' => [['id' => self::CUT, 'feed' => 'Key (30 days)', 'header' => 'Key_30d', 'url' => 'https://key.example/30d'], ['id' => self::ENDED_CUT, 'header' => 'Key_7d', 'url' => 'https://key.example/7d', 'status' => 'discontinued']]],
 				['id' => self::DEAD, 'header' => 'Dead', 'url' => 'https://dead.example/', 'feed' => 'Dead', 'status' => 'discontinued', 'info' => [['i18n' => 'gone']],
 					'alternate' => [['id' => self::DEAD_CUT, 'header' => 'Dead_30d', 'url' => 'https://dead.example/30d'], ['id' => self::NOTED_CUT, 'header' => 'Dead_7d', 'url' => 'https://dead.example/7d', 'info' => [['i18n' => 'own']]]]]]]], 'ipv6' => [], 'dnsbl' => []], ['en' => ['d' => 'D', 'gone' => 'Its <provider> closed.', 'own' => 'Its own note.']]));
 	}
@@ -68,11 +68,19 @@ final class FeedsPageActionsTest extends TestCase
 			['id' => self::ENDED_CUT, 'name' => 'G', 'url' => 'https://key.example/7d'], ['id' => self::NOTED_CUT, 'name' => 'H', 'url' => 'https://dead.example/7d']]));
 		$found = [];
 		foreach (Dom\HTMLDocument::createFromString('<!DOCTYPE html><table>' . pfb_feeds_rows_html('ipv4') . '</table>', LIBXML_NOERROR)->querySelectorAll('td:first-child') as $cell) {
-			$found[$cell->querySelector('code')?->textContent ?? $cell->querySelector('a')->textContent] = [$cell->querySelector('.label-warning')?->textContent, $cell->querySelector('.pfb-notes')?->textContent];
+			$items = self::items($cell);
+			$this->assertNull($cell->querySelector('.label ~ * button'), 'the button follows the name, before the label');
+			$found[substr($items[0] ?? 'Short Name: E', -1)] = [$cell->querySelector('.label-warning')?->textContent, $items[1] ?? NULL];
 		}
 		ksort($found);
-		$this->assertSame(['A' => ['Discontinued', 'Its <provider> closed.'], 'B' => ['Discontinued', 'Its <provider> closed.'], 'C' => ['Discontinued', 'Its <provider> closed.'], 'D' => [NULL, NULL], 'E' => [NULL, NULL], 'F' => [NULL, NULL],
-			'G' => ['Discontinued', NULL], 'H' => ['Discontinued', 'Its own note.']], $found, 'F has an address of its own now');
+		$this->assertSame(['A' => ['Discontinued', 'Description: Its <provider> closed.'], 'B' => ['Discontinued', 'Description: Its <provider> closed.'], 'C' => ['Discontinued', 'Description: Its <provider> closed.'], 'D' => [NULL, NULL], 'E' => [NULL, NULL], 'F' => [NULL, NULL],
+			'G' => ['Discontinued', NULL], 'H' => ['Discontinued', 'Description: Its own note.']], $found, 'F has an address of its own now');
+	}
+
+	/** @return list<string> what the button after the name in $cell opens */
+	private static function items(Dom\Element $cell): array
+	{
+		return array_map(static fn($item): string => $item->textContent, iterator_to_array($cell->querySelectorAll('a + .text-nowrap:has(> button) + [popover] li')));
 	}
 
 	/** The links and icons in the address cell of the stored $feed. */
@@ -118,20 +126,42 @@ final class FeedsPageActionsTest extends TestCase
 			self::address(['id' => self::KEY, 'url' => 'https://key.example/?k=secret']));
 	}
 
-	/** A feed of the catalog, and an own version of one, has the provider's name before the stored name; both are in the words of its actions. */
-	public function testAStoredFeedHasItsProvidersNameToo(): void
+	/**
+	 * Issue #6734: a feed of the catalog has the catalog's name, and its stored name, which the logs show, behind the button after it. An own version of
+	 * one says its stored name too, as nothing else tells it from the catalog's or from another version. A feed of the user's has its own name alone.
+	 */
+	public function testAStoredFeedHasTheNameOfTheCatalog(): void
 	{
 		$own = static fn(string $id, string $name, array $more = []): array => $more + ['id' => $id, 'name' => $name, 'url' => 'https://mine.example/l', 'format' => 'auto', 'state' => 'Enabled', 'cron' => 'EveryDay'];
-		$rows = static function (array ...$feeds): array {
-			config_set_path('installedpackages/' . PFB_FEEDS_SECTIONS['ipv4'] . '/config', $feeds);
-			return array_map(static fn($r): array => [$r->querySelector('td a')->textContent, $r->querySelector('td code')?->textContent, $r->querySelector('.fa-pencil')->getAttribute('title'), $r->querySelector('.fa-trash-can')->getAttribute('title')],
-				iterator_to_array(Dom\HTMLDocument::createFromString('<!DOCTYPE html><table>' . pfb_feeds_rows_html('ipv4') . '</table>', LIBXML_NOERROR)->querySelectorAll('tr')));
-		};
-		$this->assertSame([['Alpha', NULL, 'Edit Alpha', 'Delete Alpha'], ['Key', 'Mirror', 'Edit Key (Mirror)', 'Delete Key (Mirror)'], ['Key', 'Zulu', 'Edit Key (Zulu)', 'Delete Key (Zulu)'], ['Lone', NULL, 'Edit Lone', 'Delete Lone']],
-			$rows($own(self::KEY, 'Zulu'), $own('11111111-1111-4111-8111-111111111111', 'Lone', ['catalog_feed' => '99999999-9999-4999-8999-999999999999']),
-				$own('33333333-3333-4333-8333-333333333333', 'Mirror', ['catalog_feed' => self::KEY]), $own('44444444-4444-4444-8444-444444444444', 'Alpha')), 'in the order of what one reads first');
-		$this->assertSame([['Key', NULL, 'Edit Key', 'Delete Key']], $rows($own(self::KEY, 'Key')));
-		$this->assertSame([['Key', 'Key_30d', 'Edit Key (Key_30d)', 'Delete Key (Key_30d)']], $rows($own(self::CUT, 'Key_30d')), 'an alternative has the provider of its feed');
+		config_set_path('installedpackages/' . PFB_FEEDS_SECTIONS['ipv4'] . '/config', [$own(self::KEY, 'Zulu'), $own('11111111-1111-4111-8111-111111111111', 'Lone', ['catalog_feed' => '99999999-9999-4999-8999-999999999999']),
+			$own('33333333-3333-4333-8333-333333333333', 'Mirror', ['catalog_feed' => self::KEY]), $own('44444444-4444-4444-8444-444444444444', 'Alpha'), $own(self::CUT, 'Key_30d')]);
+		$found = [];
+		foreach (Dom\HTMLDocument::createFromString('<!DOCTYPE html><table>' . pfb_feeds_rows_html('ipv4') . '</table>', LIBXML_NOERROR)->querySelectorAll('tr') as $row) {
+			$found[$row->querySelector('td a')->textContent] = [$row->querySelector('.fa-pencil')->getAttribute('title'), $row->querySelector('.fa-trash-can')->getAttribute('title'), self::items($row->querySelector('td'))];
+		}
+		$this->assertSame(['Alpha' => ['Edit Alpha', 'Delete Alpha', []], 'Key' => ['Edit Key', 'Delete Key', ['Short Name: Zulu']], 'Key (30 days)' => ['Edit Key (30 days)', 'Delete Key (30 days)', ['Short Name: Key_30d']],
+			'Key (Mirror)' => ['Edit Key (Mirror)', 'Delete Key (Mirror)', ['Short Name: Mirror']], 'Lone' => ['Edit Lone', 'Delete Lone', []]], $found, 'in the order of what one reads');
+	}
+
+	/** Issue #6734: a predefined feed says all that the catalog says of it, an own version at its address only the notes. Nothing of it is markup. */
+	public function testTheBoxOfAStoredFeedSaysWhatTheCatalogSays(): void
+	{
+		file_put_contents($GLOBALS['pfb']['feeds'], pfb_test_feeds_bundle(['credentials' => [], 'ipv4' => ['G' => ['description' => ['i18n' => 'd'], 'cron' => 'EveryDay', 'feeds' => [
+			['id' => self::KEY, 'header' => 'Key', 'url' => 'https://key.example/l', 'feed' => '"><b>Key</b>', 'info' => [['i18n' => 'gone']], 'script' => 'ip_pre_pfB_Key.star', 'included_in' => [self::CUT]],
+			['id' => self::CUT, 'header' => 'All', 'url' => 'https://key.example/all', 'feed' => 'All <b>keys</b>']]]], 'ipv6' => [], 'dnsbl' => []], ['en' => ['d' => 'D', 'gone' => 'Its <provider> closed.']]));
+		$stored = static fn(string $id, string $name, array $more = []): array => $more + ['id' => $id, 'name' => $name, 'url' => 'https://key.example/l', 'format' => 'auto', 'state' => 'Enabled', 'cron' => 'EveryDay'];
+		config_set_path('installedpackages/' . PFB_FEEDS_SECTIONS['ipv4'] . '/config', [$stored(self::KEY, 'Key'), $stored('x"><b>', 'Mine', ['catalog_feed' => self::KEY])]);
+		$page = Dom\HTMLDocument::createFromString('<!DOCTYPE html><table>' . pfb_feeds_rows_html('ipv4') . '</table>', LIBXML_NOERROR);
+		$this->assertCount(0, $page->querySelectorAll('b'));
+		$this->assertSame([['Short Name: Key', 'Description: Its <provider> closed.', 'Pre-Process Script: ip_pre_pfB_Key.star', 'Included In: All <b>keys</b>'], ['Short Name: Mine', 'Description: Its <provider> closed.']],
+			array_map(static fn($row): array => self::items($row->querySelector('td')), iterator_to_array($page->querySelectorAll('tr'))));
+	}
+
+	/** Issue #6734: an own version that has the very name of the catalog's feed does not say it twice. */
+	public function testAnOwnVersionWithTheNameOfTheCatalogSaysItOnce(): void
+	{
+		$shown = static fn(string $name): string => pfb_feed_shown_name(['id' => 'own', 'name' => $name, 'catalog_feed' => 'c'], ['c' => ['feed' => 'OISD']]);
+		$this->assertSame(['OISD', 'OISD (Mine)'], [$shown('OISD'), $shown('Mine')]);
 	}
 
 	public function testAPredefinedFeedIsAddedWithAnIconToo(): void

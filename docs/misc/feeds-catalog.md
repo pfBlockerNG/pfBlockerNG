@@ -35,8 +35,9 @@ it in every one of them. A feed also has the facts that the
 [README of pfBlockerNG/feeds](https://github.com/pfBlockerNG/feeds#facts-about-a-feed) describes. The page shows a missing one as unknown,
 except for the languages: a feed without them is for no language in particular.
 
-- `pfb_catalog_offers()` returns the feeds on offer, without the discontinued ones. An alternate has the categories and facts of its feed, and its
-  notes unless it has its own. Whether it needs an account, it says itself.
+- `pfb_catalog_offers()` returns the feeds on offer, without the discontinued ones. An alternate has the categories, facts
+  and notes of its feed, except where it has its own. The name is one of these facts, and each alternate has its own, so that no two feeds on offer share
+  a name. Whether it needs an account, it says itself.
 - The pages use the package's own copy of the catalog while the one that Core serves has no `categories`, as that of an earlier version.
 - `pfblockerng_feeds_catalog.js` searches, sorts and filters them in the browser. The web page of pfBlockerNG/feeds has a copy of that file:
   change both.

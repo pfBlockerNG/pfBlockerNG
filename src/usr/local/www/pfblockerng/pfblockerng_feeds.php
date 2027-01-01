@@ -156,13 +156,24 @@ if ($over_http) {
 #pfb_catalog .pfb-languages { display: inline-block; text-align: left; white-space: normal; }
 .pfb-action { align-items: center; background: none; border: 0; display: inline-flex; font-size: 15px !important; height: 28px; justify-content: center; margin: -4px 0; padding: 0; position: relative; vertical-align: middle; width: 28px; }
 .pfb-action:hover { text-decoration: none; }
-button.pfb-action { color: #d9534f; }
+button.pfb-action.fa-trash-can { color: #d9534f; }
 i.pfb-action { opacity: .67; }
 @media (max-width: 767px), (pointer: coarse) { .pfb-action { height: 40px; width: 40px; } }
 #pfb_catalog .fa-question { opacity: .67; }
-.pfb-notes { margin-top: 3px; opacity: .78; white-space: pre-line; }
-#pfb_catalog .pfb-notes ul { margin: 0; padding-left: 1em; }
-.pfb-feed-name { background: rgba(128, 128, 128, .14); color: inherit; display: inline-block; font-size: 85%; line-height: 1.35; margin-top: 2px; max-width: 100%; overflow-wrap: anywhere; padding: 1px 5px; white-space: normal; }
+button.pfb-info-button { color: #337ab7; margin-left: -4px; }
+.pfb-info { --pfb-edge: 30px; height: fit-content; margin: auto; max-height: calc(100dvh - 20px); max-width: min(60ch, 100vw - 2 * var(--pfb-edge)); overflow: auto; overflow-wrap: anywhere; padding: 10px 14px; text-align: left; white-space: pre-line; width: max-content; }
+.pfb-info ul { margin: 0; padding-left: 1.2em; }
+/* Below its button, from there to the right. Without room there: further to the left, else above the name, else as much as fits below, and it scrolls. A browser that cannot do this shows it in the middle. */
+@supports (anchor-scope: all) {
+	td:has(> .pfb-info) { anchor-name: --pfb-feed; anchor-scope: --pfb-feed; }
+	.pfb-info { inset: auto; margin: 4px var(--pfb-edge) 4px 0; position-area: bottom span-right; position-try: --pfb-below, --pfb-above, --pfb-above-left, --pfb-scroll, --pfb-scroll-left; }
+}
+@position-try --pfb-below { margin: 4px var(--pfb-edge); position-area: bottom; }
+@position-try --pfb-above { position-anchor: --pfb-feed; position-area: top span-right; }
+@position-try --pfb-above-left { margin: 4px var(--pfb-edge); position-anchor: --pfb-feed; position-area: top; }
+@position-try --pfb-scroll { align-self: stretch; height: auto; }
+@position-try --pfb-scroll-left { align-self: stretch; height: auto; margin: 4px var(--pfb-edge); position-area: bottom; }
+@media (max-width: 767px) { .pfb-info { --pfb-edge: 20px; } }
 </style>
 <form action="/pfblockerng/pfblockerng_feeds.php?type=<?=$gtype?>" method="post" name="iform" id="iform" class="form-horizontal">
 <input type="hidden" name="type" id="type" value="<?=$gtype?>" />

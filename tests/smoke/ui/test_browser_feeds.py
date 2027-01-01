@@ -256,12 +256,154 @@ def test_the_catalog_is_searched_sorted_and_filtered(browser_page: Page, webui: 
     find.fill("-")
     page.set_viewport_size({"width": 390, "height": 844})
     categories.first.locator("summary").click()
-    width = rows.locator(".pfb-notes").first.evaluate(
-        "n => { n.textContent = 'A long note. '.repeat(20); return n.getBoundingClientRect().width; }"
-    )
-    assert width < 390, f"a long note is {width}px wide on a phone"
     rows.get_by_role("img", name=re.compile("^Commercial use: ")).first.scroll_into_view_if_needed()
     _shot(page, screenshot_dir, "feeds_catalog_phone")
+
+
+def test_a_button_after_the_name_of_a_feed_opens_its_short_name_and_notes(
+    browser_page: Page, webui: WebUI, screenshot_dir: Path
+) -> None:
+    """Issue #6734: by mouse and keyboard, one box at a time. The search finds a feed by its short name."""
+    page = browser_page
+    _open(page, webui, f"{FEEDS_BASE}?type=dnsbl")
+    catalog = page.locator("#pfb_catalog")
+    category = catalog.locator("details", has=page.locator("summary", has_text="Cryptomining"))
+    category.locator("summary").click()
+    first, second = category.locator("tbody button").nth(0), category.locator("tbody button").nth(1)
+    boxes = category.locator("tbody [popover]")
+    opened = catalog.locator("[popover]:popover-open")
+    for key in ("Enter", "Space"):
+        first.focus()
+        page.keyboard.press(key)
+        expect(boxes.nth(0)).to_be_visible(timeout=JS_TIMEOUT_MS)
+        expect(boxes.nth(0)).to_contain_text("Short Name:")
+        page.keyboard.press("Escape")
+        expect(opened).to_have_count(0)
+    first.click()
+    second.click()
+    expect(opened).to_have_count(1)
+    expect(boxes.nth(1)).to_be_visible()
+    page.mouse.click(5, 5)
+    expect(opened).to_have_count(0)
+    first.click()
+    expect(opened).to_have_count(1)
+    colors = [
+        icon.evaluate("icon => getComputedStyle(icon).color")
+        for icon in (first, category.locator("summary [id^=showinfo]"))
+    ]
+    assert colors[0] == colors[1], colors
+    first.evaluate("button => button.scrollIntoView({ block: 'center' })")
+    page.screenshot(path=str(screenshot_dir / "feeds_info_cryptomining.png"))
+    page.keyboard.press("Escape")
+    catalog.locator("[data-find]").fill("SWC")
+    found = catalog.locator('tbody tr[data-short="SWC"]:visible').first
+    expect(found.locator("button")).to_be_visible(timeout=JS_TIMEOUT_MS)
+    expect(found.get_by_text("SWC", exact=True)).to_be_hidden()
+
+
+@pytest.mark.parametrize("width", [360, 1280])
+def test_a_feed_comes_before_its_versions_and_its_button_follows_its_name(
+    browser_page: Page, webui: WebUI, width: int
+) -> None:
+    """Issue #6734: sorted by the name that one reads. The button is on the line of its last word, before the labels."""
+    page = browser_page
+    page.set_viewport_size({"width": width, "height": 800})
+    for tab, plain, version in (
+        ("ipv4", "abuse.ch - Feodo Tracker", "abuse.ch - Feodo Tracker (All Time)"),
+        ("dnsbl", "Someone Who Cares", "Someone Who Cares (0.0.0.0)"),
+    ):
+        _open(page, webui, f"{FEEDS_BASE}?type={tab}")
+        found = page.locator("#pfb_catalog").evaluate(
+            """catalog => {
+                const names = [], apart = [];
+                for (const category of catalog.querySelectorAll('details')) {
+                    category.open = true;
+                    names.push([...category.querySelectorAll('tbody tr')].map(row => row.dataset.name));
+                    for (const button of category.querySelectorAll('tbody .pfb-info-button')) {
+                        const cell = button.closest('td'), name = document.createRange();
+                        const filled = text => text.data.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+                        const texts = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT, filled);
+                        name.selectNodeContents(texts.nextNode());
+                        const line = [...name.getClientRects()].filter(rect => rect.width > 1).at(-1);
+                        const at = button.getBoundingClientRect(), middle = (at.top + at.bottom) / 2;
+                        const label = cell.querySelector('.label');
+                        const late = label && label.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING;
+                        if (late || middle < line.top || middle > line.bottom) {
+                            apart.push(cell.closest('tr').dataset.name);
+                        }
+                    }
+                }
+                return { names, apart };
+            }"""
+        )
+        assert found["apart"] == []
+        both = [names for names in found["names"] if plain in names and version in names]
+        assert both and all(names.index(plain) < names.index(version) for names in both), both
+
+
+@pytest.mark.parametrize("language", ["en_US", "fr_FR"])
+def test_the_box_with_the_notes_of_a_feed_fits_the_window(
+    browser_page: Page, webui: WebUI, smoke_vm: helpers.SmokeVM, screenshot_dir: Path, language: str
+) -> None:
+    """Issue #6734: below its button, else above, never over the name, also when the window changes meanwhile."""
+    page = browser_page
+    before = helpers.config_get_state(smoke_vm, "system/language")
+    measure = """box => {
+        const at = box.getBoundingClientRect();
+        const opener = document.querySelector(`[popovertarget="${box.id}"]`);
+        const button = opener.getBoundingClientRect();
+        const panel = document.getElementById('pfb_catalog').getBoundingClientRect();
+        const name = document.createRange();
+        name.setStart(opener.closest('td'), 0);
+        name.setEndBefore(opener);
+        const below = at.top - button.bottom;
+        return {
+            inside: at.left >= panel.left && at.top >= 0 && at.right <= panel.right && at.bottom <= innerHeight,
+            placed: below >= 0 ? below < 12 : at.bottom <= button.top && innerHeight - button.bottom < at.height + 8,
+            covers: [...name.getClientRects()].some(line => line.width && line.left < at.right && line.right > at.left
+                && line.top < at.bottom - 1 && line.bottom > at.top + 1),
+            cut: box.scrollWidth > box.clientWidth, width: Math.round(at.width), row: box.closest('tr').offsetHeight,
+        };
+    }"""
+    try:
+        helpers.config_set(smoke_vm, "system/language", language)
+        _open(page, webui, f"{FEEDS_BASE}?type=dnsbl")
+        ids = page.locator("#pfb_catalog").evaluate(
+            """catalog => {
+                catalog.querySelectorAll('details').forEach(category => { category.open = true; });
+                const boxes = [...catalog.querySelectorAll('[popover]')];
+                const sorted = [...boxes].sort((a, b) => a.textContent.length - b.textContent.length);
+                return { shortest: sorted[0].id, longest: sorted.at(-1).id, first: boxes[0].id, last: boxes.at(-1).id };
+            }"""
+        )
+        for width, height in ((360, 740), (768, 1024), (1280, 800)):
+            for which, box_id in ids.items():
+                page.set_viewport_size({"width": width, "height": height})
+                box = page.locator(f'[id="{box_id}"]')
+                button = page.locator(f'[popovertarget="{box_id}"]')
+                button.scroll_into_view_if_needed()
+                row = button.evaluate("button => button.closest('tr').offsetHeight")
+                button.click()
+                expect(box).to_be_visible(timeout=JS_TIMEOUT_MS)
+                found = box.evaluate(measure)
+                assert found["inside"] and found["placed"], (width, which, found)
+                assert not found["covers"] and not found["cut"], (width, which, found)
+                assert found["row"] == row, "the open box changes the height of its row"
+                if which == "longest":
+                    assert found["width"] >= min(400, width - 40), (width, found)
+                    page.screenshot(path=str(screenshot_dir / f"feeds_info_longest_{width}_{language}.png"))
+                page.set_viewport_size({"width": height, "height": width})  # the phone is turned
+                button.scroll_into_view_if_needed()
+                # The browser moves the box in the frame after the scroll. It leaves a box above that still fits there.
+                page.wait_for_function(
+                    f"box => {{ const now = ({measure})(box); return now.inside && !now.covers && !now.cut; }}",
+                    arg=box.element_handle(),
+                    timeout=JS_TIMEOUT_MS,
+                )
+                page.keyboard.press("Escape")
+                expect(box).to_be_hidden()
+    finally:
+        helpers.config_restore_state(smoke_vm, "system/language", before)
 
 
 def test_the_description_of_a_category_opens_from_its_info_button(
@@ -417,8 +559,10 @@ def test_a_stored_feed_that_the_catalog_calls_discontinued_is_marked(
     try:
         _open(page, webui, f"{FEEDS_BASE}?type=ipv4")
         cell = page.locator("#pfb_feeds tbody tr", has_text=gone["header"]).locator("td").first
+        cell.locator("button").click()
         expect(cell.locator(".label-warning")).to_have_text("Discontinued")
-        expect(cell.locator(".pfb-notes")).to_be_visible()
-        _shot(page, screenshot_dir, "feeds_discontinued")
+        expect(cell.locator("[popover]")).to_contain_text("Description: ")
+        expect(cell.locator("[popover]")).to_be_visible()
+        page.screenshot(path=str(screenshot_dir / "feeds_your_feeds_info.png"))
     finally:
         _del_rowid(smoke_vm, helpers.CFG_IP_V4_FEEDS, rowid)

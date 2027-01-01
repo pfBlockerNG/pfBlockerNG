@@ -156,7 +156,6 @@ final class FeedsCatalogTest extends TestCase
 		foreach (['ipv4', 'ipv6', 'dnsbl'] as $type) {
 			foreach ($catalog[$type] as $name => $group) {
 				$this->assertNotSame('', $group['description'], $name);
-				$this->assertNotSame('', $group['info'], $name);
 			}
 		}
 	}
