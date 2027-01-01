@@ -30,6 +30,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -615,6 +616,8 @@ func encodeTables(enc *gob.Encoder, s *snapshot) error {
 // loadSnapshotFile reads the snapshot path holds, its regex compiled and the listed names in their tables (nameTables). A file that does
 // not verify is an error.
 func loadSnapshotFile(path string) (*snapshot, error) {
+	// The records read are garbage at once: collected early, they do not pile up to the size of the lists beside two generations of them.
+	defer debug.SetGCPercent(debug.SetGCPercent(25))
 	s, err := decodeSnapshot(path)
 	if err != nil {
 		return nil, fmt.Errorf("DNSBL snapshot %s: %w", path, err)
