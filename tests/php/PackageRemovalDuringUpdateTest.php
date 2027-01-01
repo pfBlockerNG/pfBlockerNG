@@ -164,7 +164,7 @@ final class PackageRemovalDuringUpdateTest extends TestCase
 	/** The real thing: an Update's PHP process, and a child that starts more on TERM and goes on. */
 	public function testTheRemovalEndsTheUpdateAndAChildThatGoesOnAfterTermWhileNoOtherWritesConfigXml(): void
 	{
-		$child = "trap 'sleep 61 & sleep 61' TERM; while :; do sleep 0.2; done";
+		$child = "trap 'sleep 61 & sleep 61' TERM; while true; do sleep 0.2; done";
 		$update = pfb_test_start_process([PHP_BINARY, '-r', 'passthru("exec /bin/sh -c " . escapeshellarg($argv[3]));', '--', self::INC, 'core_update', $child]);
 		$other = pfb_test_start_process(['/bin/sleep', '60']);
 		$pid = proc_get_status($update[0])['pid'];
