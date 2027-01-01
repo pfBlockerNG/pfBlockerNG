@@ -14,7 +14,8 @@ reference (no ``src/`` change); the exact selectors/behaviours are taken from th
 page's inline script — referenced symbolically (handler / checkbox / section id)
 so the references cannot rot as pfblockerng_dnsbl.php grows (issue #788):
 
-* ``enable_tld()``: ``#tld_wildcard`` gates the ``TLD_Exclusion`` section.
+* ``enable_tld()``: ``#tld_wildcard`` ``disableInput()``s ``pfb_psl_include_private``; the ``TLD_Exclusion``
+  section stays visible, because its list also narrows Adblock rules (issue #6742).
 * ``enable_tld_allow()``: ``#tld_allow`` ``.show()``/``.hide()``s the
   ``tld_allow_pickers`` section and ``disableInput()``s ``pfb_psl_allow_private``.
 * ``enable_dnsblip()`` (bound to ``#action`` click): the ``#action`` List-Action
@@ -163,16 +164,14 @@ def _assert_checkbox_gates_section(
     expect(section).to_be_hidden(timeout=JS_TIMEOUT_MS)
 
 
-def test_tld_checkbox_toggles_the_tld_exclusion(
+def test_tld_exclusion_is_there_whatever_wildcard_blocking_says(
     browser_page: Page,
     webui: WebUI,
     screenshot_dir: Path,
 ) -> None:
-    """`#tld_wildcard` gates the `TLD_Exclusion` section.
+    """Issue #6742: the TLD Exclusion List can be edited with Wildcard Blocking off, on, and off again.
 
-    ``enable_tld()`` ``.show()``/``.hide()``s
-    that collapsible section: start unchecked -> hidden, check -> shown,
-    uncheck -> hidden again.
+    Only the PSL PRIVATE recognition row follows ``#tld_wildcard``.
     """
     page = browser_page
     _open(page, webui, DNSBL_PAGE)
@@ -193,25 +192,27 @@ def test_tld_checkbox_toggles_the_tld_exclusion(
         box.evaluate("el => el.click()")
         expect(box).not_to_be_checked(timeout=JS_TIMEOUT_MS)
 
-    # BEFORE: checkbox off -> the on-load handler pass left the section hidden.
+    # Checkbox off: the list is there, and can be edited.
     expect(box).not_to_be_checked(timeout=JS_TIMEOUT_MS)
-    expect(excl).to_be_hidden(timeout=JS_TIMEOUT_MS)
+    expect(excl).to_be_visible(timeout=JS_TIMEOUT_MS)
+    _expand_section(page, "TLD_Exclusion")
+    expect(page.locator("#tld_wildcard_exclusion")).to_be_enabled(timeout=JS_TIMEOUT_MS)
     expect(psl_row).to_be_visible(timeout=JS_TIMEOUT_MS)
     expect(psl_row).to_be_disabled(timeout=JS_TIMEOUT_MS)
-    _shot(page, screenshot_dir, "dnsbl_tld_before_hidden")
+    _shot(page, screenshot_dir, "dnsbl_tld_wildcard_off")
 
-    # CHECK -> the handler .show()s the section; PSL row enables.
+    # CHECK -> the section stays; PSL row enables.
     box.evaluate("el => el.click()")
     expect(box).to_be_checked(timeout=JS_TIMEOUT_MS)
     expect(excl).to_be_visible(timeout=JS_TIMEOUT_MS)
     expect(psl_row).to_be_visible(timeout=JS_TIMEOUT_MS)
     expect(psl_row).to_be_enabled(timeout=JS_TIMEOUT_MS)
-    _shot(page, screenshot_dir, "dnsbl_tld_after_shown")
+    _shot(page, screenshot_dir, "dnsbl_tld_wildcard_on")
 
-    # UNCHECK -> re-hidden; PSL row disables (still visible).
+    # UNCHECK -> the section stays; PSL row disables (still visible).
     box.evaluate("el => el.click()")
     expect(box).not_to_be_checked(timeout=JS_TIMEOUT_MS)
-    expect(excl).to_be_hidden(timeout=JS_TIMEOUT_MS)
+    expect(excl).to_be_visible(timeout=JS_TIMEOUT_MS)
     expect(psl_row).to_be_visible(timeout=JS_TIMEOUT_MS)
     expect(psl_row).to_be_disabled(timeout=JS_TIMEOUT_MS)
 

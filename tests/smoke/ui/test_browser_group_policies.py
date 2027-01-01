@@ -103,11 +103,11 @@ def test_a_setting_is_there_only_while_its_feature_uses_it(
     _post(webui, f"{GROUPS}?act=group", {"name": "Kids", "networks": "198.51.100.0/24"})
     group = stored(policies_vm)["userGroups"][0]["id"]
     uses = {
-        "tldWildcard": ("on", ["tldExclusions"]),
-        "tldAllow": ("on", ["tldAllowList"]),
-        "top1m": ("on", ["top1mCount", "top1mInclusions"]),
-        "idnMode": ("confusable", ["idnBlockMalicious", "idnEscalateSuspicious"]),
-        "safeSearchDoh": ("on", ["safeSearchDohList[]"]),
+        "tldWildcard": (("on", "off"), ["tldExclusions"]),
+        "tldAllow": (("on",), ["tldAllowList"]),
+        "top1m": (("on",), ["top1mCount", "top1mInclusions"]),
+        "idnMode": (("confusable",), ["idnBlockMalicious", "idnEscalateSuspicious"]),
+        "safeSearchDoh": (("on",), ["safeSearchDohList[]"]),
     }
     page = browser_page
 
@@ -117,12 +117,12 @@ def test_a_setting_is_there_only_while_its_feature_uses_it(
 
     _open(page, webui, POLICY)
     _shot(page, screenshot_dir, "group_policy_new")
-    for feature, (value, settings) in uses.items():
+    for feature, (values, settings) in uses.items():
         for choice in page.locator(f"#{feature} option").evaluate_all("options => options.map(o => o.value)"):
             page.locator(f"#{feature}").select_option(choice)
             for name in settings:
-                expect(row(name)).to_be_visible(visible=choice == value)
-        page.locator(f"#{feature}").select_option(value)
+                expect(row(name)).to_be_visible(visible=choice in values)
+        page.locator(f"#{feature}").select_option(values[0])
     page.locator("#tldAllowList").fill("com")
     page.locator('[name="safeSearchDohList[]"]').select_option(index=0)
     _shot(page, screenshot_dir, "group_policy_all_settings")

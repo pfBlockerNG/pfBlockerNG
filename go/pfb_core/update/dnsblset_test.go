@@ -203,7 +203,7 @@ func TestTheFeedsArePublishedInTodaysWalkOrderWithTheirAttributes(t *testing.T) 
 }
 
 // WHEN DNSBL is configured THEN the manifest's config and TLD Exclusion rows come from the settings: the built-in log flag is
-// that of the global Block Response and Log Blocks, the TLD Exclusion List rides only while dns.tldWildcard is on, and the unlock set is empty (a full build
+// that of the global Block Response and Log Blocks, the TLD Exclusion List rides whether dns.tldWildcard is on or off, and the unlock set is empty (a full build
 // clears it, as today's writer does).
 func TestTheManifestConfigRowsComeFromTheSettings(t *testing.T) {
 	t.Parallel()
@@ -224,11 +224,9 @@ func TestTheManifestConfigRowsComeFromTheSettings(t *testing.T) {
 			}
 			m := manifest(t, s.Store)
 			want := map[string][]map[string]any{
-				"config": {{"builtinLogFlag": c.flag, "top1mEnabled": false}},
-				"member": {{"resource": dnsbl.PSLID}},
-			}
-			if c.wildcard {
-				want["tld_exclusion"] = []map[string]any{{"domain": "ok.zip"}}
+				"config":        {{"builtinLogFlag": c.flag, "top1mEnabled": false}},
+				"member":        {{"resource": dnsbl.PSLID}},
+				"tld_exclusion": {{"domain": "ok.zip"}},
 			}
 			for _, r := range m["member"] {
 				for _, k := range []string{"generation", "digest", "entries"} {
