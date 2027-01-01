@@ -29,8 +29,10 @@ import (
 )
 
 // snapshotFileDiffs names every table the snapshot file carries that differs between got and want; the PSL rule lists are
-// compared as sets (Core publishes them sorted), a compiled regex by its text, and no SafeSearch table equals an empty one.
+// compared as sets (Core publishes them sorted), a compiled regex by its text, and no SafeSearch table equals an empty one. want has its
+// tables by name; those of a loaded got are looked up (named).
 func snapshotFileDiffs(got, want *snapshot) []string {
+	got = named(got, want)
 	var diffs []string
 	for _, pair := range [][3]any{
 		{"data_db", got.dataDB, want.dataDB}, {"zone_db", got.zoneDB, want.zoneDB}, {"white_db", got.whiteDB, want.whiteDB},
@@ -146,7 +148,7 @@ func TestTheSnapshotFileRecompilesEachRegexFromItsText(t *testing.T) {
 	if len(loaded.pslRules.icannExact) == 0 {
 		t.Error("TLD Wildcard is on, yet the snapshot carries no PSL rules")
 	}
-	if entry := loaded.zoneDB["top.example"]; entry == nil || entry.top1m == nil || len(entry.top1m) != 1 {
+	if entry := named(loaded, built).zoneDB["top.example"]; entry == nil || entry.top1m == nil || len(entry.top1m) != 1 {
 		t.Errorf("the TOP1M-filtered zone does not carry the TOP1M set: %+v", entry)
 	}
 }

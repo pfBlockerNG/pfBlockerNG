@@ -70,7 +70,8 @@ func TestTheSnapshotFileHoldsALayerForEachPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if diffs := snapshotFileDiffs(s, base); diffs != nil || base.layers != nil {
+	built := builtAndLoaded(t, smallSet())["built"]
+	if diffs := snapshotFileDiffs(named(s, built), named(base, built)); diffs != nil || base.layers != nil {
 		t.Errorf("Baseline is another with the layers: %v", diffs)
 	}
 	if got, want := slices.Sorted(maps.Keys(s.layers)), []string{"p.guests", "p.kids", "p.tld"}; !slices.Equal(got, want) {

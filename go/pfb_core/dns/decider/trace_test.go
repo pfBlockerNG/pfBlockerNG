@@ -300,7 +300,7 @@ func TestATraceNamesNoTOP1MInBaseline(t *testing.T) {
 	b.set.Feeds = append(b.set.Feeds, spared)
 	b.set.Top1mEnabled, b.set.Top1m = true, []string{"cdn.example"}
 	f := b.open(t)
-	if f.module.snapshot.Load().top1m == nil {
+	if len(f.module.snapshot.Load().hashes.top1m) == 0 {
 		t.Fatal("Baseline holds no TOP1M list, so this test shows nothing")
 	}
 	tr := tracesIn(t, f, other, "cdn.example", RR_TYPE_A, upstream(t), nil)

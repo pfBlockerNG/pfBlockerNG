@@ -31,7 +31,7 @@ func builtAndLoaded(t *testing.T, set dnsbl.Set) map[string]*snapshot {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return map[string]*snapshot{"built": built, "loaded": loaded}
+	return map[string]*snapshot{"built": built, "loaded": named(loaded, built)}
 }
 
 // payloadSet is two feeds that list many names each, exact and wildcard, and one more with TOP1M, over a feed below it.

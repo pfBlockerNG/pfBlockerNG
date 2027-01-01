@@ -173,7 +173,7 @@ func TestAHostCaretZoneKeepsItsApexThroughTheFile(t *testing.T) {
 	if diffs := snapshotFileDiffs(loaded, built); len(diffs) > 0 {
 		t.Errorf("the loaded snapshot differs: %q", diffs)
 	}
-	if e := loaded.zoneDB["host.example"]; e == nil || e.apex == nil || e.apex.log != "1" {
+	if e := loaded.hashes.zoneEntry("host.example"); e == nil || e.apex == nil || e.apex.log != "1" {
 		t.Errorf("the loaded .host^ zone lost its apex: %+v", e)
 	}
 }
