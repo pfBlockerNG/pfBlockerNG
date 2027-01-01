@@ -235,6 +235,7 @@ final class InterfaceTextsTest extends TestCase
 	public function testEveryLanguageFileFitsTheEnglishAndThePages(): void
 	{
 		$plain = array_column(array_filter(self::calls(), static fn(array $call): bool => $call['function'] === 'pfb_text'), 'key');
+		array_push($plain, ...preg_grep('/^(privilege|visitor)\./', array_keys(self::english())));	// shown as they are too
 		$files = glob(self::TEXTS . '/*.json') ?: [];
 		$this->assertNotSame([], $files);
 		foreach ($files as $file) {

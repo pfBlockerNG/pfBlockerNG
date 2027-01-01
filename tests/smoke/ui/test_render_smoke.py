@@ -626,7 +626,7 @@ def test_general_page_asks_for_corrections_of_a_translation(webui: WebUI, smoke_
 
 
 def test_user_manager_names_the_privileges_in_the_language_of_pfsense(webui: WebUI, smoke_vm: SmokeVM) -> None:
-    """The privileges that User Manager offers keep their keys and have French names in French (#6691)."""
+    """The privilege of the widget keeps its key in User Manager and has a French name in French (#6691)."""
     page = "/system_usermanager_addprivs.php?userid=0"
     names = {
         "en_US": "WebCfg - Dashboard Widget (pfBlockerNG)",
