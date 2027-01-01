@@ -64,7 +64,7 @@ const abpCosmeticPrefix = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0
 // abpSubdomainMaskRE is AdGuard's subdomain-only mask '.host^', optionally with '$options' (issue #4284).
 var abpSubdomainMaskRE = regexp.MustCompile(`(?s)^\.[A-Za-z0-9_.-]+\^(?:\$.*)?$`)
 
-var shortDenyAllowAnchorRE = regexp.MustCompile(`^\|?[^|^$*/:]+[|^]\$`)
+var shortDenyAllowAnchorRE = regexp.MustCompile(`^\|?[^|^$*/:]+(?:\^\|?|\|)\$`)
 
 func isShortDenyAllowRule(line string) bool {
 	return strings.Contains(line, "denyallow=") && shortDenyAllowAnchorRE.MatchString(line)

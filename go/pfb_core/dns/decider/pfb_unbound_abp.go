@@ -143,8 +143,7 @@ func dnsblClassifyOptions(optsStr string) (dnsOpts, denyAllow []string, importan
 			kept = append(kept, name)
 			continue
 		}
-		if name == "denyallow" && denyAllow == nil {
-			_, value, _ := strings.Cut(raw, "=")
+		if value, found := strings.CutPrefix(raw, "denyallow="); found && denyAllow == nil {
 			denyAllow = parseDenyAllow(value)
 			if denyAllow == nil {
 				return nil, nil, false, false, false
@@ -231,7 +230,7 @@ const DNSBL_ABP_COSMETIC_PREFIX_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklm
 var dnsblSubdomainMaskRE = regexp.MustCompile(`(?s)^\.[A-Za-z0-9_.-]+\^(?:\$.*)?$`)
 
 // Keep short hostname anchors in step with feedparse's capture guard.
-var shortDenyAllowAnchorRE = regexp.MustCompile(`^\|?[^|^$*/:]+[|^]\$`)
+var shortDenyAllowAnchorRE = regexp.MustCompile(`^\|?[^|^$*/:]+(?:\^\|?|\|)\$`)
 
 func isShortDenyAllowRule(line string) bool {
 	return strings.Contains(line, "denyallow=") && shortDenyAllowAnchorRE.MatchString(line)
@@ -394,7 +393,7 @@ func parseAbp(line, provenance, feed, group, log string, tally rejectTally) *rul
 		} else if isExact {
 			dnsOpts = append([]string{"<exact>"}, dnsOpts...) // apart from '@@||domain^' likewise
 		}
-		if target == RULE_TARGET_DOMAIN && !isSubdomains && hasSeparator && disjointDenyAllow(dom, denyAllow) {
+		if target == RULE_TARGET_DOMAIN && !isSubdomains && (hasSeparator || ended) && disjointDenyAllow(dom, denyAllow) {
 			denyAllow = nil // keep the normal indexes when the rule and its exclusions have no name in common
 		}
 		return &rule{
