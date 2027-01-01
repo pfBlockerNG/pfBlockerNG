@@ -51,7 +51,7 @@ type spoaEngine struct {
 	dbDir    string
 	store    *settings.Store                                                                                            // nil: the lists stay off
 	crowdSec func(ctx context.Context, ip netip.Addr, msg spoa.Message, listsBan, permitted bool) ([]spoa.Action, bool) // nil: no CrowdSec
-	holes    *ipHoles                                                                                                   // the temporary IP unlocks; nil: there are none
+	holes    *ipHoles                                                                                                   // the temporary IP unlocks, and the store that holds the Permit sets; nil: there are none of either
 	logf     func(string, ...any)
 
 	reloadMu sync.Mutex

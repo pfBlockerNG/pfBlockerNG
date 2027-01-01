@@ -1567,8 +1567,8 @@ HAProxy names the client's address alone, so where the firewall's answer depends
   of the IP lists; a Permit entry never does.
 - **A Deny list blocks completely,** whatever the direction or the ports of its group's rule.
 - **A Permit alias of `unlimitedPermits`** lifts the block of every Deny list, GeoIP and Custom Lists included, and with `permitBeforeCrowdsec` CrowdSec's bans and captchas
-  too. AppSec still judges the request. What counts is the set that the firewall was last given, not a newer one that it could not load. A set that cannot be read lifts
-  nothing. Any other Permit alias lifts nothing either, as its rule may not cover the request: HAProxy names neither the port nor the destination.
+  too. AppSec still judges the request. What counts is the set that the firewall last reported as loaded, so after an Update that failed it can be the older one until an Update succeeds. A set
+  that cannot be read lifts nothing. Any other Permit alias lifts nothing either, as its rule may not cover the request: HAProxy names neither the port nor the destination.
 
 Both fields are read with the lists: a change of them alone takes effect when the lists are read next, normally at the end of the next Update. With `enabled` off, no Permit alias
 is read, and CrowdSec's decisions stand.
@@ -1578,8 +1578,8 @@ So on pfSense no Permit group lets a client through HAProxy (issue #6798). What 
 - **An entry of a group** (a feed, a country or an AS number): put the address into a group with the action **Exempt**, which takes it out of these lists at the next Update of
   the IP lists. Where the Alerts page shows the block, unlock the address there for a while.
 - **A continent of the GeoIP pages:** change the selected countries.
-- **An address typed in a Custom List:** take it out of the Custom List.
-- **CrowdSec:** delete the decision in the CrowdSec engine.
+- **An address typed in a Custom List:** take it out of the Custom List. Where the list has domain names too, **Exempt** works as for a feed.
+- **CrowdSec:** delete the decision in the CrowdSec engine. AppSec refuses a request by its own rules, without a decision to delete.
 
 Parity fixture: `tests/core/fixtures/settings_spoa_parity.json`.
 
