@@ -30,7 +30,8 @@ declare(strict_types=1);
  * through. `observer`: Unbound runs the proxy's upstream observer, as an earlier version left it (its python keys are stored, and
  * unbound.conf in the state directory loads the observer); without it the seed carries none. pfB-DNS serves in Unbound mode by the
  * stored switches (issue #4303): config.xml keeps the Resolver as the admin set it. `heldLock` (feed | dispatch): another holder keeps
- * that lock of an Update for the whole removal.
+ * that lock of an Update for the whole removal. `resolver` (stopped | off): Unbound does not run, though it is enabled | because the user turned it off.
+ * `fstat`: the program that answers for fstat(1). `foldersGone`: an earlier step removed pfBlockerNG's folders.
  */
 
 $workerArgv = $argv;
@@ -326,6 +327,7 @@ register_shutdown_function(static function () use ($resultFile, &$paths, &$retur
 		'running'   => array_values(array_merge(array_map(static fn (string $f): string => substr(basename($f), 8), glob("{$state}/running.*") ?: []),
 			is_file("{$state}/pfb_dns_proxy.pid") ? ['pfb_dns_proxy'] : [])),
 		'events'    => is_file("{$state}/events.log") ? array_values(array_filter(explode("\n", (string) file_get_contents("{$state}/events.log")))) : [],
+		'lockFolder' => is_dir($GLOBALS['pfb']['outpostdir']),
 		'notices'   => array_column($GLOBALS['pfb_test_file_notices'] ?? [], 'notice'),
 		'writes'    => $GLOBALS['pfb_test_write_config_calls'] ?? [],
 	], JSON_THROW_ON_ERROR));
@@ -449,6 +451,10 @@ if (is_file("{$state}/config.json")) {
 		'enablessl'        => '',
 		'custom_options'   => base64_encode('do-ip6: no'),
 	];
+	if (($scenario['resolver'] ?? '') === 'stopped') {
+		$GLOBALS['config']['unbound']['enable'] = '';
+		config_set_path('installedpackages/pfblockerngdns/config/0/pfb_dns', '');	// while pfB-DNS is on, Core starts Unbound
+	}
 	if (!empty($scenario['observer'])) {
 		$GLOBALS['config']['unbound'] += ['python' => '', 'python_order' => 'pre_validator', 'python_script' => PFB_DNS_PROXY_OBSERVER];
 	}
@@ -512,6 +518,17 @@ if ($heldLock !== NULL) {
 	flock($holder, LOCK_EX);
 }
 
+if (isset($scenario['resolver'])) {
+	// unbound.conf is there: pfBlockerNG has the Resolver write one only where it is missing
+	$pfb['dnsbldir'] = "{$state}/unbound";
+	@mkdir($pfb['dnsbldir'], 0777, TRUE);
+	file_put_contents("{$pfb['dnsbldir']}/unbound.conf", "server:\n\tinterface: 127.0.0.1\n");
+	$GLOBALS['pfb_test_unbound_configure_hook'] = static fn (): bool => touch(WORKER_STATE . '/running.unbound');
+}
+if (isset($scenario['fstat'])) {
+	$pfb['fstat'] = $scenario['fstat'];
+}
+
 // The removal's core prelude has run when the hook starts
 worker_core_prelude();
 
@@ -522,5 +539,8 @@ set_include_path("{$tmp}/inc" . PATH_SEPARATOR . get_include_path());
 ini_set('open_basedir', "{$tmp}:{$state}:" . dirname($resultFile) . ":{$repo}:/usr/share/php:/dev/null:/dev/urandom");
 
 $xml = simplexml_load_file($repo . '/src/usr/local/pkg/pfblockerng.xml');
+if (!empty($scenario['foldersGone'])) {
+	rmdir_recursive($pfb['outpostdir']);
+}
 @eval((string) $xml->custom_php_pre_deinstall_command);
 $returned = TRUE;

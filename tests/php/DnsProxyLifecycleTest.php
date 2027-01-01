@@ -137,8 +137,8 @@ final class DnsProxyLifecycleTest extends TestCase
 		$this->assertSame([], $GLOBALS['pfb_test_file_notices']);
 	}
 
-	/** The removal hook runs pfB-DNS's removal step before the disable pass, and once more after it, whatever the pass returned. */
-	public function testThePreDeinstallHookRunsTheRemovalStepAfterTheDisablePassWhateverItReturns(): void
+	/** The removal hook runs pfB-DNS's removal step before the disable pass, and once more after it. */
+	public function testThePreDeinstallHookRunsTheRemovalStepBeforeAndAfterTheDisablePass(): void
 	{
 		$source = php_strip_whitespace(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng.inc');
 		$start = strpos($source, 'function pfblockerng_php_pre_deinstall_command');
@@ -146,15 +146,12 @@ final class DnsProxyLifecycleTest extends TestCase
 		$hook = substr($source, (int) $start);
 
 		$gate = strpos($hook, 'if (!pfb_dns_proxy_deinstall()) {');
-		$pass = strpos($hook, 'pfb_outpost_disable_pass();');
+		$pass = strpos($hook, 'if (!pfb_outpost_disable_pass()) {');
 		$restore = strpos($hook, 'if (!pfb_dns_proxy_deinstall()) {', (int) $pass);
-		$this->assertNotFalse($pass, 'the disable pass is a plain statement: its result is not consulted');
+		$this->assertNotFalse($pass, 'the removal runs the disable pass');
 		$this->assertNotFalse($gate, 'package removal runs its pfB-DNS step before the disable pass tears anything down');
 		$this->assertLessThan($pass, $gate, 'the first step precedes the disable pass');
 		$this->assertNotFalse($restore, 'and the removal runs it once more after the pass');
 		$this->assertGreaterThan($pass, $restore, 'the second step follows the disable pass');
-		$between = substr($hook, (int) $pass, (int) $restore - (int) $pass);
-		$this->assertDoesNotMatchRegularExpression('~\bif\b|\{|\}|\breturn\b|\belse\b~', $between,
-			'nothing conditional or early between the pass and the step: it runs whatever the pass returned');
 	}
 }
