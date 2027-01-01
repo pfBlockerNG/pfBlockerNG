@@ -310,7 +310,7 @@ def test_a_feed_comes_before_its_versions_and_its_button_follows_its_name(
     page.set_viewport_size({"width": width, "height": 800})
     for tab, plain, version in (
         ("ipv4", "abuse.ch - Feodo Tracker", "abuse.ch - Feodo Tracker (All Time)"),
-        ("dnsbl", "Someone Who Cares", "Someone Who Cares (0.0.0.0)"),
+        ("dnsbl", "EasyList", "EasyList (Firebog)"),
     ):
         _open(page, webui, f"{FEEDS_BASE}?type={tab}")
         found = page.locator("#pfb_catalog").evaluate(
