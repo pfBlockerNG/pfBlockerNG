@@ -299,7 +299,7 @@ def test_a_custom_list_marks_while_typing_what_its_save_refuses(
         assert of["y"] - 1 <= at["y"] + at["height"] / 2 <= of["y"] + of["height"] + 1, f"no marker beside line {line}"
         marker.hover()
         tooltip = page.locator(".cm-tooltip-lint")
-        expect(tooltip).to_contain_text(f"line {line}", timeout=JS_TIMEOUT_MS)
+        expect(tooltip).to_contain_text(f"Line {line}", timeout=JS_TIMEOUT_MS)
         told.append(tooltip.inner_text().strip())
         page.mouse.move(0, 0)
         expect(tooltip).to_have_count(0, timeout=JS_TIMEOUT_MS)

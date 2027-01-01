@@ -321,10 +321,10 @@ final class FeedPagesTest extends TestCase
 		$this->answers['ValidateSettings'] = ['status' => 400, 'body' => ['error' => ['code' => 'invalid_argument', 'message' => 'x', 'fieldErrors' => [
 			$fault('typed_line', ['line' => 2, 'value' => 'a/b']), $fault('typed_regex', ['line' => 3, 'detail' => 'missing closing )']), $fault('typed_regex_too_long', ['line' => 4, 'max' => 200])]]], 'error' => NULL];
 		$errors = static fn(string $content): array => pfb_feed_save(self::post(['new' => 'typed', 'text' => 'x', 'contentkind' => $content]), 'dnsbl')['errors'];
-		$rest = ['New: line 3 is not a regular expression that DNSBL can use: missing closing )', 'New: line 4 is longer than 200 characters. Limit Regex Length to 200 Characters on DNS > DNSBL refuses it.'];
-		$this->assertSame(['New: line 2: a/b is no domain name and no rule that DNSBL can use.', ...$rest], $errors('domains'));
-		$this->assertSame(['New: line 2: a/b is no top-level domain.', ...$rest], $errors('tlds'));
-		$this->assertSame(['New: line 2: a/b has a character that a regular expression cannot have.', ...$rest], $errors('regex'));
+		$rest = ['New: Line 3 is not a regular expression that DNSBL can use: missing closing )', 'New: Line 4 is longer than 200 characters. Limit Regex Length to 200 Characters on DNS > DNSBL refuses it.'];
+		$this->assertSame(['New: Line 2: "a/b" is not a domain name or a rule that DNSBL can use.', ...$rest], $errors('domains'));
+		$this->assertSame(['New: Line 2: "a/b" is not a top-level domain.', ...$rest], $errors('tlds'));
+		$this->assertSame(['New: Line 2: "a/b" has a character that a regular expression cannot have.', ...$rest], $errors('regex'));
 	}
 
 	/** Issue #6462: the other refusals of Core are told in the language of the interface too. */
@@ -496,8 +496,8 @@ final class FeedPagesTest extends TestCase
 			$fault('unknown_country', ['country' => 'XX'], 'changes.feeds/ipv4.groups[0].entries[0].ref'), $fault('unknown_asn', ['asn' => 'AS9'], 'changes.feeds/ipv4.groups[0].entries[1].ref'),
 			$fault('unknown_category', ['category' => 'ut1/none'], 'changes.feeds/ipv4.groups[0].entries[2].ref'), $fault('other', [], 'changes')]]], 'error' => NULL];
 		$post = self::post(['new' => 'typed', 'text' => "1.1.1.1\na/b"]);
-		$this->assertSame(['New: line 2: a/b is no address, network, range or domain name.', 'New: line 3: 2001:db8::1 is of the other IP version.',
-			'New: line 4: AS1 is an AS number. Add it to a group instead.', 'New: line 5: 10.0.0.0/7 is outside the size that a group with the action Exempt takes: /8 to /32.',
+		$this->assertSame(['New: Line 2: "a/b" is not an address, a network, a range or a domain name.', 'New: Line 3: "2001:db8::1" is of the other IP version.',
+			'New: Line 4: "AS1" is an AS number. Add it to a group instead.', 'New: Line 5: "10.0.0.0/7" is outside the size that a group with the action Exempt takes: /8 to /32.',
 			'A: The GeoIP data has no country XX.', 'A: AS9 is not in the ASN data.', 'A: The category ut1/none does not exist.', 'm'], pfb_feed_save($post, 'ipv4')['errors']);
 		$this->assertSame($before, $GLOBALS['config']);
 		[$method, $params] = $this->calls[array_key_last($this->calls)];
@@ -608,7 +608,7 @@ final class FeedPagesTest extends TestCase
 		$this->assertSame(['errors' => ['Enter at least one line.']], pfb_group_new_list(['name' => 'Empty', 'text' => " \n"], 'ipv4'));
 		$this->answers['ValidateSettings'] = ['status' => 400, 'body' => ['error' => ['code' => 'invalid_argument', 'message' => 'x', 'fieldErrors' => [
 			['field' => 'feeds[1].text', 'code' => 'typed_line', 'params' => ['line' => 2, 'value' => 'x y']]]]], 'error' => NULL];
-		$this->assertSame(['errors' => ['Scanners: line 2: x y is no address, network, range or domain name.']], pfb_group_new_list(['name' => 'Scanners', 'text' => "192.0.2.1\nx y"], 'ipv4'));
+		$this->assertSame(['errors' => ['Scanners: Line 2: "x y" is not an address, a network, a range or a domain name.']], pfb_group_new_list(['name' => 'Scanners', 'text' => "192.0.2.1\nx y"], 'ipv4'));
 	}
 
 	/** Issue #6714: two new lists may have the same lines, but a name belongs to one feed, as in the editor of Custom Lists. */
@@ -1533,8 +1533,8 @@ final class FeedPagesTest extends TestCase
 		$this->answers['ValidateSettings'] = ['status' => 400, 'body' => ['error' => ['code' => 'invalid_argument', 'message' => 'x', 'fieldErrors' => [
 			$fault('feeds[0].text', 'typed_line', ['line' => 1, 'value' => 'other']), $fault('feeds[1].name', 'other', []),
 			$fault('feeds[1].text', 'typed_line', ['line' => 2, 'value' => 'a/b']), $fault('feeds[1].text', 'typed_regex', ['line' => 3, 'detail' => 'missing closing )'])]]], 'error' => NULL];
-		$this->assertSame([['line' => 2, 'message' => 'line 2: a/b is no domain name and no rule that DNSBL can use.', 'severity' => 'error'],
-			['line' => 3, 'message' => 'line 3 is not a regular expression that DNSBL can use: missing closing )', 'severity' => 'error']],
+		$this->assertSame([['line' => 2, 'message' => 'Line 2: "a/b" is not a domain name or a rule that DNSBL can use.', 'severity' => 'error'],
+			['line' => 3, 'message' => 'Line 3 is not a regular expression that DNSBL can use: missing closing )', 'severity' => 'error']],
 			pfb_feed_text_diagnostics(['type' => 'dnsbl', 'new' => 'typed', 'text' => "a\na/b\n/(/"]));
 		$this->calls = [];
 		foreach ([['type' => 'dnsbl', 'id' => self::OWN], ['type' => 'dnsbl', 'id' => 'gone'], ['type' => 'x', 'new' => 'typed'], ['type' => ['dnsbl'], 'new' => 'typed'], ['type' => 'dnsbl'], []] as $none) {

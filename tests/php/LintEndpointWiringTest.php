@@ -49,7 +49,7 @@ final class LintEndpointWiringTest extends TestCase
 		$fault = ['field' => 'changes.feeds/dnsbl.feeds[0].text', 'message' => 'm', 'code' => 'typed_line', 'params' => ['line' => 1, 'value' => 'a b']];
 		$core = ['status' => 400, 'body' => ['error' => ['code' => 'invalid_argument', 'message' => 'x', 'fieldErrors' => [$fault]]], 'error' => NULL];
 		$told = $this->request($list, ['REQUEST_METHOD' => 'POST'], [$page => TRUE], core: $core)['body'];
-		$this->assertSame([['line' => 1, 'message' => 'line 1: a b is no domain name and no rule that DNSBL can use.', 'severity' => 'error']], $told['diagnostics'] ?? $told);
+		$this->assertSame([['line' => 1, 'message' => 'Line 1: "a b" is not a domain name or a rule that DNSBL can use.', 'severity' => 'error']], $told['diagnostics'] ?? $told);
 		$this->assertSame('insufficient privilege', $this->request($list, ['REQUEST_METHOD' => 'POST'], [$page => FALSE])['body']['error']);
 	}
 

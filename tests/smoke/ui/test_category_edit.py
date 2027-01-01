@@ -528,9 +528,9 @@ def test_an_address_that_core_refuses_is_not_saved(webui: WebUI, smoke_vm: helpe
 @pytest.mark.parametrize(
     ("content", "bad", "reason", "good"),
     [
-        ("regex", "^ads[0-9]+\\.\n(ads", "line 2 is not a regular expression", "^ads[0-9]+\\. # Ad servers"),
-        ("regex", "(?=x)y", "line 1 is not a regular expression", "^ads\\."),  # a lookahead, which RE2 has not
-        ("tlds", "xyz\n||lan^", "line 2: ||lan^ is no top-level domain", "xyz # spam"),
+        ("regex", "^ads[0-9]+\\.\n(ads", "Line 2 is not a regular expression", "^ads[0-9]+\\. # Ad servers"),
+        ("regex", "(?=x)y", "Line 1 is not a regular expression", "^ads\\."),  # a lookahead, which RE2 has not
+        ("tlds", "xyz\n||lan^", "is not a top-level domain", "xyz # spam"),
     ],
 )
 def test_a_custom_source_of_another_content(
