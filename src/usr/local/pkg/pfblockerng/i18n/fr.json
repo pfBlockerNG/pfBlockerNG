@@ -1694,7 +1694,7 @@
 	"group.action.help.alias.link": "alias",
 	"group.action.help.deny": "**Refuser en entrée**, **Refuser en sortie** et **Refuser dans les deux sens** créent des règles de blocage ou de rejet.",
 	"group.action.help.dnsbl": "Lorsque le groupe est activé, l'**Action** de chaque élément bloque ou autorise ses domaines.",
-	"group.action.help.exempt": "Retire les adresses de ce groupe des listes de blocage de tous les groupes IP sans créer de règle ni d'alias. Les pays et les adresses saisies dans une **Liste personnalisée** sans nom de domaine restent inchangés.",
+	"group.action.help.exempt": "Retire les adresses de ce groupe des listes de blocage de tous les groupes IP, y compris des pays de ces groupes, sans créer de règle ni d'alias. Les listes de l'onglet **GeoIP**, comme les continents, et les adresses saisies dans une **Liste personnalisée** sans nom de domaine restent inchangées.",
 	"group.action.help.exempt.ranges": "Accepte les préfixes IPv4 de `/8` à `/32` et IPv6 de `/32` à `/128`.",
 	"group.action.help.match": "**Détecter en entrée**, **Détecter en sortie** et **Détecter dans les deux sens** créent des règles de détection qui se limitent à journaliser le trafic.",
 	"group.action.help.order": "Pour les règles automatiques, définissez aussi l'**Ordre des règles automatiques du pare-feu** dans **IP**.",

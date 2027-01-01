@@ -1694,7 +1694,7 @@
 	"group.action.help.alias.link": "alias",
 	"group.action.help.deny": "**Negar na entrada**, **Negar na saída** e **Negar nos dois sentidos** criam regras de bloqueio ou rejeição.",
 	"group.action.help.dnsbl": "Quando o grupo está habilitado, a **Ação** de cada item bloqueia ou permite os domínios dele.",
-	"group.action.help.exempt": "Retira os endereços deste grupo das listas de bloqueio de todos os grupos IP. Não cria regra nem alias. Não altera países nem endereços digitados em uma **Lista personalizada** sem nomes de domínio.",
+	"group.action.help.exempt": "Retira os endereços deste grupo das listas de bloqueio de todos os grupos IP, inclusive dos países nesses grupos. Não cria regra nem alias. Não altera as listas da aba **GeoIP**, como as dos continentes, nem endereços digitados em uma **Lista personalizada** sem nomes de domínio.",
 	"group.action.help.exempt.ranges": "Aceita IPv4 de `/8` a `/32` e IPv6 de `/32` a `/128`.",
 	"group.action.help.match": "**Detectar na entrada**, **Detectar na saída** e **Detectar nos dois sentidos** criam regras de detecção que apenas registram o tráfego em log.",
 	"group.action.help.order": "Para as regras automáticas, defina também a **Ordem das regras automáticas do firewall** em **IP**.",

@@ -1694,7 +1694,7 @@
 	"group.action.help.alias.link": "alias",
 	"group.action.help.deny": "**Deny Inbound**, **Deny Outbound** and **Deny Both** create block or reject rules.",
 	"group.action.help.dnsbl": "When the group is enabled, the **Action** of each entry blocks or allows its domains.",
-	"group.action.help.exempt": "Takes the addresses of this group out of the block lists of all IP groups. It creates no rule and no alias. It does not change countries or addresses typed in a **Custom List** without domain names.",
+	"group.action.help.exempt": "Takes the addresses of this group out of the block lists of all IP groups, countries in these groups included. It creates no rule and no alias. It does not change the lists of the **GeoIP** tab, such as the continents, or addresses typed in a **Custom List** without domain names.",
 	"group.action.help.exempt.ranges": "It takes IPv4 from `/8` to `/32` and IPv6 from `/32` to `/128`.",
 	"group.action.help.match": "**Match Inbound**, **Match Outbound** and **Match Both** create match rules that only log the traffic.",
 	"group.action.help.order": "For automatic rules, also set **Firewall 'Auto' Rule Order** on **IP**.",

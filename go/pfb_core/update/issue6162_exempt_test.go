@@ -66,6 +66,34 @@ func TestAnExemptGroupOpensTheDenyListsAlone(t *testing.T) {
 	}
 }
 
+// GIVEN Deny groups of a feed, of a country, of a Custom List of addresses and of one with a domain name too, and a continent of the GeoIP tab, all with an
+// address of an Exempt group WHEN the sets are built THEN all lose the address but the continent and the Custom List of addresses, as the help of the
+// action says (group.action.help.exempt).
+func TestAnExemptGroupOpensTheCountriesOfAGroupAndNoContinent(t *testing.T) {
+	t.Parallel()
+	for family, a := range map[string][]string{"ipv4": {"192.0.2.1", "192.0.2.2"}, "ipv6": {"2001:db8::1", "2001:db8::2"}} {
+		s, suffix := ipTree(t), map[string]string{"ipv4": "_v4", "ipv6": "_v6"}[family]
+		country, typed, names := group("Country", "Deny_Both", "deny", "ES"), group("Typed", "Deny_Both", "deny"), group("Names", "Deny_Both", "deny")
+		country["feeds"].([]any)[0].(map[string]any)["format"] = "geoip"
+		typed["customList"] = strings.Join(a, "\n")
+		names["customList"], names["whoisConvert"] = "x", true // a domain name
+		for _, list := range []string{"Feed", "ES", "Typed_custom", "Names_custom"} {
+			parsed(t, s, list+suffix, strings.Join(a, "\n")+"\n")
+		}
+		continent := filepath.Join(s.Folders["deny"], "pfB_Europe"+suffix+".txt")
+		touch(t, continent, strings.Join(a, "\n")+"\n")
+		groups := map[string][]any{family: {group("Feed", "Deny_Both", "deny", "Feed"), country, typed, names}}
+		settings := ipSettings(groups["ipv4"], groups["ipv6"])
+		exempt(t, s, settings, a[0])
+		build(t, s, IPInput{Settings: settings, GeoSets: []GeoSet{{Alias: "pfB_Europe" + suffix, Group: "Europe", Family: family, Action: "Deny_Both", ListClass: "deny", Path: continent, Changed: true}}})
+		for name, want := range map[string][]string{"Feed": a[1:], "Country": a[1:], "Names": a[1:], "Typed": a, "Europe": a} {
+			if got := body(t, s.Store, "ip-set/"+name+"/"+family); !slices.Equal(got, want) {
+				t.Errorf("%s, %s: expected %q, actual %q", name, family, want, got)
+			}
+		}
+	}
+}
+
 // WHEN an Exempt group is off, or its entry is THEN the Deny lists keep its networks.
 func TestAnExemptGroupThatIsOffOpensNothing(t *testing.T) {
 	t.Parallel()
