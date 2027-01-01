@@ -28,7 +28,7 @@ final class CoreReasonTextTest extends TestCase
 		'above_maximum', 'api_key_placeholder', 'authorization_and_basic', 'baseline_id', 'basic_field_name', 'below_minimum', 'continents_incomplete',
 		'credential_field_in_host', 'credential_fields_missing', 'credential_set_and_own', 'credential_set_format', 'credential_set_missing', 'credentials_in_url',
 		'credentials_need_http', 'credentials_need_scheme', 'entry_reference', 'feed_ftp_login', 'hook_credential_sets', 'hook_script_name', 'invalid_address', 'invalid_address_or_cidr',
-		'invalid_bind_address', 'invalid_bind_address_family', 'invalid_header_name', 'invalid_header_value', 'invalid_proxy_url', 'left_out_empty', 'left_out_taken',
+		'invalid_bind_address', 'invalid_bind_address_family', 'invalid_header_name', 'invalid_header_value', 'invalid_http_url', 'invalid_proxy_url', 'left_out_empty', 'left_out_taken',
 		'local_path', 'lookup_frequency', 'missing_alias', 'missing_schedule', 'name_required', 'not_a_boolean', 'not_a_box_address', 'not_a_list', 'not_a_quarter_hour',
 		'not_a_string', 'not_allowed', 'not_an_integer', 'not_an_object', 'not_of_a_download', 'not_of_a_feed_entry', 'not_of_a_typed_feed', 'platform_refused',
 		'platform_without_aliases', 'platform_without_schedules', 'read_only_projection', 'repeated_header', 'required', 'reserved_alias', 'reserved_group_name',

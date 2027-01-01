@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/crowdsec"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedbundle"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedcred"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/reason"
@@ -12,7 +13,8 @@ import (
 
 // CheckReferences is Check, which also refuses what a load and a save take and an Update finds only when it runs a feed (#4549): a
 // credential set that does not exist or lacks a value the feed asks for, and, with hasScript, a list script that it says does not
-// exist for that kind of group (ipv4, ipv6 or dnsbl) and slot (pre or post). Like the checks of a change, it looks once every
+// exist for that kind of group (ipv4, ipv6 or dnsbl) and slot (pre or post). It refuses an LAPI URL the CrowdSec bouncer would not start with
+// too (#6816). Like the checks of a change, it looks once every
 // field is valid on its own. The settings are looked at as an Update runs them with the feeds catalog (UseCatalog).
 func CheckReferences(schema Schema, projections, current map[string]map[string]json.RawMessage, catalog feedbundle.Catalog,
 	hasScript func(name, kind, slot string) bool) (
@@ -23,7 +25,7 @@ func CheckReferences(schema Schema, projections, current map[string]map[string]j
 				fromCatalog(id, values[id], catalog)
 			}
 		}
-		errs := checkCredentialReferences(before, after)
+		errs := slices.Concat(checkCredentialReferences(before, after), checkLAPIURL(before, after))
 		if hasScript != nil {
 			errs = append(errs, checkScriptReferences(after, hasScript)...)
 		}
@@ -127,6 +129,16 @@ func checkCredentialReferences(before, after map[string]map[string]any) []FieldE
 		}
 	}
 	return errs
+}
+
+// checkLAPIURL refuses an LAPI URL that the bouncer, which is on, does not take, unless it was on with that one in the settings in force.
+func checkLAPIURL(before, after map[string]map[string]any) []FieldError {
+	was, is := before["crowdsec"], after["crowdsec"]
+	url, _ := is["lapiUrl"].(string)
+	if is["enabled"] != true || crowdsec.HTTPURL(url) || was["enabled"] == true && was["lapiUrl"] == url {
+		return nil
+	}
+	return []FieldError{at("crowdsec.lapiUrl", invalidHTTPURL.With())}
 }
 
 // checkScriptReferences refuses a list script that does not exist, for a feed that is on, in a group that is on. The settings
