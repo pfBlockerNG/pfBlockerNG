@@ -306,10 +306,11 @@ function pfb_feed_posted(array $post, string $gtype, array $stored, array $with)
  * @param list<mixed> $feeds the stored form
  * @param list<mixed> $groups the stored form
  * @param array<string, array<string, mixed>> $more what else changes in the same write, as Core has it
+ * @param int $timeout seconds to wait for Core, which takes some for a list of several MiB
  * @return list<array{of: array<string, mixed>, line: int, text: string}> the feed or group that each fault is of, as Core has it, and [] for none of them;
  *   the line of its text, 0 for none; and the fault as plain text
  */
-function pfb_feeds_refusals(string $gtype, array $feeds, array $groups, array $more = []): array {
+function pfb_feeds_refusals(string $gtype, array $feeds, array $groups, array $more = [], int $timeout = 30): array {
 	$paths = ['installedpackages/' . PFB_FEEDS_SECTIONS[$gtype] => $feeds, 'installedpackages/' . PFB_GROUPS_SECTIONS[$gtype] => $groups];
 	$was = array_map('config_get_path', array_combine(array_keys($paths), array_keys($paths)));
 	foreach ($paths as $path => $value) {
@@ -324,7 +325,7 @@ function pfb_feeds_refusals(string $gtype, array $feeds, array $groups, array $m
 		}
 	}
 	$native = ['feeds' => array_values($native['feeds']), 'groups' => array_values(array_map(static fn(array $g): array => ['entries' => array_values($g['entries'])] + $g, $native['groups']))];
-	$reply = pfb_core_call('ValidateSettings', ['changes' => ["feeds/{$gtype}" => $native] + $more]);
+	$reply = pfb_core_call('ValidateSettings', ['changes' => ["feeds/{$gtype}" => $native] + $more], NULL, $timeout);
 	$why = pfb_core_failure_text($reply);
 	if ($why === NULL) {
 		return [];
@@ -462,7 +463,7 @@ function pfb_feed_text_diagnostics(array $post): array {
 	['feeds' => $feeds, 'groups' => $groups, 'at' => $at, 'stored' => $stored] = $edited;
 	$name = $stored['name'] ?? str_replace('-', '_', $stored['id']);	// a name that no feed and no entry of a group has
 	[$feeds[$at]] = pfb_feed_posted(['name' => $name] + $post, $gtype, $stored, ['catalog' => [], 'names' => [], 'on' => FALSE, 'scripts' => ['pre' => [], 'post' => []], 'interfaces' => []]);
-	$told = array_filter(pfb_feeds_refusals($gtype, $feeds, $groups), static fn(array $r): bool => $r['line'] > 0 && ($r['of']['id'] ?? '') === $stored['id']);
+	$told = array_filter(pfb_feeds_refusals($gtype, $feeds, $groups, timeout: PFB_CORE_VALIDATE_TIMEOUT), static fn(array $r): bool => $r['line'] > 0 && ($r['of']['id'] ?? '') === $stored['id']);
 	return array_map(static fn(array $r): array => ['line' => $r['line'], 'message' => $r['text'], 'severity' => 'error'], array_values($told));
 }
 

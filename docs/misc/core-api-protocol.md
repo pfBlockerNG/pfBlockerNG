@@ -564,8 +564,9 @@ waits on the pair from this one answer, at most 20 s plus one status call, and o
 both waits for nothing.
 
 Validation: before the Outpost persists a change, it calls [`ValidateSettings`](#validatesettings) with it. An
-`invalid_argument` blocks the change, with nothing persisted. Without a verdict of Core (no answer, or another error), a page saves no feeds and groups (issue #6793);
-for the other settings its own checks decide.
+`invalid_argument` blocks the change, with nothing persisted. Without a verdict of Core (no answer, or another
+error), the editors of feeds and groups save nothing, nor does the Groups page when it sets **Exempt** (issue #6793). For the
+other settings the Outpost's own checks decide.
 
 ### ValidateSettings
 
