@@ -859,6 +859,80 @@ func TestATop1MWhitelistThatCannotBeRebuiltKeepsThePreviousOneAndIsAnError(t *te
 	}
 }
 
+// GIVEN TOP1M on and no whitelist yet WHEN the first download fails, or no TLD is set THEN the Update publishes the DNSBL
+// lists and the IP sets all the same, the missing whitelist is an issue of the Update and an open failure, and the next
+// Update with a list publishes it (#6791, #4526).
+func TestAnUpdateWithoutATop1MWhitelistPublishesEverythingElse(t *testing.T) {
+	t.Parallel()
+	com := []any{map[string]any{"tld": "com"}}
+	for name, tlds := range map[string][]any{"no download": com, "no TLD": {}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fx := newLoopFixture(t)
+			policy := fx.settings["policy/dnsbl"]
+			policy["top1m"], policy["top1mCount"], policy["top1mInclusions"] = true, int64(2), tlds
+			fx.reply(t)
+			fx.extrasRun = func(*feedfetch.Fetcher, context.Context, feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
+				return 1, feedfetch.ExtrasResult{}
+			}
+			must(t, fx, manual(), 1000, false)
+			if got := storeMembers(t, fx.storeOf(), dnsbl.Top1mID); len(got) != 0 {
+				t.Errorf("dnsbl/top1m = %q, want it empty", got)
+			}
+			if got := storeMembers(t, fx.storeOf(), dnsbl.ManifestID); len(got) == 0 {
+				t.Error("no DNSBL list is published")
+			}
+			if got := storeMembers(t, fx.storeOf(), "ip-set/Abuse/ipv4"); len(got) == 0 {
+				t.Error("no IP set is published")
+			}
+			if fx.applyRuns(t) == 0 {
+				t.Error("the IP sets were not applied")
+			}
+			open, err := fx.failures()
+			if err != nil || !slices.ContainsFunc(open, func(f Failure) bool { return f.Code == "top1m_whitelist_failed" }) {
+				t.Errorf("open failures = %v, %v; want top1m_whitelist_failed", open, err)
+			}
+			if issues := jsonText(t, fx.request(t)["issues"]); !strings.Contains(issues, "top1m_missing") {
+				t.Errorf("the Update's issues = %s, want the missing whitelist", issues)
+			}
+
+			policy["top1mInclusions"] = com
+			fx.reply(t)
+			touch(t, filepath.Join(fx.db, "top-1m.csv"), "1,www.new.com\n")
+			must(t, fx, manual(), 2000, false)
+			if got := storeMembers(t, fx.storeOf(), dnsbl.Top1mID); !slices.Equal(got, []string{"new.com"}) {
+				t.Errorf("dnsbl/top1m with a list = %q, want new.com", got)
+			}
+			if issues := jsonText(t, fx.request(t)["issues"]); strings.Contains(issues, "top1m_missing") {
+				t.Errorf("the Update's issues with a list = %s", issues)
+			}
+		})
+	}
+}
+
+// GIVEN a TOP1M list that an Update of the IP side alone downloaded WHEN a scheduled Update finds nothing else to do THEN it
+// builds the whitelist and publishes it, once (#6791).
+func TestADownloadedTop1MListIsPublishedByTheNextUpdate(t *testing.T) {
+	t.Parallel()
+	fx := newLoopFixture(t)
+	policy := fx.settings["policy/dnsbl"]
+	policy["top1m"], policy["top1mCount"], policy["top1mInclusions"] = true, int64(2), []any{map[string]any{"tld": "com"}}
+	fx.reply(t)
+	must(t, fx, manual(), 1000, false)
+	touch(t, filepath.Join(fx.db, "top-1m.csv"), "1,www.new.com\n")
+	touch(t, filepath.Join(fx.db, "top-1m.update"), "")
+	scheduled := Request{Trigger: "scheduled", Extras: []string{"extra:dcc"}}
+	must(t, fx, scheduled, 2000, false)
+	if got := storeMembers(t, fx.storeOf(), dnsbl.Top1mID); !slices.Equal(got, []string{"new.com"}) {
+		t.Errorf("dnsbl/top1m = %q, want new.com", got)
+	}
+	runs := fx.applyRuns(t)
+	must(t, fx, scheduled, 3000, false)
+	if got := fx.applyRuns(t); got != runs {
+		t.Errorf("%d applies after another scheduled Update, want %d", got, runs)
+	}
+}
+
 // Scenario: B.9 row 14. An apply that exits 75 makes the Update skipped: nothing it reported is settled, and the feed
 // outcomes of the Update are not recorded.
 func TestAnApplyThatDefersMakesTheUpdateSkipped(t *testing.T) {

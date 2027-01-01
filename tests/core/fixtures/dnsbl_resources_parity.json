@@ -740,7 +740,7 @@
     },
     {
       "id": "top1m-on-without-its-list",
-      "description": "TOP1M on with no TOP1M list: today's writer fails closed and publishes nothing (its source file is missing); Core refuses the set.",
+      "description": "TOP1M on with no TOP1M list: the former writer published nothing; Core publishes the feeds with an empty TOP1M body (#6791).",
       "top1m": "missing",
       "feeds": [
         {
@@ -752,8 +752,27 @@
           ]
         }
       ],
+      "old_expect": {},
       "expect": {
-        "error": "TOP1M is on but no TOP1M list is given"
+        "feeds": [
+          {
+            "feed": "Ads",
+            "group": "G",
+            "logFlag": "1",
+            "provenance": "feed",
+            "mode": "deny",
+            "top1m": false,
+            "rows": [
+              "a.example"
+            ]
+          }
+        ],
+        "groups": [
+          {
+            "name": "G",
+            "entries": 1
+          }
+        ]
       }
     }
   ]

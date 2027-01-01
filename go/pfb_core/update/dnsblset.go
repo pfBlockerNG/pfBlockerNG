@@ -104,6 +104,7 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 
 	var set dnsbl.Set
 	var ssRefused []string
+	var noTop1m []apply.Issue
 	invalid, refused := map[string]int{}, map[string]bool{}
 	if enabled {
 		set = dnsbl.Set{BuiltinLogFlag: logFlag(policy), Top1mEnabled: settingBool(policy, "top1m"),
@@ -113,7 +114,9 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 			switch {
 			case err == nil:
 				set.Top1m = slices.DeleteFunc(strings.Split(string(b), "\n"), func(l string) bool { return l == "" })
-			case !errors.Is(err, fs.ErrNotExist): // a missing list fails the publication, as today's writer does
+			case errors.Is(err, fs.ErrNotExist): // the rest is published all the same (#6791)
+				noTop1m = []apply.Issue{{Resource: dnsbl.Top1mID, Stage: "apply", Code: "top1m_missing", Message: "there is no TOP1M whitelist, so TOP1M permits nothing"}}
+			default:
 				return out, err
 			}
 		}
@@ -211,7 +214,7 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 		for _, name := range res.Refused {
 			refused[name] = true
 		}
-		out.Issues = slices.Concat(publishIssues(feeds, refused, invalid, res.Dropped, ssRefused), unreadable)
+		out.Issues = slices.Concat(publishIssues(feeds, refused, invalid, res.Dropped, ssRefused), unreadable, noTop1m)
 		// A feed whose staged list is over a per-feed regex cap (staged before the caps, or while the feed permitted)
 		// serves none of its regex rules: the build leaves them out. Every query walks every regex rule served: a feed of
 		// very many is served whole. The admin is told of both once the snapshot that serves the build is written.

@@ -243,8 +243,8 @@ func TestTheManifestConfigRowsComeFromTheSettings(t *testing.T) {
 	}
 }
 
-// WHEN TOP1M is on THEN dnsbl/top1m is the Extras stage's list; WHEN its list is missing THEN the build fails and nothing
-// is published, as today's writer fails closed; WHEN TOP1M is off THEN no TOP1M body is published, though the list is there.
+// WHEN TOP1M is on THEN dnsbl/top1m is the Extras stage's list; WHEN its list is missing THEN the lists are
+// published with an empty one, which permits nothing (#6791); WHEN TOP1M is off THEN no TOP1M body is published, though the list is there.
 func TestTop1mIsPublishedOnlyWhileItIsOn(t *testing.T) {
 	t.Parallel()
 	s := dnsblTree(t)
@@ -266,13 +266,16 @@ func TestTop1mIsPublishedOnlyWhileItIsOn(t *testing.T) {
 		t.Errorf("dnsbl/top1m with TOP1M off: %v, want not found", err)
 	}
 
-	before, _ := s.Store.Get(dnsbl.ManifestID, nil)
 	os.Remove(s.Top1m)
-	if _, err := s.Build(context.Background(), DNSBLInput{Settings: on}); err == nil {
-		t.Error("TOP1M on without its list: no error")
+	out, err := s.Build(context.Background(), DNSBLInput{Settings: on})
+	if err != nil {
+		t.Fatalf("TOP1M on without its list: %v", err)
 	}
-	if after, _ := s.Store.Get(dnsbl.ManifestID, nil); after.Generation != before.Generation {
-		t.Errorf("manifest generation %d after the failed build, want %d", after.Generation, before.Generation)
+	if !slices.ContainsFunc(out.Issues, func(i apply.Issue) bool { return i.Resource == dnsbl.Top1mID && i.Code == "top1m_missing" }) {
+		t.Errorf("issues = %+v, want top1m_missing", out.Issues)
+	}
+	if lines := bodyLines(t, s.Store, dnsbl.Top1mID); len(lines) != 0 {
+		t.Errorf("dnsbl/top1m without its list = %q, want it empty", lines)
 	}
 }
 
@@ -325,7 +328,6 @@ func TestFeedBodiesAndLeftOutRowsMatchTheAssemblerParityFixture(t *testing.T) {
 					Feed string
 					Rows []string
 				}
-				Error string
 			}
 			Refused []string
 			Invalid map[string]int
@@ -343,7 +345,7 @@ func TestFeedBodiesAndLeftOutRowsMatchTheAssemblerParityFixture(t *testing.T) {
 			dup = dup || headers[f.Header]
 			headers[f.Header] = true
 		}
-		if c.Expect.Error != "" || c.Top1m != "" || dup {
+		if c.Top1m != "" || dup {
 			continue // TOP1M without its list is TestTop1mIsPublishedOnlyWhileItIsOn's; one file cannot hold two feeds' rows
 		}
 		ran++
