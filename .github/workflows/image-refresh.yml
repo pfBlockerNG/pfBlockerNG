@@ -100,8 +100,8 @@ on:
         default: "192.0.2.99"
         type: string
 
-# Least-privilege default; the refresh job elevates for its publish + the
-# activation PR (review: CWE-276).
+# Least-privilege default; the refresh job elevates for its publish, the
+# activation PR and the start of the release line tests (review: CWE-276).
 permissions:
   packages: read
   contents: read
@@ -240,6 +240,7 @@ jobs:
       contents: write        # push tracker/* activation-PR branches (NEVER ci-metadata itself)
       packages: write        # publish the upgraded image to GHCR
       pull-requests: write   # open the activation PR
+      actions: write         # start the release line live tests
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
@@ -741,6 +742,21 @@ jobs:
               sleep 3; _elapsed=$((_elapsed + 3))
             done
           fi
+
+      # No box-facts.env: nothing was published, or it cannot be told. A version that is not in the CI matrix yet waits for
+      # the Sunday run after its activation.
+      - name: Start the release line live tests on a new build of the newest version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          FAMILY: ${{ matrix.pfsense_version }}
+        run: |
+          set -eu
+          [ -s box-facts.env ] || exit 0
+          NEWEST="$(sh scripts/read-version-matrix.sh --print-ci --line release/4.0 \
+            | jq -re 'max_by(.pfsense_version | split(".") | map(tonumber)) | .pfsense_version')"
+          [ "$FAMILY" = "$NEWEST" ] || exit 0
+          gh workflow run release-line-smoke.yml --ref devel
 
       - name: Upload diagnostics
         if: always()

@@ -73,7 +73,7 @@ BARE: dict[JobKey, str] = {
     ("release-published.yml", "sync-ports-fork"): _STOCK,
     ("release-line-smoke.yml", "prepare"): _STOCK,
     ("release-line-smoke.yml", "release-4-0"): _STOCK,
-    ("release-line-smoke.yml", "report"): _SHELL_ONLY,
+    ("release-line-smoke.yml", "new-build-issue"): _SHELL_ONLY,
     ("release.yml", "attach-pkgs"): _STOCK,
     ("release.yml", "draft-healthcheck"): _SHELL_ONLY,
     ("release.yml", "prepare-release"): _STOCK,

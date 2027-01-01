@@ -1,21 +1,13 @@
 name: Release line live tests
 
 # Live tests of the release lines on the newest pfSense image only (issue #6761): release/4.0's own smoke and UI
-# suites, and one small test of a release/3.3 package (tests/smoke/test_release_3_3.py). GitHub fires a schedule only
-# from the default branch, so this file lives on devel:
-#
-# - Sunday: always.
-# - The other days: only when no run on devel has tested the newest image yet, by its digest. That is how a new
-#   pfSense build is tested without a wait for Sunday, whichever way the image was refreshed.
-#
-# A failure of a line opens one issue that names the branch and the pfSense version, and the line's next pass closes
-# it. nightly-failure-alert.yml cannot do that: it knows the workflow, not the line or the version, and a day with
-# nothing to test would look like a recovery to it.
+# suites, and one small test of a release/3.3 package (tests/smoke/test_release_3_3.py). They run every Sunday, and
+# when image-refresh.yml has published a new build of the newest version. GitHub fires a schedule only from the
+# default branch, so this file lives on devel.
 
 on:
   schedule:
     - cron: "0 10 * * 0"
-    - cron: "0 10 * * 1-6"
   workflow_dispatch:
 
 permissions:
@@ -28,108 +20,53 @@ concurrency:
 
 jobs:
   prepare:
-    name: Find the newest image and whether to test it
+    name: Find the newest pfSense version
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: read
-      actions: read
     outputs:
       row: ${{ steps.newest.outputs.row }}
-      version: ${{ steps.newest.outputs.version }}
-      due: ${{ steps.due.outputs.due }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-
       - name: Read the newest pfSense version of the CI matrix
         id: newest
         run: |
           set -euo pipefail
-          ROW="$(sh scripts/read-version-matrix.sh --print-ci \
+          ROW="$(sh scripts/read-version-matrix.sh --print-ci --line release/4.0 \
             | jq -ce 'max_by(.pfsense_version | split(".") | map(tonumber))')"
-          {
-            printf 'row=%s\n' "$ROW"
-            printf 'version=%s\n' "$(jq -r '.pfsense_version' <<<"$ROW")"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Decide whether the tests are due
-        id: due
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
-          CRON: ${{ github.event.schedule }}
-          IMAGE: ${{ vars.SMOKE_IMAGE_REPO || 'ghcr.io/pfblockerng' }}/${{ fromJson(steps.newest.outputs.row).image_name }}:${{ steps.newest.outputs.version }}
-          SMOKE_GHCR_USER: ${{ secrets.SMOKE_GHCR_USER != '' && secrets.SMOKE_GHCR_TOKEN != '' && secrets.SMOKE_GHCR_USER || github.actor }}
-          SMOKE_GHCR_TOKEN: ${{ secrets.SMOKE_GHCR_USER != '' && secrets.SMOKE_GHCR_TOKEN != '' && secrets.SMOKE_GHCR_TOKEN || secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          printf '%s' "$SMOKE_GHCR_TOKEN" | docker login ghcr.io --username "$SMOKE_GHCR_USER" --password-stdin
-          # The SHA-256 of the raw manifest is the digest of the image.
-          DIGEST="$(docker buildx imagetools inspect --raw "$IMAGE" | sha256sum | cut -d' ' -f1)"
-          MARKER="release-lines-tested-${DIGEST}"
-          DUE=true
-          if [ "$CRON" = "0 10 * * 1-6" ]; then
-            # A marker of this run does not count: a new attempt of the run has to test again.
-            TESTED="$(gh api "repos/${REPO}/actions/artifacts?name=${MARKER}" \
-              --jq "[.artifacts[] | select(.workflow_run.id != ${RUN_ID})] | length")"
-            [ "$TESTED" -eq 0 ] || DUE=false
-          fi
-          echo "${IMAGE}@sha256:${DIGEST}" | tee marker.txt
-          printf 'due=%s\nmarker=%s\n' "$DUE" "$MARKER" | tee -a "$GITHUB_OUTPUT"
-
-      # Written when the tests start, not when they pass: a failure has its issue, and must not repeat both suites
-      # every day until Sunday. The retention only has to outlast a week, as each Sunday writes a new marker.
-      - name: Mark the image as tested
-        if: steps.due.outputs.due == 'true' && github.ref == 'refs/heads/devel'
-        uses: actions/upload-artifact@v7
-        with:
-          name: ${{ steps.due.outputs.marker }}
-          path: marker.txt
-          retention-days: 30
-          overwrite: true
+          echo "row=$ROW" >> "$GITHUB_OUTPUT"
 
   release-4-0:
     # The branch has its own copy of both workflows, so its suites run with its own harness and package.
-    name: release/4.0 smoke and UI suites
+    name: release/4.0 ${{ matrix.workflow }}
     needs: prepare
-    if: needs.prepare.outputs.due == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 300
     permissions:
       actions: write
+    strategy:
+      fail-fast: false
+      matrix:
+        workflow: [smoke.yml, ui-tests.yml]
     env:
       GH_TOKEN: ${{ github.token }}
-      REPO: ${{ github.repository }}
-      VERSION: ${{ needs.prepare.outputs.version }}
+      GH_REPO: ${{ github.repository }}
+      WORKFLOW: ${{ matrix.workflow }}
+      VERSION: ${{ fromJson(needs.prepare.outputs.row).pfsense_version }}
     steps:
-      - name: Start both suites on release/4.0 and wait for them
+      - name: Start the suite on release/4.0 and wait for it
         run: |
           set -euo pipefail
-          start() {
-            gh workflow run "$@" --repo "$REPO" --ref release/4.0 -f scope=full -f version="$VERSION" \
-              | sed -n 's|.*/actions/runs/\([0-9][0-9]*\).*|\1|p' | grep .
-          }
-          RUNS="$(start smoke.yml)"
-          RUNS="$RUNS $(start ui-tests.yml -f tier=all)"
-          FAILED=0
-          for RUN in $RUNS; do
-            echo "https://github.com/${REPO}/actions/runs/${RUN}" | tee -a "$GITHUB_STEP_SUMMARY"
-            # Not `gh run watch`: one failed API call ends it. A run has no conclusion until it ends, and none while
-            # GitHub's read API does not know it yet (#5127, #6720). The job's time limit bounds the wait.
-            until CONCLUSION="$(gh run view "$RUN" --repo "$REPO" --json conclusion --jq .conclusion | grep .)"; do
-              sleep 60
-            done
-            echo "run ${RUN}: ${CONCLUSION}"
-            [ "$CONCLUSION" = success ] || FAILED=1
+          RUN="$(gh workflow run "$WORKFLOW" --ref release/4.0 -f scope=full -f version="$VERSION" \
+            | sed -n 's|.*/actions/runs/\([0-9][0-9]*\).*|\1|p' | grep .)"
+          echo "https://github.com/${GH_REPO}/actions/runs/${RUN}" | tee -a "$GITHUB_STEP_SUMMARY"
+          # Not `gh run watch`: one failed API call ends it. The job's time limit bounds the wait.
+          until CONCLUSION="$(gh run view "$RUN" --json conclusion --jq .conclusion | grep .)"; do
+            sleep 60
           done
-          exit "$FAILED"
+          [ "$CONCLUSION" = success ] || { echo "::error::the run ended with: ${CONCLUSION}"; exit 1; }
 
   ci-image:
-    needs: prepare
-    if: needs.prepare.outputs.due == 'true'
     uses: ./.github/workflows/ci-image.yml
     permissions:
       contents: read
@@ -143,15 +80,11 @@ jobs:
     container:
       image: ${{ needs.ci-image.outputs.ci }}
       options: --init
-    permissions:
-      contents: read
-      packages: read
     steps:
       - uses: actions/checkout@v7
         with:
           ref: release/3.3
           persist-credentials: false
-
       - name: Build the package
         env:
           ABI: FreeBSD:${{ fromJson(needs.prepare.outputs.row).freebsd_major }}:amd64
@@ -159,13 +92,11 @@ jobs:
           PY_FLAVOR: ${{ fromJson(needs.prepare.outputs.row).py_flavor }}
         run: |
           sh scripts/build-leg.sh --channel stable --abi "$ABI" --php "$PHP" --py-flavor "$PY_FLAVOR" --out-dir "$PWD/out"
-
       - uses: actions/upload-artifact@v7
         with:
           name: pfBlockerNG-pkg-release-3-3
           path: out/*.pkg
           if-no-files-found: error
-          retention-days: 7
 
   release-3-3:
     name: release/3.3 live test
@@ -179,72 +110,34 @@ jobs:
       pkg_artifact: pfBlockerNG-pkg-release-3-3
       pytest_marker: release_3_3
       concurrency_key: release-3-3
-      pfsense_version: ${{ needs.prepare.outputs.version }}
+      pfsense_version: ${{ fromJson(needs.prepare.outputs.row).pfsense_version }}
       image_name: ${{ fromJson(needs.prepare.outputs.row).image_name }}
       mac: ${{ fromJson(needs.prepare.outputs.row).mac }}
       abi: FreeBSD:${{ fromJson(needs.prepare.outputs.row).freebsd_major }}:amd64
       php_version: ${{ fromJson(needs.prepare.outputs.row).php_version }}
       py_flavor: ${{ fromJson(needs.prepare.outputs.row).py_flavor }}
 
-  report:
-    # A failed prepare leaves `due` empty and the lines skipped: neither was tested, so both are reported. A run
-    # started by hand on another branch says nothing about devel's schedule, so it touches no issue.
-    name: Open, update or close the issue of ${{ matrix.line }}
+  new-build-issue:
+    # nightly-failure-alert.yml reports the Sunday run. GitHub does not tell it about a run that image-refresh.yml
+    # started with its own token, so that run opens its issue itself. New builds are rare: a person closes it.
+    name: Open an issue for a failure on a new build
     needs: [prepare, release-4-0, ci-image, build-3-3, release-3-3]
-    if: ${{ !cancelled() && needs.prepare.outputs.due != 'false' && github.ref == 'refs/heads/devel' }}
+    if: failure() && github.event_name == 'workflow_dispatch' && github.triggering_actor == 'github-actions[bot]'
     runs-on: ubuntu-latest
     permissions:
       issues: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - line: release/4.0
-            result: ${{ needs.release-4-0.result }}
-          - line: release/3.3
-            result: ${{ needs.release-3-3.result }}
-    env:
-      GH_TOKEN: ${{ github.token }}
-      REPO: ${{ github.repository }}
-      LINE: ${{ matrix.line }}
-      RESULT: ${{ matrix.result }}
-      VERSION: ${{ needs.prepare.outputs.version || 'version unknown' }}
-      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
-      - name: Reconcile the tracking issue
+      - name: Open the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ fromJson(needs.prepare.outputs.row || '{}').pfsense_version || '(version unknown)' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          # One open issue per line, found by its exact title. The version moves with the image, so the body names it.
-          TITLE="[nightly-red] Live tests on the newest pfSense image failing on ${LINE}"
-          MATCH=$(gh issue list --repo "$REPO" --state open \
-            --label "nightly-red" --limit 500 --json number,title,state \
-            | jq -r --arg t "$TITLE" \
-                '[.[] | select(.title == $t)] | sort_by(.number)
-                 | .[0].number // empty')
-
-          if [ "$RESULT" = success ]; then
-            if [ -n "$MATCH" ]; then
-              gh issue close "$MATCH" --repo "$REPO" --reason completed \
-                --comment "The live tests of ${LINE} passed on pfSense ${VERSION}: ${RUN_URL}"
-            fi
-            exit 0
-          fi
-
-          BODY="$(printf '%s\n' \
-            "The live tests of \`${LINE}\` did not pass on pfSense ${VERSION} (result: ${RESULT})." \
-            "" \
-            "- Run: ${RUN_URL}" \
-            "" \
-            "For \`release/4.0\`, the log and the summary of the run link the two suites that it started." \
-            "" \
-            "_Opened by release-line-smoke.yml. The next failure updates this issue, the next pass closes it._")"
-          if [ -n "$MATCH" ]; then
-            gh issue edit "$MATCH" --repo "$REPO" --body "$BODY"
-          else
-            gh issue create \
-              --repo "$REPO" \
-              --title "$TITLE" \
-              --body "$BODY" \
-              --label "nightly-red" \
-              --type Bug
-          fi
+          TITLE="[nightly-red] Release line live tests failed on a new build of pfSense ${VERSION}"
+          OPEN="$(gh issue list --state open --label "nightly-red" --limit 500 --json number,title,state \
+            | jq -r --arg t "$TITLE" '.[] | select(.title == $t) | .number')"
+          [ -z "$OPEN" ] || { echo "already open: ${OPEN}"; exit 0; }
+          gh issue create --type Bug --label "nightly-red" --title "$TITLE" \
+            --body "The names of the failed jobs show the release line: ${RUN_URL}"
