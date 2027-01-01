@@ -76,8 +76,8 @@ final class DnsblPublishFitsRamRetainedRulesTest extends TestCase
 	public function testAdmittedRegexRulesAreChargedOneEntryEach(): void
 	{
 		$this->assertSame(3 * self::BYTES_PER_ENTRY,
-			$this->charge(['/ads[0-9]+\.example\.com/', '/^track\./$important', '@@/good[0-9]+\.example/']),
-			'a block regex, an $important one and an allow regex, each admitted');
+			$this->charge(['/ads[0-9]+\.example\.com/', '/^track\./$important', '@@/good[0-9]+\.example/', '/ads[0-9]+\.example\.com/']),
+			'a block regex, an $important one and an allow regex, each admitted; a further copy costs nothing');
 	}
 
 	public function testRegexRulesTheAdmissionRulesRefuseAreNotCharged(): void

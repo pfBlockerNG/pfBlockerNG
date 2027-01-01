@@ -11,10 +11,11 @@ use PHPUnit\Framework\TestCase;
  * that cannot fit in RAM even on their own, and the previous publication stays: no manifest, no
  * raw generation and no TOP1M sidecar of the refused lists is left behind, and one notice says so.
  *
- * The refusal uses each distinct line once, at its line charge, plus a smaller charge for each further
- * copy of an Adblock rule (the build holds every copy until all feeds are read), across the raw files, the TOP1M sidecar and the HSTS/PSL files, plus the whitelist entries and the 64 MiB
- * headroom, against hw.usermem. Lists that overlap only on paper are published, and the restart
- * loads them as before. RAM that cannot be read refuses nothing.
+ * The refusal charges each distinct line once, at its line charge, and each further copy of an
+ * Adblock rule a smaller charge (the build holds every copy until all feeds are read), across the
+ * raw files, the TOP1M sidecar and the HSTS/PSL files, plus the whitelist entries and the 64 MiB
+ * headroom, against hw.usermem. Lists that exceed RAM only when repeated plain lines are counted
+ * again are published, and the restart loads them as before. RAM that cannot be read refuses nothing.
  */
 #[CoversFunction('pfb_unbound_python_sources')]
 #[CoversFunction('pfb_unbound_py_new_lists_fit_alone')]
@@ -451,5 +452,17 @@ final class DnsblPublishFitsRamAloneTest extends TestCase
 		$figure = pfb_unbound_py_distinct_lines_bytes([$file, $file, $file, $file]);
 		$this->assertLessThan($exact, $figure, 'the sampled figure is lowered below the exact one');
 		$this->assertGreaterThan((int) ($exact * 0.9), $figure, 'and stays within 10% of it');
+	}
+
+	public function testARuleRepeatedManyTimesDoesNotInflateTheSampledFigure(): void
+	{
+		// The sample takes the rule with all its copies or not at all, and scales what it takes.
+		$file = "{$this->tmp}/repeated.raw";
+		file_put_contents($file, implode("\n", self::names(2000)) . "\n" . str_repeat("||rule.example.com^\n", 2000));
+		$exact = 2000 * self::BYTES_PER_ENTRY + self::ABP_LINE_BYTES + 1999 * self::ABP_COPY_BYTES;
+		$this->assertSame($exact, pfb_unbound_py_distinct_lines_bytes([$file]), 'before-state: the exact charge');
+		for ($seed = 1; $seed <= 20; $seed++) {
+			$this->assertLessThanOrEqual($exact, pfb_unbound_py_distinct_lines_bytes([$file], [], [5, $seed]), "one line in five, seed {$seed}");
+		}
 	}
 }
