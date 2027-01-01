@@ -207,8 +207,12 @@ func TestEvaluateDomainIdnArms(t *testing.T) {
 			idnAlert: &idnAlert{feed: "Homoglyph_Suspect", group: "DNSBL_Homoglyph_Suspect", bEval: "xn--bnk-1ce [bաnk] Armenian Latin"}})
 
 	cfg.pythonIdnEscalateSuspicious = true
+	wantSuspect := dd{isFound: true, nullBlocking: true, logType: "0", bType: "Python", pType: "Python", feed: "Homoglyph_Suspect", group: "DNSBL_Homoglyph_Suspect", bEval: "xn--bnk-1ce [bաnk] Armenian Latin", groupOwner: "DNSBL_Homoglyph_Suspect", groupOrigin: "builtin"}
 	evCheck(t, "oracle: escalated suspicious name blocks", evEval(suspicious, "com", false, cfg, matcherContainers{}),
-		dd{isFound: true, nullBlocking: true, logType: "0", bType: "Python", pType: "Python", feed: "Homoglyph_Suspect", group: "DNSBL_Homoglyph_Suspect", bEval: "xn--bnk-1ce [bաnk] Armenian Latin", groupOwner: "DNSBL_Homoglyph_Suspect", groupOrigin: "builtin"})
+		wantSuspect)
+	cfg.pythonIdnBlockMalicious = false
+	evCheck(t, "the suspicious label decides the block when the homoglyph would alert (#5320)",
+		evEval("xn--pple-43d."+suspicious, "com", false, cfg, matcherContainers{}), wantSuspect)
 
 	cfg = evCfgAll()
 	cfg.idnMode, cfg.pythonIdnBlockMalicious = IdnModeConfusable, false
