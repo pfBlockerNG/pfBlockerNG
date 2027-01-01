@@ -1,12 +1,15 @@
 package crowdsec
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const (
@@ -74,6 +77,17 @@ func (c *Config) validate() error {
 		return fmt.Errorf("appsec_failure_action %q must be passthrough or deny", c.AppSecFailureAction)
 	}
 	return nil
+}
+
+// ReachableURL is whether the bouncer takes s as its LAPI's address and a connection can be made to it. It is for the place where s is typed: the bouncer
+// itself starts with any HTTPURL, because off it would empty its tables (issue #6839).
+func ReachableURL(s string) bool {
+	if !HTTPURL(s) {
+		return false
+	}
+	u, _ := url.Parse(s)
+	port, err := strconv.ParseUint(cmp.Or(u.Port(), "80"), 10, 16)
+	return err == nil && port != 0 && !strings.ContainsFunc(u.Hostname(), func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) })
 }
 
 // HTTPURL is whether the bouncer takes s as its LAPI's address or AppSec's: an http:// or https:// URL with a host, and no credentials, query, fragment or whitespace.

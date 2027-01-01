@@ -123,16 +123,19 @@ function pfb_crowdsec_should_run(): bool {
 }
 
 /**
- * An http:// or https:// URL with a host, and no credentials, query or fragment: what the bouncer accepts as its api_url (its
+ * An http:// or https:// URL with a host, and no credentials, query or fragment, that can be reached: stricter than what the bouncer accepts as its api_url (its
  * config check, go/pfb_core/crowdsec config.go, parses it with net/url). A character a URL never holds unencoded (ASCII space, quotes, <, >,
  * \, ^, `, {, |, }) is refused, as is a % that starts no escape and an authority net/url refuses: the host is a name without
  * brackets, colons or escapes, or a bracketed IPv6 address with an optional %25 zone, and the port, when there is a colon, is
- * digits only. The URL reaches a JSON file and curl, never a shell, so $ ' ; & ( * ! pass.
+ * digits only, from 1 to 65535. The URL reaches a JSON file and curl, never a shell, so $ ' ; & ( * ! pass.
  */
 function pfb_crowdsec_url_valid(string $url): bool {
 	if (strlen($url) > 2048 || preg_match('/[\x00-\x20"<>\\\\^`{|}\x7f]|%(?![0-9A-Fa-f]{2})/', $url) || str_contains($url, '?')
 	    || str_contains($url, '#') || !preg_match('~^https?://([^/]*)~i', $url, $m)
-	    || !preg_match('~^(?:\[([0-9A-Fa-f:.]+)(?:%25[^%\]/]+)?\]|([^\[\]:%@]+))(?::[0-9]*)?$~D', $m[1], $a)) {
+	    || !preg_match('~^(?:\[([0-9A-Fa-f:.]+)(?:%25[^%\]/]+)?\]|([^\[\]:%@]+))(?::([0-9]*))?$~D', $m[1], $a)) {
+		return FALSE;
+	}
+	if (preg_match('/\p{Z}/u', $m[1]) || (($a[3] ?? '') !== '' && ((int)$a[3] < 1 || (int)$a[3] > 65535))) {
 		return FALSE;
 	}
 	return ($a[2] ?? '') !== '' || filter_var($a[1], FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== FALSE;

@@ -29,6 +29,10 @@ final class CrowdsecHardeningTest extends TestCase
 		yield 'port typo'             => ['http://10.0.0.1:8080x/'];
 		yield 'letter in the port'    => ['http://lapi.example:8o80/'];
 		yield 'doubled port'          => ['http://lapi.example:80:80/'];
+		yield 'port 0'                => ['http://lapi.example:0/'];
+		yield 'port past the last'    => ['http://10.0.0.1:65536/'];
+		yield 'port of a long number' => ['http://[fd00::1]:99999999999999999999/'];
+		yield 'no-break space'        => ["http://lapi.example\u{00A0}:8080/"];
 		yield 'IPv4 in brackets'      => ['http://[1.2.3.4]:8080/'];
 		yield 'name in brackets'      => ['http://[lapi]/'];
 		yield 'bracket inside'        => ['http://lapi[.example/'];
@@ -45,7 +49,8 @@ final class CrowdsecHardeningTest extends TestCase
 
 	public function testAValidEscapeAndAnIpv6ZoneArePlainUrls(): void
 	{
-		foreach (['http://lapi.example/a%20b', 'http://[fe80::1%25em0]:8080/', 'http://[::ffff:1.2.3.4]:1/', 'http://lapi.example:/'] as $url) {
+		foreach (['http://lapi.example/a%20b', 'http://[fe80::1%25em0]:8080/', 'http://[::ffff:1.2.3.4]:1/', 'http://lapi.example:/', 'http://10.0.0.1:65535/',
+		    'http://[fd00::1]:08080/'] as $url) {
 			$out = pfb_crowdsec_validate(['lapi_url' => $url, 'log_level' => 'info', 'rules_all_interfaces' => 'on'], '', ['wan']);
 			$this->assertSame([], $out['errors'], $url);
 		}

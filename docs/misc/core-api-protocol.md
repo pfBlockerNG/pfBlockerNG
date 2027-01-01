@@ -626,9 +626,11 @@ pfb-core --check-settings [--current-settings PATH] [--list-scripts PATH] < docu
     `feeds.bundle` in a state directory is not looked at, so the list also names the scripts that only that one has. Only a feed that is not `disabled`, in a group that is not `Disabled`,
     is checked. The list is what there will be with the candidate, so the settings in force excuse nothing here. Without the
     flag no script is checked.
-- **CrowdSec's LAPI URL** (issue #6816). Once every field is valid on its own, and while `crowdsec.enabled` is true, the check refuses a `crowdsec.lapiUrl` with which the bouncer would not
-  start (`invalid_http_url`), which Core loads too. With `--current-settings`, the same URL with the bouncer on in the settings in force is
-  accepted. `appsecUrl` and `appsecTimeout` are not checked: a value that the bouncer refuses keeps it off.
+- **CrowdSec's LAPI URL** (issues #6816 and #6839). Once every field is valid on its own, and while `crowdsec.enabled` is true, the check returns
+  `invalid_http_url` for a `crowdsec.lapiUrl` that would prevent the bouncer from starting, uses a port of 0 or above 65535, or has whitespace or a
+  control character in the host. Core still loads these values. The bouncer still starts if only the stricter URL check would refuse the value, so an
+  upgrade preserves its tables. With `--current-settings`, the check accepts the same URL if the bouncer is enabled in the settings in force.
+  The check skips `appsecUrl` and `appsecTimeout`. A value that the bouncer refuses keeps it off.
 - **Output.** One JSON object on stdout, `{"fieldErrors": [{"field": "dns.decisionCacheMax", "message": "...", "code": "...", "params": {...}}], "faults": [...],
   "faultCodes": [{"code": "...", "params": {...}}], "sets": [...]}`, all four lists always present (and, with `--current-settings` and a document that passes, `crowdsecUnchanged`, below): every setting at fault (`<projection>.<field>`, with the list item's path below it, each item by its
   place in the candidate, also beside entries that are left out), and the values a load would leave out (the faults it notifies), whatever the verdict.
@@ -756,7 +758,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `invalid_bind_address_family` | | `must be an IPv6 address or empty` |
 | `invalid_header_name` | | `a header's name is not valid` |
 | `invalid_header_value` | `header` (string) | `the value of the header {header} holds a control character` |
-| `invalid_http_url` | | `must be an http:// or https:// URL with a host, and no credentials, query, fragment or whitespace` |
+| `invalid_http_url` | | `must be an http:// or https:// URL with a host, a port from 1 to 65535 if it has one, and no credentials, query, fragment or whitespace` |
 | `invalid_identifier` | | `must be an IP address, a network without host bits or a MAC address, in lower case and its shortest form` |
 | `invalid_network` | | `must be an IP address or a network without host bits, in lower case and its shortest form` |
 | `invalid_proxy_url` | | `must use http, https, socks5 or socks5h with a port from 1 to 65535 and no credentials, path or query` |

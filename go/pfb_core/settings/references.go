@@ -131,11 +131,11 @@ func checkCredentialReferences(before, after map[string]map[string]any) []FieldE
 	return errs
 }
 
-// checkLAPIURL refuses an LAPI URL that the bouncer, which is on, does not take, unless it was on with that one in the settings in force.
+// checkLAPIURL refuses an LAPI URL that the bouncer, which is on, does not take or never reaches, unless it was on with that one in the settings in force.
 func checkLAPIURL(before, after map[string]map[string]any) []FieldError {
 	was, is := before["crowdsec"], after["crowdsec"]
 	url, _ := is["lapiUrl"].(string)
-	if is["enabled"] != true || crowdsec.HTTPURL(url) || was["enabled"] == true && was["lapiUrl"] == url {
+	if is["enabled"] != true || crowdsec.ReachableURL(url) || was["enabled"] == true && was["lapiUrl"] == url {
 		return nil
 	}
 	return []FieldError{at("crowdsec.lapiUrl", invalidHTTPURL.With())}
