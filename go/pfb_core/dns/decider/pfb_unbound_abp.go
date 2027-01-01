@@ -317,10 +317,10 @@ func parseAbp(line, provenance, feed, group, log string, tally rejectTally) *rul
 		}
 		target := RULE_TARGET_DOMAIN
 		var dom, bucket string
+		if open := strings.TrimRightFunc(anchor, pysem.IsSpace); strings.HasSuffix(open, ".") && !ended {
+			host = open + "*" // no '^' ends the name there: more labels follow (issue #6810)
+		}
 		if strings.Contains(host, "*") {
-			if open := strings.TrimRightFunc(anchor, pysem.IsSpace); strings.HasSuffix(open, ".") && !ended {
-				host = open + "*" // no '^' ends the name there: more labels follow
-			}
 			target = RULE_TARGET_MASK
 			dom, bucket = maskVerdict(host, isExact)
 			if below, ok := newNameMask(dom).allBelow(); ok && provenance == RULE_PROV_FEED {

@@ -329,9 +329,9 @@ func TestParseAbpRejectTallyKeptBesideNonDnsSkip(t *testing.T) {
 	for _, c := range []struct {
 		line, bucket string
 	}{
-		{"||get-me-wow.", "shape"},
-		{"||allsportsflix.", "shape"},
-		{"||allsportsflix.$document", "shape"},
+		{"||get-me-wow", "shape"},
+		{"||allsportsflix.^", "shape"},
+		{"||allsportsflix^$document", "shape"},
 		{"reduce-repair..start.page", "shape"},
 		{"@@||---.example^", "shape"},
 		{"@@||" + strings.Repeat("a", 64) + ".example^", "wire_cap"},
