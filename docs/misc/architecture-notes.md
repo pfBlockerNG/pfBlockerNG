@@ -212,7 +212,7 @@ Exclusion drop is not tallied, because it follows the user's own setting. The `$
 badfilter prunes it.
 
 **Amended by issue #6796: an asterisk in the name of a `||` or `@@|` rule stands for any text, none and dots too.** `parseAbp()` makes such a
-rule a `nameMask` (`name_mask.go`), which searches a name for the pieces between the asterisks, at the name's start and below each dot. The masks
+rule a `nameMask` (`name_mask.go`), which searches a name for the pieces between the asterisks, at the name's start and below each dot, or for `@@|` at the start and behind one `www.` alone. The masks
 are in the same tables as the regex rules and decide at the same bands, but they are no regular expressions: none of the limits of those counts
 them (AdGuard DNS Filter has 394: as expressions, over 11,000 instructions and 0.3 ms for a name; as masks, 4 µs), and a block is logged as `<feed>#<name>` with the group and
 the Logging of the feed. A feed's `||*.host^` is `.host^`, so that the PSL feed policy, the refusal of a whole TLD

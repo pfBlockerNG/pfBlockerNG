@@ -324,7 +324,7 @@ func parseAbp(line, provenance, feed, group, log string, tally rejectTally) *rul
 			target = RULE_TARGET_MASK
 			dom, bucket = maskVerdict(host, isExact)
 			if below, ok := newNameMask(dom).allBelow(); ok && provenance == RULE_PROV_FEED {
-				name, refused := normaliseVerdict(below, false) // no feed speaks for a whole TLD
+				name, refused := normaliseVerdict(below, false) // '*.tld' is refused as 'tld' is
 				if isBlock {
 					target, isSubdomains = RULE_TARGET_DOMAIN, true // '||*.domain^' is '.domain^', which has the checks of a feed's wildcard
 					dom = name
