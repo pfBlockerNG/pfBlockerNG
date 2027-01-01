@@ -16292,7 +16292,7 @@ function pfb_ip_render_attribution(array $fields): array {
 
 	$rq = pfb_ip_render_query($fields);
 	$row = array('host' => $rq['host'], 'hostname' => $rq['hostname'], 'pfb_geoip' => $rq['pfb_geoip'], 'field15' => $rq['field15'],
-		'mask' => '', 'feed_new' => '', 'eval_new' => '', 'alias_new' => '', 'pfb_matchtitle' => '', 'custom' => NULL, 'unlisted' => FALSE);
+		'feed_new' => '', 'eval_new' => '', 'alias_new' => '', 'pfb_matchtitle' => '', 'custom' => NULL, 'unlisted' => FALSE);
 	$row['reputation'] = $row['reputation_new'] = pfb_ip_reputation_network($fields[21] ?? NULL);	// a Unified row's duplicate mark else
 	if (!pfb_ip_row_of_a_list($fields)) {
 		$row['pfb_geoip'] = FALSE;
@@ -16301,7 +16301,6 @@ function pfb_ip_render_attribution(array $fields): array {
 		}
 		return $row;
 	}
-	$mask = static fn (string $entry): string => $fields[4] == 4 ? (strstr($entry, '/') ?: '/32') : '';
 
 	pfb_ip_prefetch(array($rq['ask']));	// nothing is asked for a row the page has asked for with the others
 	$now = pfb_ip_render_memo()[pfb_ip_render_key($rq['ask'])] ?? NULL;
@@ -16310,15 +16309,15 @@ function pfb_ip_render_attribution(array $fields): array {
 		$row['custom'] = $now['reputation'] !== '' ? $now['custom'] : NULL;
 	}
 	if ($now === NULL || $now['listed']) {
-		$row['mask'] = $mask($fields[14]);
-	} elseif ($now['feed'] === '') {
+		return $row;
+	}
+	if ($now['feed'] === '') {
 		$row['unlisted'] = TRUE;
 		$row['feed_new'] = $row['eval_new'] = pfb_text('reports.ip.unlisted');
 		$row['pfb_matchtitle'] = pfb_text_html('reports.ip.unlisted.title');
 	} else {
 		$row['feed_new'] = $now['feed'];
 		$row['eval_new'] = $now['entry'];
-		$row['mask'] = $mask($now['entry']);
 		if ($now['alias'] !== '' && $now['alias'] !== $fields[13]) {
 			$row['alias_new'] = $now['alias'];
 			$row['pfb_geoip'] = isset($continents[substr($now['alias'], 0, -3)]);	// the icons act on that alias

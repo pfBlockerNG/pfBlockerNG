@@ -49,11 +49,11 @@ final class AlertsIpAttributionTest extends TestCase
 			'pfB_Deny_v4', '192.0.2.0/24', 'Feed_v4', 'remote.example', 'local.example', 'Unknown', '', '', 99 => '2026-12-16 10:00:00'], $over);
 	}
 
-	/** @return array{string, string, string, string} mask, feed_new, eval_new, alias_new */
+	/** @return array{string, string, string} feed_new, eval_new, alias_new */
 	private static function now(array $row): array
 	{
 		$got = pfb_ip_render_attribution($row);
-		return [$got['mask'], $got['feed_new'], $got['eval_new'], $got['alias_new']];
+		return [$got['feed_new'], $got['eval_new'], $got['alias_new']];
 	}
 
 	#[DataProvider('asks')]
@@ -79,17 +79,17 @@ final class AlertsIpAttributionTest extends TestCase
 		];
 	}
 
-	public function testARowStillListedShowsItsEntryAsLogged(): void
+	public function testARowStillListedShowsNothingNew(): void
 	{
-		$this->assertSame(['/24', '', '', ''], self::now(self::row()));
-		$this->assertSame(['/32', '', '', ''], self::now(self::row([14 => '192.0.2.11'])));
-		$this->assertSame(['', '', '', ''], self::now(self::row([4 => 6, 7 => '2001:db8::1', 14 => '2001:db8::/32'])), 'an IPv6 entry shows no mask');
+		$this->assertSame(['', '', ''], self::now(self::row()));
+		$this->assertSame(['', '', ''], self::now(self::row([14 => '192.0.2.11'])));
+		$this->assertSame(['', '', ''], self::now(self::row([4 => 6, 7 => '2001:db8::1', 14 => '2001:db8::/32'])));
 	}
 
 	public function testAnAddressNoListHoldsNow(): void
 	{
 		$this->answers['192.0.2.11'] = ['listed' => FALSE];
-		$this->assertSame(['', 'Not listed!', 'Not listed!', ''], self::now(self::row()));
+		$this->assertSame(['Not listed!', 'Not listed!', ''], self::now(self::row()));
 		$this->assertSame('This IP is not currently listed!', pfb_ip_render_attribution(self::row())['pfb_matchtitle']);
 	}
 
@@ -100,10 +100,10 @@ final class AlertsIpAttributionTest extends TestCase
 		$this->answers = ['192.0.2.11' => $now('pfB_New_v4'), '192.0.2.12' => $now('pfB_Deny_v4'), '192.0.2.13' => $now(''),
 			'192.0.2.14' => ['listed' => FALSE, 'feed' => 'Spyware', 'entry' => '192.0.2.14', 'alias' => 'pfB_New_v4']];
 
-		$this->assertSame(['/25', 'New_Feed_v4', '192.0.2.0/25', 'pfB_New_v4'], self::now(self::row()));
-		$this->assertSame(['/25', 'New_Feed_v4', '192.0.2.0/25', ''], self::now(self::row([7 => '192.0.2.12'])), 'the same alias');
-		$this->assertSame(['/25', 'New_Feed_v4', '192.0.2.0/25', ''], self::now(self::row([7 => '192.0.2.13'])), 'no alias');
-		$this->assertSame(['/32', 'Spyware', '192.0.2.14', 'pfB_New_v4'], self::now(self::row([7 => '192.0.2.14', 15 => 'ET_v4:Bot'])), 'an ET IQRisk category');
+		$this->assertSame(['New_Feed_v4', '192.0.2.0/25', 'pfB_New_v4'], self::now(self::row()));
+		$this->assertSame(['New_Feed_v4', '192.0.2.0/25', ''], self::now(self::row([7 => '192.0.2.12'])), 'the same alias');
+		$this->assertSame(['New_Feed_v4', '192.0.2.0/25', ''], self::now(self::row([7 => '192.0.2.13'])), 'no alias');
+		$this->assertSame(['Spyware', '192.0.2.14', 'pfB_New_v4'], self::now(self::row([7 => '192.0.2.14', 15 => 'ET_v4:Bot'])), 'an ET IQRisk category');
 	}
 
 	/** The icons of a row follow the alias shown: a continent's table takes neither Suppression nor an unlock. */
@@ -134,14 +134,14 @@ final class AlertsIpAttributionTest extends TestCase
 		$this->answers['198.18.7.208'] = ['listed' => FALSE];	// the last one
 		pfb_ip_prefetch($asks);
 		$this->assertSame([2000, 1], array_map('count', $this->asked));
-		$this->assertSame('Not listed!', self::now(self::row([7 => '198.18.7.208']))[1]);
+		$this->assertSame('Not listed!', self::now(self::row([7 => '198.18.7.208']))[0]);
 	}
 
 	/** "Not listed!" would be a claim nobody checked. */
 	public function testWhileCoreDoesNotAnswerARowShowsWhatWasLogged(): void
 	{
 		$this->status = 0;
-		$this->assertSame(['/24', '', '', ''], self::now(self::row()));
+		$this->assertSame(['', '', ''], self::now(self::row()));
 		self::now(self::row([7 => '192.0.2.12']));
 		$this->assertCount(1, $this->asked, 'and Core is not asked again: each call may wait for its whole timeout');
 	}
@@ -153,14 +153,14 @@ final class AlertsIpAttributionTest extends TestCase
 		$rows = [self::row(), self::row([7 => '']), self::row([7 => '192.0.2'])];
 		pfb_ip_prefetch(array_map(static fn (array $row): array => pfb_ip_render_query($row)['ask'], $rows));
 		$this->assertSame(['192.0.2.11'], array_column($this->asked[0], 'address'));
-		$this->assertSame('Not listed!', self::now($rows[0])[1]);
-		$this->assertSame('', self::now($rows[1])[1], 'it shows what was logged');
+		$this->assertSame('Not listed!', self::now($rows[0])[0]);
+		$this->assertSame('', self::now($rows[1])[0], 'it shows what was logged');
 		$this->assertCount(1, $this->asked);
 	}
 
 	public function testACrowdsecDropIsNotLookedUp(): void
 	{
-		$this->assertSame(['', '', '', ''], self::now(self::row([13 => PFB_CROWDSEC_TABLES['ipv4'], 14 => 'Unknown', 15 => 'CrowdSec'])));
+		$this->assertSame(['', '', ''], self::now(self::row([13 => PFB_CROWDSEC_TABLES['ipv4'], 14 => 'Unknown', 15 => 'CrowdSec'])));
 		$this->assertSame([], $this->asked);
 	}
 
@@ -168,7 +168,7 @@ final class AlertsIpAttributionTest extends TestCase
 	public function testAConnectionThatZtaWouldDenyIsNotLookedUp(): void
 	{
 		$row = self::row([3 => 'match', 11 => 'out', 13 => 'pfb_zta', 14 => 'Unknown', 15 => 'pfB-ZTA']);
-		$this->assertSame(['', '', '', ''], self::now($row));
+		$this->assertSame(['', '', ''], self::now($row));
 		$this->assertStringContainsString('did not give this device this address', pfb_ip_render_attribution($row)['pfb_matchtitle']);
 		$this->assertSame([], $this->asked);
 		$this->assertFalse(pfb_ip_row_of_a_list($row));
