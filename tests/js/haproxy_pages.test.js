@@ -15,9 +15,10 @@ const vm = require('node:vm');
 const PACKAGE = path.join(__dirname, '../../src/usr/local/pkg/pfblockerng');
 const LANGUAGES = Object.fromEntries(fs.readdirSync(`${PACKAGE}/i18n`).map((file) =>
 	[path.basename(file, '.json').replace('_', '-'), JSON.parse(fs.readFileSync(`${PACKAGE}/i18n/${file}`, 'utf8'))]));
-const PAGES = ['ban.html', 'captcha.html'];
+const PAGES = fs.readdirSync(`${PACKAGE}/haproxy`).filter((file) => file.endsWith('.html'));
+assert.ok(PAGES.length >= 2);
 
-/** What a visitor whose browser asks for `languages` reads: the language of the page, and each text by its key. */
+/** What a visitor whose browser asks for `languages` reads: the language of the page, and each text by its key. `table` is what the page holds. */
 function visit(page, languages) {
 	const html = fs.readFileSync(`${PACKAGE}/haproxy/${page}`, 'utf8');
 	const nodes = [...html.matchAll(/<\w+ data-text="([^"]+)">([^<]*)</g)].map(([, key, text]) => ({ dataset: { text: key }, textContent: text }));
@@ -26,27 +27,27 @@ function visit(page, languages) {
 		documentElement: { lang: html.match(/<html lang="([^"]+)">/)[1] },
 		querySelectorAll: (selector) => selector === '[data-text]' ? nodes : assert.fail(selector),
 	};
+	const context = vm.createContext({ document, navigator: { languages } });
 	for (const [, script] of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
-		vm.runInNewContext(script, { document, navigator: { languages } });
+		vm.runInContext(script, context);
 	}
 	for (const node of nodes) {
 		assert.match(node.dataset.text, /^visitor\./);
 	}
-	return { lang: document.documentElement.lang, texts: Object.fromEntries(nodes.map((node) => [node.dataset.text, node.textContent])), count: nodes.length };
+	return { lang: document.documentElement.lang, texts: Object.fromEntries(nodes.map((node) => [node.dataset.text, node.textContent])), table: JSON.parse(JSON.stringify(context.texts)) };
 }
 
 /** The same texts from the language file. */
 const expected = (language, seen) => Object.fromEntries(Object.keys(seen.texts).map((key) => [key, LANGUAGES[language][key]]));
 
 for (const page of PAGES) {
-	test(`${page}: every language with all texts of the page is in it, word for word`, () => {
-		for (const language of Object.keys(LANGUAGES)) {
-			const seen = visit(page, [language]);
-			assert.ok(seen.count >= 3);
-			const whole = Object.keys(seen.texts).every((key) => LANGUAGES[language][key]);
-			assert.equal(seen.lang, whole ? language : 'en');
-			assert.deepEqual(seen.texts, expected(whole ? language : 'en', seen), `${language}: put the visitor. texts of the language file into ${page} too`);
-		}
+	test(`${page}: it holds each language that has all its texts, word for word, and no other`, () => {
+		const seen = visit(page, []);
+		const keys = Object.keys(seen.texts);
+		assert.ok(keys.length >= 3);
+		const whole = Object.keys(LANGUAGES).filter((language) => language !== 'en' && keys.every((key) => LANGUAGES[language][key]));
+		assert.deepEqual(seen.table, Object.fromEntries(whole.map((language) => [language, expected(language, seen)])),
+			`${page} holds copies of the "visitor." texts of i18n/: put in a language whose file has all of them, and take out one whose file has not`);
 	});
 
 	for (const [languages, lang] of [

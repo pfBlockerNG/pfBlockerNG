@@ -35,7 +35,8 @@ translation, and a weekly job lists such keys in an issue for each language.
   `privilege.` key adds the text there too.
 - HAProxy shows two pages to the visitors of a protected site, `haproxy/ban.html` and `haproxy/captcha.html`. They are in the first language that
   the visitor's browser asks for and that the page has, else in English. HAProxy serves each as one file, so the page holds copies of the
-  `visitor.` texts. `tests/js/haproxy_pages.test.js` refuses a difference: who translates these keys adds the texts there too. Without JavaScript the page is in English.
+  `visitor.` texts. `tests/js/haproxy_pages.test.js` refuses a difference: when a language file has all texts of a page, they go into the page too. Without
+  JavaScript the page is in English.
 - **Firewall** in a page title is a menu of pfSense, which pfSense translates: it stays `gettext('Firewall')`.
 
 ## Use a text
@@ -133,7 +134,8 @@ request.
 2. Add them to the language file in the same folder and order as in `en.json`. Steps 2 to 8 of [Add a language](#add-a-language) say how to write
    a text.
 3. Run `vendor/bin/phpunit tests/php/InterfaceTextsTest.php` if you can, and open a pull request against `devel`. Its checks run the same test.
-   A part of the list is welcome too.
+   A part of the list is welcome too. Texts whose key starts with `privilege.` or `visitor.` stand in a second file too, which the list at the
+   start of this document names: their checks say so.
 
 ```sh
 cd src/usr/local/pkg/pfblockerng/i18n
@@ -182,5 +184,5 @@ driver resolves it.
     entities, markup that does not end or stands in a label, and keys in another order or with another indentation. The live
     browser test `tests/smoke/ui/test_browser_languages.py` opens the pages of `PAGE_TABLE` in `test_render_smoke.py`, and one GeoIP page
     for all of them, in every language of the folder: it fails on a page
-    that shows no text of the file besides its tabs and on a button, label or heading that no longer fits. The file needs no
-    other test.
+    that shows no text of the file besides its tabs and on a button, label or heading that no longer fits. Apart from
+    the texts that stand in a second file too (`privilege.` and `visitor.`, see the start of this document), the file needs no other test.

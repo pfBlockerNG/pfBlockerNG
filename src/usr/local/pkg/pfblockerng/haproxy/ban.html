@@ -39,10 +39,10 @@ var texts = {
 	var base = language.split('-')[0];
 	var found = texts[language] ? language : base;
 	if (texts[found]) {
-		document.documentElement.lang = found;
 		document.querySelectorAll('[data-text]').forEach(function (element) {
 			element.textContent = texts[found][element.dataset.text];
 		});
+		document.documentElement.lang = found;
 	}
 	return texts[found] || base === 'en';
 });
