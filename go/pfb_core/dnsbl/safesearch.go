@@ -12,7 +12,7 @@ type SafeSearchPolicy struct {
 	Enable  bool     // safeSearch
 	YouTube string   // safeSearchYoutube: Disable, Moderate or Strict
 	DoH     bool     // safeSearchDoh
-	DoHList []string // safeSearchDohList: a line of the DoH list that names one of them stays blocked
+	DoHList []string // safeSearchDohList: a line of the DoH list that dohSelects says one of them selects stays blocked
 }
 
 // ssHost is one host of today's $safesearch_hosts: a later line sets one field and leaves the others.
@@ -110,12 +110,21 @@ func dohLines(text string, servers []string) string {
 		if strings.Contains(line, "#") {
 			line = strings.TrimLeft(strings.ReplaceAll(line, "#", ""), " \t\n\r\x00\x0b")
 		}
-		if !slices.ContainsFunc(servers, func(s string) bool { return strings.Contains(line, s) }) {
+		if !slices.ContainsFunc(servers, func(s string) bool { return dohSelects(s, line) }) {
 			b.WriteString("# ")
 		}
 		b.WriteString(line)
 	}
 	return b.String()
+}
+
+// dohSelects is whether the item selects the server of line: "*" selects every one, "=<name>" the one of that name alone (#6817), and any other
+// text, as pfSense stores it, each whose line holds it.
+func dohSelects(item, line string) bool {
+	if name, exact := strings.CutPrefix(item, "="); exact {
+		return strings.Contains(line, `"`+name+`"`)
+	}
+	return item == "*" || strings.Contains(line, item)
 }
 
 // fileLines is file(): the lines of text, each with its newline.

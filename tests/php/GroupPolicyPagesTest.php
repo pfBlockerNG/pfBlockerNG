@@ -57,7 +57,7 @@ final class GroupPolicyPagesTest extends TestCase
 		$this->dir = sys_get_temp_dir() . '/pfb_policy_pages_' . bin2hex(random_bytes(8));
 		mkdir("{$this->dir}/core/bin", 0700, TRUE);
 		mkdir("{$this->dir}/core/share");
-		file_put_contents("{$this->dir}/core/share/pfb_dnsbl.doh.conf", "local-zone: \"dns.google\" always_nxdomain\nlocal-zone: \"doh.pub\" always_nxdomain\n");
+		file_put_contents("{$this->dir}/core/share/doh_servers.txt", "dns.google\ndoh.pub\n");
 		$GLOBALS['pfb'] = ['log' => "{$this->dir}/p.log", 'errlog' => "{$this->dir}/e.log", 'runlog' => '',
 			'pending_marker' => "{$this->dir}/pending", 'core_settings_failed' => "{$this->dir}/failed",
 			'pfctl' => 'true'] + $this->priorPfb; // it lists no table

@@ -688,10 +688,9 @@ function pfb_policy_alias_sizes(): array {
 	return $members === NULL ? array_fill_keys(pfb_policy_alias_names(), NULL) : array_map('count', (array) $members);
 }
 
-/** The DNS over HTTPS servers Core can block: the hosts of its list. @return list<string> */
+/** The DNS over HTTPS servers Core can block, as its file names them. @return list<string> */
 function pfb_policy_doh_servers(string $coreDir = PFB_CORE_DIR): array {
-	preg_match_all('/^local-zone: "([^"]+)"/m', (string) @file_get_contents("{$coreDir}/share/pfb_dnsbl.doh.conf"), $hosts);
-	return $hosts[1];
+	return @file("{$coreDir}/share/doh_servers.txt", FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [];
 }
 
 /**

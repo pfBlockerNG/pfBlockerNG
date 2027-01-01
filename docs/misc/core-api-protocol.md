@@ -1214,7 +1214,7 @@ the only projection of the IDN mode.
 | `safeSearch` | bool, `false` | SafeSearch `safesearch_enable` is exactly `Enable` |
 | `safeSearchYoutube` | enum `Disable` `Moderate` `Strict`, `Disable` | SafeSearch `safesearch_youtube`, the exact token |
 | `safeSearchDoh` | bool, `false` | SafeSearch `safesearch_doh` is exactly `Enable` |
-| `safeSearchDohList` | list keyed by `host`, `[]`; item without control character, space or comma | SafeSearch `safesearch_doh_list` (CSV, each token trimmed) |
+| `safeSearchDohList` | list keyed by `host`, `[]`; item without control character, space or comma. `=<name>` selects the DNS over HTTPS server of that name alone, `*` every server of Core's list, also one that a later version adds (issue #6817). `doh_servers.txt` in Core's share names those servers for a platform that offers the choice, one on each line, in lower case and without a final dot, also while Core does not run; any other item selects each server whose line in the list holds it, so `cloudflare-dns.com` also selects `family.cloudflare-dns.com` | SafeSearch `safesearch_doh_list` (CSV, each token trimmed); pfSense's pages store no `=` and no `*` |
 | `dnsblIpAction` | enum of the IP group actions, `Disabled` | dnsbl `action`, as `pfb_dnsblip_action_value()` |
 | `blockResponse` (derived) | enum of texts `null` `nxdomain` `nodata`, `"null"`: the answer to a blocked name | the answer of `pfb_dnsbl_policy_config()` (dnsbl `block_response`) |
 | `logBlocks` (derived) | bool, `true`: whether a block is logged | the logging of `pfb_dnsbl_policy_config()` (dnsbl `block_log`) |
