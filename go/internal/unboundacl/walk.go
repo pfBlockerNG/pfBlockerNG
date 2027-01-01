@@ -53,9 +53,10 @@ type Walker struct {
 }
 
 type pendingACL struct {
-	rows   []platform.ACLRow
-	opened int
-	waited int
+	rows         []platform.ACLRow
+	contributors map[string]bool // files with ACL directives in any walk since staging began
+	opened       int
+	waited       int
 }
 
 // New walks the config at path at once.
@@ -94,7 +95,9 @@ func (w *Walker) Refresh() bool {
 		return true
 	}
 	if !start && !w.failed {
-		counts := func(path string) bool { return path == w.path || w.held[path] }
+		counts := func(path string) bool {
+			return path == w.path || w.held[path] || w.pending != nil && w.pending.contributors[path]
+		}
 		changing := cmp.Or(c.deps.unlike(previous, counts), previous.unlike(c.deps, counts))
 		if changing == "" && w.pending != nil && w.pending.waited+1 < aclWaitLog {
 			changing = c.deps.unlike(previous, func(path string) bool { return !w.known[path] })
@@ -121,8 +124,9 @@ func (w *Walker) Refresh() bool {
 	}
 	slices.SortFunc(rows, func(a, b platform.ACLRow) int { return a.Netblock.Compare(b.Netblock) })
 	if w.pending == nil {
-		w.pending = &pendingACL{}
+		w.pending = &pendingACL{contributors: make(map[string]bool)}
 	}
+	c.deps.addContributors(w.pending.contributors)
 	w.pending.rows, w.pending.opened = rows, c.opened
 	if start {
 		w.publish(c.deps)
@@ -135,11 +139,7 @@ func (w *Walker) publish(deps aclDeps) {
 	w.section = platform.ACLs{Section: platform.Section{State: platform.Loaded}, Rows: w.pending.rows}
 	w.pending, w.good = nil, true
 	w.held = make(map[string]bool)
-	for _, file := range deps.files {
-		if file.counts {
-			w.held[file.path] = true
-		}
-	}
+	deps.addContributors(w.held)
 	w.known = deps.read(nil)
 }
 
@@ -200,6 +200,14 @@ type aclDeps struct {
 	files []aclFile
 	globs []aclGlob
 	dirs  map[string]bool // resolved directory directives and whether each named a directory
+}
+
+func (d aclDeps) addContributors(paths map[string]bool) {
+	for _, file := range d.files {
+		if file.counts {
+			paths[file.path] = true
+		}
+	}
 }
 
 func (d aclDeps) changed() bool {
@@ -420,13 +428,8 @@ func directiveValue(from, directive, quotes string) (string, error) {
 	if quoted {
 		end, rest = rest[:1], rest[1:]
 	}
-	for i := 0; i < len(rest); i++ {
-		switch {
-		case rest[i] == '\\':
-			i++
-		case strings.IndexByte(end, rest[i]) >= 0:
-			return rest[:i], nil
-		}
+	if i := unescapedDelimiter(rest, end); i >= 0 {
+		return rest[:i], nil
 	}
 	if quoted {
 		return "", fmt.Errorf("%s: unterminated quote in %q", from, directive)

@@ -149,6 +149,11 @@ func TestACLQuotedWordNeedsNoBlankNextToIt(t *testing.T) {
 	}
 }
 
+func TestACLImplicitAllowReadsAnEscapedQuoteInTheViewName(t *testing.T) {
+	a := newACL(t, "access-control-view: 10.1.0.0/16 \"test\\\"view\"\n")
+	checkLookup(t, a, "10.1.1.1", ACLForward)
+}
+
 // Unbound reads a last line that no newline ends, at startup and on every reload.
 func TestACLUnterminatedLastRowIsReadAtStartup(t *testing.T) {
 	a := newACL(t, "access-control: 10.0.0.0/8 allow\naccess-control: 10.1.0.0/16 deny")

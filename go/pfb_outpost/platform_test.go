@@ -120,14 +120,14 @@ func TestFactsThatCannotBeReadFailTheirSections(t *testing.T) {
 		}
 		return []byte(reply), nil
 	}, nil, func(f string, a ...any) { fmt.Fprintf(&logged, f+"\n", a...) })
-	src.readFacts()
+	src.readFacts(false)
 	for _, c := range []struct {
 		fail   bool
 		reply  string
 		reason string
 	}{{true, reply, "the settings job's dns op failed"}, {false, `{"version":2,"dns":{}}`, "the settings job's dns reply is version 2, not 1"}} {
 		fail, reply = c.fail, c.reply
-		if changed, _ := src.readFacts(); !changed {
+		if changed, _ := src.readFacts(false); !changed {
 			t.Errorf("facts failing with %q did not change the document", c.reason)
 		}
 		if f := src.doc.Firewall; f.State != platform.Failed || f.Reason != c.reason || f.Interfaces != nil {
@@ -145,7 +145,7 @@ func TestFactsThatCannotBeReadFailTheirSections(t *testing.T) {
 	if src.kea[0].Socket != "/run/kea4.sock" {
 		t.Errorf("Kea's IPv4 socket = %q after a failed read, want the last one read", src.kea[0].Socket)
 	}
-	if changed, _ := src.readFacts(); changed {
+	if changed, _ := src.readFacts(false); changed {
 		t.Error("the same failure again counted as a change")
 	}
 }

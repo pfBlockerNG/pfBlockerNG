@@ -123,3 +123,17 @@ func TestACLNewFileWithoutRowsHoldsRowsForTenReloadsAtMost(t *testing.T) {
 	}
 	checkLookup(t, a, "10.1.1.1", ACLRefuse)
 }
+
+func TestACLPreviouslyStagedContributorStillHasToSettle(t *testing.T) {
+	a, dir, _, _ := aclAndLease(t, aclText("10.0.0.0/8 deny"))
+	file := filepath.Join(dir, "leases.conf")
+	rewriteFile(t, filepath.Join(dir, "acl.conf"), aclText("10.0.0.0/8 refuse"))
+	for _, text := range []string{aclText("10.1.0.0/16 deny"), "", "# being rewritten\n"} {
+		rewriteFile(t, file, text)
+		a.Refresh()
+		checkLookup(t, a, "10.2.1.1", ACLDrop)
+	}
+	rewriteFile(t, file, aclText("10.1.0.0/16 deny"))
+	settle(a)
+	checkLookup(t, a, "10.2.1.1", ACLRefuse)
+}

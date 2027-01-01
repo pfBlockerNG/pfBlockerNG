@@ -23,12 +23,12 @@ var aclActions = map[string]platform.ACLAction{
 func aclWords(line string) (words []string, ok bool) {
 	rest := line
 	for rest != "" && rest[0] != '#' {
-		n := strings.IndexAny(rest, " \t\r\"'")
+		n := unescapedDelimiter(rest, " \t\r\"'")
 		switch {
 		case n < 0:
 			n = len(rest)
 		case n == 0 && (rest[0] == '"' || rest[0] == '\''):
-			end := strings.IndexByte(rest[1:], rest[0])
+			end := unescapedDelimiter(rest[1:], rest[:1])
 			if end < 0 {
 				return nil, false
 			}
@@ -43,6 +43,19 @@ func aclWords(line string) (words []string, ok bool) {
 		return nil, false
 	}
 	return words, true
+}
+
+// unescapedDelimiter finds the first delimiter outside a backslash escape.
+func unescapedDelimiter(text, delimiters string) int {
+	for i := 0; i < len(text); i++ {
+		switch {
+		case text[i] == '\\':
+			i++
+		case strings.IndexByte(delimiters, text[i]) >= 0:
+			return i
+		}
+	}
+	return -1
 }
 
 // unquote strips one pair of matching quotes: Unbound's lexer takes a double- or single-quoted word wherever a word goes.

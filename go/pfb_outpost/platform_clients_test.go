@@ -24,7 +24,7 @@ func clientFacts(more string) string { return strings.TrimSuffix(factsReply(""),
 func TestTheFactsCarryAliasesAndSchedules(t *testing.T) {
 	reply, fail := clientFacts(`,"aliases":{"Kids":["192.0.2.0/28"],"Empty":[]},"schedules":{"Work":[{"position":"1,2","hour":"8:00-17:00"}]}`), error(nil)
 	src := newPlatformSource(func() ([]byte, error) { return []byte(reply), fail }, func() bool { return true }, t.Logf)
-	src.readFacts()
+	src.readFacts(false)
 	a, s := src.doc.Aliases, src.doc.Schedules
 	if _, empty := a.Aliases["Empty"]; a.State != platform.Loaded || !empty || len(a.Aliases["Kids"]) != 1 || a.Aliases["Kids"][0].String() != "192.0.2.0/28" {
 		t.Errorf("the aliases = %+v; want Kids with 192.0.2.0/28 and Empty with nothing, loaded", a)
@@ -33,12 +33,12 @@ func TestTheFactsCarryAliasesAndSchedules(t *testing.T) {
 		t.Errorf("the Schedules = %+v; want Work with 1,2 8:00-17:00, loaded", s)
 	}
 	reply = clientFacts(`,"schedules":{}`)
-	if changed, _ := src.readFacts(); !changed || src.doc.Aliases.State != platform.Failed || src.doc.Schedules.State != platform.Loaded || src.doc.DNS.Resolver.State != platform.Loaded {
+	if changed, _ := src.readFacts(false); !changed || src.doc.Aliases.State != platform.Failed || src.doc.Schedules.State != platform.Loaded || src.doc.DNS.Resolver.State != platform.Loaded {
 		t.Errorf("a reply without aliases = changed %t, %+v %+v, the resolver %v; want a change, and only the aliases failed", changed, src.doc.Aliases, src.doc.Schedules,
 			src.doc.DNS.Resolver.State)
 	}
 	fail = errors.New("down")
-	src.readFacts()
+	src.readFacts(false)
 	if src.doc.Aliases.State != platform.Failed || src.doc.Schedules.State != platform.Failed || src.doc.Schedules.Schedules != nil {
 		t.Errorf("facts that cannot be read = %+v %+v; want both failed", src.doc.Aliases, src.doc.Schedules)
 	}
