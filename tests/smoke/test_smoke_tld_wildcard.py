@@ -1,11 +1,11 @@
 """Live-VM smoke for issue #1255 -- DNSBL Wildcard Blocking (TLD) toggle.
 
-``tld_wildcard`` (ini ``python_tld_wildcard``) gates whether the DNSBL build
+``tld_wildcard`` gates whether the DNSBL build
 uses the shipped public-suffix list to classify plain domains. ON: a listed
 2-label registrable domain (e.g. ``label-<uuid>.com``) classifies into a wildcard ZONE,
 which blocks the domain AND every sub-domain at any depth. OFF: the build
-has no PSL rules, so it makes EXACT DATA for every
-plain domain -- only the literally-listed name blocks; an unlisted sub-domain resolves
+classifies with no PSL rules, so it makes EXACT DATA for every plain
+domain -- only the literally-listed name blocks; an unlisted sub-domain resolves
 normally. An Adblock rule (``||name^``) blocks the sub-domains either way, unless its domain
 is on the TLD Exclusion List (issue #6742).
 

@@ -2,7 +2,7 @@
 
 A Custom Source of TLDs, one of domains with an entry that starts with a dot, and the TLD Blacklist of an earlier
 version in an old log block the evaluated name with all below it. The "+" offers the name that was asked for as an
-entry of a Custom Source on Permit, never the TLD Exclusion List, which only Wildcard Blocking reads.
+entry of a Custom Source on Permit, never the TLD Exclusion List, which does not lift such a block.
 
 * Tier A (``ui_render``): the rendered icon carries the name that was asked for and a plain-text prompt.
 * Tier B (``ui_browser``): in a real browser on a fresh page, the icon opens the confirm, a labelled whitelist dialog
