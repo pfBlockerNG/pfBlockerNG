@@ -30,6 +30,9 @@ translation, and a weekly job lists such keys in an issue for each language.
   and `pfb_core_why_text()` has its text. Two kinds of errors stay as they are, in English (issue #6462): what comes from outside of pfBlockerNG, which is an error of
   the operating system, the network, a server or a program, and what only a mistake in a client causes, such as a malformed call.
   The same goes for the `detail` that a text shows in brackets: the exact cause, in the words of the system or of Core, for a search or a report.
+- The names of the privileges in **System > User Manager** stand twice: in the language files and in `src/etc/inc/priv/pfblockerng.priv.inc`, which pfSense
+  loads on every page of the firewall and which therefore reads no file. `tests/php/PrivilegeTextsTest.php` refuses a difference: who translates a
+  `privilege.` key adds the text there too.
 - **Firewall** in a page title is a menu of pfSense, which pfSense translates: it stays `gettext('Firewall')`.
 
 ## Use a text
