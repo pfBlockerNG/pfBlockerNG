@@ -454,7 +454,7 @@ final class DnsProxyUninstallAbortTest extends TestCase
 		$this->assertFalse($removal['snapshot'], 'nothing is left moved');
 		$this->assertSame('lan,opt1', $removal['interface'], 'the Resolver is back on the user\'s interfaces');
 		$this->assertSame(self::THEIRS, $removal['services'], 'and only other packages\' services remain registered');
-		$this->assertEqualsCanonicalizing(self::THEIRS, $removal['running'], 'nothing of the package runs');
+		$this->assertEqualsCanonicalizing([...self::THEIRS, 'unbound'], $removal['running'], 'nothing of the package runs');
 	}
 
 	public function testAbortAfterThePassMovedTheResolverAgainKeepsPfbDnsFilteringWhenTheRestoreAfterItIsRefused(): void

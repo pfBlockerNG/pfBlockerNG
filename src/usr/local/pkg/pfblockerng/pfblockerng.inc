@@ -5603,8 +5603,14 @@ const PFB_LEGACY_KEY_RENAMES = array(
 // CLI result for a pass deferred before work starts because a feed lock is held.
 define('PFB_EXIT_LOCKED', 75);
 
-// Seconds a package install/uninstall waits for an in-flight feed pass before it proceeds anyway.
+// Seconds a package install waits for an in-flight feed pass before it proceeds anyway.
 define('PFB_INSTALL_FEED_PASS_WAIT', 300.0);
+
+// Seconds a package removal waits for each lock of an Update, after it ended the Update itself (issue #6747). Guarded: a test shortens it.
+defined('PFB_REMOVAL_LOCK_WAIT') || define('PFB_REMOVAL_LOCK_WAIT', 60.0);
+
+// Seconds the removal gives what it ends between TERM and KILL, and again after KILL.
+const PFB_REMOVAL_KILL_GRACE = 5;
 
 // Copied-object display label bytes; the sanitizer masks every other byte to '?', which is in the class so a label reads back.
 const PFB_SYNC_COPIED_LABEL_CLASS = 'A-Za-z0-9_. ?-';
@@ -8434,7 +8440,7 @@ function pfb_package_registration_restore(?string $xml_file = NULL): ?string {
 }
 
 /**
- * Recovery of a package removal that aborted (pfb_dns_proxy_deinstall() left the Resolver moved): put back what pfSense took
+ * Recovery of a package removal that stopped (pfb_package_removal_stopped()): put back what pfSense took
  * before the hook ran, so the proxy keeps serving the moved Resolver and a later removal can finish. Everything comes from what
  * config.xml stores; none of it is an apply.
  *
@@ -8445,11 +8451,12 @@ function pfb_package_registration_restore(?string $xml_file = NULL): ?string {
  * 3. Write the rc scripts pfSense unlinked (the filter and DNSBL scripts too, whatever pfSense's own load of this file wrote).
  * 4. Write the DNSBL module's ini again from the stored settings when the proxy hosts the module, in 'enabled' mode: the
  *    removal's pass runs 'disabled', and nothing but a regenerated ini may carry that over.
- * 5. Start the proxy through its service, then wait for it (start_service() returns first): it keeps serving as it is when it
+ * 5. Start an enabled Resolver that does not run (pfb_removal_resolver_start()).
+ * 6. Start the proxy through its service, then wait for it (start_service() returns first): it keeps serving as it is when it
  *    survived. Start the filter daemon and the DNSBL web server only when config.xml says they run (apply's own conditions)
  *    and they do not: pfSense stopped all three, and which of them was running before is not recorded.
  *
- * Registration failed: the rc scripts and the ini are still written, nothing is started (a start through a service nothing
+ * Registration failed: the rc scripts and the ini are still written, nothing of the package is started (a start through a service nothing
  * registers does nothing, and a proxy started past it could never be stopped by a retry), and the operator gets the command.
  *
  * Never throws: an error out of the hook would end pkg's DEINSTALL script with a status other than the abort's, and pkg
@@ -8487,6 +8494,10 @@ function pfb_package_removal_recover(): array {
 			}
 		}
 
+		if (!pfb_removal_resolver_start()) {
+			$failed[] = 'the DNS Resolver could not be started';
+		}
+
 		if ($why === NULL) {
 			// No snapshot to serve (a block or corrupt stored marker makes the rc script refuse; a Resolver already put back needs no proxy)
 			if (pfb_dns_proxy_saved() !== NULL) {
@@ -8508,20 +8519,35 @@ function pfb_package_removal_recover(): array {
 	return $failed;
 }
 
+/** The Update that a removal ended can have left the Resolver stopped in the middle of a restart, and no later step has to restart it. FALSE: it is enabled and still does not run. */
+function pfb_removal_resolver_start(): bool {
+	if (!config_path_enabled('unbound') || is_service_running('unbound')) {
+		return TRUE;
+	}
+	services_unbound_configure(FALSE);
+	return is_service_running('unbound');
+}
+
 /**
- * The removal stops: the Resolver is still moved to the DNS proxy, config.xml did not take the removal of Unbound's python
+ * The removal stops: a lock of an Update could not be taken or the disable pass could not run ($blocked, the reason),
+ * the Resolver is still moved to the DNS proxy, config.xml did not take the removal of Unbound's python
  * settings ($pfb['python_removal_failed']), or config.xml could not be read under its lock to check ($pfb['removal_check_failed']:
  * said first, because nothing else is known then). Put back what pfSense took, then say so. FALSE is the hook's answer, which keeps
- * the package installed.
+ * the package installed (pfSense 26.10 deletes its files all the same).
  */
-function pfb_package_removal_stopped(): bool {
+function pfb_package_removal_stopped(string $blocked = ''): bool {
 	global $pfb;
 
 	pfb_stdout_close_line();
 	// pfSense's own half of the removal has already stopped the proxy and deleted what registers it: put that back
 	$failed = pfb_package_removal_recover();
 	$tail = ($failed === [] ? ', and its service entries were registered again' : ', but the recovery did not complete: ' . implode('; ', $failed));
-	if (!empty($pfb['removal_check_failed']) && pfb_dns_proxy_saved() === NULL) {
+	if ($blocked !== '') {
+		// pkg(8) of pfSense 26.10 deletes the files whatever the hook answers, hence "no longer listed"
+		$text = "pfBlockerNG removal was stopped: {$blocked}. This removal step left pfBlockerNG's files and settings in place{$tail}. If an Update is " .
+		    'running, wait until it has ended. Then remove the package again; if it is no longer listed, install it again first. If it ' .
+		    'stops again, restart the firewall first.';
+	} elseif (!empty($pfb['removal_check_failed']) && pfb_dns_proxy_saved() === NULL) {
 		// The check never ran (pfb_dns_proxy_deinstall()): this process's copy says nothing about the Resolver or its saved copy, so
 		// neither "put back" nor "invalid" is said, whatever else stopped the removal
 		$text = 'pfBlockerNG removal was stopped: config.xml was locked by another save or could not be read, so the state of the DNS Resolver ' .
@@ -8556,7 +8582,8 @@ function pfb_package_removal_stopped(): bool {
 		    "{$tail}. Once config.xml can be written, remove the package again.";
 	}
 	pfb_logger("\n{$text}", 2);
-	file_notice('pfBlockerNG DNS Proxy', $text, 'pfBlockerNG', '/services_unbound.php', 2);
+	[$title, $page] = $blocked !== '' ? ['pfBlockerNG removal', '/pkg_mgr_installed.php'] : ['pfBlockerNG DNS Proxy', '/services_unbound.php'];
+	file_notice($title, $text, 'pfBlockerNG', $page, 2);
 	update_status("{$text}\n");
 	return FALSE;
 }
@@ -32269,8 +32296,8 @@ function pfb_feed_pass_deferral_message(string $deferred_by): string {
 // overlapping passes so they cannot corrupt shared recompute staging. Reentrant
 // within a process: a second acquire by the same process is a no-op success.
 // $timeout_s defaults to 0.0 -- one non-blocking attempt, the only shape a feed-pass
-// dispatcher may use (it defers instead of queueing). A package install/uninstall waits
-// (issues #3062/#3090, pfb_install_feed_pass_hold()) because it cannot be deferred.
+// dispatcher may use (it defers instead of queueing). A package install or removal waits
+// (issues #3062/#6747) because it cannot be deferred.
 function pfb_feed_pass_acquire(?bool &$contended = NULL, float $timeout_s = 0.0): bool {
 	global $pfb;
 	$contended = FALSE;
@@ -32359,14 +32386,13 @@ function pfb_feed_pass_begin(string $label, ?bool &$contended = NULL): bool {
 	return FALSE;
 }
 
-// issues #3062/#3090: the install's/uninstall's hold ($op names it in the log) on the feed-pass
-// lock -- waits, then keeps it until this process exits (pfb_feed_pass_release() at shutdown).
-// FALSE never aborts the caller: a package operation may not be abandoned. architecture-notes.md
-// "The package install holds it too" / "The uninstall holds it too".
-function pfb_install_feed_pass_hold(float $timeout_s = PFB_INSTALL_FEED_PASS_WAIT, string $op = 'install'): bool {
+// issue #3062: the install's hold on the feed-pass lock -- waits, then keeps it until this process exits
+// (pfb_feed_pass_release() at shutdown). FALSE never aborts the caller: an install may not be abandoned.
+// architecture-notes.md "The package install holds it too".
+function pfb_install_feed_pass_hold(float $timeout_s = PFB_INSTALL_FEED_PASS_WAIT): bool {
 	if (pfb_feed_pass_busy()) {
-		pfb_logger("\nPackage {$op}: waiting up to {$timeout_s}s for the in-flight feed pass to finish.\n", 1);
-		logger(LOG_NOTICE, localize_text('Package %s waiting for the in-flight feed pass to finish.', $op),
+		pfb_logger("\nPackage install: waiting up to {$timeout_s}s for the in-flight feed pass to finish.\n", 1);
+		logger(LOG_NOTICE, localize_text('Package install waiting for the in-flight feed pass to finish.'),
 			LOG_PREFIX_PKG_PFBLOCKERNG);
 	}
 
@@ -32376,15 +32402,106 @@ function pfb_install_feed_pass_hold(float $timeout_s = PFB_INSTALL_FEED_PASS_WAI
 	}
 
 	if ($contended) {
-		pfb_logger("\nPackage {$op} proceeding WITHOUT the feed-pass lock: a feed pass is still running.\n", 2);
-		logger(LOG_WARNING, localize_text('Package %s proceeding without the feed-pass lock - a feed pass is still running.', $op),
+		pfb_logger("\nPackage install proceeding WITHOUT the feed-pass lock: a feed pass is still running.\n", 2);
+		logger(LOG_WARNING, localize_text('Package install proceeding without the feed-pass lock - a feed pass is still running.'),
 			LOG_PREFIX_PKG_PFBLOCKERNG);
 	} else {
-		pfb_logger("\nPackage {$op} proceeding WITHOUT the feed-pass lock: it could not be acquired.\n", 2);
-		logger(LOG_WARNING, localize_text('Package %s proceeding without the feed-pass lock - it could not be acquired.', $op),
+		pfb_logger("\nPackage install proceeding WITHOUT the feed-pass lock: it could not be acquired.\n", 2);
+		logger(LOG_WARNING, localize_text('Package install proceeding without the feed-pass lock - it could not be acquired.'),
 			LOG_PREFIX_PKG_PFBLOCKERNG);
 	}
 	return FALSE;
+}
+
+/**
+ * Each process of $table in $roots, and everything it started. Never Unbound and what it started, nor $self and what $self runs under
+ * (the package operation).
+ *
+ * @param list<int> $roots
+ * @param array<int, array{int, string}> $table parent and command of every process (pfb_process_table())
+ * @return array<int, array{int, string}> those of $table, a parent before its children
+ */
+function pfb_process_tree(array $roots, array $table, int $self): array {
+	$spared = [];
+	for ($pid = $self; isset($table[$pid]) && !isset($spared[$pid]); $pid = $table[$pid][0]) {
+		$spared[$pid] = TRUE;
+	}
+	$found = [];
+	while (($pid = array_shift($roots)) !== NULL) {
+		if (!isset($table[$pid]) || isset($spared[$pid]) || isset($found[$pid]) || preg_match('#^(\S*/)?unbound( |$)#', $table[$pid][1]) === 1) {
+			continue;
+		}
+		$found[$pid] = $table[$pid];
+		array_push($roots, ...array_keys(array_filter($table, static fn(array $process): bool => $process[0] === $pid)));
+	}
+	return $found;
+}
+
+/**
+ * The processes of pfBlockerNG's running Update: each one that has a lock of it open and runs the package's own PHP program, and
+ * everything it started (pfb_process_tree()). A web server process that holds a lock is not one of them: it serves pfSense's pages.
+ *
+ * @param list<int> $holders pfb_update_lock_holders()
+ */
+function pfb_update_processes(array $holders, array $table, int $self): array {
+	return pfb_process_tree(array_values(array_filter($holders, static fn(int $pid): bool =>
+	    preg_match('#^(\S*/)?php\S* (.* )?/usr/local/(www|pkg)/pfblockerng/pfblockerng\.(php|inc)( |$)#', $table[$pid][1] ?? '') === 1)), $table, $self);
+}
+
+/** @return array<int, array{int, string}> parent and command line of every process, by pid */
+function pfb_process_table(): array {
+	exec('/bin/ps -axww -o pid,ppid,command 2>/dev/null', $lines);
+	$table = [];
+	foreach ($lines as $line) {
+		if (preg_match('/^\s*(\d+)\s+(\d+)\s+(.*)$/', $line, $m) === 1) {
+			$table[(int) $m[1]] = [(int) $m[2], $m[3]];
+		}
+	}
+	return $table;
+}
+
+/** @return list<int> who has a lock of an Update open (pfb_feed_pass_acquire(), pfb_schedule_dispatch_begin()) */
+function pfb_update_lock_holders(): array {
+	global $pfb;
+	$files = ["{$pfb['dbdir']}/pfb_feed_pass.lock", ($pfb['schedule_state_dir'] ?? '/usr/local/etc') . '/pfb_schedule_dispatch.lock'];
+	exec(escapeshellarg($pfb['fstat'] ?? '/usr/bin/fstat') . ' ' . implode(' ', array_map('escapeshellarg', $files)) . ' 2>/dev/null', $lines);
+	// USER CMD PID FD ...
+	return array_values(array_filter(array_map(static fn(string $line): int => preg_match('/^\S+\s+.*?\s(\d+)\s/', $line, $m) === 1 ? (int) $m[1] : 0, $lines)));
+}
+
+/**
+ * A package removal ends pfBlockerNG's running Update (issue #6747): TERM, and KILL for what still runs PFB_REMOVAL_KILL_GRACE
+ * seconds later. pfSense's own lock for config.xml is held meanwhile, so a write of it is finished first and none is cut short.
+ *
+ * @return bool FALSE iff that lock stayed taken: nothing was ended then
+ */
+function pfb_removal_update_end(): bool {
+	$find = static fn(): array => pfb_update_processes(pfb_update_lock_holders(), pfb_process_table(), (int) getmypid());
+	if ($find() === []) {
+		return TRUE;
+	}
+	$lock = try_lock('config', PFB_DNS_CONFIG_LOCK_WAIT);
+	if (!$lock) {
+		return FALSE;
+	}
+	$running = $find();	// as it is now: the wait for the lock can have been long enough for a pid to be another's
+	update_status('Ending the pfBlockerNG Update that is running...');
+	pfb_logger("\nPackage uninstall: ending the running Update [ " . implode(', ', array_keys($running)) . " ].\n", 1);
+	foreach ([SIGTERM, SIGKILL] as $signal) {
+		foreach (array_keys($running) as $pid) {
+			@posix_kill($pid, $signal);
+		}
+		for ($poll = 0; $running !== [] && $poll < PFB_REMOVAL_KILL_GRACE * 10; $poll++) {
+			usleep(100000);
+			$table = pfb_process_table();
+			// By its command line too: the pid of an ended process can be another's by now. With what it started since.
+			$running = array_filter($running, static fn(array $process, int $pid): bool => ($table[$pid][1] ?? NULL) === $process[1], ARRAY_FILTER_USE_BOTH);
+			$running = pfb_process_tree(array_keys($running), $table, (int) getmypid());
+		}
+	}
+	unlock($lock);
+	update_status($running === [] ? " done.\n" : ' not all of it ended [ ' . implode(', ', array_keys($running)) . " ].\n");
+	return TRUE;
 }
 
 
@@ -33453,9 +33570,9 @@ function pfb_asn_download_stop(): void {
 /**
  * Function to De-Install pfBlockerNG.
  *
- * @return bool FALSE iff the removal must stop: the DNS Resolver is still moved to the DNS proxy (the first check runs before the
- *         disable pass, so nothing it tears down was removed), or config.xml did not take the write that removes Unbound's python
- *         settings (the check after the pass, before the teardown deletes the scripts they name); what pfSense removed before the
+ * @return bool FALSE iff the removal must stop: a lock of an Update stayed taken or the disable pass could not run (issue #6747), the DNS
+ *         Resolver is still moved to the DNS proxy (the first check runs before the disable pass, so nothing it tears
+ *         down was removed), or config.xml did not take the write that removes Unbound's python settings (the check after the pass, before the teardown deletes the scripts they name); what pfSense removed before the
  *         hook ran is put back (pfb_package_removal_recover()); TRUE otherwise
  */
 function pfblockerng_php_pre_deinstall_command(): bool {
@@ -33481,18 +33598,19 @@ function pfblockerng_php_pre_deinstall_command(): bool {
 	}
 
 	pfb_asn_download_stop();
+	if (!pfb_removal_update_end()) {
+		return pfb_package_removal_stopped('an Update is running, and config.xml stayed locked by another save, so the Update could not be ended safely');
+	}
 
-	// issue #3090: hold the feed-pass lock across the whole removal -- the disable pass below only
-	// DEFERS on contention (#3062 install shape; architecture-notes.md "The uninstall holds it too").
-	update_status("Serialising against any in-flight pfBlockerNG feed pass...");
-	update_status(pfb_install_feed_pass_hold(PFB_INSTALL_FEED_PASS_WAIT, 'uninstall') ? " done.\n" : " lock not taken; continuing anyway.\n");
-	// issue #3107: the feed-pass hold does not imply dispatcher ownership; a cron tick can
-	// still hold that lock while the uninstall reaches its disable sync. Keep the same
-	// bounded package-operation wait so the disable pass is not silently skipped.
-	update_status("Serialising against any in-flight scheduler tick...");
-	$pfb_dispatch_contended = FALSE;
-	update_status(pfb_schedule_dispatch_begin(PFB_INSTALL_FEED_PASS_WAIT, $pfb_dispatch_contended)
-		? " done.\n" : " lock not taken; continuing anyway.\n");
+	// pfSense 26.10 runs this step twice in one `pkg delete`. With Keep Settings off the first one removed this folder, which the lock needs
+	$pfb_folder_made = @mkdir($pfb['dbdir'], 0755, TRUE);
+	// issues #3090/#3107: both locks of an Update are held across the whole removal: without one the disable pass below would be skipped
+	update_status('Waiting for the locks of a pfBlockerNG Update...');
+	if (!pfb_feed_pass_acquire($pfb_contended, PFB_REMOVAL_LOCK_WAIT) || !pfb_schedule_dispatch_begin(PFB_REMOVAL_LOCK_WAIT, $pfb_contended)) {
+		update_status(" not taken.\n");
+		return pfb_package_removal_stopped('another process holds a lock of the pfBlockerNG Update, or the lock file could not be opened (see the pfBlockerNG log and the system log)');
+	}
+	update_status(" done.\n");
 
 	// issue #3515: the Resolver goes back before the disable pass tears anything down. The pass removes the DNSBL manifest and the
 	// raw lists the proxy reads when it starts again, so a refused restore stops the removal here, before any of that.
@@ -33510,7 +33628,14 @@ function pfblockerng_php_pre_deinstall_command(): bool {
 	$pfb['hook_lifecycle'] = 'uninstall';
 
 	update_status("Removing pfBlockerNG...");
-	sync_package_pfblockerng();
+	// A skipped pass is tried once more. The teardown below deletes what only the pass takes out of config.xml, so it never follows a skipped one.
+	$pfb['pass_entered'] = FALSE;
+	for ($try = 0; $try < 2 && !$pfb['pass_entered']; $try++) {
+		sync_package_pfblockerng();
+	}
+	if (!$pfb['pass_entered']) {
+		return pfb_package_removal_stopped('pfBlockerNG could not be turned off (see the line above, and the pfBlockerNG log)');
+	}
 	// issue #3515: checked once more after the pass; a refused restore, or Unbound's python settings the pass could not remove, stop the removal
 	if (!pfb_dns_proxy_deinstall()) {
 		return pfb_package_removal_stopped();
@@ -33520,6 +33645,9 @@ function pfblockerng_php_pre_deinstall_command(): bool {
 	// issue #3216: the disable pass above mirrors its progress to the pkg output and can end
 	// mid-line -- close it so the teardown rows below start on their own line.
 	pfb_stdout_close_line();
+	if (!pfb_removal_resolver_start()) {
+		update_status("The DNS Resolver could not be started. See Status > System Logs > System > DNS Resolver.\n");
+	}
 
 	// Live-object teardown always runs regardless of $pfb['keep'], so that uninstalling
 	// with the default keep=on still removes active pf tables, boot hooks, owned firewall
@@ -33532,6 +33660,12 @@ function pfblockerng_php_pre_deinstall_command(): bool {
 		foreach ($pfb_tables as $pfb_table) {
 			pfb_pfctl_table_op($pfb_table, 'kill');
 		}
+	}
+
+	// The marker of a GeoIP swap that the ended Update left unfinished would stop every pass of a later install (issue #6747).
+	// The country files go with it, as they can be of two generations: a later install makes them again from MaxMind's.
+	if (!pfb_geoip_generation_ready()) {
+		rmdir_recursive($pfb['ccdir']);
 	}
 
 	// #738 F7: marker must not survive uninstall (see pfb_deinstall_clear_pending_changes()).
@@ -33645,6 +33779,9 @@ function pfblockerng_php_pre_deinstall_command(): bool {
 	}
 	else {
 		update_status(" All customizations/data will be retained...");
+	}
+	if ($pfb_folder_made) {
+		rmdir_recursive($pfb['dbdir']);
 	}
 
 	unlink_if_exists('/usr/local/sbin/lighttpd_pfb');

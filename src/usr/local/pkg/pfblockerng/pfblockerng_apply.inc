@@ -1834,7 +1834,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 		}
 		return FALSE;
 	}
-	if (!pfb_geoip_generation_ready()) {
+	// A removal reads no GeoIP list, and the Update it ended can have left the swap unfinished (issue #6747)
+	if (($pfb['hook_lifecycle'] ?? '') !== 'uninstall' && !pfb_geoip_generation_ready()) {
 		pfb_logger("\n sync aborted: GeoIP generation swap in progress; pending changes retained.\n", 1);
 		pfb_mark_pending_changes();
 		if ($pfb_feed_pass_owner) {
@@ -1983,6 +1984,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 		}
 		return TRUE;
 	}
+
+	$pfb['pass_entered'] = TRUE;	// no guard above skipped this pass: what a package removal reads (issue #6747)
 
 	// ADR-43: normalize the trigger input.
 	// Array = new API (explicit request, no deprecation log).
@@ -4863,7 +4866,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 	// Download MaxMind Databases if not found
 	$maxmind_verify = FALSE;
-	if (!empty($pfb['maxmind_key']) && !empty($pfb['maxmind_account'])) {
+	// Not in a package removal: a failed download ends the pass, and the files would only be removed (issue #6747)
+	if (!empty($pfb['maxmind_key']) && !empty($pfb['maxmind_account']) && ($pfb['hook_lifecycle'] ?? '') !== 'uninstall') {
 
 		$maxmind_verify = TRUE;
 		if (!file_exists("{$pfb['geoipshare']}/GeoLite2-Country.mmdb") ||
