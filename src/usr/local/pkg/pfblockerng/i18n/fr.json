@@ -1178,7 +1178,7 @@
 	"dnsbl.tld_allow.section": "Liste des TLD autorisés",
 	"dnsbl.tld_allow_sort.help": "Activer le tri alphabétique des TLD",
 	"dnsbl.tld_exclusions.help": "Domaines ou suffixes à exclure du **Blocage avec sous-domaines**. Seuls les noms explicitement répertoriés sont bloqués.",
-	"dnsbl.tld_exclusions.help.adblock": "La liste restreint aussi les règles Adblock, que le **Blocage avec sous-domaines** soit activé ou non : avec l'élément `example.com`, la règle `||example.com^` bloque `example.com`, mais pas ses sous-domaines.",
+	"dnsbl.tld_exclusions.help.adblock": "La liste restreint aussi les règles Adblock, que le **Blocage avec sous-domaines** soit activé ou non : avec l'élément `example.com`, la règle `||example.com^` bloque `example.com`, mais pas ses sous-domaines.",
 	"dnsbl.tld_exclusions.help.adblock.own_domain": "Pour une règle Adblock, seul compte un élément identique au domaine de la règle, et non un élément pour son TLD ou son suffixe public.",
 	"dnsbl.tld_exclusions.help.comments": "Pour ajouter un commentaire après un domaine ou un TLD, utilisez « **#** ».",
 	"dnsbl.tld_exclusions.help.example.domain": "Exemple : `example.com # Exclude example.com`",
