@@ -50,6 +50,7 @@ _GO = f"{_DIR}/go"  # release the parked hook
 _PASS_OUT = f"{_DIR}/pass.out"
 _PKG_OUT = f"{_DIR}/pkg.out"
 _HOLD_OUT = f"{_DIR}/hold.out"
+_GEOIP = "/usr/local/share/GeoIP/cc"
 _FREE_LOCK = "pkill -fx 'sleep 900'"  # ends the process that is not pfBlockerNG's own and holds a lock
 
 # The parking hook: on an Update it marks itself started and waits for the release file (self-terminating at 1500 s, so
@@ -202,6 +203,8 @@ def test_a_removal_ends_the_running_update_and_leaves_nothing(parked_update: tup
     vm, _domain = parked_update
     unbound_before = h.unbound_pid(vm)
     _set_pfb_keep(vm, keep=False)
+    # As an Update that ends in the middle of a GeoIP swap leaves it: every pass of a later install would stop at it.
+    vm.ssh(f"mkdir -p {_GEOIP} && touch {_GEOIP}/.pfb_generation_swapping")
 
     _run_in_background(vm, f"env ASSUME_ALWAYS_YES=yes pkg delete -y {PKG_NAME}", _PKG_OUT)
     # Two locks of 300 s each, in each of the two removal steps of pfSense 26.10, is what it took before the fix.
@@ -220,6 +223,7 @@ def test_a_removal_ends_the_running_update_and_leaves_nothing(parked_update: tup
     assert _TEARDOWN_LINE in out and out.rstrip().endswith("RC=0"), out
     assert pkg_installed_version(vm) is None, "`pkg delete` did not remove the package"
     assert vm.ssh("test ! -e /var/db/pfblockerng").returncode == 0, "Keep Settings is off, and the folder is left"
+    assert vm.ssh(f"test ! -e {_GEOIP}/.pfb_generation_swapping").returncode == 0, "the marker of a GeoIP swap is left"
 
 
 @pytest.mark.timeout(1200)

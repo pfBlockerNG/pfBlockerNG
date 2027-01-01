@@ -535,7 +535,7 @@ if (!empty($scenario['badBackup'])) {
 	touch("{$pfb['dbdir']}/blocked");
 }
 
-$GLOBALS['pfb_test_unbound_configure_hook'] = static fn (): bool => ($scenario['resolver'] ?? '') !== 'broken' && touch(WORKER_STATE . '/running.unbound');
+$GLOBALS['pfb_test_unbound_configure_hook'] = static fn (): bool => config_path_enabled('unbound') && ($scenario['resolver'] ?? '') !== 'broken' && touch(WORKER_STATE . '/running.unbound');
 if (isset($scenario['resolver'])) {
 	// unbound.conf is there: pfBlockerNG has the Resolver write one only where it is missing
 	$pfb['dnsbldir'] = "{$state}/unbound";
