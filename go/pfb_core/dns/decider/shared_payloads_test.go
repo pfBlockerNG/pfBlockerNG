@@ -3,6 +3,7 @@ package decider
 
 import (
 	"fmt"
+	"iter"
 	"path/filepath"
 	"testing"
 
@@ -96,5 +97,49 @@ func TestASharedPayloadIsNotChangedForItsOtherNames(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The names of a less common kind share too: those with the regex mark, and those that TOP1M took out, which can be as many as TOP1M lists.
+func TestMarkedAndSparedNamesShareTheirPayloads(t *testing.T) {
+	set := smallSet()
+	set.Top1m = []string{"s1.example", "s2.example"}
+	set.Feeds = []dnsbl.Feed{
+		{Name: "Plain", Group: "DNSBL_P", LogFlag: "1", Rows: []string{"m1.example", "m2.example"}},
+		{Name: "Rules", Group: "DNSBL_R", LogFlag: "1", Rows: []string{`/^m1\.example$/`, `/^m2\.example$/`, `/^e1\.example$/`, `/^e2\.example$/`}},
+		{Name: "Top", Group: "DNSBL_T", LogFlag: "1", Top1m: true, Rows: []string{"s1.example", "s2.example"}},
+	}
+	for name, s := range builtAndLoaded(t, set) {
+		for _, pair := range []struct {
+			what string
+			a, b *blockEntry
+		}{
+			{"marked names of a plain feed", s.dataDB["m1.example"], s.dataDB["m2.example"]},
+			{"names of a regex rule alone", s.dataDB["e1.example"], s.dataDB["e2.example"]},
+			{"names that TOP1M took out", s.top1mSpared["s1.example"], s.top1mSpared["s2.example"]},
+		} {
+			if pair.a == nil || pair.a != pair.b {
+				t.Errorf("%s, %s: payloads %p and %p, want one", name, pair.what, pair.a, pair.b)
+			}
+		}
+	}
+}
+
+// One feed of one group can come in two rows: as a download and as what the user lists.
+func TestRowsOfOneFeedKeepTheirOwnLogAndBand(t *testing.T) {
+	config := buildConfig{pslFeedPrivatePolicy: "honor", pslFeedIcannPolicy: "honor", builtinLogFlag: "1"}
+	row := func(raw, log, provenance string) manifestFeed {
+		return manifestFeed{raw: raw, feed: "Feed", group: "Group", logFlag: log, mode: "deny", provenance: provenance}
+	}
+	manifest := buildManifest{feeds: []manifestFeed{row("a.example", "1", "feed"), row("b.example", "2", "feed"), row("c.example", "1", "user")}}
+	result, err := build(manifest, config, func(raw string) iter.Seq2[string, error] { return lineSeq([]string{raw}) }, false, lineSeq(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]blockEntry{"a.example": {log: "1", band: PRIO_FEED_BLOCK}, "b.example": {log: "2", band: PRIO_FEED_BLOCK},
+		"c.example": {log: "1", band: PRIO_USER_BLOCK}} {
+		if got := result.dataDB[key]; got == nil || got.log != want.log || got.band != want.band {
+			t.Errorf("%s: payload %+v, want log %s and band %d", key, got, want.log, want.band)
+		}
 	}
 }

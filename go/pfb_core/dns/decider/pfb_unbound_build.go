@@ -400,7 +400,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 	}
 
 	// share is the one payload that every name with an equal one holds (issue #6776), so no payload may be changed. Its key has
-	// every field the build sets.
+	// every field the build sets but top1m, which is one set for the whole build: hasTop1m stands for it.
 	type payloadKey struct {
 		log                                        string
 		index, band                                int
@@ -412,7 +412,8 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 		key := payloadKey{e.log, e.index, e.band, e.important, e.hasTop1m, e.subdomainsOnly, e.regex, e.top1mFallback, e.apex}
 		held := payloads[key]
 		if held == nil {
-			held = &e
+			kept := e // the parameter itself would be allocated on every call
+			held = &kept
 			payloads[key] = held
 		}
 		return held
