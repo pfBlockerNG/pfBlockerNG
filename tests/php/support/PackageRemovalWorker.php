@@ -30,7 +30,7 @@ declare(strict_types=1);
  * through. `observer`: Unbound runs the proxy's upstream observer, as an earlier version left it (its python keys are stored, and
  * unbound.conf in the state directory loads the observer); without it the seed carries none. pfB-DNS serves in Unbound mode by the
  * stored switches (issue #4303): config.xml keeps the Resolver as the admin set it. `heldLock` (feed | dispatch): another holder keeps
- * that lock of an Update for the whole removal. `resolver` (stopped): Unbound does not run, though it is enabled.
+ * that lock of an Update for the whole removal. `resolver` (stopped | broken): Unbound does not run, though it is enabled | and does not start.
  * `fstat`: the program that answers for fstat(1). `foldersGone`: an earlier step removed pfBlockerNG's folders.
  */
 
@@ -128,6 +128,7 @@ function worker_service_down(string $name): void
 /** The hook's progress line. */
 function update_status($status)
 {
+	$GLOBALS['worker_output'] = ($GLOBALS['worker_output'] ?? '') . $status;
 }
 
 function start_service($name, $after_sync = FALSE)
@@ -328,6 +329,7 @@ register_shutdown_function(static function () use ($resultFile, &$paths, &$retur
 			is_file("{$state}/pfb_dns_proxy.pid") ? ['pfb_dns_proxy'] : [])),
 		'events'    => is_file("{$state}/events.log") ? array_values(array_filter(explode("\n", (string) file_get_contents("{$state}/events.log")))) : [],
 		'lockFolder' => is_dir($GLOBALS['pfb']['outpostdir']),
+		'output'    => $GLOBALS['worker_output'] ?? '',
 		'notices'   => array_column($GLOBALS['pfb_test_file_notices'] ?? [], 'notice'),
 		'writes'    => $GLOBALS['pfb_test_write_config_calls'] ?? [],
 	], JSON_THROW_ON_ERROR));
@@ -365,7 +367,7 @@ global $pfb, $g;
 $tmp = $GLOBALS['pfb_test_tmp'];
 $g['unbound_chroot_path'] = "{$tmp}/unbound";
 mkdir($g['unbound_chroot_path'], 0777, TRUE);
-// What a stopped removal leaves for the next removal step is read by that step's own process
+// The pid files of this removal, and of a second step of it
 $g['varrun_path'] = "{$state}/run";
 @mkdir($g['varrun_path'], 0777, TRUE);
 $GLOBALS['worker_scenario'] = $scenario;
@@ -451,7 +453,7 @@ if (is_file("{$state}/config.json")) {
 		'enablessl'        => '',
 		'custom_options'   => base64_encode('do-ip6: no'),
 	];
-	if (($scenario['resolver'] ?? '') === 'stopped') {
+	if (in_array($scenario['resolver'] ?? '', ['stopped', 'broken'], TRUE)) {
 		$GLOBALS['config']['unbound']['enable'] = '';
 		config_set_path('installedpackages/pfblockerngdns/config/0/pfb_dns', '');	// while pfB-DNS is on, Core starts Unbound
 	}
@@ -523,7 +525,7 @@ if (isset($scenario['resolver'])) {
 	$pfb['dnsbldir'] = "{$state}/unbound";
 	@mkdir($pfb['dnsbldir'], 0777, TRUE);
 	file_put_contents("{$pfb['dnsbldir']}/unbound.conf", "server:\n\tinterface: 127.0.0.1\n");
-	$GLOBALS['pfb_test_unbound_configure_hook'] = static fn (): bool => touch(WORKER_STATE . '/running.unbound');
+	$GLOBALS['pfb_test_unbound_configure_hook'] = static fn (): bool => $scenario['resolver'] !== 'broken' && touch(WORKER_STATE . '/running.unbound');
 }
 if (isset($scenario['fstat'])) {
 	$pfb['fstat'] = $scenario['fstat'];
