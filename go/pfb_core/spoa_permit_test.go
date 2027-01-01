@@ -33,6 +33,10 @@ func TestAPermitAliasThatIsNotLimitedLiftsTheBlockOfTheDenyLists(t *testing.T) {
 			t.Errorf("%s is blocked by %q, want %q", ip, got, want)
 		}
 	}
+	acts, _, _ := eng.Handle(context.Background(), []spoa.Message{{Name: "pfb-check", Args: []spoa.KV{{Key: "src-ip", Value: spoa.IPValue(netip.MustParseAddr("198.51.100.7"))}}}})
+	if _, set := actionVars(acts)["blocked"]; !set {
+		t.Error("txn.pfb.blocked is not set for a permitted address")
+	}
 	if got := spoaBlock(t, eng, "198.51.100.7", "pfB_Bad_v4"); got != "" {
 		t.Errorf("198.51.100.7, asked for one alias, is blocked by %q, want it let in", got)
 	}

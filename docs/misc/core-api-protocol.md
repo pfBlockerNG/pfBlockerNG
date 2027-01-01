@@ -1547,7 +1547,7 @@ IP page saves it and tells Core. `enabled` and `aliases` take effect at `Setting
 filter changed: no restart. Any other read of the settings that finds them changed (the maintenance lane's, the one before an
 Update) rebuilds it too. That rebuild names the list files by the feeds of the Update that wrote them: a feeds change waits for
 its Update. An Update's end reads the lists again while they are on, or were on until then; with the lists off nothing is read.
-A build that finds the settings changed while it ran is dropped, not served. One that cannot read the Deny folder or a list in it is
+A build that finds the settings changed while it ran is dropped, not served. One that cannot read a list it needs, or the folder of it, is
 dropped too, once every list was read before (issue #4391): those lists stay, all of them, until an Update, `ReloadSPOA` or a change of the filter
 finds every list readable. Until then, as at Core's start, the lists that could be read are served. A missing folder holds no lists.
 
@@ -1555,7 +1555,7 @@ finds every list readable. Until then, as at Core's start, the lists that could 
 |---|---|---|
 | `enabled` | bool, `false` | IP `spoa_enable` is `on` (the one SPOA switch, which CrowdSec's `spoa` reads too, #4749) |
 | `aliases` | string, `""` | IP `spoa_aliases`, a comma-separated filter of the Deny aliases or feeds to answer from (empty: all of them). A Permit, Match or Native name selects nothing (issue #4391); the adapter strips the whitespace around each name, and one the IP page would refuse reads as `""`. Core refuses a name over 64 characters, an empty name, whitespace or a character no name holds, naming `spoa.aliases` |
-| `unlimitedPermits` | string, `""` | always `""`: the pf aliases (`pfB_<group>_v4`, `_v6`), separated by commas, of the Permit groups whose inbound rule lets in every connection from their addresses. pfSense takes no Permit Inbound or Permit Both group without a protocol, and a port or a destination (issue #6448) |
+| `unlimitedPermits` | string, `""` | always `""`: the pf aliases (`pfB_<group>_v4`, `_v6`), separated by commas, of the Permit groups whose inbound rule lets in every connection from their addresses. pfSense saves no Permit Inbound or Permit Both group without a protocol, and a port or a destination (issue #6448) |
 | `permitBeforeCrowdsec` | bool, `false` | always `false`: pfSense has CrowdSec's rules before the Permit ones. A platform whose Permit rules come first sends `true` |
 
 HAProxy names the client's address alone, so where the firewall's answer depends on more, Core gives the stricter one (issue #6786):
@@ -1568,11 +1568,16 @@ HAProxy names the client's address alone, so where the firewall's answer depends
 - **A Permit alias of `unlimitedPermits`** lifts the block of every Deny list, GeoIP and Custom Lists included, and with `permitBeforeCrowdsec` CrowdSec's bans and captchas
   too. AppSec still judges the request. Any other Permit alias lifts nothing, as its rule may not cover the request: HAProxy names neither the port nor the destination.
 
-Both fields are read with the lists: a change of them alone takes effect at the end of the next Update, as the rules do. With `enabled` off, no Permit alias is read, and
+Both fields are read with the lists: a change of them alone takes effect when the lists are read next, normally at the end of the next Update. With `enabled` off, no Permit alias is read, and
 CrowdSec's decisions stand.
 
-So on pfSense no Permit group lets a client through HAProxy (issue #6798). To let in an address that a Deny list blocks, put it into a group with the action **Exempt**, which
-takes it out of the Deny lists from the next Update on, or unlock it for a while on the Alerts page if only feeds block it. Neither lifts a decision of CrowdSec.
+So on pfSense no Permit group lets a client through HAProxy (issue #6798). What does depends on what blocks the address:
+
+- **A feed:** put the address into a group with the action **Exempt**, which takes it out of the lists of the feeds from the next Update on, or unlock it for a while on the
+  Alerts page.
+- **A country:** change the selected countries. An unlock helps only where the country is an entry of a group, and **Exempt** never does.
+- **An address typed in a Custom List:** neither helps. Change the Custom List.
+- **CrowdSec:** neither helps. Its decisions belong to the CrowdSec engine.
 
 Parity fixture: `tests/core/fixtures/settings_spoa_parity.json`.
 

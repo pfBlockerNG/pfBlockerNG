@@ -16,10 +16,14 @@ import (
 // #4767: the bouncer sets the request's one remediation: ban when the lists banned (and AppSec is not asked), its decision's type
 // otherwise, a captcha it cannot serve (no provider) as ban, and allow for a clean client. Its crowdsec.* variables stay.
 func TestTheBouncerSetsTheOneRemediation(t *testing.T) {
-	var appSecHits atomic.Int32
+	var appSecHits, appSecSays atomic.Int32
+	appSecSays.Store(http.StatusOK)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		appSecHits.Add(1)
-		w.WriteHeader(http.StatusOK)
+		w.WriteHeader(int(appSecSays.Load()))
+		if appSecSays.Load() == http.StatusForbidden {
+			_, _ = w.Write([]byte(`{"action":"ban","http_status":403}`))
+		}
 	}))
 	defer ts.Close()
 	cfg := &Config{APIURL: "http://127.0.0.1:8080", APIKey: "k", SPOA: true, AppSecURL: ts.URL, appSecTimeout: 500 * time.Millisecond, AppSecFailureAction: "passthrough"}
@@ -53,5 +57,10 @@ func TestTheBouncerSetsTheOneRemediation(t *testing.T) {
 		if tc.listsBan && appSecHits.Load() != before {
 			t.Errorf("%s: AppSec asked although the lists banned", tc.ip)
 		}
+	}
+	// a Permit group lets the address in, not every request from it
+	appSecSays.Store(http.StatusForbidden)
+	if acts, blocked := d.spoa.check(context.Background(), netip.MustParseAddr("198.51.100.9"), msg, false, true); !blocked || actionMap(acts)["remediation"].String != "ban" {
+		t.Errorf("a request of a permitted address that AppSec refuses: blocked %t, %+v; want a ban", blocked, actionMap(acts))
 	}
 }

@@ -53,7 +53,7 @@ func TestATemporaryUnlockLiftsTheBlockOfTheFeedsAlone(t *testing.T) {
 	if got := spoaBlock(t, eng, "198.51.100.7", "pfB_Bad_v4"); got != "" {
 		t.Errorf("198.51.100.7, asked for one alias, is blocked by %q, want it let in", got)
 	}
-	eng.crowdSec = func(context.Context, netip.Addr, spoa.Message, bool) ([]spoa.Action, bool) { return nil, true }
+	eng.crowdSec = func(context.Context, netip.Addr, spoa.Message, bool, bool) ([]spoa.Action, bool) { return nil, true }
 	if _, blocked, _ := eng.Handle(context.Background(), []spoa.Message{{Name: "pfb-check", Args: []spoa.KV{{Key: "src-ip", Value: spoa.IPValue(netip.MustParseAddr("198.51.100.7"))}}}}); !blocked {
 		t.Error("an unlocked address that CrowdSec bans is let in")
 	}
