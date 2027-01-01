@@ -30,7 +30,7 @@ declare(strict_types=1);
  * through. `observer`: Unbound runs the proxy's upstream observer, as an earlier version left it (its python keys are stored, and
  * unbound.conf in the state directory loads the observer); without it the seed carries none. pfB-DNS serves in Unbound mode by the
  * stored switches (issue #4303): config.xml keeps the Resolver as the admin set it. `heldLock` (feed | dispatch): another holder keeps
- * that lock of an Update for the whole removal. `resolver` (stopped | off): Unbound does not run, though it is enabled | because the user turned it off.
+ * that lock of an Update for the whole removal. `resolver` (stopped): Unbound does not run, though it is enabled.
  * `fstat`: the program that answers for fstat(1). `foldersGone`: an earlier step removed pfBlockerNG's folders.
  */
 

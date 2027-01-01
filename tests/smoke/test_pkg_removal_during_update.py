@@ -146,6 +146,7 @@ def parked_update(repo_vm: SmokeVM) -> Iterator[tuple[SmokeVM, str]]:
         pkg_delete(vm)
         write_repo_conf(vm, OURS_REPO_DIR, ours_priority=repo_priority(vm, NETGATE_REPO_NAME) + 100)
         pkg_update(vm)
+        h._touch_cron_disable_flag(vm)  # a removal with Keep Settings off takes it along
         pkg_install_from_repo(vm)
         assert pkg_installed_version(vm) is not None, "the from-repo install did not register the package"
 
@@ -209,7 +210,7 @@ def test_a_removal_ends_the_running_update_and_leaves_nothing(parked_update: tup
     assert parked == [], "the Update still runs after the removal"
     assert _TEARDOWN_LINE in out and out.rstrip().endswith("RC=0"), out
     assert pkg_installed_version(vm) is None, "`pkg delete` did not remove the package"
-    assert not h.hook_marker_exists(vm, "/var/db/pfb_outpost"), "Keep Settings is off, and the folder is left"
+    assert vm.ssh("test ! -e /var/db/pfb_outpost").returncode == 0, "Keep Settings is off, and the folder is left"
 
 
 @pytest.mark.timeout(1200)
