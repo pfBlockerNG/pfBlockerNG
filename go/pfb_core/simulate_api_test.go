@@ -38,6 +38,7 @@ var simulatedHosts = map[string]string{
 	"free.example": "203.0.113.200", "blocked.example": "203.0.113.200", "both.example": "192.0.2.9", "listed.example": "192.0.2.9",
 	"partly.example": "192.0.2.9 203.0.113.200", "alias.example": "tracker.example", "tracker.example": "192.0.2.9", "kids.example": "203.0.113.200",
 	"typed.example": "203.0.113.200", "land.example": "198.51.100.77", "bing.example": "203.0.113.200 3fff::1", "dual.example": "203.0.113.200 3fff::1", "a.dual6.example": "203.0.113.200 3fff::1", "doh.example": "203.0.113.200", "www.typed.example": "203.0.113.200", "sub.blocked.example": "203.0.113.200", "v4.example": "203.0.113.200", "two.example": "192.0.2.9 192.0.2.5",
+	"dup.example": "free.example", "pair.example": "192.0.2.9 192.0.2.10",
 	"mapped.example": "::ffff:192.0.2.9", "duck.example": "203.0.113.200 3fff::1", "safe.duck.example": "203.0.113.200", "wpad": "203.0.113.200", "far.example": "near.example", "near.example": "tracker.example", "zip": "203.0.113.200",
 }
 
@@ -162,6 +163,7 @@ type simulatedReply struct {
 	}
 	Segments  []dns.Segment
 	Diagnosis []simulatedFinding
+	Changes   []change
 }
 
 func simulate(l *lister, t *testing.T, params string) (reply simulatedReply) {

@@ -54,6 +54,7 @@ type LayerTrace struct {
 	Redirect     string       `json:"redirect,omitempty"`     // of safesearch: the address or the name that the client is sent to
 	Feature      string       `json:"feature,omitempty"`      // of safesearch: the setting that is on, as OffFeature names it
 	Off          []OffFeature `json:"off,omitempty"`          // what this layer has on and skipped, as a policy before it turned it off
+	Hides        bool         `json:"-"`                      // whether No AAAA or the SafeSearch table of the layer has no address for the name, also where a list blocks it first
 }
 
 // AliasTrace is what one layer says of a CNAME target.
@@ -196,6 +197,8 @@ func (t *Trace) layer(m *pfbUnbound, q *layerQuery, i int, d *dnsblDecision) {
 	if d != nil && !m.exactOnly(q, l) {
 		lt.NameTrace = nameTrace(q, d)
 	}
+	entry, applies := m.safeSearch(q, l)
+	lt.Hides = m.noAAAARule(q, l) != "" || applies && (entry.a == "nxdomain" || q.qType == RR_TYPE_AAAA && entry.aaaa == "")
 	off := l.off & l.snap.has()
 	for _, f := range featureNames {
 		if off&f.bit == 0 {

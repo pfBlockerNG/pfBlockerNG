@@ -54,6 +54,7 @@ type simulation struct {
 	Input     simulatedInput `json:"input"`
 	Segments  []dns.Segment  `json:"segments"`
 	Diagnosis []finding      `json:"diagnosis"`
+	Changes   []change       `json:"changes"` // of the settings, that would turn it around
 }
 
 // simulator is SimulateTraffic (#4300): why a client does not reach a target, as far as Core decides it. It changes nothing.
@@ -140,6 +141,7 @@ func (l *lister) simulator() method {
 		ip, judged := ipSegment(listed, known, p.Direction)
 		out.Segments = append(out.Segments, ip, dns.Segment{ID: segmentFirewall, Status: dns.Unknown, Code: "platform"})
 		out.Diagnosis = diagnose(trace, out.Input, ip, judged)
+		out.Changes = l.changes(ctx, trace, out.Input, out.Diagnosis, judged)
 		return out, nil
 	}}
 }

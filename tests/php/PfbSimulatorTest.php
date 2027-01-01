@@ -92,7 +92,7 @@ final class PfbSimulatorTest extends TestCase
 			$body = $method === 'SimulateTraffic' ? $core : array_shift($firewall);
 			$this->assertNotNull($body, "fixture: no answer left for {$method}");
 			return $body['reply'] ?? ['status' => 200, 'body' => $body, 'error' => NULL];
-		}, static fn (): array => ['85' => 'Block <b>the</b> list']);
+		}, static fn (): array => ['85' => 'Block <b>the</b> list'], static fn (): array => []);
 	}
 
 	/** The step of $sim that is called $title. */
@@ -109,7 +109,7 @@ final class PfbSimulatorTest extends TestCase
 	{
 		[$params, $traffic, $errors] = pfb_simulator_input(['sim_target' => ' ads.example '], static fn (): bool => FALSE, ['lan' => 'LAN']);
 		$this->assertSame([[], ['target' => 'ads.example', 'qtype' => 'A']], [$errors, $params]);
-		$this->assertSame(['proto' => 'tcp', 'port' => 443, 'interface' => '', 'from' => ''], $traffic);
+		$this->assertSame(['proto' => 'tcp', 'port' => 443, 'interface' => '', 'key' => '', 'name' => '', 'from' => ''], $traffic);
 	}
 
 	/** Each value of the form reaches Core and the firewall as they name it; the time is in the firewall's zone. */
@@ -120,7 +120,7 @@ final class PfbSimulatorTest extends TestCase
 		$this->assertSame([], $errors);
 		$at = (new DateTimeImmutable('2026-12-18 09:30:00'))->getTimestamp();
 		$this->assertSame(['target' => 'a.example', 'qtype' => 'AAAA', 'client' => '2001:db8::8', 'time' => $at], $params);
-		$this->assertSame(['proto' => 'udp', 'port' => 853, 'interface' => get_real_interface('lan'), 'from' => 'in on LAN'], $traffic);
+		$this->assertSame(['proto' => 'udp', 'port' => 853, 'interface' => get_real_interface('lan'), 'key' => 'lan', 'name' => 'LAN', 'from' => 'in on LAN'], $traffic);
 	}
 
 	/** Without a port in the form, that of the URL counts, else that of its scheme. */

@@ -17,7 +17,10 @@ import (
 func TestSimulateFirewallServesRootWithOnePacket(t *testing.T) {
 	ran := 0
 	fail := error(nil)
-	s := &supervisor{logf: t.Logf, simulate: func(context.Context, fwsim.Packet) (fwsim.Result, error) { ran++; return fwsim.Result{}, fail }}
+	s := &supervisor{logf: t.Logf, simulate: func(context.Context, fwsim.Packet, map[string]bool) (fwsim.Result, error) {
+		ran++
+		return fwsim.Result{}, fail
+	}}
 	call := func(method string, uid uint32, body string) (int, string) {
 		r := httptest.NewRequest(method, "/v1/SimulateFirewall", strings.NewReader(body))
 		r = r.WithContext(context.WithValue(r.Context(), callerKey{}, caller{uid: uid}))
