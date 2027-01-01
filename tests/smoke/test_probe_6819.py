@@ -129,7 +129,7 @@ def test_probe_6819(
     version = sh(vm, "pkg query -x '%v' pfBlockerNG").split()[0]
     refs = {
         "A": "b5a5071bf46d1c131a669b077f7795c4bb709300",
-        "V": "29aac7cdc",
+        "V": "dd0f6b444",
         "F": "72ca4109cf756cd5d3e3f05204cbc88aded8d838",
     }
     for v, ref in refs.items():
