@@ -92,3 +92,34 @@ func TestACLEmptiedThenRewrittenFileKeepsOldRowsUntilOneRefreshAfterTheWholeWrit
 	checkLookup(t, a, "10.1.1.1", ACLForward)
 	checkLookup(t, a, "10.2.1.1", ACLDrop)
 }
+
+func TestACLNewFileWithoutRowsHoldsRowsForTenReloadsAtMost(t *testing.T) {
+	a, dir, log := newACLTree(t, map[string]string{
+		"unbound.conf": aclText("10.0.0.0/8 allow"),
+		"leases.conf":  "",
+	})
+	lease := leaseRewriter(t, filepath.Join(dir, "leases.conf"))
+	rewriteFile(t, filepath.Join(dir, "unbound.conf"),
+		aclText("10.0.0.0/8 deny")+"include: "+filepath.Join(dir, "leases.conf")+"\n")
+	a.Refresh()
+	for range 9 {
+		lease()
+		a.Refresh()
+	}
+	checkLookup(t, a, "10.1.1.1", ACLForward)
+	lease()
+	a.Refresh()
+	checkLookup(t, a, "10.1.1.1", ACLDrop)
+	if count := strings.Count(log.joined(), "still waiting"); count != 0 {
+		t.Errorf("\"still waiting\" lines: got %d, want 0; log:\n%s", count, log.joined())
+	}
+
+	// Known by now, it holds the next change back no longer than any lease file.
+	rewriteFile(t, filepath.Join(dir, "unbound.conf"),
+		aclText("10.0.0.0/8 refuse")+"include: "+filepath.Join(dir, "leases.conf")+"\n")
+	for range 2 {
+		lease()
+		a.Refresh()
+	}
+	checkLookup(t, a, "10.1.1.1", ACLRefuse)
+}
