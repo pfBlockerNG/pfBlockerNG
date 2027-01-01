@@ -128,7 +128,7 @@ func (r *run) needsConverter(kind, script string) Result {
 			"feed's Pre-Process Script, or an address where the provider has the list in plain text; the Feeds page has the current " +
 			"addresses of the feeds pfBlockerNG offers. " + lastListStays
 	}
-	r.say(r.list, true, "%s", refused.Detail)
+	r.refusing(func() { r.say(r.list, true, "%s", refused.Detail) })
 	return refused
 }
 

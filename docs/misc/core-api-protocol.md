@@ -741,6 +741,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `local_feed_unreadable` | | `not a regular file directly in a folder a local feed may sit in` |
 | `local_path` | | `a local file is a file:// url` |
 | `lookup_frequency` | | `the text has a domain name, whose addresses change: it needs a frequency from hourly to weekly` |
+| `mirrors_with_credentials` | | `a feed with credentials, headers or a credential set has no mirrors` |
 | `missing_alias` | `alias` (string) | `there is no Host or Network alias "{alias}"` |
 | `missing_schedule` | `schedule` (string) | `there is no Schedule "{schedule}"` |
 | `name_required` | | `is required` |
@@ -884,6 +885,7 @@ and groups refer to it. Firewall rule options and the DNSBL build options stay w
 | `ownTime`, `weekday`, `hour`, `minute` | bool, `false`; as in [`schedule`](#projection-schedule) | a time of its own instead of the Default Schedule |
 | `format` | enum `auto` `rsync`, and `regex` in an IP type; `auto` | of a downloaded feed only |
 | `url` | string without control characters or `<>"`, no userinfo, a local file as `file://`; `""` | of a downloaded feed only. Required and without `_API_KEY_` while an entry of a group has the feed on |
+| `mirrors` | list keyed by `url` of `{url}` (checked as `url` is, but `_API_KEY_` is not refused; no address twice, `url` included), `[]` | of a downloaded feed only, not beside `credentials`, `credential`, `basicUser`, `basicPassword` or `headers` (`mirrors_with_credentials`; the last three without a `credential` are `credential_set_missing`). Tried in order after `url` when `url` fails (issue #6713) |
 | `credentials` | secret string: the URL's userinfo (only beside a `scheme://` url; no `/`, `?`, `#`), `""` | of a downloaded feed only; with the format `rsync`, the login of the rsync daemon |
 | `credential` | string `[A-Za-z0-9_-]{0,64}`, `""` | of a downloaded feed only: the id of a [credential set](#projection-credentials), `""` for none; not beside `credentials`, nor with the format `rsync` |
 | `basicUser`, `basicPassword` | string, `""` | of a downloaded feed only: the set's fields sent as Basic credentials |

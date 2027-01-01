@@ -78,6 +78,8 @@ fails without one while **Require Converter Scripts** is on:
 
 When a feed moves, its former URL goes into `past_urls`. The upgrade from an earlier version (below) recognizes a row with one of them as the feed.
 
+A feed or alternate without a credential set can also have `mirrors`: an optional array of fallback addresses that Core tries in order when `url` fails. No address may be there twice, `url` included, none may hold a login, and a feed whose `url` has a login or `_API_KEY_` has no mirrors: the bundle is refused then. Core follows a catalog feed's `mirrors` together with its `url`. The digest in `<feed ID>.orig.src` tells it which address the saved copy came from.
+
 ## A feed's ID
 
 Every feed and alternate of the catalog has an `id`, a UUID, unique within its type (IPv4, IPv6 or DNSBL) and permanent: never change one or give it to another feed.
@@ -87,13 +89,13 @@ A firewall stores each feed once per type, and its groups refer to feeds by `id`
 
 | Kind | Stored | Its source |
 |---|---|---|
-| Feed of the catalog | `id` is the catalog's ID | Core takes the address, the way the credentials are sent and the Pre-Process Script from the catalog whenever it checks, downloads or builds the feed |
+| Feed of the catalog | `id` is the catalog's ID | Core takes the address, the mirrors, the way the credentials are sent and the Pre-Process Script from the catalog whenever it checks, downloads or builds the feed |
 | Own version of one | An `id` of its own, and `catalog_feed` with the catalog's ID | What the user stored. `catalog_feed` only tells the pages where it came from |
 | Own feed | An `id` of its own | What the user stored |
 | Custom List | An `id` of its own, and `text`. In DNSBL, `content` when that is no list of domains: `regex` or `tlds` | The typed content |
 
 - So a feed that moves needs only a new `url` in the catalog. No part of pfBlockerNG writes a new address into the configuration by itself.
-- A stored feed of the catalog keeps its own `url`, credential cells and `script_pre` beside the ID. Core uses those when the catalog in use has no
+- A stored feed of the catalog keeps its own `url`, `mirrors`, credential cells and `script_pre` beside the ID. Core uses those when the catalog in use has no
   feed with that ID.
 - A feed whose catalog URL holds `_API_KEY_` keeps its stored address and credentials, because the user fills them in. Its script still comes from the catalog.
 - The name, state, schedule and Post-Process Script of a feed are the user's. The catalog only gives a new one its name.

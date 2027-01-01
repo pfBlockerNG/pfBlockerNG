@@ -74,6 +74,8 @@ if ($locked) {	// what the form shows and does not post
 		+ (str_contains($catalog[$id]['url'], '_API_KEY_') ? array() : array('url' => $feed['url'])) + $shown;
 }
 
+$shown_mirrors = $typed ? array() : ($input_errors && !$locked ? pfb_feed_posted_mirrors($_POST) : pfb_feed_mirrors($feed));
+
 $pgtitle = array(gettext('Firewall'), 'pfBlockerNG', pfb_text('tab.feeds'), pfb_list_type_name($gtype), $id === '' || $variant ? pfb_text('common.add') : pfb_text('common.edit'));
 $pglinks = array('', '/pfblockerng/pfblockerng_general.php', '/pfblockerng/pfblockerng_feeds.php', $list_url, '@self');
 $shortcut_section = 'pfblockerng';
@@ -114,6 +116,27 @@ if ($typed) {
 		$url_input->setAttribute('readonly', 'readonly');
 	}
 	$section->addInput($url_input)->setHelp($locked ? pfb_text_html('feed.address.help.catalog') : pfb_text_html('feed.address.help', array('file' => '/var/db/pfblockerng/list.txt')));
+	$shown_mirrors = $shown_mirrors ?: ($locked ? array() : array(''));	// pfSense's script copies the last row to add one
+	foreach ($shown_mirrors as $i => $mirror) {
+		$group = new Form_Group($i === 0 ? pfb_text('feed.mirrors.label') : NULL);
+		$mirror_input = new Form_Input("mirror-{$i}", NULL, 'text', $mirror, array('aria-label' => pfb_text('feed.mirrors.aria', array('number' => (string) ($i + 1)))) + ($locked ? array('readonly' => 'readonly') : array()));
+		$group->add($mirror_input)->setWidth(5);
+		if (!$locked) {
+			$group->addClass('repeatable');
+			$group->add(pfb_row_delete($i, pfb_text_html('feed.mirrors.delete.aria', array('number' => (string) ($i + 1))), TRUE));
+		} elseif ($i === count($shown_mirrors) - 1) {
+			$mirror_input->setHelp(pfb_text_html('feed.mirrors.help'));
+		}
+		$section->add($group);
+	}
+	if (!$locked) {
+		$add = new Form_Button('addrow', pfb_text('feed.mirrors.add'), NULL, 'fa-solid fa-plus');
+		$add->removeClass('btn-primary')->addClass('btn-success btn-xs')->setAttribute('type', 'button');
+		$group = new Form_Group(NULL);
+		$group->add(new Form_StaticText(NULL, $add))->setHelp('<span class="pfb-mirrors-help">' . pfb_text_html('feed.mirrors.help') . '</span>'
+			. '<span class="pfb-mirrors-none">' . pfb_text_html('feed.mirrors.credentials') . '</span>');
+		$section->add($group);
+	}
 	if (!$locked) {
 		$formats = array('auto' => pfb_text('feed.format.auto'), 'regex' => pfb_text('feed.format.regex'), 'rsync' => pfb_text('feed.format.rsync'));
 		$help = array(
@@ -279,6 +302,31 @@ events.push(function() {
 		$('#credential, #auth').on('change', syncCredentials);
 		syncCredentials();
 	}
+
+	// the mirrors, whose rows pfSense's own script adds and deletes; a feed with a login has none
+	const mirrorTexts = <?=json_encode(array(
+		'aria' => pfb_text('feed.mirrors.aria', array('number' => '{n}')),
+		'delete' => pfb_text('feed.mirrors.delete.aria', array('number' => '{n}'))
+	), JSON_HEX_TAG | JSON_HEX_AMP)?>;
+	function relabelMirrors() {
+		$('.repeatable').each(function(i) {
+			$(this).find('input').attr('aria-label', mirrorTexts.aria.replaceAll('{n}', i + 1));
+			const remove = mirrorTexts.delete.replaceAll('{n}', i + 1);
+			$(this).find('[id^="deleterow"]').attr({title: remove, 'aria-label': remove});
+		});
+	}
+	function syncMirrors() {
+		// headers and a login of their own need a credential set too; toggle() takes a number as a duration
+		const login = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*@/i.test($('#url').val()) || Boolean($('#credential').val());
+		$('#addrow, .pfb-mirrors-help').toggle(!login);
+		$('.pfb-mirrors-none').toggle(login);
+	}
+	$('#addrow').on('click', relabelMirrors);	// after pfSense's add_row
+	$(document).on('click', '[id^="deleterow"]', function() {
+		setTimeout(relabelMirrors, 0);	// once pfSense's delete_row removed the row
+	});
+	$('#url, #credential').on('input change', syncMirrors);
+	syncMirrors();
 });
 //]]>
 </script>

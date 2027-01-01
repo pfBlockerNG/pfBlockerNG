@@ -106,8 +106,8 @@ const lastListStays = "The feed's last list, if any, stays"
 var step = func(name string) {}
 
 // Run gets l as job wants it and parses it if that is needed. The run works in a run folder of its own and reaches the list's folder only
-// through its commit; a failed run leaves the folder as it was, but for a failed download, which drops the validators and leaves its mark
-// (#2820). The caller runs Recover on the folder before it reads a list's files. When the run makes no new list and a setting that the list
+// through its commit; a failed run leaves the folder as it was, but for a failed download, which drops the validators (but see runMirrors)
+// and leaves its mark (#2820). The caller runs Recover on the folder before it reads a list's files. When the run makes no new list and a setting that the list
 // was made with changed, the saved copy is parsed with it (issue #6095); the result stays that of the run, unless only that parse failed.
 func (s *Stage) Run(ctx context.Context, l *feedset.List, job Job) Result {
 	result := s.run(ctx, l, job)
@@ -155,6 +155,15 @@ func (s *Stage) run(ctx context.Context, l *feedset.List, job Job) (result Resul
 	if orig == nil && job.Ask == Saved && l.Origin != feedset.Typed {
 		return Result{Outcome: Held}
 	}
+	if addrs := mirrorsOf(l); addrs != nil && job.Ask != Saved {
+		return s.runMirrors(ctx, l, job, addrs)
+	}
+	return s.inFolder(ctx, l, job, func(r *run) (Result, bool) { return r.make(), true })
+}
+
+// inFolder calls work with a run of l that has a run folder of its own, and publishes the result if work says so.
+func (s *Stage) inFolder(ctx context.Context, l *feedset.List, job Job, work func(*run) (result Result, publish bool)) Result {
+	dir := s.Dirs[l.Kind]
 	runDir, err := openRun(dir, l.Stem)
 	if err != nil {
 		return failed("fetch", "run_folder_failed")
@@ -165,11 +174,65 @@ func (s *Stage) run(ctx context.Context, l *feedset.List, job Job) (result Resul
 			_ = discard(runDir)
 		}
 	}()
-	r := &run{Stage: s, ctx: ctx, list: l, job: job, live: feedfetch.Feed{Dir: dir, Name: l.Stem}, files: feedfetch.Feed{Dir: runDir, Name: l.Stem}}
-	result = r.make()
-	result = r.publish(result)
-	returned = true
+	r := &run{Stage: s, ctx: ctx, list: l, asked: l, job: job, live: feedfetch.Feed{Dir: dir, Name: l.Stem}, files: feedfetch.Feed{Dir: runDir, Name: l.Stem}}
+	result, publish := work(r)
+	if publish {
+		result = r.publish(result)
+		returned = true
+	}
 	return result
+}
+
+// runMirrors runs l with each address of addrs in turn, until one gives a list that Core can use (issue #6713). When all fail, the feed is as
+// if it had the first alone, but keeps the validators of its copy. Why an address was refused shows only then, and for the first.
+func (s *Stage) runMirrors(ctx context.Context, l *feedset.List, job Job, addrs []string) Result {
+	var failures []string
+	var first Result
+	var refusals []func()        // what the first address has to say
+	var touchesMark, marked bool // what the first address does to the mark of a failed download
+	for i, addr := range addrs {
+		next := false
+		result := s.inFolder(ctx, l, job, func(r *run) (Result, bool) {
+			asked := *l
+			asked.Source, asked.Mirrors = addr, nil
+			r.asked, r.mirror = &asked, i > 0
+			var held []func()
+			r.refusals = &held
+			result := r.make()
+			if next = ctx.Err() == nil && addressFailed(result); next && i == 0 {
+				refusals = held
+				touchesMark, marked = slices.Contains(r.keep, failMark), regularExists(feedPath(r.files, failMark))
+			}
+			return result, !next
+		})
+		if !next {
+			if i > 0 && ctx.Err() == nil {
+				s.say(l, false, "using mirror %s (%s)", addr, strings.Join(failures, "; "))
+			}
+			return result
+		}
+		failures = append(failures, addr+": "+result.Reason)
+		if i == 0 {
+			first = result
+		}
+	}
+	for _, say := range refusals {
+		say()
+	}
+	s.say(l, true, "all addresses failed (%s)", strings.Join(failures, "; "))
+	return s.inFolder(ctx, l, job, func(r *run) (Result, bool) {
+		if marked {
+			r.mark()
+		} else if touchesMark {
+			r.keep = []string{failMark} // and without the file, a mark of before goes
+		}
+		return first, true
+	})
+}
+
+// addressFailed reports whether a mirror is to be asked: the address gave nothing, or no list.
+func addressFailed(r Result) bool {
+	return r.Outcome == Failed && (r.Stage == "probe" || r.Stage == "fetch" || r.Reason == "converter_script_needed")
 }
 
 // run is one run of a list.
@@ -177,13 +240,25 @@ type run struct {
 	*Stage
 	ctx         context.Context
 	list        *feedset.List
+	asked       *feedset.List // list, or with mirrors list as it is with the one address that this run asks
 	job         Job
+	mirror      bool           // that address is a mirror
+	refusals    *[]func()      // where the lines wait that say why the address was refused, nil to write them at once
 	live, files feedfetch.Feed // the published files, and those of the run folder
 
 	sourceChanged, answered bool
 	exact                   bool     // the content is all there is: parsed to nothing, the lists are published empty
 	failedNames             []string // Result.FailedNames
 	keep                    []string // the suffixes that a failed run publishes too
+}
+
+// refusing calls say, which writes why the content of the address was refused, once that is to show.
+func (r *run) refusing(say func()) {
+	if r.refusals == nil {
+		say()
+		return
+	}
+	*r.refusals = append(*r.refusals, say)
 }
 
 // make gets the content and parses it, all in the run folder.

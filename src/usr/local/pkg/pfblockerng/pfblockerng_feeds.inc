@@ -934,7 +934,7 @@ const PFB_ENTRY_REFS = ['feed' => PFB_FEED_ID, 'country' => '/^[A-Za-z][A-Za-z0-
 /** A line of a typed IP text that Core accepts and that is a domain name: an address with a letter has a colon. */
 const PFB_TYPED_NAME = '/^(?!\s*AS\d+\s*(?:#|$))[^#:\n]*\p{L}[^#:\n]*(?:#|$)/miu';
 /** Core's fields of a feed that is downloaded only, each with the value that a typed one has. */
-const PFB_FEED_DOWNLOAD_FIELDS = ['catalogFeed' => '', 'state' => 'enabled', 'skipCertificateCheck' => FALSE, 'allowOldTls' => FALSE, 'format' => 'auto', 'url' => '', 'credentials' => '', 'credential' => '', 'basicUser' => '',
+const PFB_FEED_DOWNLOAD_FIELDS = ['catalogFeed' => '', 'state' => 'enabled', 'skipCertificateCheck' => FALSE, 'allowOldTls' => FALSE, 'format' => 'auto', 'url' => '', 'mirrors' => [], 'credentials' => '', 'credential' => '', 'basicUser' => '',
 	'basicPassword' => '', 'headers' => [], 'bindAddress' => '', 'bindAddressV6' => ''];
 
 /** What a stored entry of a group refers to, as Core's `ref`; '' for none. */
@@ -983,9 +983,17 @@ function pfb_shared_feed_native(array $stored, string $gtype, callable $interfac
 		$part = static fn(string $key): string => is_array($header) && is_string($header[$key] ?? NULL) ? $header[$key] : '';
 		$headers[] = ['name' => $part('name'), 'value' => $part('value')];
 	}
+	$mirrors = [];
+	foreach (is_array($stored['mirrors']['item'] ?? NULL) ? $stored['mirrors']['item'] : [] as $mirror) {
+		if (!is_string($mirror)) {
+			continue;
+		}
+		[$address, $login] = pfb_core_feed_url_read($mirror, $format);
+		$mirrors[] = ['url' => $login === '' ? $address : pfb_feed_url_unescape($mirror, $format)];	// with its login, it is a fault
+	}
 	$tls = pfb_feed_tls_cells($stored);
 	return $native + ['catalogFeed' => $cell('catalog_feed'), 'state' => array_search($cell('state'), PFB_CORE_FEED_STATES, TRUE) ?: 'enabled',
-		'skipCertificateCheck' => in_array('skip_cert', $tls, TRUE), 'allowOldTls' => in_array('old_tls', $tls, TRUE), 'format' => $format, 'url' => $url,
+		'skipCertificateCheck' => in_array('skip_cert', $tls, TRUE), 'allowOldTls' => in_array('old_tls', $tls, TRUE), 'format' => $format, 'url' => $url, 'mirrors' => $mirrors,
 		'credentials' => $credentials, 'credential' => $cell('credential'), 'basicUser' => $cell('basic_user'), 'basicPassword' => $cell('basic_password'), 'headers' => $headers,
 		'bindAddress' => $bind[0], 'bindAddressV6' => $bind[1]];
 }
@@ -1032,7 +1040,10 @@ function pfb_shared_feed_faults(mixed $feed, string $gtype, string $prefix, call
 		'catalogFeed' => static fn(mixed $v): ?string => $v === '' ? NULL : $id($v),
 		'state' => $one(['enabled', 'hold']), 'skipCertificateCheck' => $bool, 'allowOldTls' => $bool, 'updateFrequency' => $one(PFB_CORE_FEED_CRON), 'ownTime' => $bool,
 		'weekday' => $one(range(1, 7)), 'hour' => $one(range(0, 23)), 'minute' => $one([0, 15, 30, 45]),
-		'format' => $one(pfb_shared_feed_formats($gtype)), 'url' => $text, 'credentials' => $text,
+		'format' => $one(pfb_shared_feed_formats($gtype)), 'url' => $text,
+		'mirrors' => $of(static fn(mixed $v): bool => is_array($v) && array_is_list($v) && array_filter($v, static fn(mixed $m): bool => !is_array($m)
+			|| count($m) !== 1 || !is_string($m['url'] ?? NULL) || $m['url'] === '' || $text($m['url']) !== NULL) === [], 'not a list of addresses'),
+		'credentials' => $text,
 		'credential' => $of(static fn(mixed $v): bool => is_string($v) && preg_match('/^[A-Za-z0-9_-]{0,64}$/D', $v) === 1, 'not a valid value'),
 		'basicUser' => $string, 'basicPassword' => $string, 'bindAddress' => $string, 'bindAddressV6' => $string,
 		'headers' => $of(static fn(mixed $v): bool => is_array($v) && array_is_list($v) && array_filter($v, static fn(mixed $h): bool => !is_array($h)
@@ -1051,6 +1062,26 @@ function pfb_shared_feed_faults(mixed $feed, string $gtype, string $prefix, call
 		return [];
 	}
 	$credential = pfb_text_english(static fn(): ?string => pfb_core_feed_credential_fault($feed));	// a fault goes to the log
+	$mirror_fault = static function () use ($feed, $prefix): array {
+		if ($feed['mirrors'] === []) {
+			return [];
+		}
+		if ($feed['credentials'] !== '' || $feed['credential'] !== '' || $feed['basicUser'] !== '' || $feed['basicPassword'] !== '' || $feed['headers'] !== []) {
+			return [['field' => "{$prefix}.mirrors", 'message' => 'a feed with credentials, headers or a credential set has no mirrors']];
+		}
+		$seen = [$feed['url'] => TRUE];
+		foreach ($feed['mirrors'] as $i => $m) {
+			$u = $m['url'];
+			if (isset($seen[$u])) {
+				return [['field' => "{$prefix}.mirrors[{$i}].url", 'message' => 'repeats an earlier address']];
+			}
+			$seen[$u] = TRUE;
+			if (pfb_core_feed_url_read(pfb_core_feed_url_stored($u, '', $feed['format']), $feed['format']) !== [$u, '']) {
+				return [['field' => "{$prefix}.mirrors[{$i}].url", 'message' => 'does not read back as written: no userinfo, a local path is a file:/// url, and &amp; is &']];
+			}
+		}
+		return [];
+	};
 	return match (TRUE) {
 		$feed['text'] !== ''                => $fault('text', 'a feed that is downloaded has none'),
 		($feed['content'] ?? 'domains') !== 'domains' => $fault('content', 'a feed that is downloaded has none'),
@@ -1064,7 +1095,7 @@ function pfb_shared_feed_faults(mixed $feed, string $gtype, string $prefix, call
 			=> $fault('url', 'does not read back as written: credentials need a scheme:// url without userinfo, a local path is a file:/// url, and &amp; is &'),
 		[$feed['bindAddress'], $feed['bindAddressV6']] !== PFB_CORE_BIND_NONE && pfb_core_bind_interface([$feed['bindAddress'], $feed['bindAddressV6']], $interfaces) === NULL
 			=> $fault('bindAddress', 'no interface has this IPv4 address and the IPv6 address of bindAddressV6'),
-		default                             => [],
+		default                             => $mirror_fault(),
 	};
 }
 
@@ -1393,9 +1424,10 @@ function pfb_core_shared_feeds_merge(string $projection, array $wanted, callable
 		$was = $same ? $now['feeds'][$n] : ($feed['typed'] ? array_diff_key($new, ['text' => '']) : $new);
 		$url = pfb_core_feed_url_stored($feed['url'], $feed['credentials'], $feed['format']);
 		$srcint = (string) pfb_core_bind_interface([$feed['bindAddress'], $feed['bindAddressV6']], $interfaces);
+		$mirrors = $feed['mirrors'] === [] ? '' : ['item' => array_map(static fn(array $m): string => pfb_core_feed_url_stored($m['url'], '', $feed['format']), $feed['mirrors'])];
 		$stored = pfb_shared_cells_patch($same ? $feeds[$n] : [], $was, $feed['typed'] ? array_diff_key($feed, ['format' => '']) : $feed, [
 			'id' => ['id', $feed['id']], 'catalogFeed' => ['catalog_feed', $feed['catalogFeed']], 'name' => ['name', $feed['name']], 'text' => ['text', base64_encode($feed['text'])],
-			'content' => ['content', ($feed['content'] ?? 'domains') === 'domains' ? '' : $feed['content']], 'url' => ['url', $url], 'credentials' => ['url', $url], 'format' => ['format', $feed['format']], 'credential' => ['credential', $feed['credential']],
+			'content' => ['content', ($feed['content'] ?? 'domains') === 'domains' ? '' : $feed['content']], 'url' => ['url', $url], 'mirrors' => ['mirrors', $mirrors], 'credentials' => ['url', $url], 'format' => ['format', $feed['format']], 'credential' => ['credential', $feed['credential']],
 			'basicUser' => ['basic_user', $feed['basicUser']], 'basicPassword' => ['basic_password', $feed['basicPassword']],
 			'headers' => ['headers', $feed['headers'] === [] ? '' : ['item' => $feed['headers']]], 'bindAddress' => ['srcint', $srcint], 'bindAddressV6' => ['srcint', $srcint],
 			'preScript' => ['script_pre', $feed['preScript']], 'postScript' => ['script_post', $feed['postScript']], 'state' => ['state', PFB_CORE_FEED_STATES[$feed['state']]],
@@ -1759,7 +1791,7 @@ function pfb_sync_lists_local(array $incoming, array $current): array {
 		$feeds = array_values(array_filter(pfb_sync_rows($incoming, $section), static fn(array $f): bool => !isset($gone[$f['id'] ?? ''])));
 		$catalog = pfb_catalog_feeds($gtype);
 		$content = static fn(array $f): array => !isset($f['text']) && isset($catalog[$f['id']]) ? [$f['id']]
-			: array_map(static fn(string $cell): mixed => $f[$cell] ?? '', [...(isset($f['text']) ? ['name'] : []), 'text', 'content', 'url', 'format', 'state', 'srcint', ...array_values(PFB_FEED_TLS_CELLS), ...PFB_FEED_CREDENTIAL_CELLS, ...PFB_FEED_SCRIPT_CELLS]);
+			: array_map(static fn(string $cell): mixed => $f[$cell] ?? '', [...(isset($f['text']) ? ['name'] : []), 'text', 'content', 'url', 'mirrors', 'format', 'state', 'srcint', ...array_values(PFB_FEED_TLS_CELLS), ...PFB_FEED_CREDENTIAL_CELLS, ...PFB_FEED_SCRIPT_CELLS]);
 		$known = array_map($content, array_column(array_filter($feeds, static fn(array $f): bool => isset($f['id'], $f['name'])), NULL, 'id'));
 		$now = [];	// the ID of each source here => the one that it has from now on
 		foreach (array_filter(pfb_sync_rows($current, $section), static fn(array $f): bool => isset($mine[$f['id'] ?? ''])) as $feed) {

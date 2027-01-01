@@ -121,6 +121,7 @@ final class SyncSharedFeedsTest extends TestCase
 			'an ID twice'           => [self::v4([self::feed(self::A, 'A'), self::feed(self::A, 'B')], [])],
 			'a name that is changed when it is read' => [self::v4([self::feed(self::A, 'A B')], [])],
 			'headers of another form' => [self::v4([self::feed(self::A, 'A', ['headers' => ['item' => 'x']])], [])],
+			'a mirror that is a list' => [self::v4([self::feed(self::A, 'A', ['mirrors' => ['item' => [['x']]]])], [])],
 			'a group that is named twice' => [self::v4([], [self::group('G', []), self::group('G', [])])],
 			'an entry with a list'  => [self::v4([], [self::group('G', [['kind' => ['x' => 'y']]])])],
 			'an entry that is text' => [self::v4([], [self::group('G', ['x'])])],

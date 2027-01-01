@@ -618,6 +618,24 @@ func TestAVariantStartsWithTheFilesOfItsFeed(t *testing.T) {
 	wantOpen(t, fx, "with the variant")
 }
 
+// GIVEN a variant that is never updated, with another address, and the address of its feed as a mirror
+// WHEN the group has it THEN its own address is downloaded: the saved copy of its feed does not stand for it (#6713).
+func TestAVariantWithAnotherAddressDoesNotTakeTheCopyOfItsMirror(t *testing.T) {
+	t.Parallel()
+	fx := sharedFixture(t)
+	feeds := fx.settings["feeds/ipv4"]["feeds"].([]any)
+	variant := copied(t, feeds[0].(map[string]any))
+	variant["id"], variant["catalogFeed"], variant["name"], variant["updateFrequency"] = feedID("ipv4", "variant"), feedID("ipv4", "A"), "A2", "Never"
+	touch(t, filepath.Join(fx.src, "A2.txt"), "93.184.250.1\n")
+	variant["mirrors"] = []any{map[string]any{"url": variant["url"]}}
+	variant["url"] = strings.Replace(variant["url"].(string), "A.txt", "A2.txt", 1)
+	fx.settings["feeds/ipv4"]["feeds"] = append(feeds, variant)
+	rows(fx.group("ipv4")["entries"])[0]["ref"] = variant["id"]
+	fx.reply(t)
+	fx.mustRun(t, manual())
+	fx.wantMembers(t, "with the variant", "ip-set/Abuse/ipv4", "93.184.217.1", "93.184.250.1")
+}
+
 // GIVEN files that no list has, whose name is that of a feed now THEN they are removed and no failure of that feed is open.
 func TestTheRemovalOfUnknownFilesIsNoFailureOfAFeed(t *testing.T) {
 	t.Parallel()

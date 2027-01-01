@@ -2369,7 +2369,7 @@ if (!class_exists('Form_Input', FALSE)) {
 		{
 			$html = '';
 			foreach ($this->attributes as $key => $value) {
-				$html .= preg_match('/^(data|aria)-/', $key) === 1 && $value !== NULL ? " {$key}=\"" . htmlspecialchars((string) $value) . '"' : '';
+				$html .= preg_match('/^((data|aria)-|readonly$)/', $key) === 1 && $value !== NULL ? " {$key}=\"" . htmlspecialchars((string) $value) . '"' : '';
 			}
 			return $html;
 		}
@@ -2418,6 +2418,12 @@ if (!class_exists('Form_Section', FALSE)) {
 		public function __construct(string $name, ?string $title, private ?string $link = NULL, private ?string $icon = NULL)
 		{
 			parent::__construct($name, $title, $link === NULL ? 'submit' : 'button', $title);
+		}
+
+		public function __toString(): string
+		{
+			return '<button name="' . htmlspecialchars($this->name) . '" id="' . htmlspecialchars($this->name) . '" type="' . htmlspecialchars($this->attributes['type'] ?? $this->type)
+				. '" value="' . htmlspecialchars((string) $this->value) . '"' . $this->dataAttributes() . '>' . htmlspecialchars((string) $this->title) . '</button>';
 		}
 	}
 
@@ -2490,6 +2496,19 @@ if (!class_exists('Form_Section', FALSE)) {
 
 	class Form_Group extends Form_Section
 	{
+		private array $classes = ['form-group'];
+
+		public function addClass(string ...$classes): static
+		{
+			array_push($this->classes, ...$classes);
+			return $this;
+		}
+
+		public function __toString(): string
+		{
+			return '<div class="' . implode(' ', $this->classes) . '">' . parent::__toString() . '</div>';
+		}
+
 		public function setHelp(string $help): static
 		{
 			return $this;

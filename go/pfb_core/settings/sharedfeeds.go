@@ -50,6 +50,7 @@ func sharedFeeds(kind string) Projection {
 		{Name: "text", Type: TypeString, Default: ""},
 		{Name: "format", Type: TypeEnum, Default: "auto", Enum: formats},
 		{Name: "url", Type: TypeString, Default: "", Pattern: printable},
+		stringList("mirrors", "url", printable),
 		{Name: "credentials", Type: TypeString, Default: "", Pattern: `^[^\p{C}<>"/?#]*$`, Secret: true}, // / ? # end a userinfo
 		{Name: "preScript", Type: TypeString, Default: "", Pattern: script},
 		{Name: "postScript", Type: TypeString, Default: "", Pattern: script},
