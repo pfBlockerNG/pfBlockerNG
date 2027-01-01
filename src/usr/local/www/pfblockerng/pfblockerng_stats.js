@@ -149,11 +149,9 @@
 		modal.attr('aria-labelledby', data.id + '_zoom_title');
 		modal.find('.modal-title').attr('id', data.id + '_zoom_title').text(title);
 		modal.find('.pfb-pie-zoomed').attr('id', data.id + '_zoom');
-		// A scheduled meta refresh outlives its meta; only window.stop() cancels it (as PauseRefresh does).
-		// Re-attaching the meta restarts the refresh, and a meta the user paused stays paused.
-		const refresh = document.getElementById('AlertRefresh');
-		const refreshParent = refresh && refresh.parentNode;
-		if (refresh) { refresh.remove(); window.stop(); }
+		// The refresh waits while the dialog is open; one that the user paused stays paused.
+		const refreshing = refresh_timer;
+		stop_refresh();
 		let zoomed = null;
 		// The canvas is the dialog's own size: labels keep their size, the pie fills the dialog, its hole keeps the inline ratio.
 		modal.on('shown.bs.modal', function () {
@@ -162,7 +160,7 @@
 		});
 		modal.on('hidden.bs.modal', function () {
 			if (zoomed) { zoomed.destroy(); }
-			if (refresh) { refreshParent.appendChild(refresh); }
+			if (refreshing) { start_refresh(); }
 			modal.remove();
 			button.focus();
 		});
