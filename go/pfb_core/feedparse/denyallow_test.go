@@ -54,3 +54,14 @@ func TestDenyAllowMalformedExclusionsStayInactive(t *testing.T) {
 		}
 	}
 }
+
+func TestDenyAllowOptionDoesNotAcceptPaddedTokens(t *testing.T) {
+	for _, line := range []string{
+		"*$important, denyallow=skip.example.org",
+		"||example.org^$denyallow=skip.example.org ,important",
+	} {
+		if !decider.IgnoredRule(line) {
+			t.Errorf("the malformed modifier allows the rule to activate: %q", line)
+		}
+	}
+}

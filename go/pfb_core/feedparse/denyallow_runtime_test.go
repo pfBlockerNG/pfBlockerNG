@@ -112,6 +112,7 @@ func TestDenyAllowAnchorVariants(t *testing.T) {
 		{rule: "|example.org|$denyallow=skip.example.org", passChild: true},
 		{rule: "|example.org^|$denyallow=skip.example.org", passChild: true},
 		{rule: "example.org^|$denyallow=skip.example.org"},
+		{rule: ".example.org^|$denyallow=skip.example.org", passApex: true},
 		{rule: "example.org^$denyallow=skip.example.org"},
 		{rule: ".example.org^$denyallow=skip.example.org", permit: true, passChild: true},
 		{rule: ".example.org^$denyallow=unrelated.net", permit: true, passChild: true},

@@ -133,11 +133,11 @@ func dnsblOptName(opt string) string {
 func dnsblClassifyOptions(optsStr string) (dnsOpts, denyAllow []string, important, badfilter, ok bool) {
 	var kept []string
 	for _, raw := range strings.Split(optsStr, ",") {
-		raw = strings.TrimFunc(raw, pysem.IsSpace)
-		if raw == "" {
+		opt := strings.TrimFunc(raw, pysem.IsSpace)
+		if opt == "" {
 			continue
 		}
-		name := dnsblOptName(raw)
+		name := dnsblOptName(opt)
 		if name == "important" {
 			important = true
 			kept = append(kept, name)
@@ -323,7 +323,7 @@ func parseAbp(line, provenance, feed, group, log string, tally rejectTally) *rul
 	shortAnchor := isShortDenyAllowRule(s)
 	exactAllow := isAllow && !strings.HasPrefix(s, "@@||")
 	isExact := exactAllow || shortAnchor && strings.HasPrefix(s, "|")
-	isSubdomains := dnsblSubdomainMaskRE.MatchString(s)
+	isSubdomains := dnsblSubdomainMaskRE.MatchString(s) || shortAnchor && strings.HasPrefix(s, ".")
 	isBlock := strings.HasPrefix(s, "||") || isSubdomains || shortAnchor
 	if isAllow || isBlock {
 		rest := s[2:]
