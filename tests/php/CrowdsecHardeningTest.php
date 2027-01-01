@@ -16,8 +16,8 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_crowdsec_validate')]
 final class CrowdsecHardeningTest extends TestCase
 {
-	/** @return iterable<string, array{string}> URLs go/pfb_core/crowdsec's config check refuses */
-	public static function daemonRefuses(): iterable
+	/** @return iterable<string, array{string}> URLs refused by Settings */
+	public static function settingsRefuses(): iterable
 	{
 		yield 'bad escape'            => ['http://lapi.example/%zz'];
 		yield 'lone percent'          => ['http://lapi.example/%'];
@@ -33,18 +33,19 @@ final class CrowdsecHardeningTest extends TestCase
 		yield 'port past the last'    => ['http://10.0.0.1:65536/'];
 		yield 'port of a long number' => ['http://[fd00::1]:99999999999999999999/'];
 		yield 'no-break space'        => ["http://lapi.example\u{00A0}:8080/"];
+		yield 'Unicode control inside the host' => ["http://lapi.exa\u{0085}mple/"];
+		yield 'ASCII control inside the host' => ["http://lapi.exa\tmple/"];
 		yield 'IPv4 in brackets'      => ['http://[1.2.3.4]:8080/'];
 		yield 'name in brackets'      => ['http://[lapi]/'];
 		yield 'bracket inside'        => ['http://lapi[.example/'];
 	}
 
-	#[DataProvider('daemonRefuses')]
-	public function testAUrlTheBouncerRefusesIsRefusedOnSave(string $url): void
+	#[DataProvider('settingsRefuses')]
+	public function testSettingsRefusesAnInvalidUrlInEitherField(string $url): void
 	{
-		$out = pfb_crowdsec_validate(['enable' => 'on', 'lapi_url' => $url, 'api_key' => 'KEY-1', 'log_level' => 'info',
+		$out = pfb_crowdsec_validate(['lapi_url' => $url, 'appsec_url' => $url, 'log_level' => 'info',
 			'rules_all_interfaces' => 'on'], '', ['wan']);
-		$this->assertCount(1, $out['errors'], $url);
-		$this->assertStringContainsString('LAPI URL', $out['errors'][0]);
+		$this->assertSame([pfb_text('crowdsec.lapi_url.error'), pfb_text('crowdsec.appsec_url.error')], $out['errors']);
 	}
 
 	public function testAValidEscapeAndAnIpv6ZoneArePlainUrls(): void

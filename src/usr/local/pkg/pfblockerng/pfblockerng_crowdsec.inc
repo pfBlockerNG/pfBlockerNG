@@ -135,10 +135,18 @@ function pfb_crowdsec_url_valid(string $url): bool {
 	    || !preg_match('~^(?:\[([0-9A-Fa-f:.]+)(?:%25[^%\]/]+)?\]|([^\[\]:%@]+))(?::([0-9]*))?$~D', $m[1], $a)) {
 		return FALSE;
 	}
-	if (preg_match('/\p{Z}/u', $m[1]) || (($a[3] ?? '') !== '' && ((int)$a[3] < 1 || (int)$a[3] > 65535))) {
+	if (preg_match('/[\p{Z}\p{Cc}]/u', $m[1]) || (($a[3] ?? '') !== '' && ((int)$a[3] < 1 || (int)$a[3] > 65535))) {
 		return FALSE;
 	}
 	return ($a[2] ?? '') !== '' || filter_var($a[1], FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== FALSE;
+}
+
+/** Prepare a posted URL without letting the text sanitizer silently remove a control character from its authority. */
+function pfb_crowdsec_posted_url(mixed $value): ?string {
+	if (!is_string($value) || preg_match('~^[\p{Z}\p{C}]*https?://[^/]*\p{Cc}~iu', trim($value, " \t\r\n"))) {
+		return NULL;
+	}
+	return pfb_sanitize_text($value);
 }
 
 /**
@@ -162,7 +170,7 @@ function pfb_crowdsec_validate(array $post, string $storedKey, array $interfaces
 	$values = ['enable' => $toggle('enable')];
 	$enabled = $values['enable'] === 'on';
 
-	$url = is_string($post['lapi_url'] ?? '') ? pfb_sanitize_text($post['lapi_url'] ?? '') : NULL;
+	$url = pfb_crowdsec_posted_url($post['lapi_url'] ?? '');
 	if ($url === NULL || ($url !== '' && !pfb_crowdsec_url_valid($url))) {
 		$errors[] = pfb_text('crowdsec.lapi_url.error');
 	} elseif ($url === '' && $enabled) {
@@ -207,7 +215,7 @@ function pfb_crowdsec_validate(array $post, string $storedKey, array $interfaces
 	$values['rule_v4'] = $toggle('rule_v4');
 	$values['rule_v6'] = $toggle('rule_v6');
 
-	$appsecUrl = is_string($post['appsec_url'] ?? '') ? pfb_sanitize_text($post['appsec_url'] ?? '') : NULL;
+	$appsecUrl = pfb_crowdsec_posted_url($post['appsec_url'] ?? '');
 	if ($appsecUrl === NULL || ($appsecUrl !== '' && !pfb_crowdsec_url_valid($appsecUrl))) {
 		$errors[] = pfb_text('crowdsec.appsec_url.error');
 		$appsecUrl = '';

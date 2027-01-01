@@ -222,14 +222,13 @@ final class CrowdsecSettingsTest extends TestCase
 	}
 
 	/**
-	 * The URL is sanitized once, at ingestion (issue #1723): a control character or outer whitespace pasted into it is dropped before
-	 * validation, as on every other pfBlockerNG page. The key and the tag are not, but at their ends: see the tests below.
+	 * Ingestion strips paste noise from the path and the ends of the URL (#1723). A control inside the authority is refused (#6839).
 	 */
-	public function testControlCharactersInTheUrlArePasteNoiseDroppedAtIngestion(): void
+	public function testPasteNoiseInTheUrlPathAndAtTheEndsIsDroppedAtIngestion(): void
 	{
-		$out = self::validate(self::post(['lapi_url' => " https://lapi.exa\tmple.net/\r\n"]));
+		$out = self::validate(self::post(['lapi_url' => " https://lapi.example.net/\tapi\r\n"]));
 		$this->assertSame([], $out['errors']);
-		$this->assertSame('https://lapi.example.net/', $out['values']['lapi_url']);
+		$this->assertSame('https://lapi.example.net/api', $out['values']['lapi_url']);
 	}
 
 	/** @return iterable<string, array{string}> */
