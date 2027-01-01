@@ -124,6 +124,7 @@ type ipHoles struct {
 	logf       func(string, ...any)
 	after      func(time.Duration) <-chan time.Time
 	answerWait time.Duration
+	live       atomic.Pointer[map[netip.Addr]int64] // when the last unlock of an address ends: what each request of HAProxy from a listed client asks
 
 	mu   sync.Mutex // the pending file, seq, next and unpunched
 	seq  int        // the Sets kept so far: a try drops the pending file only when no Set came after it read it
@@ -145,8 +146,46 @@ type ipRound struct {
 }
 
 func newIPHoles(store *resources.Store, pending string, logf func(string, ...any)) *ipHoles {
-	return &ipHoles{store: store, pending: pending, job: ipHoleJob, logf: logf, after: clockAfter, answerWait: ipUnlockAnswerWait,
+	h := &ipHoles{store: store, pending: pending, job: ipHoleJob, logf: logf, after: clockAfter, answerWait: ipUnlockAnswerWait,
 		next: &ipRound{done: make(chan struct{})}, wakeC: make(chan struct{}, 1)}
+	held, err := update.IPHoles(store)
+	if err != nil {
+		logf("the temporary IP unlocks cannot be read: HAProxy is told of none: %v", err)
+	}
+	live := lastEnds(held)
+	h.live.Store(&live)
+	return h
+}
+
+// hold stores held as the unlocks Core holds. When it cannot, HAProxy is told of what ended all the same, and of nothing that is new: a Lock has put its
+// address back by now, and no table is open for a new unlock.
+func (h *ipHoles) hold(held []update.IPHole) error {
+	err := update.SetIPHoles(h.store, held)
+	live := lastEnds(held)
+	if err != nil {
+		before := *h.live.Load()
+		for a, end := range live {
+			live[a] = min(end, before[a])
+		}
+	}
+	h.live.Store(&live)
+	return err
+}
+
+// unlocked is whether an unlock that has not ended has ip. It reads no file.
+func (h *ipHoles) unlocked(ip netip.Addr) bool {
+	return (*h.live.Load())[ip.Unmap()] > clockNow().Unix()
+}
+
+// lastEnds is when the last unlock of each address in held ends, in Unix seconds.
+func lastEnds(held []update.IPHole) map[netip.Addr]int64 {
+	ends := map[netip.Addr]int64{}
+	for _, o := range held {
+		if a, err := netip.ParseAddr(o.Address); err == nil {
+			ends[a] = max(ends[a], o.Expires)
+		}
+	}
+	return ends
 }
 
 // start runs the worker until ctx ends or close, and has it carry out a Set a stopped Core kept, and check the unlocks after an
@@ -418,7 +457,7 @@ func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest, built bool) er
 		}
 		drop := func(o update.IPHole) error {
 			held = slices.DeleteFunc(held, func(x update.IPHole) bool { return x == o })
-			return update.SetIPHoles(h.store, held)
+			return h.hold(held)
 		}
 		const kept = "Core keeps the unlock until it ends or is locked"
 		// what an unlock that ends in this loop put back, no later one of its address puts back again (issue #5812). One that failed
@@ -471,7 +510,7 @@ func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest, built bool) er
 			}
 		}
 		if !slices.Equal(next, held) {
-			if err := update.SetIPHoles(h.store, next); err != nil {
+			if err := h.hold(next); err != nil {
 				return err
 			}
 			held = next
@@ -592,7 +631,7 @@ func (h *ipHoles) undo(a tempAction) error {
 			failed = err
 		}
 	}
-	return errors.Join(failed, update.SetIPHoles(h.store, held))
+	return errors.Join(failed, h.hold(held))
 }
 
 // restore has the Outpost put o's address back into each table o lifts and none of others does (update.HoleTables). One table

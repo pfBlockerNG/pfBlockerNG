@@ -17,7 +17,9 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/unixsock"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/contain"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
 )
 
 // ipMatch is the attribution metadata stored per prefix in pfb-core's SPOA radix tree.
@@ -30,6 +32,7 @@ type ipMatch struct {
 type spoaSnapshot struct {
 	global     *spoa.RadixTree[ipMatch]
 	byAlias    map[string]*spoa.RadixTree[ipMatch]
+	kept       map[string]*spoa.RadixTree[ipMatch] // as byAlias, of the lists alone that no temporary unlock lifts
 	generation uint64
 	loadedAt   time.Time
 	aliases    []string
@@ -47,6 +50,8 @@ type spoaEngine struct {
 	dbDir    string
 	store    *settings.Store                                                                                 // nil: the lists stay off
 	crowdSec func(ctx context.Context, ip netip.Addr, msg spoa.Message, listsBan bool) ([]spoa.Action, bool) // nil: no CrowdSec
+	sets     *resources.Store                                                                                // the sets of the last Update; nil: no unlock lifts a list
+	holes    *ipHoles                                                                                        // the temporary IP unlocks; nil: there are none
 	logf     func(string, ...any)
 
 	reloadMu sync.Mutex
@@ -182,12 +187,26 @@ func (e *spoaEngine) build(lists bool, aliases map[string]bool, filter string) *
 		}
 	}
 	globalBuilder := spoa.NewRadixBuilder[ipMatch]()
-	aliasBuilders := map[string]*spoa.RadixBuilder[ipMatch]{}
+	aliasBuilders, keptBuilders := map[string]*spoa.RadixBuilder[ipMatch]{}, map[string]*spoa.RadixBuilder[ipMatch]{}
+	lifted := map[string]bool{} // the aliases with a list that an unlock lifts
 
 	if lists && e.dbDir != "" { // without the lists the tree stays empty
+		kept := func(string) bool { return true } // whether no unlock lifts the list of this file
+		if e.sets != nil {
+			if names, err := update.KeptLists(e.sets); err != nil {
+				e.logf("spoa: no temporary unlock lifts a block in HAProxy, as the sets cannot be read: %v", err)
+			} else {
+				kept = func(name string) bool { return names[name] }
+			}
+		}
 		dir := filepath.Join(e.dbDir, "deny")
 		entries, err := os.ReadDir(dir) // sorted by name
 		unread(dir, err)
+		for _, de := range entries {
+			if stem, isList := strings.CutSuffix(de.Name(), ".txt"); isList && !kept(de.Name()) {
+				lifted[listMatch(stem).Alias] = true
+			}
+		}
 		for _, de := range entries {
 			stem, isList := strings.CutSuffix(de.Name(), ".txt")
 			if de.IsDir() || !isList {
@@ -198,36 +217,50 @@ func (e *spoaEngine) build(lists bool, aliases map[string]bool, filter string) *
 			if len(aliases) > 0 && !aliases[match.Alias] && !aliases[match.Feed] && !aliases[list] {
 				continue
 			}
-			ab := aliasBuilders[match.Alias]
-			if ab == nil {
-				ab = spoa.NewRadixBuilder[ipMatch]()
-				aliasBuilders[match.Alias] = ab
+			builders := []*spoa.RadixBuilder[ipMatch]{globalBuilder, builderOf(aliasBuilders, match.Alias)}
+			if lifted[match.Alias] && kept(de.Name()) {
+				builders = append(builders, builderOf(keptBuilders, match.Alias))
 			}
 			path := filepath.Join(dir, de.Name())
-			unread(path, loadPrefixFile(path, match, globalBuilder, ab))
+			unread(path, loadPrefixFile(path, match, builders...))
 		}
 	}
 
 	globalTree := globalBuilder.Build()
-	byAlias := make(map[string]*spoa.RadixTree[ipMatch], len(aliasBuilders))
-	aliasNames := make([]string, 0, len(aliasBuilders))
-	for alias, ab := range aliasBuilders {
-		byAlias[alias] = ab.Build()
-		aliasNames = append(aliasNames, alias)
+	built := func(builders map[string]*spoa.RadixBuilder[ipMatch]) map[string]*spoa.RadixTree[ipMatch] {
+		trees := make(map[string]*spoa.RadixTree[ipMatch], len(builders))
+		for alias, b := range builders {
+			trees[alias] = b.Build()
+		}
+		return trees
 	}
-	slices.Sort(aliasNames)
+	byAlias, keptTrees := built(aliasBuilders), built(keptBuilders)
+	for alias, tree := range byAlias {
+		if !lifted[alias] { // a continent, say: its tree is large, so it is not built twice
+			keptTrees[alias] = tree
+		}
+	}
 	v4, v6 := globalTree.Counts()
 	return &spoaSnapshot{
 		global:    globalTree,
 		byAlias:   byAlias,
+		kept:      keptTrees,
 		loadedAt:  time.Now().UTC(),
-		aliases:   aliasNames,
+		aliases:   slices.Sorted(maps.Keys(aliasBuilders)),
 		entriesV4: v4,
 		entriesV6: v6,
 		lists:     lists,
 		complete:  complete,
 		filter:    filter,
 	}
+}
+
+// builderOf is the builder of alias, which it makes at the alias's first list.
+func builderOf(builders map[string]*spoa.RadixBuilder[ipMatch], alias string) *spoa.RadixBuilder[ipMatch] {
+	if builders[alias] == nil {
+		builders[alias] = spoa.NewRadixBuilder[ipMatch]()
+	}
+	return builders[alias]
 }
 
 func loadPrefixFile(path string, match ipMatch, builders ...*spoa.RadixBuilder[ipMatch]) error {
@@ -314,7 +347,8 @@ func (e *spoaEngine) Handle(ctx context.Context, msgs []spoa.Message) ([]spoa.Ac
 	return append(actions, spoa.SetTxnVar("remediation", spoa.StringValue(remediation))), blocked, nil
 }
 
-// lookup answers from the lists' tree (the alias's alone when the request names one).
+// lookup answers from the lists' tree (the alias's alone when the request names one). A temporary unlock lifts the block of every list but the kept ones, as
+// it does in the firewall (#6786).
 func (e *spoaEngine) lookup(snap *spoaSnapshot, ip netip.Addr, aliasOverride string) ([]spoa.Action, bool) {
 	if !ip.IsValid() {
 		return []spoa.Action{spoa.SetTxnVar("blocked", spoa.BoolValue(false))}, false
@@ -324,7 +358,11 @@ func (e *spoaEngine) lookup(snap *spoaSnapshot, ip netip.Addr, aliasOverride str
 	if aliasOverride != "" {
 		tree = snap.byAlias[aliasOverride]
 	}
-	if m, ok := tree.Lookup(ip); ok {
+	m, ok := tree.Lookup(ip)
+	if ok && e.holes != nil && e.holes.unlocked(ip) {
+		m, ok = snap.keptMatch(ip, aliasOverride)
+	}
+	if ok {
 		e.recordHit(m.Alias, m.Feed)
 		return []spoa.Action{
 			spoa.SetTxnVar("blocked", spoa.BoolValue(true)),
@@ -334,6 +372,19 @@ func (e *spoaEngine) lookup(snap *spoaSnapshot, ip netip.Addr, aliasOverride str
 		}, true
 	}
 	return []spoa.Action{spoa.SetTxnVar("blocked", spoa.BoolValue(false))}, false
+}
+
+// keptMatch is the match of ip in the lists that no unlock lifts, of alias or, for "", of the first alias that has one.
+func (s *spoaSnapshot) keptMatch(ip netip.Addr, alias string) (ipMatch, bool) {
+	if alias != "" {
+		return s.kept[alias].Lookup(ip)
+	}
+	for _, alias := range s.aliases {
+		if m, ok := s.kept[alias].Lookup(ip); ok {
+			return m, true
+		}
+	}
+	return ipMatch{}, false
 }
 
 func (e *spoaEngine) recordHit(alias, feed string) {

@@ -679,6 +679,22 @@ func (s *Store) Entries(prefix string) (map[string]int, error) {
 	return entries, nil
 }
 
+// Metadata is the current metadata of each id under prefix, the ids marked removed left out, from the index alone. It is a reader, as Entries; without an
+// index it fails.
+func (s *Store) Metadata(prefix string) (map[string]json.RawMessage, error) {
+	idx, err := s.load()
+	if err != nil {
+		return nil, err
+	}
+	metadata := map[string]json.RawMessage{}
+	for id, e := range idx.Resources {
+		if e != nil && !e.Removed && strings.HasPrefix(id, prefix) {
+			metadata[id] = e.Current.Metadata
+		}
+	}
+	return metadata, nil
+}
+
 func (s *Store) writerEntry(id string) (*entry, *index, error) {
 	if !ValidID(id) {
 		return nil, nil, fmt.Errorf("%w: %q", ErrInvalidID, id)

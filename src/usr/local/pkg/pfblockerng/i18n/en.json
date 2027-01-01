@@ -2125,6 +2125,7 @@
 	"ip.spoa_aliases.error": "HAProxy SPOA Aliases must be empty or a comma-separated list of alias names (A-Z, a-z, 0-9, _, -).",
 	"ip.spoa_aliases.help": "Names of Deny IP aliases or feeds to check, separated by commas, for example `pfB_PRI1_v4,pfB_PRI1_v6`. Permit, Match and Native lists are never checked. Default: blank, all active Deny lists.",
 	"ip.spoa_aliases.help.argument": "HAProxy can also pass an `alias` argument per message, to check one alias for one frontend.",
+	"ip.spoa_aliases.help.limits": "Deny groups that are limited to some ports or to one direction block here completely.",
 	"ip.spoa_aliases.label": "SPOA Aliases (optional)",
 	"ip.spoa_aliases.placeholder": "Leave blank for all active Deny aliases",
 	"ip.spoa_listen.error": "HAProxy SPOA Listen Address must be 127.0.0.1:<port> or [::1]:<port>.",
