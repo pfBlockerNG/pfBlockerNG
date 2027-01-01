@@ -76,8 +76,8 @@ type Set struct {
 	Top1mEnabled   bool     // dnsbl/top1m is published exactly while it is on, and then Top1m must not be nil
 	Top1m          []string // filtered and sorted in place
 	Unlock         []Unlock
-	TLDWildcard    bool // dns.tldWildcard: TLDExclusions is published only while it is on
-	TLDExclusions  []string
+	TLDWildcard    bool         // dns.tldWildcard, for the Group Policies that leave it to Baseline
+	TLDExclusions  []string     // whatever TLDWildcard says: they narrow Adblock rules too (issue #6742)
 	Feeds          []Feed       // two feeds of one name share one body holding the rows of both
 	SafeSearch     []SafeSearch // a host listed twice keeps its last row
 	PSL            []byte       // the PSL text with its four section markers
@@ -409,14 +409,10 @@ func manifestRows(set Set, feeds []Feed, byName map[string]*body, bodies []*body
 		BuiltinLogFlag string `json:"builtinLogFlag"`
 		Top1mEnabled   bool   `json:"top1mEnabled"`
 	}{"config", set.BuiltinLogFlag, set.Top1mEnabled})
-	exclusions := set.TLDExclusions
-	if !set.TLDWildcard {
-		exclusions = nil
-	}
 	for _, u := range set.Unlock {
 		rows = append(rows, u.row())
 	}
-	for _, v := range exclusions {
+	for _, v := range set.TLDExclusions {
 		add(domainRow{"tld_exclusion", v})
 	}
 	for i, f := range feeds {

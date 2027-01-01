@@ -17,10 +17,7 @@ immediately-PRECEDING sibling) and the textarea itself is set ``display: none`` 
 asserted per field, never one alone (a half-mounted editor sitting next to a still-visible
 textarea is exactly the kind of defect a source-only pin would miss).
 
-Some of the fields are gated behind a checkbox that ``.hide()``/``.show()``s their whole
-section (``tld_wildcard`` -- default OFF on a fresh box), on
-top of the ``COLLAPSIBLE|SEC_CLOSED`` panel-body collapse every field's section also
-carries; ``_gate`` and ``_expand`` drive those two independent layers.
+``_expand`` opens the ``COLLAPSIBLE|SEC_CLOSED`` panel body that a field's section may have.
 """
 
 from __future__ import annotations
@@ -51,15 +48,6 @@ GENERAL_PAGE = "/pfblockerng/pfblockerng_general.php"
 # RFC 5737 TEST-NET-1 -- inert, never routed; plain "one per line" content, no regex/lint
 # concerns (these are the plain-list mode, not the DNSBL regex editor).
 THREE_IPS = "192.0.2.1\n192.0.2.2\n192.0.2.3"
-
-
-def _gate(page: Page, checkbox_id: str) -> None:
-    """Check a section-gating checkbox (default OFF) so its ``.hide()``d section shows."""
-    box = page.locator(f"#{checkbox_id}")
-    expect(box).to_be_attached(timeout=JS_TIMEOUT_MS)
-    if not box.is_checked():
-        box.evaluate("el => el.click()")
-    expect(box).to_be_checked(timeout=JS_TIMEOUT_MS)
 
 
 def _expand(page: Page, section_id: str) -> None:
@@ -103,7 +91,6 @@ def _prep_noop(_page: Page) -> None:
 
 
 def _prep_tld_exclusion(page: Page) -> None:
-    _gate(page, "tld_wildcard")
     _expand(page, "TLD_Exclusion")
 
 

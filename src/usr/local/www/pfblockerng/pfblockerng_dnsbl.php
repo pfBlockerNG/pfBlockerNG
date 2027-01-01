@@ -2484,8 +2484,7 @@ $section->addInput(new Form_Checkbox(
 		. $dnsbl_text
 );
 
-$tld_wildcard_text = pfb_text_html('dnsbl.wildcard.help') . ' '
-		. pfb_text_html('dnsbl.list_section.help', ['section' => pfb_text('dnsbl.tld_exclusions.label')])
+$tld_wildcard_text = pfb_text_html('dnsbl.wildcard.help')
 		. '<div id="dnsbl_tld_info" class="infoblock">'
 		. pfb_text_html('dnsbl.wildcard.help.public_suffix', [], [
 			'link' => '<a href="https://publicsuffix.org/" target="_blank" rel="noopener noreferrer">' . pfb_text_html('dnsbl.wildcard.help.public_suffix.link') . '</a>'
@@ -3109,8 +3108,10 @@ $section->addInput(new Form_Select(
 $form->add($section);
 
 $section = new Form_Section(pfb_text('dnsbl.tld_exclusions.label'), 'TLD_Exclusion', COLLAPSIBLE|SEC_CLOSED);
-$tld_exclusion_text = pfb_text_html('dnsbl.tld_exclusions.help')
+$tld_exclusion_text = pfb_text_html('dnsbl.tld_exclusions.help') . ' '
+		. pfb_text_html('dnsbl.tld_exclusions.help.adblock')
 		. '<div class="infoblock">'
+		. pfb_text_html('dnsbl.tld_exclusions.help.adblock.own_domain') . '<br />'
 		. pfb_text_html('dnsbl.tld_exclusions.help.one_per_line') . '<br />'
 		. pfb_text_html('dnsbl.tld_exclusions.help.no_regex') . '<br />'
 		. pfb_text_html('dnsbl.tld_exclusions.help.comments') . '<br />'
@@ -3327,13 +3328,7 @@ function pfb_fill_interfaces(selectName, fillSet) {
 }
 
 function enable_tld() {
-	if ($('#tld_wildcard').prop('checked')) {
-		$('#TLD_Exclusion').show();
-		disableInput('pfb_psl_include_private', false);
-	} else {
-		$('#TLD_Exclusion').hide();
-		disableInput('pfb_psl_include_private', true);
-	}
+	disableInput('pfb_psl_include_private', !$('#tld_wildcard').prop('checked'));
 }
 
 function enable_tld_allow() {

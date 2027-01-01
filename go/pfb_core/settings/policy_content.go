@@ -16,8 +16,8 @@ const (
 
 // policyContentFields is what one Group Policy decides (issue #1621), named as Baseline's own settings in dns and policy/dnsbl where
 // they say the same. A feature that a policy can switch falls through to the next one, or is on for what the policy decides, or is off there
-// and in every policy after it, Baseline included, but tldWildcard, which
-// is off for the policy's own groups alone; its list says something only while it is on.
+// and in every policy after it, Baseline included, but tldWildcard, which is off for the policy's own groups alone. A list says something
+// only while its feature is on, except tldExclusions, which also applies while tldWildcard is off.
 func policyContentFields() []Field {
 	return slices.Concat([]Field{
 		stringList("dnsblGroups", "group", clientName), // of feeds/dnsbl, or the title of a Blacklist category provider

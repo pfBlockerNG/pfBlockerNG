@@ -519,8 +519,8 @@ func TestTop1mFollowsItsSwitch(t *testing.T) {
 	}
 }
 
-// The TLD Exclusion List is published only while dns.tldWildcard is on.
-func TestTheTLDExclusionsFollowTheWildcardSwitch(t *testing.T) {
+// The TLD Exclusion List is published whatever dns.tldWildcard says: it narrows Adblock rules too (issue #6742).
+func TestTheTLDExclusionsDoNotDependOnTheWildcardSwitch(t *testing.T) {
 	for _, on := range []bool{false, true} {
 		store := resources.Open(t.TempDir())
 		if _, err := dnsbl.Publish(store, dnsbl.Set{TLDWildcard: on, TLDExclusions: []string{"ok.zip"}}); err != nil {
@@ -532,11 +532,7 @@ func TestTheTLDExclusionsFollowTheWildcardSwitch(t *testing.T) {
 				tld = append(tld, line)
 			}
 		}
-		want := []string(nil)
-		if on {
-			want = []string{`{"kind":"tld_exclusion","domain":"ok.zip"}`}
-		}
-		if !slices.Equal(tld, want) {
+		if want := []string{`{"kind":"tld_exclusion","domain":"ok.zip"}`}; !slices.Equal(tld, want) {
 			t.Errorf("tldWildcard %v: TLD rows = %q, want %q", on, tld, want)
 		}
 	}

@@ -68,7 +68,6 @@ final class GateDisableUiTest extends TestCase
 	{
 		$dnsbl = self::dnsbl();
 		foreach ([
-			'TLD_Exclusion',
 			'tld_allow_pickers',
 			'advinboundsettings',
 			'advoutboundsettings',

@@ -254,7 +254,7 @@ final class AlertsActionIconOperandsTest extends TestCase
 		$this->assertSame([['dnsbl_add', self::NAME]], self::iconOperands($html, 'DNSBLWT'), $html);
 	}
 
-	/** Issue #6619: only Wildcard Blocking reads the TLD Exclusion List, and a reply says nothing of it: neither its name nor its client is looked for there. */
+	/** Issue #6619: a reply does not say whether something that reads the TLD Exclusion List was involved: neither its name nor its client is looked for there. */
 	public function testADnsReplyRowHasNoTrashOfATldExclusion(): void
 	{
 		$GLOBALS['clists']['tld_wildcard_exclusion']['data'] = [self::NAME => self::NAME . "\r\n", '10.0.0.9' => "10.0.0.9\r\n"];

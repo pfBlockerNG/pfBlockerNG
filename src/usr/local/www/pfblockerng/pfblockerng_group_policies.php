@@ -283,7 +283,8 @@ $section->addInput(new Form_StaticText(pfb_text('policy.settings.label'), pfb_te
 $section->addInput($feature('tldWildcard'))
 	->setHelp(pfb_text_html('policy.tld_wildcard.help')
 		. '<div class="infoblock">' . pfb_text_html('policy.tld_wildcard.help.detail') . '</div>');
-$section->addInput($lines('tldExclusions'))->setHelp(pfb_text_html('policy.tld_exclusions.help', ['setting' => $label('tldWildcard')]));
+$section->addInput($lines('tldExclusions'))->setHelp(pfb_text_html('policy.tld_exclusions.help', ['setting' => $label('tldWildcard')])
+	. '<div class="infoblock">' . pfb_text_html('dnsbl.tld_exclusions.help.adblock.own_domain') . '</div>');
 $section->addInput($feature('tldAllow'))
 	->setHelp(pfb_text_html('policy.tld_allow.help')
 		. '<div class="infoblock">' . pfb_text_html('policy.tld_allow.help.psl') . '</div>');
@@ -372,16 +373,16 @@ events.push(function() {
 
 	// issue #6703: a setting is there only while its feature uses it; a hidden one keeps its value
 	const uses = {
-		tldWildcard: ['on', 'tldExclusions'],
-		tldAllow: ['on', 'tldAllowList'],
-		top1m: ['on', 'top1mCount', 'top1mInclusions'],
-		idnMode: ['confusable', 'idnBlockMalicious', 'idnEscalateSuspicious'],
-		safeSearchDoh: ['on', 'safeSearchDohList[]']
+		tldWildcard: [['on', 'off'], 'tldExclusions'],	// issue #6742: the list narrows Adblock rules too
+		tldAllow: [['on'], 'tldAllowList'],
+		top1m: [['on'], 'top1mCount', 'top1mInclusions'],
+		idnMode: [['confusable'], 'idnBlockMalicious', 'idnEscalateSuspicious'],
+		safeSearchDoh: [['on'], 'safeSearchDohList[]']
 	};
 	const showUsed = function() {
-		for (const [feature, [value, ...settings]] of Object.entries(uses)) {
+		for (const [feature, [values, ...settings]] of Object.entries(uses)) {
 			for (const name of settings) {
-				decides.find(`[name="${name}"]`).closest('.form-group').toggleClass('hidden', $('#' + feature).val() !== value);
+				decides.find(`[name="${name}"]`).closest('.form-group').toggleClass('hidden', !values.includes($('#' + feature).val()));
 			}
 		}
 	};

@@ -1999,7 +1999,7 @@ function dnsbl_log_details($fields) {
 		$qdomain = $fields[7];
 	}
 
-	// Determine if blocked Domain is a TLD Exclusion, which only Wildcard Blocking reads (issue #6162)
+	// Determine if blocked Domain is a TLD Exclusion, which only Wildcard Blocking and Adblock rules read (issues #6162, #6742)
 	if ($isTLD && !pfb_row_blocked_below($fields) && isset($clists['tld_wildcard_exclusion']['data'][$fields[7]])) {
 		$wt_line = rtrim($clists['tld_wildcard_exclusion']['data'][$fields[7]], "\x00..\x1F");
 		$isExclusion = TRUE;
@@ -2619,7 +2619,7 @@ function convert_dns_reply_log($mode, $fields) {
 		// is gone or has Bypass All, so that the row keeps Baseline's trash
 		$policy = $fields[13] ?? '';
 		$dns_fields = array ('2' => $fields[6], '5' => '', '6' => 'Unknown', '7' => '', '8' => '', '14' => isset(pfb_policy_group_takers()[$policy]) ? $policy : '');
-		list($supp_dom) = dnsbl_whitelist_type($dns_fields, $clists, FALSE, FALSE);	// no TLD Exclusion: only Wildcard Blocking reads that list (issue #6619)
+		list($supp_dom) = dnsbl_whitelist_type($dns_fields, $clists, FALSE, FALSE);	// no TLD Exclusion: the row does not say whether something that reads that list was involved (issue #6619)
 
 		// Threat Lookup Icon
 		$icons = '<a class="fa-solid fa-info icon-pointer" title="' . pfb_text_html('reports.icon.lookup') . '" target="_blank" rel="noopener noreferrer" ' .
