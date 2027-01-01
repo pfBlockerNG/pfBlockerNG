@@ -159,10 +159,10 @@ final class InterfaceTextsTest extends TestCase
 
 		$include = pfb_test_page_statement('src/usr/local/www/wizards/pfblockerng_wizard.inc', "/^\\\$pkg\\['step'\\] = /m");
 		$steps = pfb_test_page_eval($include, ['pkg' => json_decode((string) json_encode($xml), TRUE)])['pkg']['step'];
-		$this->assertSame(['pfBlockerNG Setup', 'pfBlockerNG Components', 'IP Settings', 'DNSBL Settings', 'pfBlockerNG Finalize'], array_column($steps, 'title'));
+		$this->assertSame(['pfBlockerNG Setup', 'Networks', 'Feeds', 'pfBlockerNG Finalize'], array_column($steps, 'title'));
 		$labels = [];
-		foreach ($steps as $step) {
-			$this->assertNotSame('', $step['description']);
+		foreach ($steps as $number => $step) {
+			$this->assertSame(in_array($number, [1, 3], TRUE), $step['description'] === '', 'the networks page has none, and the last page gets its text later, from the answers');
 			foreach ($step['fields']['field'] as $field) {
 				if ($field['type'] === 'listtopic') {
 					$labels[] = $field['name'];
@@ -173,7 +173,7 @@ final class InterfaceTextsTest extends TestCase
 			}
 		}
 		$again = 'Do Not Show This Again';
-		$this->assertSame([$again, $again, 'Select Inbound Firewall Interface', 'Select Outbound Firewall Interface', $again, 'DNSBL Configuration', 'DNSBL Whitelist', $again, $again], $labels);
+		$this->assertSame([$again, 'Your Networks', $again, 'Spamhaus DROP', 'OISD', 'AdGuard DNS Filter', 'Allow Search and Email Links (HaGeZi Referral Allowlist)', $again], $labels);
 	}
 
 	public function testACallGivesEveryValueItsTextTakes(): void

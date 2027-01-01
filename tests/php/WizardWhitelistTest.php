@@ -12,28 +12,16 @@ final class WizardWhitelistTest extends TestCase
 {
 	private const WIZARD = 'src/usr/local/www/wizards/pfblockerng_wizard.inc';
 
-	#[TestWith(['on', ['ADs_Basic', 'User_DNSBL_Whitelist']])]
-	#[TestWith(['', ['ADs_Basic']])]
-	public function testTheDefaultWhitelistIsACustomSourceOfItsOwn(string $chosen, array $groups): void
+	#[TestWith([TRUE, ['Ads', 'User_DNSBL_Whitelist']])]
+	#[TestWith([FALSE, ['Ads']])]
+	public function testTheDefaultWhitelistIsACustomSourceOfItsOwn(bool $dns, array $groups): void
 	{
-		if (!function_exists('pfb_wizard_group')) {
-			eval(pfb_test_page_region(self::WIZARD, 'function pfb_wizard_group(', 'function step3_submitphpaction('));
-		}
-		$prior = array_intersect_key($GLOBALS, array_flip(['pfb', 'config']));
-		try {
-			$GLOBALS['config'] = ['pfblockerng_wizard' => ['step3' => ['suppression' => $chosen]]];
-			$GLOBALS['pfb']['feeds'] = dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/core/share/feeds.bundle';
-			$feed_info_raw = pfb_feeds_catalog();
-			$new_config = ['pfblockerngdnsblsettings' => ['config' => [['pfb_dnsbl' => 'on']]]];
-			eval(pfb_test_page_region(self::WIZARD, "\$new_config['pfblockerngdns']['config'][0]['pfb_dns']", '// foreign structure: bulk wizard init writes'));
-		} finally {
-			foreach ($prior as $name => $value) {
-				$GLOBALS[$name] = $value;
-			}
-		}
+		$new_config = ['pfblockerngdnsblsettings' => ['config' => [['pfb_dnsbl' => 'on']]], 'pfblockerngfeedsdnsbl' => ['config' => []],
+			'pfblockernggroupsdnsbl' => ['config' => [['aliasname' => 'Ads']]]];
+		eval(pfb_test_page_region(self::WIZARD, '// Default DNSBL Whitelist', '// foreign structure: bulk wizard init writes'));
 		$this->assertSame(['pfb_dnsbl' => 'on'], $new_config['pfblockerngdnsblsettings']['config'][0]);
 		$this->assertSame($groups, array_column($new_config['pfblockernggroupsdnsbl']['config'], 'aliasname'));
-		if ($chosen === '') {
+		if (!$dns) {
 			return;
 		}
 		$group = $new_config['pfblockernggroupsdnsbl']['config'][1];

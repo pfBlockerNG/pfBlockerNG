@@ -54,7 +54,7 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 		foreach (self::SWEPT as $key) {
 			$GLOBALS['pfb'][$key] = "{$this->dir}/{$key}";
 		}
-		$GLOBALS['config'] = [];
+		$GLOBALS['config'] = ['pfblockerng_wizard' => ['step2' => ['outbound_interface' => 'lan'], 'step3' => ['feeds' => '']]];	// no feed is chosen
 		$GLOBALS['input_errors'] = [];
 		$GLOBALS['pfb_test_file_notices'] = [];
 		$GLOBALS['pfb_test_write_config_hook'] = static function (string $description): void {
@@ -75,6 +75,7 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 		}
 		$this->savedGlobals = [];
 		unset($GLOBALS['pfb_test_core_call'], $GLOBALS['pfb_test_unbound_configure_hook']);
+		$_POST = [];
 		rmdir_recursive($this->dir);
 	}
 
@@ -83,11 +84,7 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 		// Given a Resolver on loopback and a package section
 		$GLOBALS['config']['unbound'] = ['active_interface' => 'lo0', 'custom_options' => base64_encode('do-ip6: no')];
 		config_set_path('installedpackages/pfblockerngdns/config/0/canary', 'x');
-		// the two default feed groups the reset adds
-		file_put_contents("{$this->dir}/feeds.bundle", pfb_test_feeds_bundle([
-			'ipv4'  => ['PRI1' => ['description' => ['i18n' => 'p'], 'feeds' => []]],
-			'dnsbl' => ['ADs_Basic' => ['description' => ['i18n' => 'a'], 'feeds' => []]],
-		], ['en' => ['p' => 'Primary', 'a' => 'Ads']]));
+		$_POST = ['pfb_wizard_warned' => '1'];
 
 		// When the wizard resets, up to the write of its default configuration
 		try {
@@ -103,26 +100,7 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 		$this->assertNull(config_get_path('installedpackages/pfblockerngdns/config/0/canary'), 'the old package section is gone');
 	}
 
-	/** A catalog without a group that the wizard adds is refused before the reset sweeps anything. */
-	#[DataProvider('missingGroups')]
-	public function testACatalogWithoutADefaultGroupRefusesTheReset(array $catalog): void
-	{
-		file_put_contents("{$this->dir}/feeds.bundle", pfb_test_feeds_bundle($catalog, ['en' => ['t' => 'T']]));
-		config_set_path('installedpackages/pfblockerngdns/config/0/canary', 'x');
-		step4_submitphpaction();
-		$this->assertStringContainsString('Feeds database missing', (string) $GLOBALS['input_errors'][0]);
-		$this->assertSame(3, $GLOBALS['stepid']);
-		$this->assertSame('x', config_get_path('installedpackages/pfblockerngdns/config/0/canary'));
-	}
-
-	/** @return array<string, array{0: array<string, mixed>}> */
-	public static function missingGroups(): array
-	{
-		$group = ['description' => ['i18n' => 't'], 'feeds' => []];
-		return ['no PRI1' => [['ipv4' => [], 'dnsbl' => ['ADs_Basic' => $group]]], 'no ADs_Basic' => [['ipv4' => ['PRI1' => $group], 'dnsbl' => []]]];
-	}
-
-	/** A Resolver in this request's copy and in config.xml and the two default feed groups. */
+	/** A Resolver in this request's copy and in config.xml. */
 	private function seedResolverOnDisk(): void
 	{
 		$GLOBALS['config']['unbound'] = ['active_interface' => 'lan'];
@@ -130,10 +108,6 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 			$GLOBALS['pfb'][$file] = "{$this->dir}/{$file}";
 		}
 		mkdir($GLOBALS['pfb']['dbdir']);
-		file_put_contents("{$this->dir}/feeds.bundle", pfb_test_feeds_bundle([
-			'ipv4'  => ['PRI1' => ['description' => ['i18n' => 'p'], 'feeds' => []]],
-			'dnsbl' => ['ADs_Basic' => ['description' => ['i18n' => 'a'], 'feeds' => []]],
-		], ['en' => ['p' => 'Primary', 'a' => 'Ads']]));
 		$this->configXmlOnDisk();
 	}
 
@@ -177,7 +151,6 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 	public function testAResetWhoseWriteIsRefusedStopsThere(mixed $answer): void
 	{
 		$this->seedResolverOnDisk();
-		config_set_path('pfblockerng_wizard/step2/inbound_interface', 'wan');
 		$this->configXmlOnDisk($answer, self::RESET_WRITE);
 		$before = $GLOBALS['config'];
 		$GLOBALS['pfb_test_core_call'] = static fn (string $method): array => $method === 'GetFeedCatalog' ? ['status' => 0, 'body' => NULL, 'error' => 'no service']
@@ -188,7 +161,7 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 
 		$this->assertCount(1, $GLOBALS['input_errors']);
 		$this->assertStringContainsString('the configuration could not be written, so pfBlockerNG was not reset', (string) $GLOBALS['input_errors'][0]);
-		$this->assertSame(3, $GLOBALS['stepid']);
+		$this->assertSame(2, $GLOBALS['stepid']);
 		$this->assertSame($before, $GLOBALS['config'], "the package's settings and the wizard's answers are still there");
 	}
 }

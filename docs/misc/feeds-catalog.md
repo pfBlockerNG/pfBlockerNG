@@ -150,7 +150,8 @@ fields go:
 
 ## Changing a set
 
-Field IDs are permanent: never reuse one for something else. So are the groups `PRI1` (IPv4) and `ADs_Basic` (DNSBL), which the setup wizard adds.
+Field IDs are permanent: never reuse one for something else. So are the IDs of the feeds that the setup wizard offers (`PFB_WIZARD_FEEDS` in
+`pfblockerng_wizard.inc`): without one of them in the catalog, the wizard refuses to add that feed.
 
 - **Rename:** give the new field the old ID, `"was": ["api_key"]`. Stored sets and feeds keep working by either name, without a
   configuration write: Core reads them so (`settings.Store.UseCatalog`), and the pages (`pfb_credential_sets()`).

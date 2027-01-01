@@ -194,21 +194,21 @@ final class GeneralPageDefectsTest extends TestCase
 		$this->assertSame($filtered, $scope['applies']);
 	}
 
-	/** @return array<string, array{string, array<string, string>, bool}> the step, what the form posts, and whether the wizard goes back */
+	/** @return array<string, array{string, array<string, string>, int}> the step, what the form posts, and the step that wizard.php adds one to */
 	public static function wizardPosts(): array
 	{
 		$cases = [];
-		foreach (['step2_submitphpaction' => 'IP Settings', 'step3_submitphpaction' => 'DNSBL Settings'] as $step => $name) {
-			$cases["{$name}: Back in English"] = [$step, ['back' => 'Back'], TRUE];
-			$cases["{$name}: Back in German"] = [$step, ['back' => 'Zurück'], TRUE];
+		foreach (['step2_submitphpaction' => ['Networks', -1], 'step3_submitphpaction' => ['Feeds', 0], 'step4_submitphpaction' => ['Finalize', 1]] as $step => [$name, $to]) {
+			$cases["{$name}: Back in English"] = [$step, ['back' => 'Back'], $to];
+			$cases["{$name}: Back in German"] = [$step, ['back' => 'Zurück'], $to];
 		}
-		$cases['DNSBL settings: Next'] = ['step3_submitphpaction', ['next' => 'Next'], FALSE];
+		$cases['Feeds: Next'] = ['step3_submitphpaction', ['next' => 'Next'], 7];
 		return $cases;
 	}
 
 	/** @param array<string, string> $post */
 	#[DataProvider('wizardPosts')]
-	public function testBackInTheWizardGoesBackWhateverItsLabel(string $step, array $post, bool $back): void
+	public function testBackInTheWizardGoesBackWhateverItsLabel(string $step, array $post, int $to): void
 	{
 		$GLOBALS['config'] = [];
 		$GLOBALS['stepid'] = 7;
@@ -218,9 +218,9 @@ final class GeneralPageDefectsTest extends TestCase
 
 		$step();
 
-		$this->assertSame($back ? 0 : 7, $GLOBALS['stepid'], 'wizard.php adds one to the step that the action leaves');
+		$this->assertSame($to, $GLOBALS['stepid'], 'wizard.php adds one to the step that the action leaves');
 		$this->assertSame([], $GLOBALS['input_errors']);
-		$this->assertNull(config_get_path('pfblockerng_wizard/step2'), 'a step that goes back saves nothing');
+		$this->assertNull(config_get_path('pfblockerng_wizard/step2'), 'a step that goes back saves no network');
 	}
 
 	// ----- issue #6398: the GeoIP continent tabs -----

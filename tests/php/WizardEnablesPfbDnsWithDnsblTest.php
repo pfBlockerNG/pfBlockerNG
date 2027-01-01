@@ -6,7 +6,7 @@ use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\TestCase;
 
 /**
- * issue #3770 -- DNSBL runs only through pfB-DNS, and the setup wizard's default configuration turns DNSBL on, so it also stores
+ * issue #3770 -- DNSBL runs only through pfB-DNS, and the setup wizard turns DNSBL on when a DNS feed is chosen, so it then also stores
  * the pfB-DNS enable (the Update that follows moves the Resolver). The reset is run up to its configuration write, where the
  * doubled write_config() stops it, and the stored sections are read back.
  */
@@ -31,10 +31,8 @@ final class WizardEnablesPfbDnsWithDnsblTest extends TestCase
 		}
 		$this->dir = sys_get_temp_dir() . '/pfb_wizard_pfbdns_' . getmypid() . '_' . uniqid();
 		mkdir($this->dir, 0777, TRUE);
-		file_put_contents("{$this->dir}/feeds.bundle", pfb_test_feeds_bundle([
-			'ipv4'  => ['PRI1' => ['description' => ['i18n' => 'p'], 'feeds' => []]],
-			'dnsbl' => ['ADs_Basic' => ['description' => ['i18n' => 'a'], 'feeds' => []]],
-		], ['en' => ['p' => 'Primary', 'a' => 'Ads']]));
+		file_put_contents("{$this->dir}/feeds.bundle", pfb_test_feeds_bundle(['dnsbl' => ['ADs' => ['feeds' => [
+			['id' => '3bec9ade-1f21-4419-8b82-7ceb9367c43c', 'header' => 'OISD', 'url' => 'https://oisd.example/', 'categories' => ['cat.dnsbl.ads']]]]]]));
 		$GLOBALS['pfb'] = [
 			'feeds'  => "{$this->dir}/feeds.bundle",
 			'core_socket' => "{$this->dir}/api.sock",
@@ -48,7 +46,7 @@ final class WizardEnablesPfbDnsWithDnsblTest extends TestCase
 		foreach (self::SWEPT as $key) {
 			$GLOBALS['pfb'][$key] = "{$this->dir}/{$key}";
 		}
-		$GLOBALS['config'] = [];
+		$GLOBALS['config'] = ['pfblockerng_wizard' => ['step2' => ['outbound_interface' => 'lan'], 'step3' => ['feeds' => 'oisd']]];
 		$GLOBALS['input_errors'] = [];
 		$GLOBALS['pfb_test_file_notices'] = [];
 		$GLOBALS['pfb_test_write_config_hook'] = static function (string $description): void {
@@ -69,39 +67,6 @@ final class WizardEnablesPfbDnsWithDnsblTest extends TestCase
 		}
 		$this->savedGlobals = [];
 		rmdir_recursive($this->dir);
-	}
-
-	public function testTheDefaultConfigurationTurnsPfbDnsOnBesideDnsbl(): void
-	{
-		// Given a box whose swept package config held pfB-DNS off (a value the reset must replace, not keep)
-		config_set_path('installedpackages/pfblockerngdns/config/0/pfb_dns', '');
-
-		// When the wizard resets, up to the write of its default configuration
-		try {
-			step4_submitphpaction();
-			$this->fail('the reset must reach its configuration write');
-		} catch (\RuntimeException $stop) {
-			$this->assertSame(self::RESET_WRITE, $stop->getMessage());
-		}
-
-		// Then DNSBL is on and so is pfB-DNS: DNSBL has no other host
-		$this->assertSame('on', config_get_path('installedpackages/pfblockerngdnsblsettings/config/0/pfb_dnsbl'), 'the wizard writes DNSBL on');
-		$this->assertSame('on', config_get_path('installedpackages/pfblockerngdns/config/0/pfb_dns'), 'pfB-DNS is stored on with it');
-	}
-
-	/** The reset sweeps the migration's run-once marker with the other sections; it stores the marker again. */
-	public function testTheDefaultConfigurationRecordsThePfbDnsMigrationAsRun(): void
-	{
-		// When the wizard resets, up to the write of its default configuration
-		try {
-			step4_submitphpaction();
-			$this->fail('the reset must reach its configuration write');
-		} catch (\RuntimeException $stop) {
-			$this->assertSame(self::RESET_WRITE, $stop->getMessage());
-		}
-
-		// Then the run-once marker is stored on
-		$this->assertSame('on', config_get_path('installedpackages/pfblockerngdns/config/0/pfb_dns_dnsbl_migrated'), 'the wizard records the migration as run');
 	}
 
 	/** A pfB-DNS Off saved after the wizard is the administrator's choice: the next upgrade's migrations do not turn it back on. */

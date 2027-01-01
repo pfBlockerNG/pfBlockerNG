@@ -360,16 +360,15 @@ if ($pfb['enable'] === PfbToggle::On && isset($pconfig['run']) && isset($pconfig
 
 	if ($pfb_wizard) {
 
+		$pfb_wizard_feeds = array_column(array_merge(...array_map(static fn(string $gtype): array => pfb_shared_feeds_stored("feeds/{$gtype}", 0), array_keys(PFB_FEEDS_SECTIONS))), 'name');
 		$pfb_wizard_box = static fn(): string =>
 '<div class="pull-left alert alert-info clearfix" style="width: 100%;" role="alert">
-	<p>' . pfb_text_html('update.wizard.saved') . '</p>
-	<ul>
-		<li>' . pfb_text_html('update.wizard.ip') . '</li>
-		<li>' . pfb_text_html('update.wizard.dnsbl') . '</li>
-	</ul>
-	<p>' . pfb_text_html('update.wizard.feeds') . '</p>
-	<ul>
-		<li>' . pfb_text_html('update.wizard.clients') . '</li>
+	<p>' . ($pfb_wizard_feeds === [] ? pfb_text_html('update.wizard.saved.nothing') : pfb_text_html('update.wizard.saved')) . '</p>
+	<ul>'
+		. (PfbConfig::read('dnsbl/pfb_dnsbl') === PfbToggle::On ? '
+		<li>' . pfb_text_html('update.wizard.clients') . '</li>' : '')
+		. (in_array('AdGuard_DNS_Filter', $pfb_wizard_feeds, TRUE) && !in_array('HaGeZi_Referral_Allowlist', $pfb_wizard_feeds, TRUE) ? '
+		<li>' . pfb_text_html('update.wizard.links') . '</li>' : '') . '
 		<li>' . pfb_text_html('update.wizard.alerts') . '</li>
 		<li>' . pfb_text_html('update.wizard.stats') . '</li>
 	</ul>

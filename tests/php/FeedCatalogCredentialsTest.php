@@ -185,22 +185,16 @@ final class FeedCatalogCredentialsTest extends TestCase
 		$this->assertSame(['', 'https://www.phishtank.com/register.php'], [$register['PhishTank'], $register['PhishTank_R']]);
 	}
 
-	/** The setup wizard enables what it installs, so it leaves out each feed that waits for credentials. */
-	public function testTheWizardInstallsNoFeedThatNeedsCredentials(): void
+	/** The setup wizard enables what it installs, so none of its choices waits for a login or a key. */
+	public function testTheWizardOffersNoFeedThatNeedsCredentials(): void
 	{
-		if (!function_exists('pfb_wizard_group')) {
-			eval(pfb_test_page_region('src/usr/local/www/wizards/pfblockerng_wizard.inc', 'function pfb_wizard_group(', 'function step3_submitphpaction('));
-		}
 		$GLOBALS['pfb']['feeds'] = self::SHIPPED;
-		$catalog = pfb_feeds_catalog();
-		$paid = $installed = [];
-		foreach (array_merge(...array_map('array_values', [$catalog['ipv4'], $catalog['ipv6'], $catalog['dnsbl']])) as $group) {
-			$paid = [...$paid, ...array_column(array_filter($group['feeds'], static fn(array $feed): bool => isset($feed['credential'])), 'header')];
-			$installed = [...$installed, ...array_column(pfb_wizard_group('ipv4', 'G', $group)[0], 'name')];
+		$offers = array_column(array_merge(...array_map('pfb_catalog_offers', ['ipv4', 'ipv6', 'dnsbl'])), NULL, 'id');
+		$this->assertContains('QFeeds_Malware_IP', array_column(array_filter($offers, static fn(array $feed): bool => isset($feed['credential'])), 'header'));
+		foreach (array_merge(...array_map('array_values', array_values(PFB_WIZARD_FEEDS))) as $id) {
+			$this->assertArrayHasKey($id, $offers, 'the shipped catalog has every feed of the wizard');
+			$this->assertSame(['', FALSE], [$offers[$id]['register'], isset($offers[$id]['credential'])], $offers[$id]['header']);
 		}
-		$this->assertContains('QFeeds_Malware_IP', $paid);
-		$this->assertNotSame([], $installed);
-		$this->assertSame([], array_intersect($paid, $installed));
 	}
 
 	/** @return array<string, array{0: string, 1: string, 2: string}> a stored source, a catalog feed's, the source as compared to it */
