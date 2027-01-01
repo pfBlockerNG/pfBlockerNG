@@ -881,7 +881,8 @@ events.push(function() {
 		if (data.transport === 'odoh') {
 			data.address = '';
 			data.relay = field(group, 'relay').val();
-		} else if (!data.host.trim() && !data.address.trim() && !data.descr.trim()) {
+		}
+		if (!data.host.trim() && !data.address.trim() && !data.descr.trim() && !data.relay?.trim()) {
 			clear(group);
 			return;
 		}
