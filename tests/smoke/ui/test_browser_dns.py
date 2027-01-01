@@ -34,7 +34,7 @@ import base64
 import json
 import re
 from typing import TYPE_CHECKING
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -808,6 +808,52 @@ def _row_check(page: Page, row: int) -> Locator:
         "xpath=ancestor::div[contains(@class, 'form-group')][1]"
     )
     return group.locator(".pfb-dns-row-check")
+
+
+def test_oblivious_dns_row_checks_its_target_and_relay(
+    browser_page: Page, webui: WebUI, smoke_vm: helpers.SmokeVM, screenshot_dir: Path
+) -> None:
+    """The existing Custom Servers row exposes a target and a relay only for ODoH."""
+    page = browser_page
+    prior = _read_config_paths(smoke_vm, ROWS_RESTORED)
+    check_url = "**/pfblockerng_dns_general.php?ajax=dnsrow"
+    try:
+        rows = [{"transport": "normal", "host": "", "address": "192.0.2.53", "descr": ""}]
+        helpers.config_set(smoke_vm, CUSTOM_ROWS_CFG, _rows_value(rows))
+        _open(page, webui, DNS_GENERAL_PAGE)
+        transport = page.get_by_label("Server 1 transport", exact=True)
+        assert "odoh" in transport.locator("option").evaluate_all("options => options.map(o => o.value)")
+        transport.select_option("odoh")
+        target = page.get_by_label("Server 1 DNS server hostname", exact=True)
+        relay = page.get_by_label("Server 1 relay URL", exact=True)
+        assert target.is_visible() and relay.is_visible()
+        assert not page.locator("#pfb_dns_server_address-0").is_visible()
+
+        with page.expect_response(check_url, timeout=JS_TIMEOUT_MS):
+            target.fill("target.example")
+        _row_check(page, 0).get_by_text("Enter the relay’s full HTTPS URL", exact=False).wait_for(timeout=JS_TIMEOUT_MS)
+
+        # Assert the browser sends the pair. The loopback Core test exercises the HTTPS exchange.
+        page.route(
+            check_url,
+            lambda route: route.fulfill(status=200, json={"ok": True, "errors": [], "html": ""}),
+        )
+        with page.expect_request(check_url, timeout=JS_TIMEOUT_MS) as sent:
+            relay.fill("https://relay.example/proxy")
+        fields = parse_qs(sent.value.post_data or "")
+        assert fields["transport"] == ["odoh"]
+        assert fields["host"] == ["target.example"]
+        assert fields["relay"] == ["https://relay.example/proxy"]
+        assert "address" not in fields
+        group = transport.locator("xpath=ancestor::div[contains(@class, 'form-group')][1]")
+        group.screenshot(path=screenshot_dir / "odoh-row-desktop.png")
+        page.set_viewport_size(PHONE)
+        group.screenshot(path=screenshot_dir / "odoh-row-phone.png")
+        transport.select_option("dot")
+        assert not relay.is_visible()
+        assert page.locator("#pfb_dns_server_address-0").is_visible()
+    finally:
+        _write_config_paths(smoke_vm, prior)
 
 
 def test_a_normal_custom_server_row_shows_a_dash_for_its_hostname_and_each_row_follows_its_transport(

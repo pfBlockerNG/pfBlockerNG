@@ -31,7 +31,7 @@ func pfbDNSProjection() Projection {
 		text("customServers", ""),
 		{Name: "ztaMode", Type: TypeEnum, Default: "off", Enum: ztaModes},
 		text("ztaInterfaces", ""), text("ztaExempt", ""),
-		{Name: "transport", Type: TypeEnum, Default: "normal", Enum: []string{"normal", "auto", "doq", "doh", "dot"}},
+		{Name: "transport", Type: TypeEnum, Default: "normal", Enum: []string{"normal", "auto", "doq", "doh", "dot", "odoh"}},
 		{Name: "unboundFallback", Type: TypeBool, Default: true}, // off (#6528): Unbound mode asks no other server while Unbound does not answer
 		{Name: "cacheMaxTime", Type: TypeInt, Default: int64(3600), Min: new(int64(0)), Max: new(int64(604800))},
 		{Name: "cacheSize", Type: TypeInt, Default: int64(10000), Min: new(int64(0)), Max: new(int64(1000000))},

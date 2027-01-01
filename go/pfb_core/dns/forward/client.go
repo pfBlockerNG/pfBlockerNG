@@ -22,6 +22,8 @@ import (
 
 	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten"
 )
 
 // Transport is how a Server is asked.
@@ -79,6 +81,11 @@ type Server struct {
 
 // String names s in a log line or a notice.
 func (s Server) String() string {
+	if s.Transport == ODoH {
+		if relay, err := dnslisten.ODoHRelay(s.RelayURL); err == nil {
+			return "odoh://" + s.Host + " via " + relay.String()
+		}
+	}
 	at := s.Host
 	if s.DoHPort != 0 {
 		at += ":" + strconv.Itoa(int(s.DoHPort))

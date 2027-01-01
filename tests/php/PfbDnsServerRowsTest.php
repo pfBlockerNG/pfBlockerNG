@@ -132,6 +132,36 @@ final class PfbDnsServerRowsTest extends TestCase
 		$this->assertCount(1, pfb_validate_dns_forwarding_post($post));
 	}
 
+	public function testAnObliviousRowKeepsItsTargetAndRelayThroughSaveAndProjection(): void
+	{
+		$post = ['pfb_dns_server_transport-0' => 'odoh', 'pfb_dns_server_host-0' => ' target.example ',
+		    'pfb_dns_server_relay-0' => ' https://relay.example:8443/proxy ', 'pfb_dns_server_address-0' => ''] + self::POST;
+		$this->assertSame([], pfb_validate_dns_forwarding_post($post));
+		$rows = pfb_dns_custom_rows_post($post);
+		$this->assertSame([['transport' => 'odoh', 'host' => 'target.example', 'address' => '', 'descr' => 'resolver',
+		    'relay' => 'https://relay.example:8443/proxy']], $rows);
+		$stored = pfb_dns_custom_rows_stored($rows);
+		$this->assertSame($rows, pfb_dns_custom_rows($stored));
+		PfbConfig::write('dns/pfb_dns_custom_servers', $stored);
+		$this->assertSame('odoh target.example https://relay.example:8443/proxy', pfb_core_pfbdns_settings()['customServers']);
+	}
+
+	public function testAnIncompleteOrInvalidObliviousPairIsRefusedOnSaveAndLiveCheck(): void
+	{
+		foreach ([
+			['', 'https://relay.example/proxy'], ['target.example', ''], ['target.example:443', 'https://relay.example/proxy'],
+			['target.example', 'http://relay.example/proxy'], ['target.example', 'https://user@relay.example/proxy'],
+			['target.example', 'https://relay.example/proxy?targethost=other.example'],
+			['target.example', 'https://relay.example/proxy#anchor'], ['target.example', 'https://relay.example:0/proxy'],
+		] as [$host, $relay]) {
+			$post = ['pfb_dns_server_transport-0' => 'odoh', 'pfb_dns_server_host-0' => $host, 'pfb_dns_server_relay-0' => $relay,
+			    'pfb_dns_server_address-0' => ''] + self::POST;
+			$check = pfb_dns_custom_row_check(['transport' => 'odoh', 'host' => $host, 'relay' => $relay]);
+			$this->assertCount(1, $check['errors'], "'{$host}' through '{$relay}'");
+			$this->assertSame(['Forwarding: custom server 1: ' . $check['errors'][0]], pfb_validate_dns_forwarding_post($post));
+		}
+	}
+
 	public function testTheRowsAreStoredAndReadBackAndCoreGetsEachAsItsTransportIPAddressAndHostname(): void
 	{
 		$rows = [['transport' => 'dot', 'host' => 'dns.quad9.net', 'address' => '9.9.9.9', 'descr' => 'Quad9 <TLS>'],

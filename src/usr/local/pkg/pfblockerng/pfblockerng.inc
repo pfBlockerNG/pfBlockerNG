@@ -292,6 +292,7 @@ function pfb_core_reason_text(array $fault): string {
 		'not_with_a_credential_set' => pfb_text('feed.tls.credential_set'),
 		'pattern_mismatch'       => pfb_text('core.reason.pattern_mismatch'),
 		'policy_decides_nothing' => pfb_text('core.reason.policy_decides_nothing'),
+		'server_relay'           => pfb_text('dns.server.error.relay'),
 		'statistics_unopened'    => pfb_text('core.reason.statistics_unopened', ['database' => $param('database')]),
 		'tld_allow_tld_required' => pfb_text('core.reason.tld_allow_tld_required'),
 		'tls_certificate_unusable' => pfb_text('core.reason.tls_certificate_unusable', ['detail' => $param('detail')]),
@@ -5678,8 +5679,9 @@ function pfb_core_pfbdns_settings(): array {
 		'vipOnly'             => pfb_dns_listen_vip_only(),
 		'mode'                => pfb_dns_standalone() ? 'standalone' : 'unbound',
 		'servers'             => PfbConfig::read('dns/pfb_dns_servers') === 'custom' ? 'custom' : 'system',
-		'customServers'       => implode("\n", array_map(static fn(array $row): string => implode(' ', array_filter([$row['transport'], $row['address'],
-		    $row['host']], static fn(string $v): bool => $v !== '')), pfb_dns_custom_rows((string) PfbConfig::read('dns/pfb_dns_custom_servers')))),
+		'customServers'       => implode("\n", array_map(static fn(array $row): string => implode(' ', array_filter(
+		    $row['transport'] === 'odoh' ? ['odoh', $row['host'], $row['relay'] ?? ''] : [$row['transport'], $row['address'], $row['host']],
+		    static fn(string $v): bool => $v !== '')), pfb_dns_custom_rows((string) PfbConfig::read('dns/pfb_dns_custom_servers')))),
 		'transport'           => (string) PfbConfig::read('dns/pfb_dns_transport'),
 		'unboundFallback'     => TRUE,	// issue #6528: only another platform turns it off
 		'cacheMaxTime'        => $cache('dns/pfb_dns_cache_max', 604800),
@@ -5715,10 +5717,9 @@ function pfb_dns_limits(): array {
 }
 
 /**
- * issue #4410: the stored custom server rows (base64 JSON), each a transport, a Hostname, an IP Address and a description; anything
- * else stored is no row.
+ * The stored custom server rows (base64 JSON), each a transport, a Hostname, an IP Address and a description. ODoH rows also name a relay.
  *
- * @return list<array{transport: string, host: string, address: string, descr: string}>
+ * @return list<array{transport: string, host: string, address: string, descr: string, relay?: string}>
  */
 function pfb_dns_custom_rows(string $stored64): array {
 	$rows = json_decode((string) base64_decode($stored64, TRUE), TRUE);
@@ -5729,7 +5730,11 @@ function pfb_dns_custom_rows(string $stored64): array {
 	foreach ($rows as $row) {
 		if (is_array($row) && is_string($row['transport'] ?? NULL) && is_string($row['host'] ?? NULL) && is_string($row['address'] ?? NULL)
 		    && is_string($row['descr'] ?? NULL)) {
-			$out[] = ['transport' => $row['transport'], 'host' => $row['host'], 'address' => $row['address'], 'descr' => $row['descr']];
+			$server = ['transport' => $row['transport'], 'host' => $row['host'], 'address' => $row['address'], 'descr' => $row['descr']];
+			if ($row['transport'] === 'odoh') {
+				$server['relay'] = is_string($row['relay'] ?? NULL) ? $row['relay'] : '';
+			}
+			$out[] = $server;
 		}
 	}
 	return $out;
@@ -5738,7 +5743,7 @@ function pfb_dns_custom_rows(string $stored64): array {
 /**
  * issue #4410: the custom server rows as stored (base64 JSON); no row is '', as nothing stored reads.
  *
- * @param list<array{transport: string, host: string, address: string, descr: string}> $rows
+ * @param list<array{transport: string, host: string, address: string, descr: string, relay?: string}> $rows
  */
 function pfb_dns_custom_rows_stored(array $rows): string {
 	return $rows === [] ? '' : base64_encode((string) json_encode($rows, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
@@ -5746,12 +5751,11 @@ function pfb_dns_custom_rows_stored(array $rows): string {
 
 /**
  * issue #4410: the custom server rows the page posts (pfb_dns_server_transport-N, pfb_dns_server_host-N, pfb_dns_server_address-N,
- * pfb_dns_server_descr-N), in row order, sanitized. A Normal row has no Hostname: the page hides it, and whatever it still holds is
- * ignored. A row with neither a Hostname nor an IP Address is none, except a Normal one with a description, which is kept for the save
- * to refuse (it has no IP Address).
+ * pfb_dns_server_descr-N, pfb_dns_server_relay-N), in row order, sanitized. Keep incomplete ODoH pairs for validation. The hidden
+ * Hostname on Normal rows and IP Address on ODoH rows do not belong to those transports.
  *
  * @param array<string, mixed> $post
- * @return list<array{transport: string, host: string, address: string, descr: string}>
+ * @return list<array{transport: string, host: string, address: string, descr: string, relay?: string}>
  */
 function pfb_dns_custom_rows_post(array $post): array {
 	$rows = [];
@@ -5761,9 +5765,13 @@ function pfb_dns_custom_rows_post(array $post): array {
 		}
 		$field = static fn(string $name): string => is_string($post["pfb_dns_server_{$name}-{$m[1]}"] ?? NULL)
 		    ? trim(pfb_sanitize_text($post["pfb_dns_server_{$name}-{$m[1]}"])) : '';
-		$row = ['transport' => $field('transport'), 'host' => $field('transport') === 'normal' ? '' : $field('host'), 'address' => $field('address'),
+		$transport = $field('transport');
+		$row = ['transport' => $transport, 'host' => $transport === 'normal' ? '' : $field('host'), 'address' => $transport === 'odoh' ? '' : $field('address'),
 		    'descr' => $field('descr')];
-		if ($row['host'] !== '' || $row['address'] !== '' || ($row['transport'] === 'normal' && $row['descr'] !== '')) {
+		if ($transport === 'odoh') {
+			$row['relay'] = $field('relay');
+		}
+		if ($row['host'] !== '' || $row['address'] !== '' || $transport === 'odoh' || ($transport === 'normal' && $row['descr'] !== '')) {
 			$rows[(int) $m[1]] = $row;
 		}
 	}
@@ -5776,12 +5784,12 @@ function pfb_dns_custom_rows_post(array $post): array {
  * list; an IP Address that is one IPv4 or IPv6 address, with no zone, and that a Normal row has; a Hostname that is a DNS hostname,
  * never an IP address, with Encrypted (Auto) or (DoH) optionally with DoH's port (host:port).
  *
- * @param array{transport: string, host: string, address: string, descr: string} $row
+ * @param array{transport: string, host: string, address: string, descr: string, relay?: string} $row
  * @return list<string>
  */
 function pfb_dns_custom_row_errors(array $row): array {
 	$errors = [];
-	if (!array_key_exists($row['transport'], pfb_dns_transport_options())) {
+	if (!array_key_exists($row['transport'], pfb_dns_custom_transport_options())) {
 		$errors[] = pfb_text('dns.server.error.transport');
 	}
 	if ($row['address'] !== '' && (!is_ipaddr($row['address']) || str_contains($row['address'], '%'))) {	// Core forwards to no zone
@@ -5796,6 +5804,17 @@ function pfb_dns_custom_row_errors(array $row): array {
 		$errors[] = $doh ? pfb_text('dns.server.error.host_port', ['host' => $row['host']])
 		    : pfb_text('dns.server.error.host', ['host' => $row['host']]);
 	}
+	if ($row['transport'] === 'odoh') {
+		if ($row['host'] === '') {
+			$errors[] = pfb_text('dns.server.error.odoh_host_required');
+		}
+		$relay = $row['relay'] ?? '';
+		$u = parse_url($relay);
+		if (filter_var($relay, FILTER_VALIDATE_URL) === FALSE || ($u['scheme'] ?? '') !== 'https'
+		    || isset($u['user']) || isset($u['query']) || isset($u['fragment']) || ($u['port'] ?? 443) === 0) {
+			$errors[] = pfb_text('dns.server.error.relay');
+		}
+	}
 	return $errors;
 }
 
@@ -5809,8 +5828,11 @@ function pfb_dns_custom_row_errors(array $row): array {
  * @return array{ok: bool, errors: list<string>, html: string}
  */
 function pfb_dns_custom_row_check(array $post): array {
-	$row = pfb_dns_custom_rows_post(array_combine(array_map(static fn(string $f): string => "pfb_dns_server_{$f}-0", ['transport', 'host', 'address', 'descr']),
-	    [$post['transport'] ?? '', $post['host'] ?? '', $post['address'] ?? '', $post['descr'] ?? '']))[0] ?? NULL;
+	$fields = [];
+	foreach (['transport', 'host', 'address', 'descr', 'relay'] as $name) {
+		$fields["pfb_dns_server_{$name}-0"] = $post[$name] ?? '';
+	}
+	$row = pfb_dns_custom_rows_post($fields)[0] ?? NULL;
 	if ($row === NULL) {
 		return ['ok' => TRUE, 'errors' => [], 'html' => ''];
 	}
@@ -5819,8 +5841,8 @@ function pfb_dns_custom_row_check(array $post): array {
 		return ['ok' => TRUE, 'errors' => $errors, 'html' => implode('', array_map(static fn(string $e): string => '<p class="text-danger">'
 		    . htmlspecialchars($e) . '</p>', $errors))];
 	}
-	$reply = pfb_core_call('CheckUpstreamServers', ['row' => ['transport' => $row['transport'], 'host' => $row['host'],
-	    'address' => $row['address']]], NULL, 15);
+	unset($row['descr']);
+	$reply = pfb_core_call('CheckUpstreamServers', ['row' => $row], NULL, 15);
 	if ($reply['status'] >= 400 && $reply['status'] < 500 && is_array($reply['body']['error'] ?? NULL)) {	// Core refused the row
 		$why = implode(': ', array_filter(array_merge([(string) ($reply['body']['error']['message'] ?? '')],
 		    array_map(static fn(mixed $f): string => (string) (is_array($f) ? ($f['message'] ?? '') : ''), (array) ($reply['body']['error']['fieldErrors'] ?? []))),
@@ -14827,7 +14849,8 @@ function pfb_dns_status_panel(array $status, string $cache_action = ''): string 
 /** A transport's name as DNS General shows it (issue #4410): DoH names its HTTP version, or both for a forced DoH that failed. */
 function pfb_dns_transport_label(string $transport): string {
 	return ['udp' => pfb_text('dns.transport.used.udp'), 'tcp' => pfb_text('dns.transport.used.tcp'), 'auto' => pfb_text('dns.transport.auto'), 'doq' => 'DoQ',
-		'doh3' => 'DoH3 (HTTP/3)', 'doh2' => 'DoH2 (HTTP/2)', 'doh' => pfb_text('dns.transport.used.doh'), 'dot' => 'DoT'][$transport] ?? $transport;
+		'doh3' => 'DoH3 (HTTP/3)', 'doh2' => 'DoH2 (HTTP/2)', 'doh' => pfb_text('dns.transport.used.doh'), 'dot' => 'DoT',
+		'odoh' => pfb_text('dns.transport.odoh')][$transport] ?? $transport;
 }
 
 /**

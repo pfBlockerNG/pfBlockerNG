@@ -163,7 +163,7 @@ func TestARefusalForCoresOwnWorkHasACodeOfItsOwn(t *testing.T) {
 func TestARowThatCannotBeCheckedSaysWhyWithACode(t *testing.T) {
 	h := startDNSCoreOff(t, scratchDir(t), nil, map[string]any{"mode": "standalone", "servers": "custom", "customServers": "dot 192.0.2.9"})
 	for row, want := range map[string]string{
-		`{"transport":"tls","host":"dns.example","address":""}`: `{"field":"row.transport","message":"must be normal, auto, doq, doh or dot","code":"server_transport"}`,
+		`{"transport":"tls","host":"dns.example","address":""}`: `{"field":"row.transport","message":"must be normal, auto, doq, doh, dot or odoh","code":"server_transport"}`,
 		`{"transport":"normal","host":"","address":""}`:         `{"field":"row.address","message":"must be one IPv4 or IPv6 address","code":"server_address"}`,
 		`{"transport":"dot","host":"9.9.9.9","address":""}`: `{"field":"row.host","message":"must be a DNS hostname, with Encrypted (Auto) or (DoH) optionally with :port",` +
 			`"code":"server_host"}`,

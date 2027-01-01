@@ -23,6 +23,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten"
 )
 
 const (
@@ -68,20 +70,8 @@ type odohClient struct {
 	fetching   chan struct{}
 }
 
-func parseODoHRelay(raw string) (*url.URL, error) {
-	relay, err := url.Parse(raw)
-	if err != nil || relay.Scheme != "https" || relay.Hostname() == "" || relay.User != nil ||
-		relay.Fragment != "" || relay.RawQuery != "" || relay.ForceQuery {
-		return nil, errors.New("ODoH relay needs an HTTPS URL without user information, a query, or a fragment")
-	}
-	if relay.Path == "" {
-		relay.Path = "/"
-	}
-	return relay, nil
-}
-
 func newODoH(u *upstream) *odohClient {
-	relay, err := parseODoHRelay(u.s.RelayURL)
+	relay, err := dnslisten.ODoHRelay(u.s.RelayURL)
 	if err != nil {
 		return &odohClient{invalid: err}
 	}

@@ -109,3 +109,15 @@ func TestThePfbDNSProjectionRefusesTheFixturesHostileInputNamingTheField(t *test
 		})
 	}
 }
+
+func TestThePfbDNSProjectionAcceptsODoHFromAPlatform(t *testing.T) {
+	want := loadPfbDNSProjectionFixture(t).over(map[string]any{"transport": "odoh"})
+	st, err := Load(newRefreshBackend(1, map[string]map[string]any{"pfbdns": want}), Production())
+	if err != nil {
+		t.Fatalf("the ODoH System transport was refused: %v", err)
+	}
+	got, err := st.GetClear("pfbdns")
+	if err != nil || got["transport"] != "odoh" {
+		t.Errorf("the transport read back as %v (%v), want odoh", got["transport"], err)
+	}
+}
