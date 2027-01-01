@@ -295,7 +295,8 @@ func newBuildConfig() buildConfig {
 	}
 }
 
-// lineReader yields the raw lines for a feed's `raw` reference, injected so build() stays free of filesystem coupling.
+// lineReader yields the raw lines for a feed's `raw` reference, injected so build() stays free of filesystem coupling. It must yield the same
+// lines each time: build() reads a row with Adblock rules twice.
 type lineReader func(raw string) iter.Seq2[string, error]
 
 // dnsblTop1mNames is the TOP1M list as validated canonical bare domains; retired comma-framed records and invalid
@@ -499,8 +500,15 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 	whiteDB := dnsblNormaliseWhitelist(config.userUnlock, rejects, "user-unlock")
 
 	// ADR-07: an ABP-shaped line is routed by the per-line capture guard to the typed Rule stream (Stage A, parse_abp)
-	// and reconciled (Stage B); every other line keeps the ADR-06 lite parse() -> block-only path.
-	var abpRules []rule
+	// and reconciled (Stage B); every other line keeps the ADR-06 lite parse() -> block-only path. The rules are read after all other
+	// lines, one at a time, so only those that stay regexes are held in a list (issue #6776). This pass keeps the rows that have rules, and what
+	// the feeds' $badfilter rules take out, as pruneBadfilter does.
+	type abpRow struct {
+		manifestFeed
+		permits []rule // the regex rules of a Custom Source on Permit, which this pass has parsed
+	}
+	var abpRows []abpRow
+	badfilters := map[kindSignature]struct{}{}
 
 	// allowAtSuffix applies the feed-at-suffix policy to a feed's allow of domain (issue #6003): 'ignore' drops it (keep is false), 'apex' narrows
 	// it to the exact name; both are tallied. It returns whether the allow still covers the names below domain.
@@ -566,6 +574,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 			if user {
 				band = PRIO_USER_ALLOW
 			}
+			var permits []rule
 			for rawLine, err := range lineReader(feedRow.raw) {
 				if err != nil {
 					return nil, err
@@ -589,7 +598,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 					}
 					if r.target == RULE_TARGET_REGEX {
 						r.kind = DNSBL_KIND_ALLOW
-						abpRules = append(abpRules, *r)
+						permits = append(permits, *r)
 						continue
 					}
 					domain, wildcard = r.keyOrPattern, r.wildcard
@@ -621,6 +630,9 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 					importantRules = importantRules || !user // ADR-31 §2.2.3: a higher-band block still wins over a permit feed, and none over the user's
 				}
 			}
+			if len(permits) > 0 {
+				abpRows = append(abpRows, abpRow{feedRow, permits})
+			}
 			continue
 		}
 		// ADR-07: a DNSBL Group Custom_List (provenance='user') is USER-curated -> SOVEREIGN over feeds: its blocks
@@ -635,17 +647,20 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 			blockBand = PRIO_USER_BLOCK
 		}
 		_, filtered := top1mRows[feedGroup{feed, group}]
+		hasRules := false
 		for rawLine, err := range lineReader(feedRow.raw) {
 			if err != nil {
 				return nil, err
 			}
 			// ADR-62/#1083: per-line ABP detection -- a self-identifying ABP entry is invalid in every plain dialect, so
-			// route it to the full parse_abp() Stage-A parser -> the abpRules stream (Stage-B reconcile). parse_abp()
-			// returns None for anything it itself skips.
+			// route it to the full parse_abp() Stage-A parser -> the Stage-B reconcile, below.
 			stripped := pyStrip(rawLine)
 			if dnsblIsAbpRuleLine(stripped) {
-				if r := parseAbp(stripped, provenance, feed, group, logFlag, rejects); r != nil {
-					abpRules = append(abpRules, *r)
+				hasRules = true
+				if provenance == RULE_PROV_FEED && strings.Contains(stripped, "badfilter") {
+					if r := parseAbp(stripped, provenance, feed, group, logFlag, nil); r != nil && r.badfilter {
+						badfilters[kindSignature{r.kind, r.signature}] = struct{}{}
+					}
 				}
 				continue
 			}
@@ -696,6 +711,9 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 				addExact(key, payload, filtered)
 			}
 		}
+		if hasRules {
+			abpRows = append(abpRows, abpRow{feedRow, nil})
+		}
 	}
 
 	// ---- Stage-B reconcile + Stage-C emit for the ABP rule stream -------------- //
@@ -704,8 +722,9 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 	userRegexDB := &regexDB{}
 	userAllowRegexDB := &regexDB{}
 	regexCount := 0
-	if len(abpRules) > 0 {
-		result := reconcile(abpRules, nil, exclusion, rejects)
+	var feedBlock, userBlock, feedAllow, userAllow []regexRule
+	emit := func(r rule) {
+		result := reconcile([]rule{r}, nil, exclusion, rejects)
 		importantRules = importantRules || result.importantRules
 
 		// Domain blocks -> dataDB/zoneDB (carry band + $important). issue #2371: a FEED rule AT a suffix boundary is
@@ -755,9 +774,6 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 			whiteAdd(whiteDB, a.domain, whiteEntry{wildcard: a.wildcard, important: a.important, band: a.band, hasBand: true})
 		}
 
-		// Irreducible regex -> regexDB (feed block) / allowRegexDB (feed allow) and, for a user Custom_List row,
-		// userRegexDB / userAllowRegexDB. Compile here; a broken pattern is logged + skipped.
-		var feedBlock, userBlock, feedAllow, userAllow []regexRule
 		for _, r := range result.blockRegexIrreducible {
 			if r.provenance == RULE_PROV_USER {
 				userBlock = append(userBlock, r)
@@ -772,6 +788,39 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 				feedAllow = append(feedAllow, r)
 			}
 		}
+	}
+	for _, feedRow := range abpRows {
+		for _, r := range feedRow.permits {
+			emit(r)
+		}
+		if feedRow.mode == "permit" {
+			continue
+		}
+		provenance := RULE_PROV_FEED
+		if feedRow.provenance == "user" {
+			provenance = RULE_PROV_USER
+		}
+		for rawLine, err := range lineReader(feedRow.raw) {
+			if err != nil {
+				return nil, err
+			}
+			stripped := pyStrip(rawLine)
+			if !dnsblIsAbpRuleLine(stripped) {
+				continue
+			}
+			// parse_abp() returns None for anything it itself skips.
+			r := parseAbp(stripped, provenance, feedRow.feed, feedRow.group, feedRow.logFlag, rejects)
+			if r == nil || r.badfilter {
+				continue
+			}
+			if _, bad := badfilters[kindSignature{r.kind, r.signature}]; provenance == RULE_PROV_USER || !bad {
+				emit(*r)
+			}
+		}
+	}
+	if len(abpRows) > 0 {
+		// Irreducible regex -> regexDB (feed block) / allowRegexDB (feed allow) and, for a user Custom_List row,
+		// userRegexDB / userAllowRegexDB. Compile here; a broken pattern is logged + skipped.
 		var feedBlockAdmitted, feedAllowAdmitted, userBlockAdmitted, userAllowAdmitted int
 		regexDBOut, feedBlockAdmitted = dnsblCompileRegexRules(feedBlock, staticCap)
 		allowRegexDB, feedAllowAdmitted = dnsblCompileRegexRules(feedAllow, staticCap)

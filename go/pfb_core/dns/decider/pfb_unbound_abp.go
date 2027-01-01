@@ -596,15 +596,17 @@ type reconcileResult struct {
 	skippedBadfilter      int
 }
 
+// kindSignature is what a $badfilter rule takes out. Issue #4286: keyed by kind too, so an allow's $badfilter never prunes a block, nor
+// the reverse.
+type kindSignature struct {
+	kind      string
+	signature ruleSignature
+}
+
 // pruneBadfilter is reconcile's first step, which the RAM gate shares: rules without the $badfilter rules (skipped) and
 // without the feed rules a feed $badfilter of their kind and signature names (pruned). A USER rule is never pruned, and a
 // USER $badfilter prunes nothing.
 func pruneBadfilter(rules []rule) (survivors []rule, skipped, pruned int) {
-	// issue #4286: keyed by kind too, so an allow's $badfilter never prunes a block, nor the reverse.
-	type kindSignature struct {
-		kind      string
-		signature ruleSignature
-	}
 	badSigs := map[kindSignature]struct{}{}
 	for _, r := range rules {
 		if r.badfilter && r.provenance == RULE_PROV_FEED {

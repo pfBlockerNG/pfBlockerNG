@@ -241,7 +241,7 @@ answer and the logging, can differ. The entries of the former TLD Blacklist in i
 Update.
 
 **Amended by issue #4286 (ported to devel by #4287): a `$badfilter` prunes only a rule of its own
-type.** `reconcile()` prunes a feed rule whose kind (block or allow) and signature both match a feed
+type.** The build (and `reconcile()`, for a list) prunes a feed rule whose kind (block or allow) and signature both match a feed
 `$badfilter`. A regex's signature key is `/pattern/`, so `||host^$badfilter` never prunes the regex
 `/host/`, and an `@@` rule's `$badfilter` never prunes a block rule, nor the reverse. Hosts and
 bare-domain lines take the plain path, which `$badfilter` never reaches.

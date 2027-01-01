@@ -10,8 +10,10 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 )
 
-// RELOAD_BYTES_PER_ENTRY is the steady-state retained bytes per matcher entry (ADR-05 3a / ADR-10 spike: 274-276), which
-// projects the both-resident transient of a build; RELOAD_RAM_HEADROOM_BYTES is what the projection must leave free.
+// RELOAD_BYTES_PER_ENTRY is half of what the gate charges for a row, 552 B; a regex's compiled program is charged on top. Measured (issue
+// #6776: 1 to 10 million names of about 21 characters, peak of the worker with its rows plus that of Core), a row that names a domain costs at most
+// 380 B if it blocks and 535 B if it allows. The text of long regex, $badfilter and cosmetic rows is not covered.
+// RELOAD_RAM_HEADROOM_BYTES is what the projection must leave free of the box's total RAM.
 const (
 	RELOAD_BYTES_PER_ENTRY    = 276
 	RELOAD_RAM_HEADROOM_BYTES = 64 * 1024 * 1024
