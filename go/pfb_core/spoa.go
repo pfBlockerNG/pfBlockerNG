@@ -32,7 +32,7 @@ type spoaSnapshot struct {
 	global     *spoa.RadixTree[ipMatch]
 	byAlias    map[string]*spoa.RadixTree[ipMatch]
 	kept       map[string]*spoa.RadixTree[ipMatch] // as byAlias, of the lists alone that no temporary unlock lifts
-	permits    *spoa.RadixTree[ipMatch]            // the lists of the Permit aliases that no Deny list blocks (#6786)
+	permits    *spoa.RadixTree[ipMatch]            // what the firewall has of the Permit aliases that no Deny list blocks (#6786)
 	permitCS   bool                                // nor CrowdSec's decisions
 	generation uint64
 	loadedAt   time.Time
@@ -195,16 +195,16 @@ func (e *spoaEngine) build(lists bool, aliases map[string]bool, filter string) *
 			} else {
 				kept = func(name string) bool { return names[name] }
 			}
-		}
-		var permits map[string]bool
-		if permits, permitCS = e.permits(); len(permits) > 0 {
-			dir := filepath.Join(e.dbDir, "permit")
-			entries, err := os.ReadDir(dir)
-			unread(dir, err)
-			for _, de := range entries {
-				if stem, isList := strings.CutSuffix(de.Name(), ".txt"); isList && permits[listMatch(stem).Alias] {
-					path := filepath.Join(dir, de.Name())
-					unread(path, loadPrefixFile(path, ipMatch{}, permitBuilder))
+			var permits map[string]bool
+			permits, permitCS = e.permits()
+			for alias := range permits {
+				nets, err := update.PermitRows(e.holes.store, alias)
+				if err != nil {
+					e.logf("spoa: the Permit alias %s lifts no block in HAProxy, as its set cannot be read: %v", alias, err)
+					continue
+				}
+				for _, p := range nets {
+					permitBuilder.Insert(p, ipMatch{}, false)
 				}
 			}
 		}

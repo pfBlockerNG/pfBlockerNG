@@ -94,9 +94,9 @@ func (s *spoaState) lookup(ip netip.Addr) (spoaDecision, bool) {
 // which judges the request and not the address, still does (#6786).
 func (s *spoaState) check(ctx context.Context, ip netip.Addr, msg spoa.Message, listsBan, permitted bool) ([]spoa.Action, bool) {
 	s.lookups.Add(1)
-	actions, rem := s.fromDecisions(ip)
-	if permitted {
-		actions, rem = decisionVars(spoaDecision{Remediation: "bypass"}), "bypass"
+	actions, rem := decisionVars(spoaDecision{Remediation: "bypass"}), "bypass"
+	if !permitted {
+		actions, rem = s.fromDecisions(ip)
 	}
 	if listsBan {
 		blocked := rem != "bypass"

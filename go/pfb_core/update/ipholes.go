@@ -137,6 +137,35 @@ func KeptLists(store *resources.Store) (map[string]bool, error) {
 	return names, nil
 }
 
+// PermitRows are the networks of table's set as the firewall was last given it; none when it is no Permit set, or the firewall has none. It only reads
+// the store.
+func PermitRows(store *resources.Store, table string) ([]netip.Prefix, error) {
+	id, ok := TableID(table)
+	if !ok {
+		return nil, nil
+	}
+	set, _, f, err := store.AppliedMembers(id)
+	if errors.Is(err, resources.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if metaOf(set.Metadata).ListClass != "permit" {
+		return nil, nil
+	}
+	var nets []netip.Prefix
+	rows := bufio.NewScanner(f)
+	rows.Buffer(nil, resources.MaxMemberLength+1)
+	for rows.Scan() {
+		if p, err := apply.Network(rows.Text(), id[strings.LastIndex(id, "/")+1:]); err == nil {
+			nets = append(nets, p)
+		}
+	}
+	return nets, rows.Err()
+}
+
 // heldBy are those of addrs that a row of r holds, each with the first such row, found in one pass over r.
 func heldBy(r io.Reader, family string, addrs []netip.Addr) (map[netip.Addr]netip.Prefix, error) {
 	addrs = slices.Compact(slices.SortedFunc(slices.Values(addrs), netip.Addr.Compare))

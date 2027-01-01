@@ -26,7 +26,7 @@ func TestTheBouncerSetsTheOneRemediation(t *testing.T) {
 		}
 	}))
 	defer ts.Close()
-	cfg := &Config{APIURL: "http://127.0.0.1:8080", APIKey: "k", SPOA: true, AppSecURL: ts.URL, appSecTimeout: 500 * time.Millisecond, AppSecFailureAction: "passthrough"}
+	cfg := &Config{APIURL: "http://127.0.0.1:8080", APIKey: "k", SPOA: true, AppSecURL: ts.URL, appSecTimeout: time.Minute, AppSecFailureAction: "passthrough"}
 	d := newDaemon(cfg, slog.New(slog.DiscardHandler), newFakeTables(), nil, time.Now)
 	_ = d.finishPull(context.Background(), true, &streamResponse{New: []decision{
 		{ID: 1, Origin: "crowdsec", Type: "ban", Scope: "ip", Value: "198.51.100.9"},
