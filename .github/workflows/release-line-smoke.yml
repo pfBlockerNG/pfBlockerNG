@@ -1,0 +1,144 @@
+name: Release line live tests
+
+# Live tests of the release lines on the newest pfSense image only (issue #6761): release/4.0's own smoke and UI
+# suites, and one small test of a release/3.3 package (tests/smoke/test_release_3_3.py). They run every Sunday, and
+# when image-refresh.yml has published a new build of the newest version. GitHub fires a schedule only from the
+# default branch, so this file lives on devel.
+
+on:
+  schedule:
+    - cron: "0 10 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  queue: max
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Find the newest pfSense version
+    runs-on: ubuntu-latest
+    outputs:
+      row: ${{ steps.newest.outputs.row }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Read the newest pfSense version of the CI matrix
+        id: newest
+        run: |
+          set -euo pipefail
+          ROW="$(sh scripts/read-version-matrix.sh --print-ci --line release/4.0 \
+            | jq -ce 'max_by(.pfsense_version | split(".") | map(tonumber))')"
+          echo "row=$ROW" >> "$GITHUB_OUTPUT"
+
+  release-4-0:
+    # The branch has its own copy of both workflows, so its suites run with its own harness and package.
+    name: release/4.0 ${{ matrix.workflow }}
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    permissions:
+      actions: write
+    strategy:
+      fail-fast: false
+      matrix:
+        workflow: [smoke.yml, ui-tests.yml]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      WORKFLOW: ${{ matrix.workflow }}
+      VERSION: ${{ fromJson(needs.prepare.outputs.row).pfsense_version }}
+    steps:
+      - name: Start the suite on release/4.0 and wait for it
+        run: |
+          set -euo pipefail
+          RUN="$(gh workflow run "$WORKFLOW" --ref release/4.0 -f scope=full -f version="$VERSION" \
+            | sed -n 's|.*/actions/runs/\([0-9][0-9]*\).*|\1|p' | grep .)"
+          echo "https://github.com/${GH_REPO}/actions/runs/${RUN}" | tee -a "$GITHUB_STEP_SUMMARY"
+          # Not `gh run watch`: one failed API call ends it. The job's time limit bounds the wait.
+          until CONCLUSION="$(gh run view "$RUN" --json conclusion --jq .conclusion | grep .)"; do
+            sleep 60
+          done
+          [ "$CONCLUSION" = success ] || { echo "::error::the run ended with: ${CONCLUSION}"; exit 1; }
+
+  ci-image:
+    uses: ./.github/workflows/ci-image.yml
+    permissions:
+      contents: read
+      packages: write
+
+  build-3-3:
+    # build-pkg-linux.yml needs a tree with a uv.lock, which release/3.3 lacks: use the line's own builder.
+    name: release/3.3 package
+    needs: [prepare, ci-image]
+    runs-on: ubuntu-latest
+    container:
+      image: ${{ needs.ci-image.outputs.ci }}
+      options: --init
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: release/3.3
+          persist-credentials: false
+      - name: Build the package
+        env:
+          ABI: FreeBSD:${{ fromJson(needs.prepare.outputs.row).freebsd_major }}:amd64
+          PHP: ${{ fromJson(needs.prepare.outputs.row).php_version }}
+          PY_FLAVOR: ${{ fromJson(needs.prepare.outputs.row).py_flavor }}
+        run: |
+          sh scripts/build-leg.sh --channel stable --abi "$ABI" --php "$PHP" --py-flavor "$PY_FLAVOR" --out-dir "$PWD/out"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pfBlockerNG-pkg-release-3-3
+          path: out/*.pkg
+          if-no-files-found: error
+
+  release-3-3:
+    name: release/3.3 live test
+    needs: [prepare, build-3-3]
+    uses: ./.github/workflows/smoke-single.yml
+    permissions:
+      contents: read
+      packages: write
+    secrets: inherit
+    with:
+      pkg_artifact: pfBlockerNG-pkg-release-3-3
+      pytest_marker: release_3_3
+      concurrency_key: release-3-3
+      pfsense_version: ${{ fromJson(needs.prepare.outputs.row).pfsense_version }}
+      image_name: ${{ fromJson(needs.prepare.outputs.row).image_name }}
+      mac: ${{ fromJson(needs.prepare.outputs.row).mac }}
+      abi: FreeBSD:${{ fromJson(needs.prepare.outputs.row).freebsd_major }}:amd64
+      php_version: ${{ fromJson(needs.prepare.outputs.row).php_version }}
+      py_flavor: ${{ fromJson(needs.prepare.outputs.row).py_flavor }}
+
+  new-build-issue:
+    # nightly-failure-alert.yml reports the Sunday run. GitHub does not tell it about a run that image-refresh.yml
+    # started with its own token, so that run opens its issue itself. New builds are rare: a person closes it.
+    name: Open an issue for a failure on a new build
+    needs: [prepare, release-4-0, ci-image, build-3-3, release-3-3]
+    if: failure() && github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ fromJson(needs.prepare.outputs.row || '{}').pfsense_version || '(version unknown)' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          TITLE="[nightly-red] Release line live tests failed on a new build of pfSense ${VERSION}"
+          OPEN="$(gh issue list --state open --label "nightly-red" --limit 500 --json number,title,state \
+            | jq -r --arg t "$TITLE" '.[] | select(.title == $t) | .number')"
+          [ -z "$OPEN" ] || { echo "already open: ${OPEN}"; exit 0; }
+          gh issue create --type Bug --label "nightly-red" --title "$TITLE" \
+            --body "The names of the failed jobs show the release line: ${RUN_URL}"
