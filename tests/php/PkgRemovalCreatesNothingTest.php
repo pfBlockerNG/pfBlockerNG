@@ -69,6 +69,7 @@ final class PkgRemovalCreatesNothingTest extends TestCase
 
 	public function testOutsideARemovalTheFoldersAndTheDnsblPolicyAreStillSetUp(): void
 	{
+		$GLOBALS['pfb']['hook_lifecycle'] = 'install';
 		@pfb_global();
 		foreach ($GLOBALS['pfb']['folder_array'] as $folder) {
 			$this->assertDirectoryExists($folder);

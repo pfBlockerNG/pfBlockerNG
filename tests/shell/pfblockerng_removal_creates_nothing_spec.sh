@@ -31,8 +31,8 @@ Describe 'The folders pfblockerng.sh creates when it starts (issue #6778)'
     The output should equal 'STARTED'
   End
 
-  It 'still creates the folders it works in with another command'
-    When call left_by closing
+  It 'still creates the folders it works in with another dnsbl_cache command'
+    When call left_by dnsbl_cache restore
     The output should equal 'STARTED
 aliastables
 pfblockerng'
