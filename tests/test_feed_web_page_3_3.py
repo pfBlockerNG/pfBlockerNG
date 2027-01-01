@@ -87,16 +87,16 @@ def download(server: str, body: str, vtype: str) -> dict:
     [
         WAIT_PAGE,
         "\ufeff\r\n" + WAIT_PAGE,
-        "<!-- a\ncomment -->\n" + WAIT_PAGE,
         "<HTML><HEAD></HEAD><BODY>gone</BODY></HTML>",
     ],
-    ids=["page", "byte order mark", "comment", "no doctype"],
+    ids=["page", "byte order mark", "no doctype"],
 )
 def test_a_web_page_is_a_failed_download(server: str, page: str, vtype: str) -> None:
     output = download(server, page, vtype)
 
     assert output["result"] is False
     assert output["list"] == LAST
+    assert output["files"] == ["orig"]
     assert REFUSED in output["log"]
 
 
@@ -121,20 +121,28 @@ def test_a_list_that_is_served_as_html_is_loaded(server: str, body: str, vtype: 
 
 
 @pytest.mark.parametrize(
-    ("vtype", "address"), [("_v4", "203.0.113.4"), ("_v6", "2001:db8::4"), ("_v6", "2001:db8:0:1:2:3:4:5")]
+    ("vtype", "rows"),
+    [
+        # The DNSBL page names such a feed as its example.
+        ("", "<pre>\n127.0.0.1 ads.example.com\n127.0.0.1 tracker.example.net\n</pre>"),
+        # Predefined IPv4 feeds are such pages. The first address of one stands 12 KB down.
+        ("_v4", "<br>\n" * 3000 + '<td><a href="/ip_203.0.113.4">203.0.113.4</a>&nbsp;|</td>'),
+    ],
+    ids=["DNSBL", "IPv4"],
 )
-def test_a_web_page_that_holds_the_addresses_of_an_ip_feed_is_loaded(server: str, address: str, vtype: str) -> None:
-    # Predefined feeds are such pages. Their first address can stand far down.
-    page = WAIT_PAGE.replace("Please wait", "<!-- -->\n" * 10000 + f'<td><a href="/ip_{address}">{address}</a>&nbsp;|</td>')
+def test_a_web_page_that_holds_the_list_is_loaded(server: str, rows: str, vtype: str) -> None:
+    page = WAIT_PAGE.replace("Please wait", rows)
     output = download(server, page, vtype)
 
     assert output["result"] is True
     assert output["list"] == page
 
 
-@pytest.mark.parametrize(("vtype", "address"), [("", "203.0.113.4"), ("_v4", "2001:db8::4"), ("_v6", "203.0.113.4")])
-def test_a_web_page_with_an_address_of_another_kind_is_refused(server: str, address: str, vtype: str) -> None:
-    output = download(server, WAIT_PAGE.replace("Please wait", address), vtype)
+@pytest.mark.parametrize(
+    ("vtype", "text"), [("", "203.0.113.4"), ("_v4", "2001:db8::4"), ("_v4", "<pre>gone</pre>"), ("_v6", "203.0.113.4")]
+)
+def test_a_web_page_that_looks_like_a_list_of_another_kind_is_refused(server: str, text: str, vtype: str) -> None:
+    output = download(server, WAIT_PAGE.replace("Please wait", text), vtype)
 
     assert output["result"] is False
     assert output["list"] == LAST

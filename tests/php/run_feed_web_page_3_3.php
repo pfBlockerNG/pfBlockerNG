@@ -5,8 +5,9 @@ declare(strict_types=1);
 /*
  * issue #6797 harness: runs the PRODUCTION pfb_download() with the real curl and file(1).
  *
- * stdin: JSON {url, vtype: "" (DNSBL) | "_v4" | "_v6"} -> {result, list, log}
+ * stdin: JSON {url, vtype: "" (DNSBL) | "_v4" | "_v6"} -> {result, list, files, log}
  * "list" is the feed's list file after the download. It holds "last good list" before it.
+ * "files" are the extensions of the feed's files after the download.
  */
 
 $inc = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng.inc');
@@ -45,4 +46,9 @@ register_shutdown_function(static fn() => array_map('unlink', glob("{$feed}.*") 
 file_put_contents("{$feed}.orig", 'last good list');
 
 $result = pfb_download($input['url'], $feed, false, 'Feed', 'auto', 1, $input['vtype'], '', '', '', '', '');
-echo json_encode(['result' => $result, 'list' => file_get_contents("{$feed}.orig"), 'log' => $logged], JSON_THROW_ON_ERROR);
+echo json_encode([
+	'result' => $result,
+	'list' => file_get_contents("{$feed}.orig"),
+	'files' => array_map(static fn($file) => pathinfo($file, PATHINFO_EXTENSION), glob("{$feed}.*")),
+	'log' => $logged,
+], JSON_THROW_ON_ERROR);
