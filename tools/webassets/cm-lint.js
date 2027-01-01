@@ -14,6 +14,7 @@
 // gated at asset emission (the <script> tag only renders inside the toggle's gate).
 import { linter, lintGutter } from "@codemirror/lint";
 import { syntaxTree } from "@codemirror/language";
+import { StateEffect } from "@codemirror/state";
 import { NodeProp } from "@lezer/common";
 
 export function buildLintBody(lang, content, extraParams) {
@@ -83,8 +84,16 @@ export function serverLintSource(url, lang, extraParams, maxLength = Infinity) {
     });
 }
 
+const again = StateEffect.define();
+
+// Has the server check the same text again, after a change of what extraParams gives.
+export function checkAgain(view) {
+  view.dispatch({ effects: again.of(null) });
+}
+
 export function serverLint(url, lang, extraParams, maxLength) {
-  return [lintGutter(), linter(serverLintSource(url, lang, extraParams, maxLength))];
+  const needsRefresh = (update) => update.transactions.some((tr) => tr.effects.some((e) => e.is(again)));
+  return [lintGutter(), linter(serverLintSource(url, lang, extraParams, maxLength), { needsRefresh })];
 }
 
 // Offline bracket lint (issue #1732 scope C): walks the Lezer error nodes the

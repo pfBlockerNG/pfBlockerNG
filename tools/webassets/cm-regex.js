@@ -5,6 +5,7 @@
 // real call sites (textarea sync, DOM wiring, aria-label) this file exercises.
 import { pfbRegexList, pfbPlainList } from "./lezer-pfb-regex-list/src/index.js";
 import { serverLint, lezerErrorLint } from "./cm-lint.js";
+export { checkAgain } from "./cm-lint.js";
 import { mountTextarea } from "./cm-shell.js";
 import { pfbDomainListLanguage } from "./domain-list-language.js";
 

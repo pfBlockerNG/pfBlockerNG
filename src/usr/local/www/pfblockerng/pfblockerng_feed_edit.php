@@ -276,7 +276,7 @@ events.push(function() {
 			<?=pfb_editor_mount_custom_list($editor, $gtype)?>
 		}
 	}
-	$('#contentkind, [name="groups[]"]').on('change', syncContent); // a group can take fewer lines, so the text is checked again
+	$('#contentkind').on('change', syncContent);
 	syncContent();
 
 	// each kind of authentication has its own fields, and without a set there is none

@@ -652,7 +652,7 @@ function pfb_editor_mount_custom_list(bool $enabled, string $gtype): string
 	$gtype = json_encode($gtype, JSON_THROW_ON_ERROR);
 	return <<<JS
 if (window.pfbCM) {
-	window.pfbCM.fromTextareaCustomList(document.getElementById('text'), {
+	const view = window.pfbCM.fromTextareaCustomList(document.getElementById('text'), {
 		domains: $('#contentkind').val() === 'domains',
 		lintUrl: '/pfblockerng/pfblockerng_lint.php',
 		lintExtraParams: function() {
@@ -661,6 +661,8 @@ if (window.pfbCM) {
 			return sent;
 		}
 	});
+	// a group can take fewer lines; an editor that another one replaced asks nothing
+	$('[name="groups[]"]').on('change', () => view.dom.isConnected && window.pfbCM.checkAgain(view));
 }
 JS;
 }

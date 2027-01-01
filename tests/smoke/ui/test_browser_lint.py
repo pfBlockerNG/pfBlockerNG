@@ -248,6 +248,8 @@ def test_the_check_follows_the_groups_that_are_selected(
             page.select_option("[name='groups[]']", groups)
             expect(content).to_have_text("10.0.0.0/7")
             expect(_lint_markers(content)).to_have_count(wrong, timeout=LINT_TIMEOUT_MS)
+        content.press("ControlOrMeta+z")
+        expect(content).not_to_have_text("10.0.0.0/7")  # the same editor, which can still undo
     finally:
         _del_rowid(smoke_vm, CFG_IPV4, rowid)
 
