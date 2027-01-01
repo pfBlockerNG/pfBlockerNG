@@ -1313,6 +1313,20 @@ if (!function_exists('get_interface_info')) {
 	}
 }
 
+if (!function_exists('convert_real_interface_to_friendly_descr')) {
+	// pfSense interfaces.inc: the description of the interface that has this device name.
+	function convert_real_interface_to_friendly_descr($interface) {
+		return 'LAN';
+	}
+}
+
+if (!function_exists('dhcp_is_backend')) {
+	// pfSense services.inc: whether $backend ('isc' or 'kea') is the DHCP server in use.
+	function dhcp_is_backend($backend) {
+		return $backend === 'isc';
+	}
+}
+
 if (!function_exists('get_configured_ip_addresses')) {
 	// pfSense util.inc: map of friendly interface / VIP id => runtime IPv4 address (NULL when unconfigured).
 	// Tests seed $GLOBALS['pfb_test_configured_ip_addresses']; default [].

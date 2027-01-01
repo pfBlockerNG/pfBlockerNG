@@ -7,13 +7,27 @@ declare(strict_types=1);
  * dispatch (`if (isset($argv[1])) {`). Mirrors tests/php/bootstrap.php's
  * essential doubles/sandbox wiring, but does NOT require bootstrap.php --
  * its step 4 defuses $argv, which would keep the dispatch dormant here too.
- * Usage: php cli_dispatch_entry.php <verb>  (verb: dnsbl|index|filterlog)
+ * Usage: php cli_dispatch_entry.php <verb> [<root>]  (verb: dnsbl|index|filterlog)
+ *
+ * With <root> (issue #6771) the filterlog daemon runs in that directory, reads its events from stdin, and gets its
+ * rules from <root>/pfctl. That needs `-d disable_functions=file_exists`: the daemon starts only when
+ * /var/log/filter.log exists, and file_exists() is replaced below to say so.
  */
 
 // 1. Forward the verb as the production dispatch expects it (argv[0] is the
 // script name pfblockerng.inc is invoked as; only argv[1] is compared).
+$daemonRoot = $argv[2] ?? NULL;
 $GLOBALS['argv'] = ['pfblockerng.inc', $argv[1] ?? ''];
 $GLOBALS['argc'] = 2;
+
+if ($daemonRoot !== NULL) {
+	function file_exists(string $filename): bool {
+		return $filename === '/var/log/filter.log' || @stat($filename) !== FALSE;
+	}
+	$GLOBALS['pfb_test_config_read_hook'] = static function () use ($daemonRoot): void {
+		$GLOBALS['pfb']['pfctl'] = "{$daemonRoot}/pfctl";
+	};
+}
 
 require_once __DIR__ . '/../pfsense_doubles.php';
 
@@ -22,19 +36,22 @@ set_include_path(__DIR__ . '/../shims' . PATH_SEPARATOR . get_include_path());
 
 // Writable per-invocation sandbox: safe_mkdir()/rmdir_recursive() (doubled in
 // pfsense_doubles.php) really touch these paths.
-$pfbTmp = sys_get_temp_dir() . '/pfb_cli_dispatch_' . getmypid() . '_' . bin2hex(random_bytes(8));
+$pfbTmp = $daemonRoot ?? sys_get_temp_dir() . '/pfb_cli_dispatch_' . getmypid() . '_' . bin2hex(random_bytes(8));
 foreach (['', '/db', '/log', '/tmp'] as $sub) {
-	if (!mkdir($pfbTmp . $sub, 0777, TRUE)) {
+	if (!is_dir($pfbTmp . $sub) && !mkdir($pfbTmp . $sub, 0777, TRUE)) {
 		fwrite(STDERR, "sandbox creation failed: {$pfbTmp}{$sub}\n");
 		exit(2);
 	}
 }
-register_shutdown_function(static fn (): bool => rmdir_recursive($pfbTmp));
+if ($daemonRoot === NULL) {
+	register_shutdown_function(static fn (): bool => rmdir_recursive($pfbTmp));
+}
 
 $GLOBALS['g'] = [
 	'vardb_path'  => "{$pfbTmp}/db",
 	'varlog_path' => "{$pfbTmp}/log",
 	'tmp_path'    => "{$pfbTmp}/tmp",
+	'dhcpd_chroot_path' => $pfbTmp,
 	'pfblockerng_install' => FALSE,
 ];
 $GLOBALS['pfb'] = [];

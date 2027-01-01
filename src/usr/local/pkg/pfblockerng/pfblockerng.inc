@@ -33,6 +33,10 @@ if (file_exists('/usr/local/pkg/pfblockerng/pfblockerng_extra.inc')) {
 }
 define('LOG_PREFIX_PKG_PFBLOCKERNG', 'pfBlockerNG');
 require_once __DIR__ . '/pfb_log_folder.inc';	// the log folder is root's: also run by the Unbound boot hook
+// Here, not at the end: a command such as filterlog runs and exits while this file loads (issue #6771)
+require_once __DIR__ . '/pfblockerng_apply.inc';
+require_once __DIR__ . '/pfblockerng_cron.inc';
+require_once __DIR__ . '/pfblockerng_geoip.inc';
 
 global $g, $pfb;
 if (!is_array($pfb)) {
@@ -33343,10 +33347,6 @@ function pfb_build_autorule_list(
 	// The per-interface DoT/DoQ block rule rides in a user bucket above; place it per pass_order and float mode.
 	return pfb_dot_rule_placed(array_values(array_merge($float_seq, $iface_seq)), $order, $float);
 }
-
-require_once __DIR__ . '/pfblockerng_apply.inc';
-require_once __DIR__ . '/pfblockerng_cron.inc';
-require_once __DIR__ . '/pfblockerng_geoip.inc';
 
 // Remove owned firewall objects (VIP, NAT, filter rules) BEFORE the config reference data is
 // wiped by pfb_remove_config_settings(). Catches orphans that the normal disable teardown missed.

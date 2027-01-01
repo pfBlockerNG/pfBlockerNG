@@ -64,6 +64,24 @@ final class CliDispatchConstantOrderTest extends TestCase
 	}
 
 	/**
+	 * Issue #6771: a command runs and exits at the dispatch, so a function of a file loaded below it does not exist.
+	 * Given the real pfblockerng.inc source,
+	 * When the top-level require and include statements are compared with the dispatch line,
+	 * Then every one stands above it.
+	 */
+	public function testEveryFileIsLoadedBeforeTheCliDispatch(): void
+	{
+		$source = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng.inc');
+		$dispatch = strpos($source, "\nif (isset(\$argv[1])) {");
+		$this->assertIsInt($dispatch, 'CLI dispatch line `if (isset($argv[1])) {` not found');
+		$load = '/^(?:require|include)(?:_once)?\b.*/m';
+		$this->assertGreaterThan(0, preg_match_all($load, substr($source, 0, $dispatch)), 'the pattern must find the loaded files');
+
+		preg_match_all($load, substr($source, $dispatch), $late);
+		$this->assertSame([], $late[0], 'file(s) loaded after the CLI dispatch');
+	}
+
+	/**
 	 * Given a bare CLI invocation of the real pfblockerng.inc ('filterlog', the
 	 *   IP filter daemon verb) with no dispatch-defusing bootstrap involved,
 	 * When the include reaches the dispatch and it calls pfb_global(),
