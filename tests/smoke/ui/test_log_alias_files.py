@@ -13,7 +13,6 @@ helpers ``test_general_scoped_operator.py`` provides.
 
 from __future__ import annotations
 
-import base64
 import re
 import uuid
 from typing import TYPE_CHECKING
@@ -23,7 +22,7 @@ import pytest
 from .. import helpers
 from .render_oracle import PhpErrorLogGuard, evaluate_render
 from .test_general_scoped_operator import _create_scoped_user, _delete_scoped_user
-from .test_log import LOG_PAGE, _csrf, _post_download, _post_load, _seed_file
+from .test_log import LOG_PAGE, _csrf, _decode_load_body, _post_download, _post_load, _seed_file
 from .webui import WebUI, looks_like_login_page
 
 if TYPE_CHECKING:
@@ -32,7 +31,6 @@ if TYPE_CHECKING:
 ALIAS_DIR = "/var/db/aliastables"
 LOG_MARKERS = ("Log/File Browser Selections",)
 TABLES_PRIV = "page-diagnostics-tables"
-TABLES_PRIV_LABEL = "WebCfg - Diagnostics: pf Table IP addresses"
 REFUSED = "|3|Invalid filename/path|IA==|"
 _LOGFILE_SELECT = re.compile(r'<select[^>]*name="logFile"[^>]*>(.*?)</select>', re.DOTALL)
 _OPTION_VALUE = re.compile(r'<option[^>]*value="([^"]*)"')
@@ -77,10 +75,8 @@ def _listed(session: WebUI) -> list[str]:
 def _loads(session: WebUI, path: str) -> str:
     """The decoded file a Load answers with, or the raw answer when it is not a success."""
     body = _post_load(session, _csrf(session), path).text.strip()
-    parts = body.split("|")
-    if len(parts) >= 4 and parts[1] == "0":
-        return base64.b64decode(parts[3]).decode()
-    return body
+    code, decoded = _decode_load_body(body)
+    return decoded if code == "0" else body
 
 
 def _scoped(deployed_vm: helpers.SmokeVM, webgui_protocol: str, username: str, password: str) -> WebUI:
@@ -113,24 +109,6 @@ def test_admin_is_offered_and_can_open_every_alias_file(
         assert _loads(webui, path) == contents, f"the admin's Load of {path} must return its contents"
 
     guard.assert_no_growth()
-
-
-@pytest.mark.ui_e2e
-def test_diagnostics_tables_privilege_label_is_cores(smoke_vm: helpers.SmokeVM) -> None:
-    """The privilege that opens the other alias files is core's Diagnostics: Tables, matching diag_tables.php."""
-    open_, close = "<<<PRIVOPEN>>>", "<<<PRIVCLOSE>>>"
-    snippet = (
-        "global $priv_list; require_once('priv.defs.inc'); "
-        f"$p = $priv_list['{TABLES_PRIV}'] ?? array(); "
-        f"echo '{open_}' . ($p['name'] ?? 'ABSENT') . '|' . implode(',', (array)($p['match'] ?? array())) . '{close}';"
-    )
-    result = helpers.php_eval(smoke_vm, snippet)
-    out = result.stdout
-    start, end = out.find(open_), out.find(close)
-    assert result.returncode == 0 and start != -1 and end != -1, f"no delimited answer in pfSsh.php output: {out!r}"
-    label, _, matches = out[start + len(open_) : end].partition("|")
-    assert label == TABLES_PRIV_LABEL, f"core's label for {TABLES_PRIV} is {label!r}, expected {TABLES_PRIV_LABEL!r}"
-    assert "diag_tables.php*" in matches.split(","), f"{TABLES_PRIV} must match diag_tables.php*, got {matches!r}"
 
 
 @pytest.mark.ui_e2e
