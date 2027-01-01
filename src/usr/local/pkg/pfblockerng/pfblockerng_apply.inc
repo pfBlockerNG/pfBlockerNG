@@ -1876,8 +1876,6 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 		}
 	}
 
-	$pfb['pass_entered'] = TRUE;	// no guard above skipped this pass: what a package removal reads (issue #6747)
-
 	// issue #3288: opportunistically bring a legacy/still-fresh DNSBL policy
 	// state up to date under the held feed-pass lock, before this pass
 	// resolves any group's effective mechanism -- refresh pfb_global() only
@@ -1986,6 +1984,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 		}
 		return TRUE;
 	}
+
+	$pfb['pass_entered'] = TRUE;	// no guard above skipped this pass: what a package removal reads (issue #6747)
 
 	// ADR-43: normalize the trigger input.
 	// Array = new API (explicit request, no deprecation log).
@@ -4866,7 +4866,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 	// Download MaxMind Databases if not found
 	$maxmind_verify = FALSE;
-	if (!empty($pfb['maxmind_key']) && !empty($pfb['maxmind_account'])) {
+	// Not in a package removal: a failed download ends the pass, and the files would only be removed (issue #6747)
+	if (!empty($pfb['maxmind_key']) && !empty($pfb['maxmind_account']) && ($pfb['hook_lifecycle'] ?? '') !== 'uninstall') {
 
 		$maxmind_verify = TRUE;
 		if (!file_exists("{$pfb['geoipshare']}/GeoLite2-Country.mmdb") ||

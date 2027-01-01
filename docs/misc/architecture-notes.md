@@ -2565,8 +2565,13 @@ taken, so the teardown must never follow a skipped pass: the Resolver would not 
 3. runs the disable pass, once more if it was skipped (`$pfb['pass_entered']` says whether it ran).
 
 If a lock stays taken or the pass stays skipped, the removal stops through `pfb_package_removal_stopped()`, with the
-reason and before any teardown. pfSense 26.10 runs the removal step twice in one `pkg delete`, so a stopped step
-notes its `pkg` process in `/var/run/pfb_removal_stopped` and the second step of that same process stays stopped.
+reason and before any teardown. Both ways out start an enabled Resolver that does not run, because the Update can have
+been ended in the middle of a restart of it.
+
+pfSense 26.10 runs the removal step twice in one `pkg delete`, and its `pkg` deletes the files whatever the steps answer.
+The second step therefore runs like the first one, and completes the removal when nothing blocks it any more. Known
+limit there: when something other than pfBlockerNG's own Update keeps a lock through both steps, the files go and the
+`pfB_` aliases and rules stay. To clean up, install the package again, then remove it.
 
 **The due-ledger** is a single JSON sidecar `pfb_due_ledger.json` under `$pfb['dbdir']`, one entry
 per job/feed: `{last_run, next_due, jitter}`. Pure, clock+seed-injectable helpers in
