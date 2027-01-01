@@ -451,7 +451,7 @@ foreach ($pfb_dns_rows as $pfb_dns_i => $pfb_dns_row) {
 	$group->add(new Form_Input("pfb_dns_server_descr-{$pfb_dns_i}", NULL, 'text', $pfb_dns_row['descr'], ['placeholder' => pfb_text('dns.server.descr'),
 	    'aria-label' => pfb_text('dns.server.descr.aria', array('number' => $pfb_dns_n))]))
 	    ->setHelp($pfb_dns_i === $pfb_dns_last ? pfb_text_html('dns.server.descr') : NULL)->setWidth(2);
-	$group->add(pfb_row_delete($pfb_dns_i, pfb_text_html('dns.server.delete.aria', array('number' => $pfb_dns_n))));
+	$group->add(pfb_row_delete($pfb_dns_i, pfb_text_html('dns.server.delete.aria', array('number' => $pfb_dns_n))))->setWidth(1);
 	$pfb_dns_relay = $group->add(new Form_Input("pfb_dns_server_relay-{$pfb_dns_i}", NULL, 'url', $pfb_dns_row['relay'] ?? '',
 	    ['placeholder' => 'https://relay.example.net/proxy', 'aria-label' => pfb_text('dns.server.odoh.relay.aria', array('number' => $pfb_dns_n))]))
 	    ->setHelp('<strong>' . pfb_text_html('dns.server.odoh.relay') . '</strong><br>' . pfb_text_html('dns.server.odoh.relay.help'))->setWidth(10);
