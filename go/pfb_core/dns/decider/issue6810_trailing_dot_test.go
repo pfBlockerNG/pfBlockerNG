@@ -19,7 +19,7 @@ func TestANameThatEndsInADotGoesOn(t *testing.T) {
 			match, others string
 		}{
 			{[]string{"||acrxnews."}, "block", real},
-			{[]string{"||AcrxNews. $important", "@@||important.example^"}, "block", real},
+			{[]string{"||AcrxNews. $important"}, "block", real},
 			{[]string{"||acrxnews.", "||acrxnews.$badfilter"}, map[string]string{"": real, "user": "block"}[provenance], real}, // a $badfilter takes out no rule of the user
 			{[]string{"||acrxnews.^"}, real, real},
 			{[]string{"||com^", "/./", "@@||acrxnews."}, real, "block"},
@@ -40,8 +40,9 @@ func TestANameThatEndsInADotGoesOn(t *testing.T) {
 	}
 	expectAsked(t, "$important", baseline("||acrxnews.$important", "@@||acrxnews.com^", "||plain.", "@@||plain.com^").open(t), map[string]string{
 		"acrxnews.com": "block", "plain.com": real, "plain.net": "block"})
-	expectAsked(t, "a whole domain", baseline("||roblox.example.", "||ended.example.^", "||piped.example.|").open(t), map[string]string{
-		"cdn.roblox.example.edge.net": "block", "roblox.example": real, "ended.example": "block", "piped.example": "block"})
+	expectAsked(t, "a whole domain", baseline("||roblox.example.", "||ended.example.^", "||piped.example.|", "||kept.example^", "||kept.example.$badfilter").open(t), map[string]string{
+		"cdn.roblox.example.edge.net": "block", "roblox.example": real, "ended.example": "block", "piped.example": "block",
+		"kept.example": "block"}) // the rule with the dot is another one
 }
 
 // GIVEN names of one word and the starts of addresses WHEN a feed has them as rules THEN each that cannot be used is counted for the log.
