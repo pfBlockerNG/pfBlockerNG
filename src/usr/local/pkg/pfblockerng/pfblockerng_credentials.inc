@@ -523,6 +523,7 @@ function pfb_credential_set_delete(string $id): ?string {
  */
 function pfb_feed_headers_parse(string $line): ?array {
 	$headers = [];
+	$line = preg_replace('/\p{Zs}/u', ' ', $line) ?? $line;	// a pasted no-break space (issue #6809)
 	foreach (trim($line) === '' ? [] : preg_split('/\s+\|\s+(?=[^\s:]+:)/', trim($line)) as $part) {
 		if (preg_match('/^([^\s:]+):\s*(.*)$/Ds', $part, $m) !== 1) {
 			return NULL;
@@ -598,7 +599,7 @@ function pfb_feed_credential_errors(array $row): array {
 	if ($headers === NULL) {
 		return [pfb_text('feed.credentials.error.headers')];
 	}
-	if (preg_match(PFB_CREDENTIALS_TEXT, $row['headers']) !== 1) {
+	if (preg_match(PFB_CREDENTIALS_TEXT, pfb_feed_headers_text(['item' => $headers])) !== 1) {
 		return [pfb_text('feed.credentials.error.headers_characters')];
 	}
 	$format = strtolower($row['format']);
@@ -660,7 +661,7 @@ function pfb_feed_posted_row(array $post): array {
 	$row = [];
 	foreach (['format', 'state', 'url', ...PFB_FEED_CREDENTIAL_CELLS] as $column) {
 		$value = $post[$column] ?? '';
-		$row[$column] = is_scalar($value) ? (string) $value : '';
+		$row[$column] = is_scalar($value) ? pfb_sync_filter_password((string) $value) : '';
 	}
 	if (in_array($row['auth'], ['none', 'bearer'], TRUE)) {
 		$row['basic_user'] = $row['basic_password'] = '';

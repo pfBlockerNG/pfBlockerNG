@@ -60,6 +60,20 @@ final class CoreSettingsCredentialsParityTest extends TestCase
 		return $cases;
 	}
 
+	/**
+	 * Issue #6809: Core trims these values and sends each read-only projection back with every save, and one that differs from what it was
+	 * given refuses the save. So the projections have no value that Core would trim.
+	 */
+	public function testAStoredValueWithASpaceAroundItReadsWithoutIt(): void
+	{
+		config_set_path(PFB_SECTIONS['credentials'], [['id' => 's', 'item' => [['name' => 'token', 'value' => " abc d\u{A0}"]]]]);
+		config_set_path(PFB_SECTIONS['crowdsec'], ['captcha_site_key' => 'site ', 'captcha_secret' => ' secret']);
+		$crowdsec = pfb_core_crowdsec_settings();
+
+		$this->assertSame(['sets' => [['id' => 's', 'values' => [['name' => 'token', 'value' => 'abc d']]]]], pfb_core_credentials_settings());
+		$this->assertSame(['site', 'secret'], [$crowdsec['captchaSiteKey'], $crowdsec['captchaSecret']]);
+	}
+
 	public static function sets(): array
 	{
 		return self::cases('sets');

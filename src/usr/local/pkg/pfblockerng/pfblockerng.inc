@@ -1751,7 +1751,7 @@ function pfb_collect_autorule_suffix(array $rules): array {
 	return ['found' => $found, 'suffix' => $suffix];
 }
 
-// A password (a Sync target's, a blocklist provider's or a credential set's) or a blocklist provider's user name to store: without the whitespace, control and invisible characters
+// A password (a Sync target's, a blocklist provider's or a credential set's), a blocklist provider's user name, a feed's source or a setting of CrowdSec to store: without the whitespace, control and invisible characters
 // around it (issue #6298). It is not HTML-escaped here: that broke the Sync login (issue #339). The caller refuses one inside it, and bytes
 // that are not UTF-8, which are returned as they are.
 function pfb_sync_filter_password(string $value): string {
@@ -6520,8 +6520,8 @@ function pfb_core_credentials_settings(): array {
 		foreach (is_array($stored['item'] ?? NULL) ? $stored['item'] : [] as $item) {
 			$name = is_array($item) ? $item['name'] ?? NULL : NULL;
 			if (is_string($name) && preg_match('/^[A-Za-z0-9_]+$/D', $name) === 1 && !isset($values[$name])) {
-				$value = $item['value'] ?? NULL;
-				$values[$name] = ['name' => $name, 'value' => is_string($value) && preg_match('/^[^\x00-\x1f\x7f]*$/Du', $value) === 1 ? $value : ''];
+				$value = is_string($item['value'] ?? NULL) ? pfb_sync_filter_password($item['value']) : '';	// as Core trims it, or the next write differs (issue #6809)
+				$values[$name] = ['name' => $name, 'value' => preg_match('/^[^\x00-\x1f\x7f]*$/Du', $value) === 1 ? $value : ''];
 			}
 		}
 		$sets[$id] = ['id' => $id, 'values' => array_values($values)];

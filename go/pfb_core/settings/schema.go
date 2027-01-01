@@ -57,6 +57,9 @@ type Field struct {
 	// Sanitize is what a load makes of a stored string before it validates it (stripWord: as the PHP update pass stripped an
 	// alias name in config.xml); the load writes a value it changed back.
 	Sanitize func(string) string `json:"-"`
+	// Trim takes the white space, line breaks too, off both ends of a pasted string before it is validated. A load keeps it in a list item that is refused without it, as
+	// one refused value fails all settings, and so does a check where the settings in force hold the same value.
+	Trim bool `json:"-"`
 	// OutOfRangeDefault has a load read a stored integer outside Min..Max as Default, for a range the schema narrowed
 	// (decisionCacheMax, issue #4607): the next save stores the default, and the API refuses the stored value.
 	OutOfRangeDefault bool                                   `json:"-"`

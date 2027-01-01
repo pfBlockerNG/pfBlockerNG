@@ -996,6 +996,9 @@ func applyAs(p Projection, base map[string]any, given map[string]json.RawMessage
 			}
 			continue
 		}
+		if f.Trim && whole && admit && holds(given[name], base[name].(string)) {
+			f.Trim = false
+		}
 		v, why := decode(f, given[name])
 		if why != nil {
 			errs = append(errs, at(prefix+"."+name, why))
@@ -1034,6 +1037,7 @@ func decodeList(f Field, current []any, raw json.RawMessage, prefix string, admi
 	}
 	items := Projection{Fields: f.Items}
 	keyField := items.Fields[slices.IndexFunc(items.Fields, func(i Field) bool { return i.Name == f.Key })]
+	keyField.Trim = keyField.Trim && !whole // a check finds the item in force that kept its white space
 	list := make([]any, 0, len(given))
 	keys := make(map[any]bool, len(given))
 	var errs []FieldError
@@ -1050,9 +1054,18 @@ func decodeList(f Field, current []any, raw json.RawMessage, prefix string, admi
 				base, held = current[i].(map[string]any), true
 			}
 		}
-		item, ierrs := applyAs(items, base, fields, place, admit, whole, left)
-		if ierrs == nil && f.Check != nil {
-			ierrs = under(place+".", f.Check(item))
+		read := func(items Projection) (map[string]any, []FieldError) {
+			item, errs := applyAs(items, base, fields, place, admit, whole, left)
+			if errs == nil && f.Check != nil {
+				errs = under(place+".", f.Check(item))
+			}
+			return item, errs
+		}
+		item, ierrs := read(items)
+		if ierrs != nil && whole && !admit {
+			if kept, errs := read(Projection{Fields: untrimmed(f.Items)}); errs == nil {
+				item, ierrs = kept, nil
+			}
 		}
 		if ierrs == nil && admit && !held && f.Admit != nil {
 			ierrs = under(place+".", f.Admit(item))
@@ -1072,6 +1085,15 @@ func decodeList(f Field, current []any, raw json.RawMessage, prefix string, admi
 		errs = left.under(prefix, f.CheckList(list))
 	}
 	return list, errs
+}
+
+// untrimmed is fields without their Trim, those of their items too.
+func untrimmed(fields []Field) []Field {
+	fields = slices.Clone(fields)
+	for i := range fields {
+		fields[i].Trim, fields[i].Items = false, untrimmed(fields[i].Items)
+	}
+	return fields
 }
 
 // nonWord is what PHP's /\W/ strips without the u flag: every byte that is not an ASCII letter, digit or underscore (an
@@ -1119,6 +1141,9 @@ func decode(f Field, raw json.RawMessage) (any, *reason.Reason) {
 		var str string
 		if json.Unmarshal(raw, &str) != nil {
 			return nil, notAString.With()
+		}
+		if f.Trim {
+			str = strings.TrimSpace(str)
 		}
 		switch {
 		case f.Type == TypeEnum && !slices.Contains(f.Enum, str):

@@ -14,8 +14,8 @@ func scheduleProjection() Projection {
 		// password are what the Extras transfer of the provider's archive authenticates with (issue #3978).
 		{Name: "title", Type: TypeString, Default: "", Pattern: text},
 		{Name: "feed", Type: TypeString, Default: "", Pattern: text},
-		{Name: "username", Type: TypeString, Default: "", Pattern: text},
-		{Name: "password", Type: TypeString, Default: "", Pattern: text, Secret: true},
+		{Name: "username", Type: TypeString, Default: "", Pattern: text, Trim: true},
+		{Name: "password", Type: TypeString, Default: "", Pattern: text, Secret: true, Trim: true},
 	}
 	fields := append([]Field{{Name: "scheduledUpdates", Type: TypeBool, Default: true}}, slotFields()...)
 	return Projection{ID: "schedule", Fields: append(fields,

@@ -14,7 +14,7 @@ func credentialsProjection() Projection {
 			{Name: "id", Type: TypeString, Default: "", Pattern: `^[A-Za-z0-9_-]{1,64}$`},
 			{Name: "values", Type: TypeList, Default: []any{}, Key: "name", Items: []Field{
 				{Name: "name", Type: TypeString, Default: "", Pattern: word}, // feedcred's {field}
-				{Name: "value", Type: TypeString, Default: "", Pattern: `^[^\x00-\x1f\x7f]*$`, Secret: true},
+				{Name: "value", Type: TypeString, Default: "", Pattern: `^[^\x00-\x1f\x7f]*$`, Secret: true, Trim: true},
 			}},
 		}},
 	}}
@@ -25,11 +25,11 @@ func credentialsProjection() Projection {
 func credentialFields() []Field {
 	return []Field{
 		{Name: "credential", Type: TypeString, Default: "", Pattern: `^[A-Za-z0-9_-]{0,64}$`},
-		{Name: "basicUser", Type: TypeString, Default: ""},
-		{Name: "basicPassword", Type: TypeString, Default: ""},
+		{Name: "basicUser", Type: TypeString, Default: "", Trim: true},
+		{Name: "basicPassword", Type: TypeString, Default: "", Trim: true},
 		{Name: "headers", Type: TypeList, Default: []any{}, Key: "name", Items: []Field{
-			{Name: "name", Type: TypeString, Default: ""},
-			{Name: "value", Type: TypeString, Default: ""},
+			{Name: "name", Type: TypeString, Default: "", Trim: true},
+			{Name: "value", Type: TypeString, Default: "", Trim: true},
 		}},
 	}
 }

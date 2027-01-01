@@ -51,9 +51,9 @@ func sharedFeeds(kind string) Projection {
 		{Name: "typed", Type: TypeBool, Default: false},
 		{Name: "text", Type: TypeString, Default: ""},
 		{Name: "format", Type: TypeEnum, Default: "auto", Enum: formats},
-		{Name: "url", Type: TypeString, Default: "", Pattern: printable},
-		stringList("mirrors", "url", printable),
-		{Name: "credentials", Type: TypeString, Default: "", Pattern: `^[^\p{C}<>"/?#]*$`, Secret: true}, // / ? # end a userinfo
+		{Name: "url", Type: TypeString, Default: "", Pattern: printable, Trim: true}, // the download trims it too
+		{Name: "mirrors", Type: TypeList, Default: []any{}, Key: "url", Items: []Field{{Name: "url", Type: TypeString, Default: "", Pattern: printable, Trim: true}}},
+		{Name: "credentials", Type: TypeString, Default: "", Pattern: `^[^\p{C}<>"/?#]*$`, Secret: true, Trim: true}, // / ? # end a userinfo
 		{Name: "preScript", Type: TypeString, Default: "", Pattern: script},
 		{Name: "postScript", Type: TypeString, Default: "", Pattern: script},
 		{Name: "updateFrequency", Type: TypeEnum, Default: "Never", Enum: updateFrequencies},
