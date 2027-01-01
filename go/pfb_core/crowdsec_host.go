@@ -87,7 +87,7 @@ func bouncerConfig(values, maint map[string]any, captchaKeyFile string) *crowdse
 	return cfg
 }
 
-// crowdSecUnchanged is whether the bouncer runs by the settings in force and by after, and fills its tables from the same (#6821).
+// crowdSecUnchanged is whether the settings in force and after both have the bouncer on, and the same of all that its tables come from (#6821).
 func crowdSecUnchanged(before, after map[string]map[string]any) bool {
 	was, is := bouncerConfig(before["crowdsec"], before["maintenance"], ""), bouncerConfig(after["crowdsec"], after["maintenance"], "")
 	if was == nil || is == nil {

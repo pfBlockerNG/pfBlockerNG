@@ -284,6 +284,28 @@ func TestTheSetsAChangeCannotAlter(t *testing.T) {
 		}, blocked, nil},
 		{"the times of the DNSBL categories", category, func(d pairDocument) { d["schedule"]["scheduledUpdates"] = false }, nil, nil},
 		{"the limit on regex rules", nil, func(d pairDocument) { d["dns"]["regexCap"] = d["dns"]["regexCap"] != true }, blocked, nil},
+		{"the catalog of feeds, which goes back to the one of the package", nil, func(d pairDocument) { d["maintenance"] = map[string]any{"feedCatalogUpdates": "off"} }, all, nil},
+		{"a feed on hold that no group uses, whose list a group reads", func(d pairDocument) {
+			f := pairFeed("H")
+			f["state"] = "hold"
+			d.add("feeds/dnsbl", "feeds", f)
+			readsFile(d, "Alias_Match", "dnsbl/H.txt")
+		}, func(d pairDocument) { d["feeds/dnsbl"]["feeds"] = d["feeds/dnsbl"]["feeds"].([]any)[:1] }, []string{"ip-set/M/ipv4"}, nil},
+		{"the folder of a continent, whose list a group reads", func(d pairDocument) {
+			g := d.at("feeds/geoip", "groups", "name", "pfB_Africa")
+			g["action"], g["listClass"] = "Permit_Outbound", "permit"
+			readsFile(d, "Alias_Match", "native/pfB_Africa_v4.txt")
+		}, func(d pairDocument) { d.at("feeds/geoip", "groups", "name", "pfB_Africa")["listClass"] = "native" },
+			[]string{"ip-aggregate/permit/ipv4", "ip-set/Africa/ipv4", "ip-set/M/ipv4"}, []string{"ip-aggregate/permit/ipv4"}},
+		{"the countries of a continent, whose list a group reads", func(d pairDocument) { readsFile(d, "Alias_Match", "deny/pfB_Africa_v4.txt") },
+			func(d pairDocument) {
+				d.at("feeds/geoip", "groups", "name", "pfB_Africa")["countriesV4"] = codes([]string{"ZA", "KE"})
+			}, []string{combined4, "ip-set/Africa/ipv4", "ip-set/M/ipv4"}, []string{"ip-set/Africa/ipv4"}},
+		{"an IPv6 Exempt group", nil, func(d pairDocument) {
+			d.add("feeds/ipv6", "feeds", map[string]any{"id": pairFeedID("N"), "name": "N", "typed": true, "text": "2001:db8::1"})
+			d.add("feeds/ipv6", "groups", pairGroup("Ex", "Exempt", "N"))
+		}, []string{combined6, "ip-set/DNSBLIP/ipv6", "ip-set/S/ipv6", "ip-set/T/ipv6"}, []string{"ip-set/S/ipv6", "ip-set/T/ipv6"}},
+		{"the description of a hook", func(d pairDocument) { d.hook(true) }, func(d pairDocument) { rows(d["hooks"]["rows"])[0]["description"] = "x" }, nil, nil},
 		{"a credential of a hook", func(d pairDocument) { d.hook(true, map[string]any{"id": "ofHook"}) }, func(d pairDocument) { d.credential("ofHook", "second") }, all, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -109,28 +109,29 @@ func setInputs(settings map[string]map[string]any) map[string]string {
 			}
 		}
 	}
-	every := inputDigest(policy, settings["ingest"], settings["extras"], run, hookSets)
+	shipped := settings["maintenance"]["feedCatalogUpdates"] == "off" // Core drops a newer catalog, whose feeds may have other URLs and scripts
+	every := inputDigest(policy, settings["ingest"], settings["extras"], run, hookSets, shipped)
 	dedup, reputation := flag(policy, "dedup"), flag(policy, "max") || flag(policy, "dMax") || flag(policy, "pMax")
 
 	groups := settingsGroups(settings)
 	own := make([]string, len(groups))
 	members := map[string][]string{} // the groups of each class and family, in order
-	lists := feedset.Read(settings, "").Groups
+	lists := feedset.Read(settings, "")
 	exempt := map[string][]feedset.Use{}
-	for _, g := range lists {
+	for _, g := range lists.Groups {
 		if g.Action == "Exempt" {
 			exempt[g.Kind] = append(exempt[g.Kind], g.Uses...)
 		}
 	}
 	exempted := map[string]string{"ipv4": inputDigest(exempt["ipv4"]), "ipv6": inputDigest(exempt["ipv6"])}
 	for i, g := range groups {
-		own[i] = inputDigest(every, g.group, g.action, g.from, g.uses)
+		own[i] = inputDigest(every, g.group, g.class, g.action, g.from, g.uses)
 		if g.class == "deny" {
 			own[i] = inputDigest(own[i], exempted[g.family])
 		}
 	}
 	// a file of this machine can be a list that Core writes from any of the others, such as Reputation's for a Match group
-	whole := inputDigest(own, lists, dnsblInputs(settings))
+	whole := inputDigest(own, lists.Groups, lists.Held, dnsblInputs(settings))
 	for i, g := range groups {
 		if slices.ContainsFunc(g.uses, readsFile) || g.class == "deny" && slices.ContainsFunc(exempt[g.family], readsFile) {
 			own[i] = inputDigest(own[i], whole)

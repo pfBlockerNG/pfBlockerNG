@@ -630,9 +630,9 @@ pfb-core --check-settings [--current-settings PATH] [--list-scripts PATH] < docu
   start (`invalid_http_url`), which Core loads too. With `--current-settings`, the same URL with the bouncer on in the settings in force is
   accepted. `appsecUrl` and `appsecTimeout` are not checked: a value that the bouncer refuses keeps it off.
 - **Output.** One JSON object on stdout, `{"fieldErrors": [{"field": "dns.decisionCacheMax", "message": "...", "code": "...", "params": {...}}], "faults": [...],
-  "faultCodes": [{"code": "...", "params": {...}}], "sets": [...]}`, all four lists always present (and, with `--current-settings`, `crowdsecUnchanged`, below): every setting at fault (`<projection>.<field>`, with the list item's path below it, each item by its
+  "faultCodes": [{"code": "...", "params": {...}}], "sets": [...]}`, all four lists always present (and, with `--current-settings` and a document that passes, `crowdsecUnchanged`, below): every setting at fault (`<projection>.<field>`, with the list item's path below it, each item by its
   place in the candidate, also beside entries that are left out; the
-  projections in schema order, each one's fields by name (the references and the LAPI URL above: in the order of the checks), then each projection Core does not know,
+  projections in schema order, each one's fields by name, and after them what a check of several fields refuses, in the order of the checks (such as the references and the LAPI URL above), then each projection Core does not know,
   `"message": "no such projection"`), and the values a load would leave out (the faults it notifies), whatever the verdict. With
   `--current-settings`, a name refused as a field error is not left out, so it is not a fault too. `faultCodes` holds the code and
   the params of each of the `faults`, in the same order ([Codes of the settings checks](#codes-of-the-settings-checks)).
@@ -665,10 +665,14 @@ pfb-core --check-settings [--current-settings PATH] [--list-scripts PATH] < docu
     a family with such a feed in an Exempt group, they are those of every list: Core writes such files itself, as the Match lists of Reputation.
   - `false` means that the change may alter the set, not that it does. A set that the settings in force do not have is `false`, and so are
     CrowdSec's tables while either document has pfBlockerNG or the bouncer switched off, or no key.
-  - It says nothing about a newer download of a feed or of its catalog, newer GeoIP data, or new DNS answers for the domain names of a Custom
-    Source, nor about the contents of script files.
-  - So the caller has two duties. It passes the settings of the last Update that was applied as the current ones, not those that were saved
-    last. And it compares the contents of its own list scripts and hook scripts itself: with another one, no set counts as unchanged.
+  - It says nothing about what is not in the settings: a newer download of a feed, newer GeoIP data, new DNS answers for the domain names of a
+    Custom Source, a catalog of feeds newer than the one of Core's share, the contents of script files and what a script reads besides its input,
+    a temporary unlock that begins or ends, and a table that the firewall refused in only one of the Updates (with De-Duplication, its addresses move to
+    other sets). It is about Updates of both the IP and the DNSBL lists: one of the DNSBL lists alone builds DNSBLIP without the other sets.
+  - So the caller has two duties. It passes the settings by which the rows it has were built, as the current ones: those of the last applied Update of
+    both the IP and the DNSBL lists, not those that were saved last. CrowdSec's tables follow a save without an Update, so for
+    `crowdsecUnchanged` they are the settings that Core has loaded. And it compares the contents of its own list scripts and hook scripts itself:
+    with another one, no set counts as unchanged.
 - **Exit status.** 0 when Core would load the document, no reference or LAPI URL above is refused, and with `--current-settings` a write would take what it adds; 1 when
   not; 2 for a usage error (any other flag or an argument), input that is not such an object (nothing on stdout, the reason on
   stderr; nothing is read past the refused value), settings in force that cannot be read or that Core would not load (likewise),
@@ -2166,7 +2170,7 @@ exported. The `metricsExport` setting still only starts pfSense's job.
 | `sync_status` | The failures the last apply left open, from the Updater's state: its issues, and the resources it could not load |
 | `py_sync_status` | `GetDNSStatus`'s `dnsbl.ledger` |
 | `pass_status` | When the last Update started and when the last one to end ended, from the Updater's state. An `apply` Update is not counted, nor one that was skipped or failed at its first stage, the settings read. An Update the apply deferred is counted |
-| `crowdsec`, `spoa` | `CrowdSecStatus` and `GetSPOAStatus`; no such source while the bouncer, or pfBlockerNG's lists on the SPOA listener, are off. `spoa` stays while the package is off: its listener still answers, from no list |
+| `crowdsec`, `spoa` | `CrowdSecStatus` and `GetSPOAStatus`; no such source while the bouncer, or pfBlockerNG's lists on the SPOA listener, are off. `spoa` stays while the package is off but `spoa.enabled` is on: its listener still answers, from no list |
 
 - **Update times:** a start later than the end is an Update that runs or was cut short, also after Core started again.
 - **Open failures** stay until the next apply, which replaces those of its scope: a manual Update of one scope
@@ -2322,7 +2326,7 @@ be those of the newer one. Once an Update has applied that the package is off, t
 Core evaluates no firewall rule here: a set that holds an address blocks it only where a rule uses the set.
 
 `as` (issue #6818) is the AS of the address, its `name` and `domain` as the ASN database has them (`""` for none); it is left out when the database has
-no AS for the address, and when `unknown` names `asn`. `asn` is the same as the one text that pfSense shows, which leaves out `"`, `{`, `}` and `,` and makes each run of white space one space.
+no AS for the address, and when `unknown` names `asn`. `asn` is the same as the one text that pfSense shows, which leaves out `"`, `{`, `}` and `,` and makes each run of white space one space, with none at the ends.
 
 `unknown` of an address names what Core cannot tell, so that its absence from the answer means nothing: `sets` (no resource store, one that
 cannot be read, a feed's list that cannot be read, or no Update of the IP lists yet: then the sets named may not be all), `feeds` (a Core without the event log, or a published list that cannot be read), `country` and `asn` (the database is missing or cannot be read).
