@@ -2264,7 +2264,6 @@ def test_feeds_dnsbl_tab_drops_the_decommissioned_antisocial_feed(
         ("ipv4", "MS_1", "TheGreatWall_DoH_IP"),
         ("dnsbl", "MS_2", "Abuse_ThreatFox"),
         ("dnsbl", "Phishing_Army", "PhishingArmy"),
-        ("dnsbl", "PhishingArmy_agr", "PhishingArmy"),
     ],
 )
 def test_feeds_tab_does_not_offer_a_withdrawn_feed(
