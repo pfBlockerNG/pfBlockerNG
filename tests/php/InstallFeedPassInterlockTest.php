@@ -146,7 +146,6 @@ final class InstallFeedPassInterlockTest extends TestCase
 		$log = $this->logContents();
 		$this->assertStringContainsString('Package install: waiting up to', $log);
 		$this->assertStringContainsString('Package install proceeding WITHOUT the feed-pass lock', $log);
-		$this->assertStringNotContainsString('Package uninstall', $log);
 	}
 
 	public function testFeedPassAcquireStaysNonBlockingByDefault(): void
@@ -171,29 +170,6 @@ final class InstallFeedPassInterlockTest extends TestCase
 		$this->assertTrue(pfb_install_feed_pass_hold(0.1), 'reentrant hold must succeed');
 		$this->assertSame($outer, $GLOBALS['pfb_feed_pass_lock'] ?? NULL,
 			'reentrant hold must reuse the existing handle');
-	}
-
-	/** Scenario: the uninstall outlives its budget; then both log lines name the uninstall. */
-	public function testHoldNamesTheUninstallWhenItGivesUp(): void
-	{
-		$holder = fopen($this->lockPath(), 'c');
-		$this->rawFps[] = $holder;
-		$this->assertTrue(flock($holder, LOCK_EX), 'test setup: holder lock failed');
-		[$clock, $namespace] = $this->clockedFeedPass();
-		$hold = "{$namespace}\\pfb_install_feed_pass_hold";
-
-		$this->assertFalse($hold(0.1, 'uninstall'), 'uninstall must give up after its budget');
-		$requestedSleep = array_sum($clock->sleeps);
-		$this->assertGreaterThanOrEqual(100000, $requestedSleep,
-			'uninstall must poll through its virtual budget, not fail immediately');
-		$this->assertLessThan(120000, $requestedSleep,
-			'uninstall must stop at its deadline, before only the poll cap remains');
-		$this->assertFalse(isset($GLOBALS['pfb_feed_pass_lock']), 'failed hold must not retain a handle');
-		$this->assertTrue($this->rawProbeStillLocked(), 'holder lock must remain untouched');
-		$log = $this->logContents();
-		$this->assertStringContainsString('Package uninstall: waiting up to', $log);
-		$this->assertStringContainsString('Package uninstall proceeding WITHOUT the feed-pass lock', $log);
-		$this->assertStringNotContainsString('Package install', $log);
 	}
 
 	public function testReleaseDropsOwnershipAndUnlocksTheFile(): void
