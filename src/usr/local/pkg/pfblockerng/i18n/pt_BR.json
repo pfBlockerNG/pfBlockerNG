@@ -1433,7 +1433,7 @@
 	"feed.text.help.dnsbl.adblock": "Regras Adblock como `||example.com^` não precisam de cabeçalho, e você pode misturá-las com nomes simples.",
 	"feed.text.help.dnsbl.header": "Com um cabeçalho Adblock no início, uma linha como `.example.com` não funciona: use `||example.com^`.",
 	"feed.text.help.dnsbl.psl": "Para bloquear, o ponto não funciona com um nome da Public Suffix List, como `.com`, `.co.uk` ou `.github.io`: só o próprio nome é bloqueado. Em **Permitir**, o ponto funciona para todos os nomes.",
-	"feed.text.help.dnsbl.regex": "Uma expressão regular Adblock entre barras também funciona: `/^ads[0-9]+\\./`. Ela não tem efeito em **Permitir**. Para expressões regulares sem barras, use uma lista personalizada do tipo **Expressões regulares**.",
+	"feed.text.help.dnsbl.regex": "Uma expressão regular Adblock entre barras também funciona: `/^ads[0-9]+\\./`. Para expressões regulares sem barras, use uma lista personalizada do tipo **Expressões regulares**.",
 	"feed.text.help.dnsbl.tlds": "Para bloquear um domínio de topo inteiro, use uma lista personalizada do tipo **TLDs**.",
 	"feed.text.help.dnsbl.wildcard": "O **Bloqueio com subdomínios** não se aplica a estas linhas.",
 	"feed.text.help.ipv4": "Informe um endereço IPv4, uma rede, uma faixa ou um nome de domínio por linha, por exemplo `192.0.2.1`, `192.0.2.0/24`, `192.0.2.1-192.0.2.9` ou `example.com`.",

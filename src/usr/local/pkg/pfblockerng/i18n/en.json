@@ -1433,7 +1433,7 @@
 	"feed.text.help.dnsbl.adblock": "Adblock rules such as `||example.com^` need no header, and you can mix them with plain names.",
 	"feed.text.help.dnsbl.header": "With an Adblock header at the top, a line such as `.example.com` does not work: use `||example.com^`.",
 	"feed.text.help.dnsbl.psl": "To block, the dot does not work for a name in the Public Suffix List, such as `.com`, `.co.uk` or `.github.io`: only that name itself is blocked. On **Permit**, the dot works for every name.",
-	"feed.text.help.dnsbl.regex": "An Adblock regular expression between slashes works too: `/^ads[0-9]+\\./`. It has no effect on **Permit**. For regular expressions without slashes, use a Custom List of the type **Regular expressions**.",
+	"feed.text.help.dnsbl.regex": "An Adblock regular expression between slashes works too: `/^ads[0-9]+\\./`. For regular expressions without slashes, use a Custom List of the type **Regular expressions**.",
 	"feed.text.help.dnsbl.tlds": "To block a whole top-level domain, use a Custom List of the type **TLDs**.",
 	"feed.text.help.dnsbl.wildcard": "**Wildcard Blocking** does not apply to these lines.",
 	"feed.text.help.ipv4": "Enter one IPv4 address, network, range or domain name per line, for example `192.0.2.1`, `192.0.2.0/24`, `192.0.2.1-192.0.2.9` or `example.com`.",

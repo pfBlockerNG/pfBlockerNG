@@ -1433,7 +1433,7 @@
 	"feed.text.help.dnsbl.adblock": "Les règles Adblock comme `||example.com^` n'ont pas besoin d'en-tête, et vous pouvez les mélanger à de simples noms.",
 	"feed.text.help.dnsbl.header": "Avec un en-tête Adblock en première ligne, une ligne comme `.example.com` ne fonctionne pas : utilisez `||example.com^`.",
 	"feed.text.help.dnsbl.psl": "Pour le blocage, le point ne fonctionne pas si le nom figure dans la Public Suffix List, comme `.com`, `.co.uk` ou `.github.io` : seul le nom lui-même est bloqué. Avec **Autoriser**, le point fonctionne pour tous les noms.",
-	"feed.text.help.dnsbl.regex": "Une expression régulière Adblock entre barres obliques fonctionne aussi : `/^ads[0-9]+\\./`. Elle n'a aucun effet avec **Autoriser**. Pour les expressions régulières sans barres obliques, utilisez une liste personnalisée de type **Expressions régulières**.",
+	"feed.text.help.dnsbl.regex": "Une expression régulière Adblock entre barres obliques fonctionne aussi : `/^ads[0-9]+\\./`. Pour les expressions régulières sans barres obliques, utilisez une liste personnalisée de type **Expressions régulières**.",
 	"feed.text.help.dnsbl.tlds": "Pour bloquer un domaine de premier niveau entier, utilisez une liste personnalisée de type **TLD**.",
 	"feed.text.help.dnsbl.wildcard": "Le **Blocage avec sous-domaines** ne s'applique pas à ces lignes.",
 	"feed.text.help.ipv4": "Saisissez une adresse IPv4, un réseau, une plage ou un nom de domaine par ligne, par exemple `192.0.2.1`, `192.0.2.0/24`, `192.0.2.1-192.0.2.9` ou `example.com`.",
