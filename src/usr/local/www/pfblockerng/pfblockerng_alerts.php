@@ -5599,8 +5599,35 @@ events.push(function() {
 			if (event.target.matches('input[id^="filterlogentries_"], select[id^="filterlogentries_"]')) {
 				pfb_chg_filerfields_bkgd(event.target);
 			}
+			if (event.target.closest('#alertsettings, #alertfilter')) {
+				pause_refresh();
+			}
 		});
 	});
+	$('#alertsettings').on('show.bs.collapse', pause_refresh);
+
+	// Issue #6743: a reload discards what was typed in the settings and the filter.
+	function pause_refresh() {
+		var metaId = $('meta[id=AlertRefresh][http-equiv=refresh]');
+
+		if (metaId.length) {
+			metaId.removeAttr('http-equiv');
+			$('[id=PauseRefresh]').removeClass('fa-solid fa-pause-circle').addClass('fa-solid fa-undo').attr('title', 'Resume Alerts Refresh');
+			cancel_reload();
+		}
+	}
+
+	// window.stop() also ends the request for the statistics, so it waits until they are loaded.
+	function cancel_reload() {
+		if ($('meta[id=AlertRefresh]').attr('http-equiv') == 'refresh') {
+			return;	// resumed while it waited
+		}
+		if ($('#Alert_Stats_Loading[aria-busy=true]').length) {
+			setTimeout(cancel_reload, 200);
+		} else {
+			window.stop();
+		}
+	}
 
 	// Pause Alert tab auto-refresh 
 	$(document).on('click', '[id=PauseRefresh]', function() {
@@ -5608,9 +5635,7 @@ events.push(function() {
 		var pr = $('[id=PauseRefresh]');
 
 		if (metaId.attr('http-equiv') == 'refresh') {
-			metaId.removeAttr('http-equiv');
-			pr.removeClass('fa-solid fa-pause-circle').addClass('fa-solid fa-undo').attr('title', 'Resume Alerts Refresh');
-			window.stop();
+			pause_refresh();
 		} else {
 			metaId.attr('http-equiv', 'refresh');
 			pr.removeClass('fa-solid fa-undo').addClass('fa-solid fa-pause-circle').attr('title', 'Pause Alerts Refresh');
@@ -5621,6 +5646,7 @@ events.push(function() {
 	$('[id^=DNSBLWT]').click(function(event) {
 		if (confirm(event.target.title)) {
 			$('meta[http-equiv=refresh]').remove();
+			window.stop(); // the browser keeps a reload it already scheduled when its tag is removed
 			var arr = pfb_alerts_id_operands(this.id);
 
 			var DNSBLWT_Type = arr[1];	// add/delete/exclude/TLD
@@ -5725,6 +5751,7 @@ events.push(function() {
 	$('[id^=PFBIPSUP]').click(function(event) {
 		if (confirm(event.target.title)) {
 			$('meta[http-equiv=refresh]').remove();
+			window.stop(); // the browser keeps a reload it already scheduled when its tag is removed
 			var arr = pfb_alerts_id_operands(this.id);
 			$('#ip').val(arr[2]);
 			$('#table').val(arr[3]);
@@ -5767,6 +5794,7 @@ events.push(function() {
 	$('[id^=PFBIPWHITE]').click(function(event) {
 		if (confirm(event.target.title)) {
 			$('meta[http-equiv=refresh]').remove();
+			window.stop(); // the browser keeps a reload it already scheduled when its tag is removed
 			var arr = pfb_alerts_id_operands(this.id);
 			$('#ip').val(arr[1]);
 

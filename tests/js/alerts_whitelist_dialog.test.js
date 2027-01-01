@@ -47,6 +47,7 @@ function loadPage() {
 	const dialogs = [];
 	const submits = [];
 	const selectWhitelist = [];
+	const stops = [];
 	let handler;
 
 	function $(selector) {
@@ -71,6 +72,7 @@ function loadPage() {
 	// In a browser `domain` and `table` resolve to the form inputs of the same id (truthy elements).
 	const context = vm.createContext({
 		$, domain: {}, table: {},
+		window: { stop: () => stops.push(true) },
 		confirm: () => true,
 		prompt: () => '',
 		select_whitelist: (mode, list) => selectWhitelist.push({ mode, list: Array.from(list) }),
@@ -82,6 +84,7 @@ function loadPage() {
 	return {
 		submits,
 		selectWhitelist,
+		stops,
 		click(id) {
 			handler.call({ id }, { target: { title: 'confirm text' } });
 			return newest();
@@ -207,3 +210,10 @@ for (const kind of ['DNSBL', 'DNSBL_CNAME', 'Python']) {
 		assert.deepEqual(page.labels(page.click('DNSBLWT|add|bad.example|FeedA|' + kind)), WHITELIST_BUTTONS);
 	});
 }
+
+// Issue #6743: the browser keeps a reload that it has scheduled when its tag is removed; only window.stop() cancels it.
+test('opening a dialog stops the automatic refresh that the browser has scheduled', () => {
+	const page = loadPage();
+	page.click(TLD_ICON);
+	assert.equal(page.stops.length, 1);
+});
