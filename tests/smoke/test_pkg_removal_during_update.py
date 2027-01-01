@@ -17,12 +17,14 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 from collections.abc import Iterator
 
 import pytest
 
 from . import helpers as h
 from .conftest import SmokeVM
+from .test_dns_redirect import _set_pfb_keep
 from .test_pkg_op_teardown import _KEEP_LIVE_LINE, _TEARDOWN_LINE, _enable_dnsbl
 
 # ``repo_vm`` is re-exported (not just imported): pytest resolves fixtures PER-MODULE, so
@@ -190,14 +192,15 @@ def parked_update(repo_vm: SmokeVM) -> Iterator[tuple[SmokeVM, str]]:
 
 @pytest.mark.timeout(2700)
 def test_a_removal_ends_the_running_update_and_leaves_nothing(parked_update: tuple[SmokeVM, str]) -> None:
-    """Given an Update that holds the locks and never ends, when the package is removed, then the removal ends that
-    Update, completes, and leaves a Resolver that starts again and no pfB_ alias, rule or table."""
+    """Given an Update that holds the locks and never ends, when the package is removed with Keep Settings off, then the
+    removal ends that Update, completes, and leaves a Resolver that starts again and no pfB_ alias, rule or table."""
     vm, _domain = parked_update
     unbound_before = h.unbound_pid(vm)
+    _set_pfb_keep(vm, keep=False)
 
     _run_in_background(vm, f"env ASSUME_ALWAYS_YES=yes pkg delete -y {PKG_NAME}", _PKG_OUT)
     # Two locks of 300 s each, in each of the two removal steps of pfSense 26.10, is what it took before the fix.
-    h.wait_until(lambda: _finished(vm, _PKG_OUT), timeout=1400.0, interval=2.0)
+    h.wait_until(lambda: "RC=" in h.read_log_file(vm, _PKG_OUT), timeout=1400.0, interval=2.0)
     out = h.read_log_file(vm, _PKG_OUT)
     parked = _parked(vm)
     left = _left(vm)
@@ -207,9 +210,11 @@ def test_a_removal_ends_the_running_update_and_leaves_nothing(parked_update: tup
     )
 
     assert left == _NOTHING_LEFT, f"pkg delete printed:\n{out}"
+    assert "pfBlockerNG removal was stopped" not in out, out
     assert parked == [], "the Update still runs after the removal"
     assert _TEARDOWN_LINE in out and out.rstrip().endswith("RC=0"), out
     assert pkg_installed_version(vm) is None, "`pkg delete` did not remove the package"
+    assert not h.hook_marker_exists(vm, "/var/db/pfblockerng"), "Keep Settings is off, and the folder is left"
 
 
 @pytest.mark.timeout(1200)
@@ -237,7 +242,7 @@ def test_a_removal_that_cannot_take_a_lock_stops_and_pfblockerng_still_works(
 ) -> None:
     """Given a process that is not pfBlockerNG's own (as a web server process that runs an Update) and holds the lock of
     an Update, when the package is removed, then the removal stops, says why, and pfBlockerNG blocks and updates as
-    before. When the lock is free, a second removal completes."""
+    before (on pfSense 26.10 its files are deleted all the same). When the lock is free, a second removal completes."""
     vm, domain = parked_update
     vm.ssh(f"touch {_GO}")
     h.wait_until(lambda: _finished(vm, _PASS_OUT), timeout=300.0, interval=1.0)
@@ -252,11 +257,17 @@ def test_a_removal_that_cannot_take_a_lock_stops_and_pfblockerng_still_works(
     assert "pfBlockerNG removal was stopped: another process holds a lock of the pfBlockerNG Update" in out, out
     assert "wait until it has ended. Then remove the package again" in out, out
     assert _TEARDOWN_LINE not in out, out
-    assert pkg_installed_version(vm) is not None, "the package is still installed"
-    h.wait_unbound_ready(vm)
-    assert h.is_vip(h.dns_probe(vm, domain, "A")), "the DNSBL block is gone after a removal that stopped"
-    h.reload(vm)
-    assert h.is_vip(h.dns_probe(vm, domain, "A")), "the DNSBL block is gone after the next Update"
+    if os.environ.get("SMOKE_PFSENSE_VERSION", "").startswith("26.10"):
+        # pkg of pfSense 26.10 deletes the files though the removal stopped. The way out: install again, then remove.
+        assert pkg_installed_version(vm) is None, "pkg keeps a package whose removal stopped again: this case can go"
+        assert _left(vm) != _NOTHING_LEFT, "given: the stopped removal cleaned nothing up"
+        pkg_install_from_repo(vm)
+    else:
+        assert pkg_installed_version(vm) is not None, "the package is still installed"
+        h.wait_unbound_ready(vm)
+        assert h.is_vip(h.dns_probe(vm, domain, "A")), "the DNSBL block is gone after a removal that stopped"
+        h.reload(vm)
+        assert h.is_vip(h.dns_probe(vm, domain, "A")), "the DNSBL block is gone after the next Update"
 
     vm.ssh(f"rm -f {_PKG_OUT}")
     pkg_delete(vm)

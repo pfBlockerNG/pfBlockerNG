@@ -36,7 +36,10 @@ declare(strict_types=1);
  * without it the seed carries none. `stale`: this process's copy of config.xml predates the takeover (the user's Resolver, no snapshot)
  * while config.xml on disk holds the moved Resolver and its snapshot, as when another apply moved it after this process started.
  * `heldLock` (feed | dispatch): another holder keeps that lock of an Update for the whole removal. `geoipSwap`: an Update that was ended
- * left the GeoIP swap unfinished. `badBackup`: a leftover no pass can recover from, so the disable pass is skipped each time.
+ * left the GeoIP swap unfinished. `badBackup`: a leftover no pass can recover from, so the disable pass is skipped each time. `resolver` (stopped | off): Unbound does not run, though it is enabled | because the user turned it off.
+ * `fstat`: the program that answers for fstat(1). `foldersGone`: an earlier step removed pfBlockerNG's folders.
+ * `skipOnce`: another save holds pfB-DNS's lock when the disable pass starts, for longer than one pass waits. `maxmind`: a MaxMind key
+ * is stored and the GeoIP files are missing.
  */
 
 $workerArgv = $argv;
@@ -130,6 +133,9 @@ function worker_service_down(string $name): void
 /** The hook's progress line. The recovery's announcement is when the save that held the config lock (lockAfterMove) finishes. */
 function update_status($status)
 {
+	if (!empty($GLOBALS['worker_scenario']['skipOnce']) && str_contains((string) $status, 'Removing pfBlockerNG...')) {
+		$GLOBALS['pfb_test_try_lock_busy_for'] = 15;
+	}
 	if (!empty($GLOBALS['worker_scenario']['lockAfterMove']) && str_contains((string) $status, 'restoring the DNS proxy')) {
 		$GLOBALS['pfb_test_try_lock_fail'] = FALSE;
 	}
@@ -303,6 +309,7 @@ register_shutdown_function(static function () use ($resultFile, &$paths, &$retur
 		'running'   => array_values(array_map(static fn (string $f): string => substr(basename($f), 8), glob("{$state}/running.*") ?: [])),
 		'events'    => is_file("{$state}/events.log") ? array_values(array_filter(explode("\n", (string) file_get_contents("{$state}/events.log")))) : [],
 		'lockHeld'  => !empty($GLOBALS['pfb_test_lock_held']),
+		'lockFolder' => is_dir($GLOBALS['pfb']['dbdir']),
 		'notices'   => array_column($GLOBALS['pfb_test_file_notices'] ?? [], 'notice'),
 		'writes'    => $GLOBALS['pfb_test_write_config_calls'] ?? [],
 	], JSON_THROW_ON_ERROR));
@@ -414,6 +421,9 @@ if (is_file("{$state}/config.json")) {
 		'custom_options'   => base64_encode("do-ip6: no\nserver:\n# pfBlockerNG DNS proxy\nport: 5354\ninterface: 127.0.0.1@5353\n"
 			. "interface: ::1@5353\nproxy-protocol-port: 5353\n# end pfBlockerNG DNS proxy"),
 	];
+	if (($scenario['resolver'] ?? '') === 'stopped') {
+		$GLOBALS['config']['unbound']['enable'] = '';
+	}
 	if (!empty($scenario['observer'])) {
 		$GLOBALS['config']['unbound'] += ['python' => '', 'python_order' => 'pre_validator', 'python_script' => PFB_DNS_PROXY_OBSERVER];
 	}
@@ -441,6 +451,13 @@ if (is_file("{$state}/config.json")) {
 	]);
 	config_set_path('installedpackages/service', [WORKER_FOREIGN_SERVICE]);
 	config_set_path('installedpackages/menu', [WORKER_FOREIGN_MENU]);
+	if (!empty($scenario['skipOnce'])) {
+		config_set_path('installedpackages/pfblockerng/config/0/pfb_dns_listen_vip', 'on');	// the pass takes pfB-DNS's lock for it
+	}
+	if (!empty($scenario['maxmind'])) {
+		config_set_path('installedpackages/pfblockerngipsettings/config/0/maxmind_account', '123456');
+		config_set_path('installedpackages/pfblockerngipsettings/config/0/maxmind_key', 'worker');
+	}
 	worker_core_register();
 	$GLOBALS['config']['installedpackages']['service'][] = ['name' => 'zeek', 'rcfile' => 'zeek.sh', 'executable' => 'zeek', 'description' => 'Zeek'];
 	worker_persist();
@@ -516,6 +533,20 @@ if (!empty($scenario['badBackup'])) {
 	touch("{$pfb['dbdir']}/blocked");
 }
 
+if (isset($scenario['resolver'])) {
+	// unbound.conf is there: pfBlockerNG has the Resolver write one only where it is missing
+	$pfb['dnsbldir'] = "{$state}/unbound";
+	@mkdir($pfb['dnsbldir'], 0777, TRUE);
+	file_put_contents("{$pfb['dnsbldir']}/unbound.conf", "server:\n\tinterface: 127.0.0.1\n");
+	$GLOBALS['pfb_test_unbound_configure_hook'] = static fn (): bool => touch(WORKER_STATE . '/running.unbound');
+}
+if (isset($scenario['fstat'])) {
+	$pfb['fstat'] = $scenario['fstat'];
+}
+if (!empty($scenario['maxmind'])) {
+	$pfb['geoipshare'] = "{$state}/geoip";
+}
+
 // The removal's core prelude has run when the hook starts
 worker_core_prelude();
 if (!empty($scenario['stale'])) {
@@ -553,5 +584,8 @@ set_include_path("{$tmp}/inc" . PATH_SEPARATOR . get_include_path());
 ini_set('open_basedir', "{$tmp}:{$state}:" . dirname($resultFile) . ":{$repo}:/usr/share/php:/dev/null:/dev/urandom");
 
 $xml = simplexml_load_file($repo . '/src/usr/local/pkg/pfblockerng.xml');
+if (!empty($scenario['foldersGone'])) {
+	rmdir_recursive($pfb['dbdir']);
+}
 @eval((string) $xml->custom_php_pre_deinstall_command);
 $returned = TRUE;
