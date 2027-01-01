@@ -584,6 +584,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		// binds, or without --jobs-fd on Core's own (#5093)
 		spoaEng = newSPOAEngine(ctx, dbDir, store, logger.Printf)
 		spoaEng.crowdSec = bouncerHost.checkSPOA
+		spoaEng.sets = resourceStore
 		spoaEng.Reload()
 		defer spoaEng.close()
 		if *jobsFD < 0 {
@@ -667,6 +668,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	var holes *ipHoles // nil without --resource-dir
 	if resourceStore != nil && !*dnsOnly {
 		holes = newIPHoles(resourceStore, filepath.Join(*stateDir, "ip-unlocks.pending"), logger.Printf)
+		spoaEng.holes.Store(holes)
 		onUpdateDone = append(onUpdateDone, holes.updated) // a queued Set is tried once an Update ends, and the unlocks are checked
 	}
 	sched, gate := newUpdates(updateCmd, maintenanceCmd, *zoneinfo, *stateDir, loop, store, lanes, logger.Printf, wake, onUpdateDone...) // nil without --update-cmd

@@ -1554,6 +1554,12 @@ finds every list readable. Until then, as at Core's start, the lists that could 
 | `enabled` | bool, `false` | IP `spoa_enable` is `on` (the one SPOA switch, which CrowdSec's `spoa` reads too, #4749) |
 | `aliases` | string, `""` | IP `spoa_aliases`, a comma-separated filter of the Deny aliases or feeds to answer from (empty: all of them). A Permit, Match or Native name selects nothing (issue #4391); the adapter strips the whitespace around each name, and one the IP page would refuse reads as `""`. Core refuses a name over 64 characters, an empty name, whitespace or a character no name holds, naming `spoa.aliases` |
 
+HAProxy names the client's address alone, so where the firewall's answer depends on more, Core gives the stricter one (issue #6786):
+
+- **A temporary IP unlock** lifts the block of the feeds at once, until it ends. GeoIP and Custom Lists go on blocking the address, and so does CrowdSec. When Core
+  cannot read its sets, and so which lists those are, an unlock lifts nothing.
+- **A Deny list blocks completely,** whatever the direction or the ports of its group's rule.
+
 Parity fixture: `tests/core/fixtures/settings_spoa_parity.json`.
 
 ### Projection `pfbdns`

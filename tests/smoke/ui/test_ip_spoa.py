@@ -84,6 +84,9 @@ def test_ip_spoa_controls_and_snippet_render(webui: WebUI) -> None:
         "the aliases help does not say that it takes Deny lists"
     )
     assert "Permit, Match and Native lists are never checked" in html, "the aliases help does not name what it ignores"
+    assert "limited to some ports or to one direction block here completely" in html, (
+        "the aliases help does not say what a limited Deny group does (#6786)"
+    )
 
 
 @pytest.mark.ui_e2e

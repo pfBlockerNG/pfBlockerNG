@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"net/netip"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -116,6 +117,24 @@ func Kept(store *resources.Store, table, address string) (bool, error) {
 	}
 	held, err := keptOf(metaOf(cur.Metadata).Kept, id[strings.LastIndex(id, "/")+1:], []netip.Addr{addr})
 	return len(held) > 0, err
+}
+
+// KeptLists are the names of the files, in the folder of the Deny lists, of the GeoIP and Custom Sources of every Deny set: no unlock lifts them. It
+// only reads the store.
+func KeptLists(store *resources.Store) (map[string]bool, error) {
+	sets, err := store.Metadata("ip-set/")
+	if err != nil {
+		return nil, err
+	}
+	names := map[string]bool{}
+	for _, raw := range sets {
+		if meta := metaOf(raw); meta.ListClass == denyClass {
+			for _, path := range meta.Kept {
+				names[filepath.Base(path)] = true
+			}
+		}
+	}
+	return names, nil
 }
 
 // heldBy are those of addrs that a row of r holds, each with the first such row, found in one pass over r.
