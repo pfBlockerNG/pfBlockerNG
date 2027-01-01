@@ -43,7 +43,7 @@ final class SuppressionCidrLimitIpPageTest extends TestCase
 	private static function whitelisted(array $post): array
 	{
 		if (!function_exists('pfb_ip_oracle_select_whitelist')) {
-			if (!preg_match('/(\$select_options = array\(.*?)(?=if \(!is_ipaddrv4)/s', self::source(), $m)) {
+			if (!preg_match('/(\$select_options = array\(.*?)(?=\$selected_interfaces =|if \(!is_ipaddrv4)/s', self::source(), $m)) {
 				throw new RuntimeException('test bootstrap: ip.php select whitelist region not found');
 			}
 			eval(
@@ -59,7 +59,7 @@ final class SuppressionCidrLimitIpPageTest extends TestCase
 		return pfb_ip_oracle_select_whitelist(
 			$post + ['asn_reporting' => 'disabled', 'geoip_provider' => 'maxmind', 'asn_provider' => 'ipinfo', 'maxmind_locale' => 'en', 'inbound_deny_action' => 'block',
 				'outbound_deny_action' => 'reject', 'pass_order' => 'order_0', 'autorule_suffix' => 'autorule',
-				'suppression_cidr' => 'Disabled', 'suppression_cidr_v6' => 'Disabled'],
+				'suppression_cidr' => 'Disabled', 'suppression_cidr_v6' => 'Disabled', 'inbound_interface' => ['wan'], 'outbound_interface' => ['lan']],
 			self::declaredOptions('suppression_cidr'),
 			self::declaredOptions('suppression_cidr_v6')
 		);
@@ -72,10 +72,15 @@ final class SuppressionCidrLimitIpPageTest extends TestCase
 			if (!preg_match('/(\$pfb\[\'iconfig\'\]\[\'enable_dup\'\].*?\$pfb\[\'iconfig\'\]\[\'killstates\'\][^;]*;)/s', self::source(), $m)) {
 				throw new RuntimeException('test bootstrap: ip.php save region not found');
 			}
+			if (!preg_match('/\$selected_interfaces = \[\];.*?(?=if \(!is_ipaddrv4)/s', self::source(), $interfaces)) {
+				throw new RuntimeException('test bootstrap: ip.php interface selection not found');
+			}
 			eval(
 				'function pfb_ip_oracle_save_region(array $post): array {'
 				. ' $_POST = $post; $pfb = array("iconfig" => array());'
 				. ' $pfb_maxmind_key_post = ""; $pfb_asn_token_post = ""; $pfb_ip2location_token_post = ""; $pfb_fw_self_post = "";'
+				. " \$options_inbound_interface = ['wan' => 'WAN', 'opt2' => 'OPT2']; \$options_outbound_interface = ['lan' => 'LAN'];"
+				. $interfaces[0] . "\n"
 				. $m[1]
 				. ' return $pfb["iconfig"]; }'
 			);
@@ -85,6 +90,23 @@ final class SuppressionCidrLimitIpPageTest extends TestCase
 			'inbound_interface' => ['wan'], 'inbound_deny_action' => 'block', 'outbound_interface' => ['lan'],
 			'outbound_deny_action' => 'reject', 'pass_order' => 'order_0', 'autorule_suffix' => 'autorule',
 		]);
+	}
+
+
+	public function testOnlyOfferedInterfacesAreStoredInPostedOrder(): void
+	{
+		$post = self::whitelisted(['inbound_interface' => ['opt2', 'old_if', 'wan', 'lan'],
+			'outbound_interface' => ['opt2', 'lan', 'old_if']]);
+		$saved = self::savedSection($post);
+		$this->assertSame('opt2,wan', $saved['inbound_interface']);
+		$this->assertSame('lan', $saved['outbound_interface']);
+	}
+
+	public function testEmptyInterfaceSelectionsStayEmpty(): void
+	{
+		$saved = self::savedSection(self::whitelisted(['inbound_interface' => [], 'outbound_interface' => []]));
+		$this->assertSame('', $saved['inbound_interface']);
+		$this->assertSame('', $saved['outbound_interface']);
 	}
 
 	/** The options -- the whitelist's domain -- are Disabled plus exactly the per-list ranges (v4 1-17, v6 1-64). */
