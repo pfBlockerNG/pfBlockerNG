@@ -19230,7 +19230,8 @@ function pfb_unbound_py_incoming_bytes(string $manifest_path): ?int {
 // PFB_UNBOUND_PY_LINE_CLASSIFY_BYTES cost nothing. Each further copy of a charged ABP rule (not of a
 // regex rule), in the same file or another, adds PFB_UNBOUND_PY_BYTES_PER_ABP_COPY: the build holds
 // every copy until it has read all feeds. Above 4 B a line for PFB_UNBOUND_PY_DISTINCT_SAMPLE lines,
-// a seeded 1-in-$step hash sample is scaled up and lowered by four standard errors.
+// a seeded 1-in-$step hash sample is scaled up, the lines and the further copies each lowered by four
+// standard errors.
 // $sample is array($step, $seed) and replaces that sample; NULL keeps it. Returns NULL when a path is not a readable file.
 function pfb_unbound_py_distinct_lines_bytes(array $paths, array $plain_only = array(), ?array $sample = NULL): ?int {
 	$bytes = 0;
@@ -19243,7 +19244,7 @@ function pfb_unbound_py_distinct_lines_bytes(array $paths, array $plain_only = a
 	}
 	[$step, $seed] = $sample ?? array(pfb_unbound_py_distinct_sample_step($bytes), random_int(0, PHP_INT_MAX));
 
-	$seen = $regex = array();
+	$seen = $copies = $regex = array();
 	$classify = PFB_UNBOUND_PY_LINE_CLASSIFY_BYTES;
 	foreach ($paths as $path) {
 		$fh = pfb_open_plain($path);
@@ -19277,7 +19278,10 @@ function pfb_unbound_py_distinct_lines_bytes(array $paths, array $plain_only = a
 			if (preg_match('/^(?:(?:@@)?\|\||\.)(?=[^^]{1,253}\^$)(?=[^^]*[A-Za-z])'
 			    . '(?![^^]*\.(?:[0-9]+|0[xX][0-9A-Fa-f]*)\.?\^$)(?:[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?\.)+'
 			    . '[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?\.?\^$/D', $rule) === 1) {
-				$seen[$key] = isset($seen[$key]) ? $seen[$key] + PFB_UNBOUND_PY_BYTES_PER_ABP_COPY : PFB_UNBOUND_PY_BYTES_PER_ABP_LINE;
+				if (isset($seen[$key])) {
+					$copies[$key] = ($copies[$key] ?? 0) + PFB_UNBOUND_PY_BYTES_PER_ABP_COPY;
+				}
+				$seen[$key] = PFB_UNBOUND_PY_BYTES_PER_ABP_LINE;
 			} elseif (preg_match('/^(?:@@)?\/(.+)\/(?:\$important)?$/sD', $text, $match) === 1) {
 				$regex[$key] = $match[1];
 			}
@@ -19292,13 +19296,19 @@ function pfb_unbound_py_distinct_lines_bytes(array $paths, array $plain_only = a
 	foreach (pfb_unbound_py_admitted_regex($regex) as $key) {
 		$seen[$key] = PFB_UNBOUND_PY_BYTES_PER_ENTRY;
 	}
-	$charged = array_sum($seen);
 	if ($step === 1) {
-		return $charged;
+		return array_sum($seen) + array_sum($copies);
 	}
-	// Four standard errors of a sum of unequal charges: a rule with many copies weighs more than one line.
-	$error = 4 * sqrt(array_sum(array_map(static fn(int $charge): float => (float) $charge ** 2, $seen)));
-	return (int) max(0, $step * ($charged - $error));
+	// A rule with very many copies can take the figure of the copies to 0, never that of the lines.
+	$charged = 0;
+	foreach (array($seen, $copies) as $charges) {
+		$squares = 0.0;
+		foreach ($charges as $charge) {
+			$squares += $charge ** 2;
+		}
+		$charged += max(0, array_sum($charges) - 4 * sqrt($squares));
+	}
+	return (int) ($step * $charged);
 }
 
 
