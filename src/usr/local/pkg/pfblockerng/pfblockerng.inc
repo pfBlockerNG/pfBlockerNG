@@ -9022,7 +9022,7 @@ function pfb_package_registration_restore(?string $xml_file = NULL): ?string {
  *    survived. Start Core when it does not run. With DNSBL on, give the
  *    running Core the client-IP permission config.xml stores (pfb_metrics_client_apply()).
  *
- * Registration failed: the rc scripts are still written, nothing is started (a start through a service nothing
+ * Registration failed: the rc scripts are still written, nothing of the package is started (a start through a service nothing
  * registers does nothing, and a proxy started past it could never be stopped by a retry), and the operator gets the command.
  *
  * Never throws: an error out of the hook would end pkg's DEINSTALL script with a status other than the abort's, and pkg
