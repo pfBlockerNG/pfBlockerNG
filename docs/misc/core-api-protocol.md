@@ -564,7 +564,9 @@ waits on the pair from this one answer, at most 20 s plus one status call, and o
 both waits for nothing.
 
 Validation: before the Outpost persists a change, it calls [`ValidateSettings`](#validatesettings) with it. An
-`invalid_argument` blocks the change, with nothing persisted. When Core does not answer, the Outpost's own checks decide.
+`invalid_argument` blocks the change, with nothing persisted. Without a verdict of Core (no answer, or another
+error), the editors of feeds and groups save nothing, nor does the Groups page when it sets **Exempt** (issue #6793). For the
+other settings the Outpost's own checks decide.
 
 ### ValidateSettings
 
@@ -3424,7 +3426,7 @@ A read-only method takes no `requestId` and is never replayed.
 
 | Limit | Value |
 |---|---|
-| Request body | 1 MiB (`payload_too_large` above) |
+| Request body | 16 MiB (`payload_too_large` above) |
 | Resources per `GetResources` call | 16 (`invalid_argument` above) |
 | Request header | 16 KiB |
 | Reading the header | 5 s; a client that has not sent it by then is disconnected |
@@ -3559,7 +3561,8 @@ page's own checks decide. A save's other side effects wait for the written confi
 baseline and requests the TOP1M rebuild only after `write_config()` succeeded. After
 a written save they call `pfb_core_settings_changed(NULL, TRUE)` (`SettingsChanged`); the quarter-hour maintenance calls it
 unforced (compare, then notify), and an HA receive forced with `pending_apply` (`pendingApply: true`). The Groups pages and the DNSBL Category (Blacklist) page notify the same way after their written saves, pinned
-by `CoreSettingsFeedPageSavesTest`. A save works while Core is down. A failed notice is logged once per outage and kept in
+by `CoreSettingsFeedPageSavesTest`. The saves of a feed and of a group, and a save of the Groups page with a group
+that exempts, need an answer of Core (issue #6793); other saves of these pages, and the delete of a feed, work while Core is down. A failed notice is logged once per outage and kept in
 `/var/db/pfb_outpost/core_settings_failed` until one succeeds; DNS General shows it as a notice. Pinned by
 `CoreSettingsBackendTest`, `CoreSettingsChangedTest`, `CoreSettingsPageSavesTest` and `CoreSettingsValidateTimeoutTest`.
 

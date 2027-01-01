@@ -252,9 +252,9 @@ func TestOversizedBodyIsPayloadTooLarge(t *testing.T) {
 	wantError(t, h.post("/v1/GetVersion", fits+" "), http.StatusRequestEntityTooLarge, "payload_too_large")
 }
 
-func TestDefaultBodyLimitIsOneMebibyte(t *testing.T) {
+func TestDefaultBodyLimitIsSixteenMebibytes(t *testing.T) {
 	h := start(t, nil, nil)
-	fits := `{}` + strings.Repeat(" ", 1<<20-2)
+	fits := `{}` + strings.Repeat(" ", 16<<20-2)
 	wantJSON(t, h.post("/v1/GetVersion", fits), http.StatusOK, versionReply)
 	wantError(t, h.post("/v1/GetVersion", fits+" "), http.StatusRequestEntityTooLarge, "payload_too_large")
 }

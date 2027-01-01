@@ -1335,6 +1335,8 @@
 	"feed.error.regex": "Line {line} is not a regular expression that DNSBL can use: {reason}",
 	"feed.error.regex_length": "Line {line} is longer than {count} characters. Limit Regex Length to {count} Characters on DNS > DNSBL refuses it.",
 	"feed.error.script": "The script {name} is not available. Choose another one, or none.",
+	"feed.error.too_large": "The Custom Lists of this type are too large together, so nothing was saved. Make them shorter, or host a large list on a server and add it as a feed.",
+	"feed.error.unchecked": "pfBlockerNG could not check your entries, so nothing was saved: {reason}",
 	"feed.format.auto": "Auto",
 	"feed.format.help": "How the list is downloaded and read. Default: **Auto**.",
 	"feed.format.help.auto.dnsbl": "**{label}**: for lists of domain names, hosts files and Adblock lists.",

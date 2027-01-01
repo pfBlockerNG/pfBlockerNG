@@ -1335,6 +1335,8 @@
 	"feed.error.regex": "Ligne {line} : DNSBL ne peut pas utiliser cette expression régulière : {reason}",
 	"feed.error.regex_length": "La ligne {line} dépasse {count} caractères. L'option Limiter les expressions régulières à {count} caractères de DNS > DNSBL la refuse.",
 	"feed.error.script": "Le script {name} est indisponible. Choisissez un autre script ou Aucun.",
+	"feed.error.too_large": "Les listes personnalisées de ce type sont trop volumineuses au total. Rien n'a été enregistré. Raccourcissez-les ou hébergez une grande liste sur un serveur et ajoutez-la par son adresse.",
+	"feed.error.unchecked": "pfBlockerNG n'a pas pu vérifier vos éléments. Rien n'a été enregistré : {reason}",
 	"feed.format.auto": "Auto",
 	"feed.format.help": "Mode de téléchargement et de lecture de la liste. Par défaut : **Auto**.",
 	"feed.format.help.auto.dnsbl": "**{label}** : pour les listes de noms de domaine, les fichiers hosts et les listes Adblock.",

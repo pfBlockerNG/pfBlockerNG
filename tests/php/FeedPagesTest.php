@@ -38,7 +38,6 @@ require_once __DIR__ . '/PageStatementLoader.php';
 #[CoversFunction('pfb_feed_use_errors')]
 #[CoversFunction('pfb_feed_uses')]
 #[CoversFunction('pfb_feeds_faults')]
-#[CoversFunction('pfb_feeds_store')]
 #[CoversFunction('pfb_catalog_frequencies')]
 #[CoversFunction('pfb_feed_use_links')]
 #[CoversFunction('pfb_feed_address_html')]
@@ -76,6 +75,7 @@ final class FeedPagesTest extends TestCase
 	private array $calls = [];
 	/** @var array<string, array<string, mixed>> Core's answers by method */
 	private array $answers = [];
+	private int $waited = 0;
 
 	protected function setUp(): void
 	{
@@ -95,8 +95,9 @@ final class FeedPagesTest extends TestCase
 			'ipv4' => ['G' => $group('EveryDay', $feed(self::OPEN, 'Open', 'https://open.example/l', ['script' => 'ip_pre_pfB_Open.star']),
 				$feed(self::KEYED, 'Keyed', 'https://keyed.example/{token}', ['credential' => 'paid']), $feed(self::ASK, 'Ask', 'https://ask.example/?k=_API_KEY_'))],
 			'ipv6' => [], 'dnsbl' => ['D' => $group('Weekly', $feed(self::DOMAINS, 'Domains', 'https://domains.example/l'))]], ['en' => ['d' => 'D']]));
-		$GLOBALS['pfb_test_core_call'] = function (string $method, array $params = []): array {
+		$GLOBALS['pfb_test_core_call'] = function (string $method, array $params = [], int $timeout = 0): array {
 			$this->calls[] = [$method, $params];
+			$this->waited = $timeout;
 			if ($method === 'CheckFeedURL') {
 				return ['status' => 200, 'body' => ['allowed' => !str_starts_with($params['url'], 'ftp:'), 'reason' => 'its scheme'], 'error' => NULL];
 			}
@@ -484,7 +485,7 @@ final class FeedPagesTest extends TestCase
 		$this->assertSame('Weekly', self::select(self::page('feed_edit', ['type' => 'ipv4', 'id' => self::TYPED]), 'cron')['chosen']);
 	}
 
-	/** Core has the last word on a typed text; an answer that is no verdict leaves it to the page. */
+	/** Core has the last word on a typed text. */
 	public function testCoreRefusesAText(): void
 	{
 		self::store([self::own()], ['A' => [self::use(self::OWN)]]);
@@ -503,9 +504,29 @@ final class FeedPagesTest extends TestCase
 		[$method, $params] = $this->calls[array_key_last($this->calls)];
 		$this->assertSame(['ValidateSettings', ['feeds/ipv4'], ['Mine', 'New'], ['A']],
 			[$method, array_keys($params['changes']), array_column($params['changes']['feeds/ipv4']['feeds'], 'name'), array_column($params['changes']['feeds/ipv4']['groups'], 'name')]);
+	}
 
-		$this->answers['ValidateSettings'] = ['status' => 0, 'body' => NULL, 'error' => 'down'];
+	/** Issue #6793: a check that did not run is no pass. */
+	#[TestWith([['status' => 0, 'body' => NULL, 'error' => 'the pfBlockerNG service did not answer: Timeout was reached'],
+		'pfBlockerNG could not check your entries, so nothing was saved: the pfBlockerNG service did not answer: Timeout was reached'])]
+	#[TestWith([['status' => 503, 'body' => ['error' => ['code' => 'unavailable', 'message' => 'not now']], 'error' => NULL],
+		'pfBlockerNG could not check your entries, so nothing was saved: unavailable: not now'])]
+	#[TestWith([['status' => 413, 'body' => ['error' => ['code' => 'payload_too_large', 'message' => 'the request body is larger than 16777216 bytes']], 'error' => NULL],
+		'The Custom Lists of this type are too large together, so nothing was saved. Make them shorter, or host a large list on a server and add it as a feed.'])]
+	public function testASaveThatCoreDidNotCheckIsRefused(array $answer, string $says): void
+	{
+		$before = self::stored('ipv4');
+		$this->answers['ValidateSettings'] = $answer;
+		$post = self::post(['new' => 'typed', 'text' => '1.1.1.1']);
+		$this->assertSame([$says], pfb_feed_save($post, 'ipv4')['errors']);
+		$this->assertSame(30, $this->waited, 'a large list takes Core some seconds');
+		$this->assertSame([], pfb_feed_text_diagnostics($post + ['type' => 'ipv4']), 'the live check marks nothing');
+		$this->assertSame(PFB_CORE_VALIDATE_TIMEOUT, $this->waited, 'the live check does not hold a PHP worker');
+		$this->assertSame($before, self::stored('ipv4'));
+
+		$this->answers['ValidateSettings'] = ['status' => 200, 'body' => [], 'error' => NULL];
 		$this->assertSame([], pfb_feed_save($post, 'ipv4')['errors']);
+		$this->assertNotSame($before, self::stored('ipv4'));
 	}
 
 	public function testAFailedWriteIsAnError(): void
@@ -519,7 +540,8 @@ final class FeedPagesTest extends TestCase
 	{
 		self::store([self::own(), self::typed()], ['A' => [self::use(self::OWN, ['state' => 'Disabled'])], 'B' => [self::use(self::OWN)]]);
 		$this->assertSame(['Mine is still in these groups: A, B. Remove it from them first.'], pfb_feed_delete('ipv4', self::OWN));
-		$this->assertSame([], pfb_feed_delete('ipv4', self::TYPED));
+		$this->answers['ValidateSettings'] = ['status' => 0, 'body' => NULL, 'error' => 'down'];
+		$this->assertSame([], pfb_feed_delete('ipv4', self::TYPED), 'a removal has no lines to check');
 		$this->assertSame([self::OWN], array_column(self::stored(), 'id'));
 		$this->assertSame(['This feed does not exist any more.'], pfb_feed_delete('ipv4', self::TYPED));
 	}

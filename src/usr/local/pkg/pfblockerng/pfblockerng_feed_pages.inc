@@ -301,15 +301,16 @@ function pfb_feed_posted(array $post, string $gtype, array $stored, array $with)
 
 /**
  * Why Core would refuse the $feeds and $groups of $gtype as a page is about to store them (its dry run, `ValidateSettings`), [] when it
- * accepts them or gives no verdict: then the page's own checks decide.
+ * accepts them. No verdict is a refusal too: the page cannot tell a wrong line itself (issue #6793).
  *
  * @param list<mixed> $feeds the stored form
  * @param list<mixed> $groups the stored form
  * @param array<string, array<string, mixed>> $more what else changes in the same write, as Core has it
+ * @param int $timeout seconds to wait for Core, which takes some for a list of several MiB
  * @return list<array{of: array<string, mixed>, line: int, text: string}> the feed or group that each fault is of, as Core has it, and [] for none of them;
  *   the line of its text, 0 for none; and the fault as plain text
  */
-function pfb_feeds_refusals(string $gtype, array $feeds, array $groups, array $more = []): array {
+function pfb_feeds_refusals(string $gtype, array $feeds, array $groups, array $more = [], int $timeout = 30): array {
 	$paths = ['installedpackages/' . PFB_FEEDS_SECTIONS[$gtype] => $feeds, 'installedpackages/' . PFB_GROUPS_SECTIONS[$gtype] => $groups];
 	$was = array_map('config_get_path', array_combine(array_keys($paths), array_keys($paths)));
 	foreach ($paths as $path => $value) {
@@ -324,10 +325,15 @@ function pfb_feeds_refusals(string $gtype, array $feeds, array $groups, array $m
 		}
 	}
 	$native = ['feeds' => array_values($native['feeds']), 'groups' => array_values(array_map(static fn(array $g): array => ['entries' => array_values($g['entries'])] + $g, $native['groups']))];
-	$reply = pfb_core_call('ValidateSettings', ['changes' => ["feeds/{$gtype}" => $native] + $more], NULL, PFB_CORE_VALIDATE_TIMEOUT);
-	$error = $reply['body']['error'] ?? [];
-	if ($reply['status'] !== 400 || ($error['code'] ?? NULL) !== 'invalid_argument') {
+	$reply = pfb_core_call('ValidateSettings', ['changes' => ["feeds/{$gtype}" => $native] + $more], NULL, $timeout);
+	$why = pfb_core_failure_text($reply);
+	if ($why === NULL) {
 		return [];
+	}
+	$error = $reply['body']['error'] ?? [];
+	if (($error['code'] ?? NULL) !== 'invalid_argument') {
+		$text = ($error['code'] ?? NULL) === 'payload_too_large' ? pfb_text('feed.error.too_large') : pfb_text('feed.error.unchecked', ['reason' => $why]);
+		return [['of' => [], 'line' => 0, 'text' => $text]];
 	}
 	$told = [];
 	foreach (is_array($error['fieldErrors'] ?? NULL) ? $error['fieldErrors'] : [] as $fault) {
@@ -357,12 +363,7 @@ function pfb_feeds_faults(string $gtype, array $feeds, array $groups, array $mor
 	return array_map(static fn(array $r): string => (($r['of']['name'] ?? '') === '' ? '' : "{$r['of']['name']}: ") . $r['text'], pfb_feeds_refusals($gtype, $feeds, $groups, $more));
 }
 
-/** Store the $feeds and $groups of $gtype, after Core's check, in one write of config.xml named $done. @return list<string> why not, as plain texts */
-function pfb_feeds_store(string $gtype, array $feeds, array $groups, string $done): array {
-	return pfb_feeds_faults($gtype, $feeds, $groups) ?: pfb_feeds_write($gtype, $feeds, $groups, $done);
-}
-
-/** pfb_feeds_store() without Core's check. */
+/** Store the $feeds and $groups of $gtype in one write of config.xml named $done; a save asks pfb_feeds_faults() first, the delete of a feed does not. @return list<string> why not, as plain texts */
 function pfb_feeds_write(string $gtype, array $feeds, array $groups, string $done): array {
 	config_set_path('installedpackages/' . PFB_FEEDS_SECTIONS[$gtype] . '/config', array_values($feeds));
 	config_set_path('installedpackages/' . PFB_GROUPS_SECTIONS[$gtype] . '/config', array_values($groups));
@@ -437,7 +438,7 @@ function pfb_feed_save(array $post, string $gtype): array {
 	}
 	if ($errors === []) {
 		$feeds[$at] = $feed;
-		$errors = pfb_feeds_store($gtype, $feeds, $groups, "Saved the feed [ {$feed['name']} ]");
+		$errors = pfb_feeds_faults($gtype, $feeds, $groups) ?: pfb_feeds_write($gtype, $feeds, $groups, "Saved the feed [ {$feed['name']} ]");
 	}
 	return ['errors' => $errors, 'id' => $stored['id'], 'feed' => $feed];
 }
@@ -457,7 +458,7 @@ function pfb_feed_text_diagnostics(array $post): array {
 	['feeds' => $feeds, 'groups' => $groups, 'at' => $at, 'stored' => $stored] = $edited;
 	$name = $stored['name'] ?? str_replace('-', '_', $stored['id']);	// a name that no feed and no entry of a group has
 	[$feeds[$at]] = pfb_feed_posted(['name' => $name] + $post, $gtype, $stored, ['catalog' => [], 'names' => [], 'on' => FALSE, 'scripts' => ['pre' => [], 'post' => []], 'interfaces' => []]);
-	$told = array_filter(pfb_feeds_refusals($gtype, $feeds, $groups), static fn(array $r): bool => $r['line'] > 0 && ($r['of']['id'] ?? '') === $stored['id']);
+	$told = array_filter(pfb_feeds_refusals($gtype, $feeds, $groups, timeout: PFB_CORE_VALIDATE_TIMEOUT), static fn(array $r): bool => $r['line'] > 0 && ($r['of']['id'] ?? '') === $stored['id']);
 	return array_map(static fn(array $r): array => ['line' => $r['line'], 'message' => $r['text'], 'severity' => 'error'], array_values($told));
 }
 
@@ -473,7 +474,7 @@ function pfb_feed_delete(string $gtype, string $id): array {
 	if ($uses !== []) {
 		return [pfb_text('feed.error.in_use', ['name' => $name, 'groups' => implode(', ', array_column($uses, 'name'))])];
 	}
-	return pfb_feeds_store($gtype, array_diff_key($feeds, $found), $groups, "Deleted the feed [ {$name} ]");
+	return pfb_feeds_write($gtype, array_diff_key($feeds, $found), $groups, "Deleted the feed [ {$name} ]");
 }
 
 /** The interfaces that a feed can be downloaded through, by their real names. @return array<int|string, string> */

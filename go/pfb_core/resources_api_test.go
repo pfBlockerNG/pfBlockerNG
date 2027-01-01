@@ -396,8 +396,8 @@ func TestGetResourcesRefusesAHostileRequestNamingTheField(t *testing.T) {
 			wantError(t, r.core.post("GetResources", cases[name][0]), 400, "invalid_argument", cases[name][1])
 		})
 	}
-	t.Run("a body over 1 MiB", func(t *testing.T) {
-		big := `{"resources":{},"pad":"` + strings.Repeat("x", 1<<20) + `"}`
+	t.Run("a body over the limit", func(t *testing.T) {
+		big := `{"resources":{},"pad":"` + strings.Repeat("x", defaultMaxBody) + `"}`
 		wantError(t, r.core.post("GetResources", big), 413, "payload_too_large")
 	})
 	t.Run("16 ids are accepted", func(t *testing.T) {

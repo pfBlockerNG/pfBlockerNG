@@ -553,6 +553,32 @@ def test_a_custom_source_of_another_content(
         _drop_feeds(vm, "dnsbl", name)
 
 
+def test_a_custom_list_over_one_mebibyte_is_checked_and_saved(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """Core reads a list of more than 1 MiB: it refuses a wrong line, and stores the list without it (issue #6793)."""
+    vm = smoke_vm
+    before = _stored(vm, CFG_FEEDS["dnsbl"])
+    good = "\n".join(f"host{n:05}.example.com" for n in range(60_000))
+    assert len(good) > 1 << 20
+    typed = {"new": "typed"}
+    try:
+        _save_feed(
+            webui,
+            "dnsbl",
+            query=typed,
+            name="smklarge",
+            text=f"{good}\nbad name",
+            expect_rejection="is not a domain name",
+        )
+        assert _stored(vm, CFG_FEEDS["dnsbl"]) == before
+        _save_feed(webui, "dnsbl", query=typed, name="smklarge", text=good)
+        feed = next(f for f in _stored(vm, CFG_FEEDS["dnsbl"]) if f["name"] == "smklarge")
+        assert base64.b64decode(feed["text"]).decode().split() == good.split()
+        reply = helpers.core_call(vm, "GetSettings", {"projectionIds": ["feeds/dnsbl"]})
+        assert feed["id"] in json.dumps(reply["body"]), reply.get("error")  # Core has read the settings that hold it
+    finally:
+        _drop_feeds(vm, "dnsbl", "smklarge")
+
+
 def test_an_own_version_takes_the_place_of_a_catalog_feed(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
     """A feed of the catalog has the catalog's address; its own version is another feed, in the chosen groups."""
     vm = smoke_vm
