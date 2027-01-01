@@ -235,7 +235,7 @@ func TestAChangeNamesEveryoneItAffects(t *testing.T) {
 		{"with a script", []string{"Kids"}, []any{dnsblGroup("Kids", "Scripted permit")}, []any{policy("p.kids", "Kids")}, "dns add_entry permit group=Kids for=p.kids"},
 		{"two policies", []string{"Kids"}, []any{dnsblGroup("Kids", "KidsYes permit")}, []any{policy("p.kids", "Kids"), policy("p.tv", "Kids")}, "dns add_entry permit list=KidsYes group=Kids for=p.kids,p.tv"},
 		{"the list of two groups", []string{"Kids", "Tv"}, []any{dnsblGroup("Kids", "KidsYes permit"), dnsblGroup("Tv", "KidsYes permit")}, []any{policy("p.kids", "Kids"), policy("p.tv", "Tv")}, "dns add_entry permit list=KidsYes group=Kids for=p.kids,p.tv"},
-		{"the other group denies with it", []string{"Kids", "Tv"}, []any{dnsblGroup("Kids", "KidsYes permit"), dnsblGroup("Tv", "KidsYes deny")}, []any{policy("p.kids", "Kids"), policy("p.tv", "Tv")}, "dns add_entry permit list=KidsYes group=Kids for=p.kids"},
+		{"the other group denies with it", []string{"Kids", "Tv"}, []any{dnsblGroup("Kids", "KidsYes permit"), dnsblGroup("Tv", "KidsYes deny")}, []any{policy("p.kids", "Kids"), policy("p.tv", "Tv")}, "dns add_entry permit group=Kids for=p.kids"},
 		{"the narrower of two", []string{"Both", "Kids"}, []any{dnsblGroup("Both", "AllYes permit"), dnsblGroup("Kids", "KidsYes permit")}, []any{policy("p.kids", "Both", "Kids"), policy("p.tv", "Both")}, "dns add_entry permit list=KidsYes group=Kids for=p.kids"},
 		{"a list before a narrower group", []string{"Both", "Kids"}, []any{dnsblGroup("Both", "AllYes permit"), dnsblGroup("Kids")}, []any{policy("p.kids", "Both", "Kids"), policy("p.tv", "Both")}, "dns add_entry permit list=AllYes group=Both for=p.kids,p.tv"},
 		{"Baseline's own group", nil, []any{dnsblGroup("Kids", "KidsYes permit")}, []any{policy("p.kids", "Kids")}, "dns add_entry permit list=KidsYes group=Kids for="},
@@ -328,6 +328,9 @@ func TestSimulateTrafficNamesWhatTurnsAnAddressAround(t *testing.T) {
 	r.configure(conf)
 	if got, want := at("203.0.113.71"), "ip remove_entry 203.0.113.64/28 list=Mine group=Mine for="; got != want {
 		t.Errorf("a list that another group permits with:\n got %s\nwant %s", got, want)
+	}
+	if got, want := at("203.0.113.200"), "ip add_entry deny 203.0.113.200 group=Mine for="; got != want {
+		t.Errorf("an entry of that list would permit too:\n got %s\nwant %s", got, want)
 	}
 	named := customList("Named", "203.0.113.130\nshop.example", "updateFrequency", "01hour")
 	four["groups"] = []any{map[string]any{"name": "Named", "action": "Deny_Outbound", "listClass": "deny", "entries": []any{map[string]any{"ref": named["id"]}}}}

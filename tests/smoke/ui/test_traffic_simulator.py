@@ -530,6 +530,6 @@ def test_the_box_says_how_to_turn_the_result_around(
     helpers.reload(vm, "update")
     for target, reached in ((names.listed, True), (names.free, False)):
         report = _report(_simulate(webui, target, CLIENT_LAN_IP))
-        assert ("The connection reaches the target" in report) == reached, report
+        assert ("The connection reaches the target" if reached else "- Blocked by Kids.\n") in report, report
         report = _report(_simulate(webui, target, OTHER_CLIENT))
-        assert ("The connection reaches the target" in report) != reached, report
+        assert ("- Blocked by " if reached else "The connection reaches the target") in report, report

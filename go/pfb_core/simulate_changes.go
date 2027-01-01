@@ -203,10 +203,10 @@ func (c changer) list(policy string, action listAction, name string) (_ change, 
 		in.Policies = c.usedBy(func(o feedset.Group) bool { return o.Name == g.Name })
 		groups = append(groups, in)
 		for _, u := range g.Uses {
-			if asTyped(u.List) && u.List.Content == "" && u.Mode == string(action) && takes(u.List.Text, name) {
+			if asTyped(u.List) && u.List.Content == "" && !c.usedOtherwise(u.List, func(_ feedset.Group, v feedset.Use) bool { return v.Mode == string(action) }) && takes(u.List.Text, name) {
 				in.List = u.List.Ref
 				in.Policies = c.usedBy(func(o feedset.Group) bool {
-					return slices.ContainsFunc(o.Uses, func(v feedset.Use) bool { return v.List == u.List && v.Mode == string(action) })
+					return slices.ContainsFunc(o.Uses, func(v feedset.Use) bool { return v.List == u.List })
 				})
 				lists = append(lists, in)
 			}
@@ -232,6 +232,13 @@ func takes(text, name string) bool {
 // asTyped is whether l is a Custom List whose lines are used as they are typed.
 func asTyped(l *feedset.List) bool {
 	return l.Origin == feedset.Typed && l.PreScript == "" && l.PostScript == ""
+}
+
+// usedOtherwise is whether an entry of a group uses l in another way than alike says: a new line in l would do the opposite there.
+func (c changer) usedOtherwise(l *feedset.List, alike func(feedset.Group, feedset.Use) bool) bool {
+	return slices.ContainsFunc(c.groups, func(g feedset.Group) bool {
+		return slices.ContainsFunc(g.Uses, func(u feedset.Use) bool { return u.List == l && !alike(g, u) })
+	})
 }
 
 // uses is whether policy, or Baseline, decides by the DNSBL group name.
@@ -380,7 +387,8 @@ func (c changer) addressList(family string, action listAction, address string, a
 			continue
 		}
 		if i := slices.IndexFunc(g.Uses, func(u feedset.Use) bool {
-			return asTyped(u.List) && !(action == actionDeny && u.List.Names) // an Exempt group takes addresses out of a list with names
+			return asTyped(u.List) && !(action == actionDeny && u.List.Names) && // an Exempt group takes addresses out of a list with names
+				!c.usedOtherwise(u.List, func(o feedset.Group, _ feedset.Use) bool { return o.ListClass == g.ListClass })
 		}); i >= 0 {
 			ch.Group, ch.List = g.Name, g.Uses[i].List.Ref
 			return ch
