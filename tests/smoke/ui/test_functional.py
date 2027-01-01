@@ -2184,7 +2184,7 @@ def test_a_wizard_finish_with_no_concurrent_save_writes_the_reset_and_sweeps_the
         assert not looks_like_login_page(resp.text), "Finish POST returned the login form (session lost)"
 
         location = resp.headers.get("Location", "")
-        assert resp.status_code in (302, 303) and "pfblockerng_update.php?wizard=reload" in location, (
+        assert resp.status_code in (302, 303) and "pfblockerng_update.php?wizard=reload&token=" in location, (
             f"Finish did not hand over to the update page: status {resp.status_code}, Location {location!r}, "
             f"refusals on the page: {[r for r in REFUSALS if r in resp.text]}"
         )
@@ -2209,7 +2209,7 @@ def test_a_wizard_finish_with_no_concurrent_save_writes_the_reset_and_sweeps_the
         again = webui.post(
             WIZARD_FINISH_PATH, {}, submit=("finish", "Finish"), timeout=SAVE_TIMEOUT, allow_redirects=False
         )
-        assert "pfblockerng_update.php?wizard=reload" in again.headers.get("Location", ""), again.status_code
+        assert again.headers.get("Location", "").endswith("/pfblockerng/pfblockerng_update.php"), again.status_code
         assert helpers.config_get_state(vm, sentinel_cfg) == (True, token), "a second Finish reset the settings again"
     finally:
         try:
@@ -2242,7 +2242,7 @@ def test_a_finish_without_a_dns_feed_gives_port_53_back(webui: WebUI, smoke_vm: 
         resp = webui.post(
             WIZARD_FINISH_PATH, {}, submit=("finish", "Finish"), timeout=SAVE_TIMEOUT, allow_redirects=False
         )
-        assert "pfblockerng_update.php?wizard=reload" in resp.headers.get("Location", ""), resp.text[:400]
+        assert "pfblockerng_update.php?wizard=reload&token=" in resp.headers.get("Location", ""), resp.text[:400]
         assert helpers.config_get_state(vm, helpers.dns_config_path("pfb_dns")) == (True, "")
 
         helpers.wait_until(

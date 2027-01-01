@@ -79,11 +79,15 @@ if ($_POST) {
 
 // Wizard handler: both scopes, forced parse.
 $pfb_wizard = FALSE;
-if (isset($_GET) && isset($_GET['wizard']) && $_GET['wizard'] == 'reload') {
-	$pconfig['run']            = '';
-	$pconfig['pfb_scope']      = 'both';
-	$pconfig['pfb_force_parse'] = 'on';	// reparse cached lists, no re-download
-	$pfb_wizard                = TRUE;
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && ($_GET['wizard'] ?? '') === 'reload') {
+	if (pfb_wizard_reload_token_take($_GET['token'] ?? NULL)) {
+		$pconfig['run']            = '';
+		$pconfig['pfb_scope']      = 'both';
+		$pconfig['pfb_force_parse'] = 'on';	// reparse cached lists, no re-download
+		$pfb_wizard                = TRUE;
+	} else {
+		print_info_box(pfb_text_html('update.wizard.reload_expired'), 'warning');
+	}
 }
 
 // Validate user-supplied scope and forced parts; default to 'both', no parse and 'none' for unexpected input.

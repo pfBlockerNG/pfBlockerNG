@@ -10122,6 +10122,26 @@ function pfb_wizard_get_action(array $get): ?string {
 	return in_array($action, array('skip', 'disable'), TRUE) ? $action : null;
 }
 
+/** Issue #5256: Finish authorizes one Update in the same authenticated session. */
+function pfb_wizard_reload_token_issue(): string {
+	$token = bin2hex(random_bytes(16));
+	phpsession_begin();
+	$_SESSION['pfb_wizard_reload_token'] = $token;
+	phpsession_end(TRUE);
+	return $token;
+}
+
+function pfb_wizard_reload_token_take(mixed $presented): bool {
+	phpsession_begin();
+	$stored = $_SESSION['pfb_wizard_reload_token'] ?? NULL;
+	$taken = is_string($stored) && is_string($presented) && hash_equals($stored, $presented);
+	if ($taken) {
+		unset($_SESSION['pfb_wizard_reload_token']);
+	}
+	phpsession_end($taken);
+	return $taken;
+}
+
 /*
  * TRUE if the setup wizard must NOT auto-launch: an explicit ?wizard=skip this
  * request, the persisted disable flag ($wizard_skip_flag === 'on'), or the package

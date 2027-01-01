@@ -1243,6 +1243,14 @@ def test_hooks_page_documents_lifecycle_env_vars(webui: WebUI, php_error_log_gua
     assert "PFB_PRE_UNINSTALL" in body, "hooks page help does not document PFB_PRE_UNINSTALL"
 
 
+def test_update_wizard_link_requires_a_session_token(webui: WebUI) -> None:
+    path = f"{_UPDATE_PAGE}?wizard=reload"
+    response = webui.get(path)
+    result = evaluate_render(path, response.status_code, response.text, ("Update Settings",))
+    assert result.ok, result.detail
+    assert "Use Run Now to load the lists." in response.text
+
+
 def test_update_view_button_keeps_its_label_whatever_label_is_posted(webui: WebUI) -> None:
     """Issue #6393: pfSense posts the label of a button, in its own language, and prints the value as the text.
 

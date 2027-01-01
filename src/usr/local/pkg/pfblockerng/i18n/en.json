@@ -3463,6 +3463,7 @@
 	"update.wizard.clients": "Domains are blocked only for devices that use this firewall for DNS.",
 	"update.wizard.copy": "A copy of this message has been saved to the wizard.log file.",
 	"update.wizard.links": "If links in search results or emails do not open, the feed **HaGeZi Referral Allowlist** may help. It is on **Feeds** > **DNSBL**, under **Allow lists**.",
+	"update.wizard.reload_expired": "The wizard’s setup link expired. Use Run Now to load the lists.",
 	"update.wizard.saved": "The wizard has saved your settings, and an update is running. When it has finished, its log above shows whether the feeds were loaded.",
 	"update.wizard.saved.nothing": "The wizard has saved your settings. You chose no feed, so nothing is blocked. You can add feeds on the **Feeds** page.",
 	"update.wizard.stats": "Open **Reports** > **IP Block Stats** or **DNSBL Block Stats** for totals.",
