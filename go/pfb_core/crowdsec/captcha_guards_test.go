@@ -24,7 +24,7 @@ func TestACaptchaAnswerIsReadOnlyFromAPostedForm(t *testing.T) {
 		{Key: "url", Value: spoa.StringValue("/")},
 		{Key: "headers", Value: spoa.BinaryValue([]byte("Host: example.com\r\nContent-Type: application/json\r\n\r\n"))},
 		{Key: "body", Value: spoa.BinaryValue([]byte("cf-turnstile-response=good"))},
-	}}, false)
+	}}, false, false)
 	if v := actionMap(acts); v["remediation"].String != "captcha" || h.verified.Load() != 0 {
 		t.Errorf("answer in a JSON body: remediation %q, provider asked %d times; want the captcha and no ask", v["remediation"].String, h.verified.Load())
 	}
@@ -74,7 +74,7 @@ func TestASolvedCaptchaRedirectsOnlyWithinTheSite(t *testing.T) {
 			{Key: "url", Value: spoa.StringValue(url)},
 			{Key: "headers", Value: spoa.BinaryValue([]byte("Host: example.com\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\n"))},
 			{Key: "body", Value: spoa.BinaryValue([]byte("cf-turnstile-response=good"))},
-		}}, false)
+		}}, false, false)
 		if got := actionMap(acts)["redirect"].String; got != want {
 			t.Errorf("solved at %q: redirect %q; want %q", url, got, want)
 		}
@@ -161,7 +161,7 @@ func TestAppSecPastACaptchaReplacesTheCaptchasVariables(t *testing.T) {
 		{Key: "method", Value: spoa.StringValue("GET")},
 		{Key: "url", Value: spoa.StringValue("/")},
 		{Key: "headers", Value: spoa.BinaryValue([]byte("Host: example.com\r\nCookie: " + cookiePair(passed) + "\r\n\r\n"))},
-	}}, false)
+	}}, false, false)
 	var scenarios []string
 	for _, a := range acts {
 		if a.Name == "crowdsec.scenario" {

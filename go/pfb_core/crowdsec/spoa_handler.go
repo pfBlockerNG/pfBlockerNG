@@ -90,10 +90,14 @@ func (s *spoaState) lookup(ip netip.Addr) (spoaDecision, bool) {
 // check answers one SPOA request for the client ip (invalid: the request named none) like CrowdSec's bouncer (#4767): the cached
 // LAPI decisions, else AppSec, give CrowdSec's remediation; a captcha runs the captcha flow (ban without a provider), and a client
 // through its captcha still goes to AppSec. It sets the request's one remediation (ban whenever the lists banned, listsBan) and
-// reports whether CrowdSec kept the client out.
-func (s *spoaState) check(ctx context.Context, ip netip.Addr, msg spoa.Message, listsBan bool) ([]spoa.Action, bool) {
+// reports whether CrowdSec kept the client out. permitted: a Permit group that goes before CrowdSec has ip, so the decisions do not count; AppSec,
+// which judges the request and not the address, still does (#6786).
+func (s *spoaState) check(ctx context.Context, ip netip.Addr, msg spoa.Message, listsBan, permitted bool) ([]spoa.Action, bool) {
 	s.lookups.Add(1)
 	actions, rem := s.fromDecisions(ip)
+	if permitted {
+		actions, rem = decisionVars(spoaDecision{Remediation: "bypass"}), "bypass"
+	}
 	if listsBan {
 		blocked := rem != "bypass"
 		if blocked {

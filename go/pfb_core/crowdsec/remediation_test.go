@@ -25,7 +25,7 @@ func TestBanWinsOverACaptchaAndCaptchasStayOutOfTheTables(t *testing.T) {
 	}}, nil)
 
 	for ip, want := range map[string]string{"203.0.113.77": "ban", "198.51.100.9": "ban", "198.51.100.10": "captcha", "192.0.2.50": "captcha"} {
-		acts, _ := d.spoa.check(context.Background(), netip.MustParseAddr(ip), spoa.Message{Name: "pfb-check"}, false)
+		acts, _ := d.spoa.check(context.Background(), netip.MustParseAddr(ip), spoa.Message{Name: "pfb-check"}, false, false)
 		if got := actionMap(acts)["crowdsec.remediation"].String; got != want {
 			t.Errorf("%s: remediation %q, want %q", ip, got, want)
 		}

@@ -52,7 +52,7 @@ func TestEveryRequestGetsOneRemediation(t *testing.T) {
 	var told []bool
 	both := newSPOAEngine(context.Background(), dbDir, listsOn(t), nil)
 	both.Reload()
-	both.crowdSec = func(_ context.Context, _ netip.Addr, _ spoa.Message, listsBan bool) ([]spoa.Action, bool) {
+	both.crowdSec = func(_ context.Context, _ netip.Addr, _ spoa.Message, listsBan, _ bool) ([]spoa.Action, bool) {
 		told = append(told, listsBan)
 		return []spoa.Action{spoa.SetTxnVar("remediation", spoa.StringValue("captcha"))}, true
 	}

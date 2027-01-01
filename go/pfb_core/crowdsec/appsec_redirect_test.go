@@ -34,7 +34,7 @@ func TestAppSecRedirectIsAFailureAndIsNotFollowed(t *testing.T) {
 			acts, _ := st.check(context.Background(), netip.MustParseAddr("203.0.113.5"), spoa.Message{Name: "pfb-check", Args: []spoa.KV{
 				{Key: "method", Value: spoa.StringValue("GET")},
 				{Key: "url", Value: spoa.StringValue("/")},
-			}}, false)
+			}}, false, false)
 
 			if hits.Load() != 0 {
 				t.Errorf("the redirect's target got %d requests, with the key %q; want none", hits.Load(), key.Load())

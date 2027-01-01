@@ -28,7 +28,7 @@ func (h *csHarness) failStarts(failing bool, err error) {
 
 // answers is whether the SPOA listener gets a CrowdSec answer.
 func (h *csHarness) answers() bool {
-	acts, _ := h.host.checkSPOA(context.Background(), netip.MustParseAddr("203.0.113.9"), spoa.Message{}, false)
+	acts, _ := h.host.checkSPOA(context.Background(), netip.MustParseAddr("203.0.113.9"), spoa.Message{}, false, false)
 	return len(acts) > 0
 }
 

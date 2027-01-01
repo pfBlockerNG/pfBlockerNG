@@ -9,5 +9,7 @@ func spoaProjection() Projection {
 	return Projection{ID: "spoa", ReadOnly: true, Fields: []Field{
 		{Name: "enabled", Type: TypeBool, Default: false},
 		{Name: "aliases", Type: TypeString, Default: "", Pattern: `^(?:[A-Za-z0-9_-]{1,64}(?:,[A-Za-z0-9_-]{1,64})*)?$`},
+		{Name: "unlimitedPermits", Type: TypeString, Default: "", Pattern: `^(?:[A-Za-z0-9_-]{1,64}(?:,[A-Za-z0-9_-]{1,64})*)?$`},
+		{Name: "permitBeforeCrowdsec", Type: TypeBool, Default: false},
 	}}
 }

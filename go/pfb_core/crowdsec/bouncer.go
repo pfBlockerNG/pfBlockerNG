@@ -92,12 +92,13 @@ func (b *Bouncer) Stop() {
 func (b *Bouncer) Done() <-chan struct{} { return b.done }
 
 // CheckSPOA answers Core's SPOA listener for the client ip (invalid: the request named none), CrowdSec's variables crowdsec.* and the one
-// remediation; AppSec runs only when the lists did not ban (listsBan) and the decisions let the client in. Nothing while the bouncer's SPOA is off.
-func (b *Bouncer) CheckSPOA(ctx context.Context, ip netip.Addr, msg spoa.Message, listsBan bool) ([]spoa.Action, bool) {
+// remediation; AppSec runs only when the lists did not ban (listsBan) and the decisions let the client in, which
+// they do for an address that a Permit group lets in before them (permitted). Nothing while the bouncer's SPOA is off.
+func (b *Bouncer) CheckSPOA(ctx context.Context, ip netip.Addr, msg spoa.Message, listsBan, permitted bool) ([]spoa.Action, bool) {
 	if b.d.spoa == nil {
 		return nil, false
 	}
-	return b.d.spoa.check(ctx, ip, msg, listsBan)
+	return b.d.spoa.check(ctx, ip, msg, listsBan, permitted)
 }
 
 // Ban is an active ban: its address or network, and the origin and the scenario of its first decision.

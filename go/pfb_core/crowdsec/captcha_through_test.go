@@ -27,7 +27,7 @@ func TestAClientThroughItsCaptchaIsNotCountedBlocked(t *testing.T) {
 			{Key: "method", Value: spoa.StringValue("GET")},
 			{Key: "url", Value: spoa.StringValue("/")},
 			{Key: "headers", Value: spoa.BinaryValue([]byte(hdrs + "\r\n"))},
-		}}, false)
+		}}, false, false)
 	}
 
 	if _, blocked := get(""); !blocked || h.d.spoa.blocked.Load() != 1 || h.d.spoa.appsecBlocked.Load() != 0 {

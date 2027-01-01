@@ -407,7 +407,7 @@ func TestSaveWritesThroughTheAdapter(t *testing.T) {
 		`"tldAllowItld":[],"tldExclusions":[],"top1m":false,"top1mCount":1000,"top1mInclusions":[]},` +
 		`"policy/ip":{"aggregate":false,"aggregates":[],"countryBlacklistAction":"none","countryWhitelist":[],"countryWhitelistAction":"ignore","dMax":false,"dMaxLimit":0,` +
 		`"dedup":false,"etBlock":[],"etMatch":[],"max":false,"maxLimit":0,"pMax":false,"pMaxLimit":0},"schedule":{"categoryFrequency":"Never",` +
-		`"categoryProviders":[],"categoryUpdates":false,"hour":0,"minute":0,"scheduledUpdates":true,"weekday":7},"spoa":{"aliases":"","enabled":false}}}`; f.lastWrite() != want {
+		`"categoryProviders":[],"categoryUpdates":false,"hour":0,"minute":0,"scheduledUpdates":true,"weekday":7},"spoa":{"aliases":"","enabled":false,"permitBeforeCrowdsec":false,"unlimitedPermits":""}}}`; f.lastWrite() != want {
 		t.Errorf("the adapter was sent\n %s\n want\n %s", f.lastWrite(), want)
 	}
 	if f.runs() != 4 || f.request() != `{"version":1,"op":"read"}` {

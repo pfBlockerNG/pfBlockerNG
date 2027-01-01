@@ -73,9 +73,9 @@ func (f *fakeBouncer) Done() <-chan struct{} {
 	f.watched.Do(func() { f.started <- f })
 	return f.done
 }
-func (f *fakeBouncer) CheckSPOA(_ context.Context, ip netip.Addr, _ spoa.Message, listsBan bool) ([]spoa.Action, bool) {
+func (f *fakeBouncer) CheckSPOA(_ context.Context, ip netip.Addr, _ spoa.Message, listsBan, permitted bool) ([]spoa.Action, bool) {
 	f.asked.Add(1)
-	return []spoa.Action{spoa.SetTxnVar("crowdsec.remediation", spoa.StringValue(fmt.Sprintf("%s %s %t", f.cfg.APIURL, ip, listsBan)))}, true
+	return []spoa.Action{spoa.SetTxnVar("crowdsec.remediation", spoa.StringValue(fmt.Sprintf("%s %s %t %t", f.cfg.APIURL, ip, listsBan, permitted)))}, true
 }
 func (f *fakeBouncer) Status() *crowdsec.Status {
 	return &crowdsec.Status{LastError: f.cfg.APIURL}
@@ -412,7 +412,7 @@ func TestTheSPOAListenerAsksTheRunningBouncer(t *testing.T) {
 	if e := h.next(); e != "flush" {
 		t.Fatalf("event = %q; want the tables emptied while the bouncer is off", e)
 	}
-	if acts, blocked := h.host.checkSPOA(context.Background(), ip, spoa.Message{}, true); acts != nil || blocked {
+	if acts, blocked := h.host.checkSPOA(context.Background(), ip, spoa.Message{}, true, false); acts != nil || blocked {
 		t.Fatalf("no bouncer: checkSPOA = (%+v, %v); want nothing", acts, blocked)
 	}
 
@@ -421,8 +421,8 @@ func TestTheSPOAListenerAsksTheRunningBouncer(t *testing.T) {
 		t.Fatalf("event = %q; want the bouncer started", e)
 	}
 	<-h.started
-	acts, blocked := h.host.checkSPOA(context.Background(), ip, spoa.Message{}, false)
-	if want := "https://lapi.test/ 203.0.113.9 false"; !blocked || len(acts) != 1 || acts[0].Value.String != want {
+	acts, blocked := h.host.checkSPOA(context.Background(), ip, spoa.Message{}, false, true)
+	if want := "https://lapi.test/ 203.0.113.9 false true"; !blocked || len(acts) != 1 || acts[0].Value.String != want {
 		t.Fatalf("running: checkSPOA = (%+v, %v); want the bouncer's answer %q", acts, blocked, want)
 	}
 }

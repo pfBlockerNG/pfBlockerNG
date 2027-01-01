@@ -33,19 +33,22 @@ func TestTheBouncerSetsTheOneRemediation(t *testing.T) {
 	for _, tc := range []struct {
 		ip       string
 		listsBan bool
+		permit   bool // a Permit group that goes before CrowdSec has the address
 		want     string
 		wantCS   string
 	}{
-		{"198.51.100.9", false, "ban", "ban"},
-		{"192.0.2.50", false, "ban", "captcha"},
-		{"203.0.113.5", false, "allow", "bypass"},
-		{"203.0.113.5", true, "ban", "bypass"},
+		{"198.51.100.9", false, false, "ban", "ban"},
+		{"198.51.100.9", false, true, "allow", "bypass"},
+		{"192.0.2.50", false, false, "ban", "captcha"},
+		{"192.0.2.50", false, true, "allow", "bypass"},
+		{"203.0.113.5", false, false, "allow", "bypass"},
+		{"203.0.113.5", true, false, "ban", "bypass"},
 	} {
 		before := appSecHits.Load()
-		acts, _ := d.spoa.check(context.Background(), netip.MustParseAddr(tc.ip), msg, tc.listsBan)
+		acts, _ := d.spoa.check(context.Background(), netip.MustParseAddr(tc.ip), msg, tc.listsBan, tc.permit)
 		m := actionMap(acts)
 		if m["remediation"].String != tc.want || m["crowdsec.remediation"].String != tc.wantCS {
-			t.Errorf("%s listsBan=%v: remediation %q crowdsec.remediation %q, want %q %q", tc.ip, tc.listsBan, m["remediation"].String, m["crowdsec.remediation"].String, tc.want, tc.wantCS)
+			t.Errorf("%s listsBan=%v permit=%v: remediation %q crowdsec.remediation %q, want %q %q", tc.ip, tc.listsBan, tc.permit, m["remediation"].String, m["crowdsec.remediation"].String, tc.want, tc.wantCS)
 		}
 		if tc.listsBan && appSecHits.Load() != before {
 			t.Errorf("%s: AppSec asked although the lists banned", tc.ip)

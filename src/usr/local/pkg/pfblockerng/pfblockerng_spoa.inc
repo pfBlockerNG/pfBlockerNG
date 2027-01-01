@@ -66,16 +66,19 @@ function pfb_spoa_aliases_valid(string $csv): bool {
 /**
  * Core's read-only `spoa` projection (#4454): whether its SPOA listener answers from pfBlockerNG's IP lists, and from which aliases,
  * each name stripped of the whitespace around it. An alias filter the IP page would refuse reads as none, so that config.xml never
- * holds Core's settings hostage.
+ * holds Core's settings hostage. `unlimitedPermits` names nothing, as pfSense takes no Permit Inbound group without a limit (pfb_permit_inbound_errors()), and
+ * CrowdSec's rules come before the Permit ones here (#6786).
  * tests/core/fixtures/settings_spoa_parity.json.
  *
- * @return array{enabled: bool, aliases: string}
+ * @return array{enabled: bool, aliases: string, unlimitedPermits: string, permitBeforeCrowdsec: bool}
  */
 function pfb_core_spoa_settings(): array {
 	$aliases = (string) PfbConfig::read('ip/spoa_aliases');
 	return [
 		'enabled' => PfbConfig::read('ip/spoa_enable') === PfbToggle::On,
 		'aliases' => pfb_spoa_aliases_valid($aliases) ? implode(',', array_map('trim', explode(',', $aliases))) : '',
+		'unlimitedPermits' => '',
+		'permitBeforeCrowdsec' => FALSE,
 	];
 }
 
