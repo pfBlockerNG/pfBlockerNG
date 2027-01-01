@@ -503,7 +503,11 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 	// and reconciled (Stage B); every other line keeps the ADR-06 lite parse() -> block-only path. The rules are read after all other
 	// lines, one at a time, so only those that stay regexes are held in a list (issue #6776). This pass keeps the rows that have rules, and what
 	// the feeds' $badfilter rules take out, as pruneBadfilter does.
-	var abpRows []manifestFeed
+	type abpRow struct {
+		manifestFeed
+		permits []rule // the regex rules of a Custom Source on Permit, which this pass has parsed
+	}
+	var abpRows []abpRow
 	badfilters := map[kindSignature]struct{}{}
 
 	// allowAtSuffix applies the feed-at-suffix policy to a feed's allow of domain (issue #6003): 'ignore' drops it (keep is false), 'apex' narrows
@@ -570,6 +574,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 			if user {
 				band = PRIO_USER_ALLOW
 			}
+			var permits []rule
 			for rawLine, err := range lineReader(feedRow.raw) {
 				if err != nil {
 					return nil, err
@@ -593,7 +598,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 					}
 					if r.target == RULE_TARGET_REGEX {
 						r.kind = DNSBL_KIND_ALLOW
-						abpRules = append(abpRules, *r)
+						permits = append(permits, *r)
 						continue
 					}
 					domain, wildcard = r.keyOrPattern, r.wildcard
@@ -624,6 +629,9 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 					whiteAdd(whiteDB, domain, newEntry)
 					importantRules = importantRules || !user // ADR-31 §2.2.3: a higher-band block still wins over a permit feed, and none over the user's
 				}
+			}
+			if len(permits) > 0 {
+				abpRows = append(abpRows, abpRow{feedRow, permits})
 			}
 			continue
 		}
@@ -704,7 +712,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 			}
 		}
 		if hasRules {
-			abpRows = append(abpRows, feedRow)
+			abpRows = append(abpRows, abpRow{feedRow, nil})
 		}
 	}
 
@@ -782,6 +790,12 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 		}
 	}
 	for _, feedRow := range abpRows {
+		for _, r := range feedRow.permits {
+			emit(r)
+		}
+		if feedRow.mode == "permit" {
+			continue
+		}
 		provenance := RULE_PROV_FEED
 		if feedRow.provenance == "user" {
 			provenance = RULE_PROV_USER

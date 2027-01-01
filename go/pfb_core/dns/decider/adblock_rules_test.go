@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"iter"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -78,5 +79,27 @@ func TestEveryAdblockRuleCountsOnce(t *testing.T) {
 		if got := result.rejects[[2]string{"second", "G"}]["shape"]; got != 1 {
 			t.Errorf("the line that is no rule is tallied %d times, want once", got)
 		}
+	}
+}
+
+// The log names the first rule that matches, so the user's allow regexes stay in the order of the lists, whether a list is on Deny or on Permit.
+func TestTheUsersAllowRegexesKeepTheOrderOfTheLists(t *testing.T) {
+	bodies := map[string][]string{"a": {`@@/^a[0-9]+\./`}, "b": {`/^b[0-9]+\./`, "plain.example", `/^c[0-9]+\./`}, "d": {`@@/^d[0-9]+\./`}}
+	var feeds []manifestFeed
+	for _, name := range []string{"a", "b", "d"} {
+		mode := "deny"
+		if name == "b" {
+			mode = "permit"
+		}
+		feeds = append(feeds, manifestFeed{raw: name, feed: name, group: "G", logFlag: "1", mode: mode, provenance: "user"})
+	}
+	result := bldMustBuild(t, feeds, newBuildConfig(), func(raw string) iter.Seq2[string, error] { return lineSeq(bodies[raw]) })
+	var got string
+	for _, entry := range result.userAllowRegexDB.items() {
+		_, rule, _ := strings.Cut(entry.re.String(), "^")
+		got += rule[:1]
+	}
+	if got != "abcd" {
+		t.Errorf("the rules are in the order %q, want abcd", got)
 	}
 }
