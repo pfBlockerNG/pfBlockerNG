@@ -97,6 +97,7 @@ def test_probe_6819(
     tmp_path: Path,
 ) -> None:
     vm = smoke_vm
+    h.deploy(vm)
     env = {**go_toolchain.env, "GOOS": "freebsd", "GOARCH": "amd64"}
 
     def build(cwd: Path, package: str, out: Path, ldflags: str) -> None:
