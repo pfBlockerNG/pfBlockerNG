@@ -6520,8 +6520,8 @@ function pfb_core_credentials_settings(): array {
 		foreach (is_array($stored['item'] ?? NULL) ? $stored['item'] : [] as $item) {
 			$name = is_array($item) ? $item['name'] ?? NULL : NULL;
 			if (is_string($name) && preg_match('/^[A-Za-z0-9_]+$/D', $name) === 1 && !isset($values[$name])) {
-				$value = $item['value'] ?? NULL;
-				$values[$name] = ['name' => $name, 'value' => is_string($value) && preg_match('/^[^\x00-\x1f\x7f]*$/Du', $value) === 1 ? $value : ''];
+				$value = is_string($item['value'] ?? NULL) ? pfb_sync_filter_password($item['value']) : '';	// as Core trims it, or the next write differs (issue #6809)
+				$values[$name] = ['name' => $name, 'value' => preg_match('/^[^\x00-\x1f\x7f]*$/Du', $value) === 1 ? $value : ''];
 			}
 		}
 		$sets[$id] = ['id' => $id, 'values' => array_values($values)];

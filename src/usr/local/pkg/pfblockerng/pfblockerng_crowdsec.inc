@@ -75,7 +75,7 @@ function pfb_crowdsec_settings(): array {
  */
 function pfb_core_crowdsec_settings(): array {
 	$s = pfb_crowdsec_settings();
-	$text = static fn(string $field, string $default): string => ($s[$field] ?? '') !== '' && is_string($s[$field]) ? $s[$field] : $default;
+	$text = static fn(string $field, string $default): string => ($s[$field] ?? '') !== '' && is_string($s[$field]) ? pfb_sync_filter_password($s[$field]) : $default;	// as Core trims it, or the next write differs
 	$key = is_string($s['api_key']) && preg_match(PFB_CROWDSEC_KEY_PATTERN, $s['api_key']) ? $s['api_key'] : '';
 	return [
 		'enabled'             => $s['enable'] === PfbToggle::On,

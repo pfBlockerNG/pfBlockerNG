@@ -63,6 +63,15 @@ func TestAStoredLoginBehindASpaceStillLoads(t *testing.T) {
 	}
 }
 
+// GIVEN a feed with a fault beside an address with white space around it WHEN it is loaded THEN the fault is named, not the white space.
+func TestWhiteSpaceIsNeverTheFaultOfALoad(t *testing.T) {
+	doc := changes(t, fmt.Sprintf(`{"feeds/ipv4": {"feeds": [%s]}}`, feedJSON(feedA, "", `, "url": "https://a.example/l\n"`)))
+	errs, _, _ := Check(Production(), doc, nil)
+	if got, want := refusals(t, "Check", "feeds/ipv4", &ValidationError{Fields: errs}), []string{"feeds[0].name required"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("%v, want %v", got, want)
+	}
+}
+
 // GIVEN feeds that are valid only without the white space around their address, which the platform stores as it was given WHEN checked against the
 // settings in force THEN they are taken, and Core loads them without it.
 func TestWhatACheckTakesLoadsWithoutWhiteSpace(t *testing.T) {

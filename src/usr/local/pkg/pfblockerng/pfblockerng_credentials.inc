@@ -527,7 +527,7 @@ function pfb_feed_headers_parse(string $line): ?array {
 		if (preg_match('/^([^\s:]+):\s*(.*)$/Ds', $part, $m) !== 1) {
 			return NULL;
 		}
-		$headers[] = ['name' => $m[1], 'value' => rtrim($m[2])];
+		$headers[] = ['name' => $m[1], 'value' => pfb_sync_filter_password($m[2])];
 	}
 	return $headers;
 }
@@ -598,7 +598,7 @@ function pfb_feed_credential_errors(array $row): array {
 	if ($headers === NULL) {
 		return [pfb_text('feed.credentials.error.headers')];
 	}
-	if (preg_match(PFB_CREDENTIALS_TEXT, $row['headers']) !== 1) {
+	if (preg_match(PFB_CREDENTIALS_TEXT, pfb_feed_headers_text(['item' => $headers])) !== 1) {
 		return [pfb_text('feed.credentials.error.headers_characters')];
 	}
 	$format = strtolower($row['format']);

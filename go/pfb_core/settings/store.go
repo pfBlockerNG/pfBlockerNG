@@ -1063,7 +1063,9 @@ func decodeList(f Field, current []any, raw json.RawMessage, prefix string, admi
 		}
 		item, ierrs := read(items)
 		if ierrs != nil && whole && !admit {
-			item, ierrs = read(Projection{Fields: untrimmed(f.Items)})
+			if kept, errs := read(Projection{Fields: untrimmed(f.Items)}); errs == nil {
+				item, ierrs = kept, nil
+			}
 		}
 		if ierrs == nil && admit && !held && f.Admit != nil {
 			ierrs = under(place+".", f.Admit(item))

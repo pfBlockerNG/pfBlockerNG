@@ -303,11 +303,11 @@ final class FeedCredentialSetsTest extends TestCase
 	/** Issue #6809: what is pasted around a field of the authentication is not stored. */
 	public function testWhatIsPastedAroundTheAuthenticationIsDropped(): void
 	{
-		$post = ['credential' => " qfeeds\n", 'format' => 'auto', 'state' => 'Enabled', 'url' => 'https://f.example/l', 'headers' => "\u{A0}X-A: b\u{A0}"];
-		$header = ['name' => 'X-A', 'value' => 'b'];
+		$post = ['credential' => " qfeeds\n", 'format' => 'auto', 'state' => 'Enabled', 'url' => 'https://f.example/l', 'headers' => "\u{A0}X-A:\u{A0}b\u{A0} | X-B: c\u{A0}"];
+		$headers = [['name' => 'X-A', 'value' => 'b'], ['name' => 'X-B', 'value' => 'c']];
 		foreach ([
-			[['auth' => 'basic', 'basic_user' => "\u{A0}user ", 'basic_password' => "token\r\n"], ['basic_user' => 'user', 'basic_password' => 'token', 'headers' => ['item' => [$header]]]],
-			[['auth' => 'bearer', 'bearer' => " token\u{A0}"], ['headers' => ['item' => [['name' => 'Authorization', 'value' => 'Bearer {token}'], $header]]]],
+			[['auth' => 'basic', 'basic_user' => "\u{A0}user ", 'basic_password' => "token\r\n"], ['basic_user' => 'user', 'basic_password' => 'token', 'headers' => ['item' => $headers]]],
+			[['auth' => 'bearer', 'bearer' => " token\u{A0}"], ['headers' => ['item' => [['name' => 'Authorization', 'value' => 'Bearer {token}'], ...$headers]]]],
 		] as [$cells, $want]) {
 			$row = pfb_feed_posted_row($cells + $post);
 			$this->assertSame([], pfb_feed_credential_errors($row));
