@@ -27,8 +27,8 @@ var (
 	bootstrapTimeout    = reason.New("bootstrap_timeout", "the check timed out before the bootstrap servers resolved %s", "host")
 )
 
-// AddressCheck is one address's answer: over which transport, its RCODE when not NOERROR, or why none answered (a line per
-// transport). An answer works when NOERROR or NXDOMAIN; any other RCODE is why it does not.
+// AddressCheck is one address's answer (one relay URL for ODoH): which transport, its RCODE when not NOERROR, or why none answered.
+// An answer works when NOERROR or NXDOMAIN; any other RCODE is why it does not.
 type AddressCheck struct {
 	Address   string    `json:"address"`
 	Works     bool      `json:"works"`
@@ -88,7 +88,7 @@ func (u *upstream) check(ctx context.Context) ServerCheck {
 	for ai, a := range addrs {
 		address := a.String()
 		if u.s.Transport == ODoH {
-			address = u.s.Host
+			address = u.s.RelayURL
 		}
 		ac := AddressCheck{Address: address, Transport: u.s.Transport}
 		var why []string

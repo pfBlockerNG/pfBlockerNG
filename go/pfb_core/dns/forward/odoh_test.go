@@ -105,7 +105,8 @@ func odohTestReply(request []byte, private hpke.PrivateKey, config []byte) ([]by
 
 func TestODoHQueriesUseTheRelayAndReuseTheAuthenticatedKey(t *testing.T) {
 	const media = "application/oblivious-dns-message"
-	for _, mode := range []string{"cache and expire", "refresh after bad ciphertext", "stop retrying a broken reply", "never follow redirects", "reject a mismatched target certificate"} {
+	for _, mode := range []string{"cache and expire", "refresh after bad ciphertext", "refresh after HTTP 401", "stop retrying a broken reply", "never follow redirects",
+		"reject a mismatched target certificate", "HTTP 201", "relay reports target connection error", "relay forwards target status"} {
 		t.Run(mode, func(t *testing.T) {
 			var keyFetches, relayQueries atomic.Int32
 			private, err := hpke.DHKEM(ecdh.X25519()).GenerateKey()
@@ -113,15 +114,26 @@ func TestODoHQueriesUseTheRelayAndReuseTheAuthenticatedKey(t *testing.T) {
 				t.Fatal(err)
 			}
 			config := odohTestVector([]byte{0, 0x20, 0, 1, 0, 1}, private.PublicKey().Bytes())
+			rotated, rotatedConfig := private, config
+			if mode == "refresh after HTTP 401" {
+				rotated, err = hpke.DHKEM(ecdh.X25519()).GenerateKey()
+				if err != nil {
+					t.Fatal(err)
+				}
+				rotatedConfig = odohTestVector([]byte{0, 0x20, 0, 1, 0, 1}, rotated.PublicKey().Bytes())
+			}
 			target := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				if req.Method != http.MethodGet || req.URL.Path != "/.well-known/odohconfigs" || req.URL.RawQuery != "" {
 					t.Errorf("target saw %s %s, expected only a configuration GET", req.Method, req.URL)
 					http.Error(w, "unexpected request", http.StatusBadRequest)
 					return
 				}
-				keyFetches.Add(1)
+				keyConfig := config
+				if keyFetches.Add(1) > 1 {
+					keyConfig = rotatedConfig
+				}
 				w.Header().Set("Cache-Control", "no-store")
-				_, _ = w.Write(odohTestVector(nil, odohTestVector([]byte{0, 1}, config)))
+				_, _ = w.Write(odohTestVector(nil, odohTestVector([]byte{0, 1}, keyConfig)))
 			}))
 			t.Cleanup(target.Close)
 			targetAddr := netip.MustParseAddrPort(strings.TrimPrefix(target.URL, "https://"))
@@ -139,13 +151,28 @@ func TestODoHQueriesUseTheRelayAndReuseTheAuthenticatedKey(t *testing.T) {
 					http.Redirect(w, req, target.URL+"/dns-query", http.StatusTemporaryRedirect)
 					return
 				}
+				if mode == "relay reports target connection error" {
+					w.Header().Set("Proxy-Status", "relay.example; error=tls_protocol_error")
+					w.WriteHeader(http.StatusBadGateway)
+					return
+				}
+				if mode == "relay forwards target status" {
+					w.Header().Set("Proxy-Status", "relay.example; received-status=503")
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
 				request, err := io.ReadAll(req.Body)
 				if err != nil {
 					t.Error(err)
 					w.WriteHeader(http.StatusBadRequest)
 					return
 				}
-				response, err := odohTestReply(request, private, config)
+				if mode == "refresh after HTTP 401" && seq == 1 {
+					w.Header().Set("Proxy-Status", "relay.example; received-status=401")
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
+				response, err := odohTestReply(request, rotated, rotatedConfig)
 				if err != nil {
 					t.Error(err)
 					w.WriteHeader(http.StatusBadRequest)
@@ -155,6 +182,9 @@ func TestODoHQueriesUseTheRelayAndReuseTheAuthenticatedKey(t *testing.T) {
 					response[len(response)-1] ^= 1
 				}
 				w.Header().Set("Content-Type", media)
+				if mode == "HTTP 201" {
+					w.WriteHeader(http.StatusCreated)
+				}
 				_, _ = w.Write(response)
 			}))
 			t.Cleanup(relay.Close)
@@ -165,8 +195,37 @@ func TestODoHQueriesUseTheRelayAndReuseTheAuthenticatedKey(t *testing.T) {
 			roots.AddCert(target.Certificate())
 			roots.AddCert(relay.Certificate())
 			clock := newClock()
-			r := newRouter(t, Config{Servers: []Server{{Transport: ODoH, Addr: targetAddr, Host: host, RelayURL: relay.URL + "/relay"}}},
-				clock, Seams{TLS: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}})
+			servers := []Server{{Transport: ODoH, Addr: targetAddr, Host: host, RelayURL: relay.URL + "/relay"}}
+			tlsConfig := &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+			switch mode {
+			case "HTTP 201", "relay reports target connection error", "relay forwards target status":
+				ctx, cancel := context.WithTimeout(t.Context(), watchdog)
+				defer cancel()
+				got := CheckServers(ctx, servers, nil, tlsConfig, watchdog)
+				if len(got) != 1 || got[0].Host != host || len(got[0].Addresses) != 1 {
+					t.Fatalf("check did not include pair: %+v", got)
+				}
+				check := got[0].Addresses[0]
+				if check.Address != servers[0].RelayURL {
+					t.Errorf("check address = %q, want relay %q", check.Address, servers[0].RelayURL)
+				}
+				switch mode {
+				case "HTTP 201":
+					if !check.Works {
+						t.Errorf("check rejected an authenticated HTTP 201 reply: %+v", check)
+					}
+				case "relay reports target connection error":
+					if check.Works || !strings.Contains(check.Reason, "DNS server connection: tls_protocol_error") {
+						t.Errorf("check did not report the connection failure: %+v", check)
+					}
+				case "relay forwards target status":
+					if check.Works || !strings.Contains(check.Reason, "DNS server: HTTP status 503") {
+						t.Errorf("check did not identify the DNS server's HTTP status: %+v", check)
+					}
+				}
+				return
+			}
+			r := newRouter(t, Config{Servers: servers}, clock, Seams{TLS: tlsConfig})
 			wire := query(t, "test.example.", dnsmessage.TypeA, false, false)
 			exchange := func(success bool) {
 				ctx, cancel := context.WithTimeout(context.Background(), watchdog)
@@ -187,7 +246,7 @@ func TestODoHQueriesUseTheRelayAndReuseTheAuthenticatedKey(t *testing.T) {
 				clock.advance(24 * time.Hour)
 				exchange(true)
 				wantFetches, wantRelay = 2, 3
-			case "refresh after bad ciphertext":
+			case "refresh after bad ciphertext", "refresh after HTTP 401":
 				exchange(true)
 				wantFetches, wantRelay = 2, 2
 			case "stop retrying a broken reply":

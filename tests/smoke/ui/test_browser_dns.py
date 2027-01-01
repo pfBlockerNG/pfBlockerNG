@@ -823,14 +823,18 @@ def test_oblivious_dns_row_checks_its_target_and_relay(
         _open(page, webui, DNS_GENERAL_PAGE)
         transport = page.get_by_label("Server 1 transport", exact=True)
         assert "odoh" in transport.locator("option").evaluate_all("options => options.map(o => o.value)")
+        page.clock.install()
         transport.select_option("odoh")
         target = page.get_by_label("Server 1 DNS server hostname", exact=True)
         relay = page.get_by_label("Server 1 relay URL", exact=True)
         assert target.is_visible() and relay.is_visible()
         assert not page.locator("#pfb_dns_server_address-0").is_visible()
+        page.clock.run_for(750)
+        assert _row_check(page, 0).evaluate("(el) => el.getAttribute('aria-busy') !== 'true' && !el.children.length")
 
         with page.expect_response(check_url, timeout=JS_TIMEOUT_MS):
             target.fill("target.example")
+            page.clock.run_for(750)
         _row_check(page, 0).get_by_text("Enter the relay’s full HTTPS URL", exact=False).wait_for(timeout=JS_TIMEOUT_MS)
 
         # Assert the browser sends the pair. The loopback Core test exercises the HTTPS exchange.
@@ -840,6 +844,7 @@ def test_oblivious_dns_row_checks_its_target_and_relay(
         )
         with page.expect_request(check_url, timeout=JS_TIMEOUT_MS) as sent:
             relay.fill("https://relay.example/proxy")
+            page.clock.run_for(750)
         fields = parse_qs(sent.value.post_data or "")
         assert fields["transport"] == ["odoh"]
         assert fields["host"] == ["target.example"]

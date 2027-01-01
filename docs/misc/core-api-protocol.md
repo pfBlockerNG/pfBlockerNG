@@ -1624,6 +1624,8 @@ them had them until then, and as saved while no Update has; every other field at
 pfSense makes its `mode` and `interfaces` wait by answering the ones pfB-DNS serves with until its apply (`pfb_dns_served()`). A
 platform whose settings Core reads from a file (`--settings-file`) gets those two at `SettingsChanged`.
 
+For ODoH, Core fetches the public key configuration directly from the DNS server over certificate-verified HTTPS and caches it in memory. All ODoH queries and retries use the configured relay. Server checks show the DNS hostname and the relay URL in the address column. When available, a check includes the relay's report about the DNS server.
+
 | Field | Type, default | config.xml (PHP reader `pfb_core_pfbdns_settings()`) |
 |---|---|---|
 | `interfaces` | string, `all` | `dns/pfb_dns_interface`: plain DNS's interface list |

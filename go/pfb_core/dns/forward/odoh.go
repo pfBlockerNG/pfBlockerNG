@@ -280,8 +280,8 @@ func (c *odohClient) send(ctx context.Context, key *odohKey, wire []byte) ([]byt
 	if resp.StatusCode == http.StatusUnauthorized {
 		return nil, fmt.Errorf("ODoH relay returned HTTP 401: %w", errODoHKeyMismatch)
 	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("ODoH relay: HTTP status %d", resp.StatusCode)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, odohRelayError(resp)
 	}
 	media, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if media != odohMediaType {
@@ -292,6 +292,20 @@ func (c *odohClient) send(ctx context.Context, key *odohKey, wire []byte) ([]byt
 		return nil, fmt.Errorf("ODoH relay: %w", err)
 	}
 	return odohOpen(raw, plain, sender, wire)
+}
+
+// odohRelayError preserves target diagnostics when the relay sends them (RFC 9230, sections 4.1 and 4.3).
+func odohRelayError(resp *http.Response) error {
+	_, status, _ := mime.ParseMediaType(resp.Header.Get("Proxy-Status"))
+	if status["received-status"] == strconv.Itoa(resp.StatusCode) {
+		return fmt.Errorf("ODoH relay reported DNS server: HTTP status %d", resp.StatusCode)
+	}
+	switch why := status["error"]; why {
+	case "dns_error", "dns_timeout", "destination_not_found", "destination_unavailable", "connection_refused", "connection_timeout",
+		"tls_protocol_error", "tls_certificate_error", "tls_alert_received":
+		return fmt.Errorf("ODoH relay reported DNS server connection: %s (HTTP status %d)", why, resp.StatusCode)
+	}
+	return fmt.Errorf("ODoH relay: HTTP status %d", resp.StatusCode)
 }
 
 func odohOpen(data, queryPlain []byte, sender *hpke.Sender, wire []byte) ([]byte, error) {
