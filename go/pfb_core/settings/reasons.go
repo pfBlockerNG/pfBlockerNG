@@ -27,6 +27,7 @@ var (
 	invalidBindAddress    = reason.New("invalid_bind_address", "must be an IP address or empty")
 	invalidBindFamily     = reason.New("invalid_bind_address_family", "must be an IPv6 address or empty")
 	invalidProxyURL       = reason.New("invalid_proxy_url", "must use http, https, socks5 or socks5h with a port from 1 to 65535 and no credentials, path or query")
+	invalidHTTPURL        = reason.New("invalid_http_url", "must be an http:// or https:// URL with a host, and no credentials, query, fragment or whitespace")
 	hookScriptName        = reason.New("hook_script_name", "must be named for the row's fire point: hook_<when>_")
 	hookCredentialSets    = reason.New("hook_credential_sets", "only a Starlark (.star) hook has credential sets")
 	notAQuarterHour       = reason.New("not_a_quarter_hour", "must be 0, 15, 30 or 45")

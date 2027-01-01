@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -354,5 +355,39 @@ func TestAFieldErrorComesBeforeAMissingReference(t *testing.T) {
 	errs := report(t, stdout).FieldErrors
 	if len(errs) != 1 || errs[0].Field != "dns.decisionCacheMax" {
 		t.Errorf("field errors %+v, want the invalid field's alone", errs)
+	}
+}
+
+// #6816: while the CrowdSec bouncer is on, its LAPI URL is one that the bouncer starts with. The settings in force may hold another, which Core
+// loads: it refuses no other change.
+func TestCheckSettingsRefusesALAPIURLTheBouncerWouldNotTake(t *testing.T) {
+	const good = "https://lapi.example:8080/"
+	crowdSec := func(enabled bool, url string) string {
+		return fmt.Sprintf(`{"crowdsec":{"enabled":%t,"lapiUrl":%q,"apiKey":"k"}}`, enabled, url)
+	}
+	const refused = "invalid_http_url"
+	for name, tc := range map[string]struct{ current, doc, code string }{
+		"a URL":                     {`{}`, crowdSec(true, good), ""},
+		"none":                      {`{}`, crowdSec(true, ""), refused},
+		"no scheme":                 {`{}`, crowdSec(true, "lapi.example:8080"), refused},
+		"another scheme":            {`{}`, crowdSec(true, "ftp://lapi.example/"), refused},
+		"no host":                   {`{}`, crowdSec(true, "http://:8080/"), refused},
+		"credentials":               {`{}`, crowdSec(true, "https://u:hunter2@lapi.example/"), refused},
+		"a query":                   {`{}`, crowdSec(true, good+"?a=hunter2"), refused},
+		"a fragment":                {`{}`, crowdSec(true, good+"#a"), refused},
+		"a space":                   {`{}`, crowdSec(true, good+"a b"), refused},
+		"off":                       {`{}`, crowdSec(false, "x"), ""},
+		"in force":                  {crowdSec(true, "x"), crowdSec(true, "x"), ""},
+		"in force, and another one": {crowdSec(true, "x"), crowdSec(true, "y"), refused},
+		"in force, off until now":   {crowdSec(false, "x"), crowdSec(true, "x"), refused},
+	} {
+		t.Run(name, func(t *testing.T) {
+			exit, stdout, stderr := checkAgainst(t, tc.current, tc.doc)
+			wantVerdict(t, exit, stdout, stderr, "crowdsec.lapiUrl", tc.code, nil)
+			if tc.current == `{}` {
+				exit, stdout, stderr = runCheckSettings(t, []string{"--check-settings"}, tc.doc)
+				wantVerdict(t, exit, stdout, stderr, "crowdsec.lapiUrl", tc.code, nil)
+			}
+		})
 	}
 }

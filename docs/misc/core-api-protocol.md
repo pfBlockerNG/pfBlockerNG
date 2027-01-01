@@ -626,6 +626,9 @@ pfb-core --check-settings [--current-settings PATH] [--list-scripts PATH] < docu
     `feeds.bundle` in a state directory is not looked at, so the list also names the scripts that only that one has. Only a feed that is not `disabled`, in a group that is not `Disabled`,
     is checked. The list is what there will be with the candidate, so the settings in force excuse nothing here. Without the
     flag no script is checked.
+- **CrowdSec's LAPI URL** (issue #6816). While `crowdsec.enabled` is true, the check refuses a `crowdsec.lapiUrl` with which the bouncer would not
+  start (`invalid_http_url`), which Core loads too. With `--current-settings`, the same URL with the bouncer on in the settings in force is
+  accepted. The AppSec fields are not checked: a value that the bouncer refuses keeps it off.
 - **Output.** One JSON object on stdout, `{"fieldErrors": [{"field": "dns.decisionCacheMax", "message": "...", "code": "...", "params": {...}}], "faults": [...],
   "faultCodes": [{"code": "...", "params": {...}}], "sets": [...]}`, all four lists always present: every setting at fault (`<projection>.<field>`, with the list item's path below it, each item by its
   place in the candidate, also beside entries that are left out; the
@@ -651,7 +654,7 @@ pfb-core --check-settings [--current-settings PATH] [--list-scripts PATH] < docu
   under such a name. With every document it puts in force, an imported or restored one included, checked against the one before it,
   from `{}` on, no such group can be in force. A group already in force is accepted, so a platform that took its first
   settings without this check has no such guarantee. CrowdSec's sets are not named. A document that does not pass has `"sets": []`.
-- **Exit status.** 0 when Core would load the document, no reference above is refused, and with `--current-settings` a write would take what it adds; 1 when
+- **Exit status.** 0 when Core would load the document, no reference or LAPI URL above is refused, and with `--current-settings` a write would take what it adds; 1 when
   not; 2 for a usage error (any other flag or an argument), input that is not such an object (nothing on stdout, the reason on
   stderr; nothing is read past the refused value), settings in force that cannot be read or that Core would not load (likewise),
   list-script names that cannot be read or a `feeds.bundle` of Core's share that is not valid, with `--list-scripts` (likewise),
@@ -733,6 +736,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `invalid_bind_address_family` | | `must be an IPv6 address or empty` |
 | `invalid_header_name` | | `a header's name is not valid` |
 | `invalid_header_value` | `header` (string) | `the value of the header {header} holds a control character` |
+| `invalid_http_url` | | `must be an http:// or https:// URL with a host, and no credentials, query, fragment or whitespace` |
 | `invalid_identifier` | | `must be an IP address, a network without host bits or a MAC address, in lower case and its shortest form` |
 | `invalid_network` | | `must be an IP address or a network without host bits, in lower case and its shortest form` |
 | `invalid_proxy_url` | | `must use http, https, socks5 or socks5h with a port from 1 to 65535 and no credentials, path or query` |

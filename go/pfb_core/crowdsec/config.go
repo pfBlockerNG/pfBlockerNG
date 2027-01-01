@@ -44,7 +44,7 @@ func (c *Config) validate() error {
 	if c.AppSecFailureAction == "" {
 		c.AppSecFailureAction = "passthrough"
 	}
-	if !httpURL(c.APIURL) {
+	if !HTTPURL(c.APIURL) {
 		return errors.New("api_url must be an http:// or https:// URL with a host, and no credentials, query or fragment")
 	}
 	if n := len(c.APIKey); n == 0 || n > 256 {
@@ -59,7 +59,7 @@ func (c *Config) validate() error {
 	if c.level, err = parseLogLevel(c.LogLevel); err != nil {
 		return err
 	}
-	if c.AppSecURL != "" && !httpURL(c.AppSecURL) {
+	if c.AppSecURL != "" && !HTTPURL(c.AppSecURL) {
 		return errors.New("appsec_url must be an http:// or https:// URL with a host, and no credentials, query or fragment")
 	}
 	if c.AppSecTimeout == "" {
@@ -76,8 +76,8 @@ func (c *Config) validate() error {
 	return nil
 }
 
-// httpURL: an http:// or https:// URL with a host, and no credentials, query, fragment or whitespace.
-func httpURL(s string) bool {
+// HTTPURL is whether the bouncer takes s as its LAPI's address or AppSec's: an http:// or https:// URL with a host, and no credentials, query, fragment or whitespace.
+func HTTPURL(s string) bool {
 	u, err := url.Parse(s)
 	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && u.Hostname() != "" && u.User == nil &&
 		u.RawQuery == "" && !u.ForceQuery && u.Fragment == "" && !strings.ContainsAny(s, " \t\r\n")
