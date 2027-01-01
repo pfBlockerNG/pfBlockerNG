@@ -40,6 +40,7 @@ func initStandard(_ int, dir, logDir string) (*pfbUnbound, error) {
 		regexDBUpdate(tables.userRegexDB, build.userRegexDB) // the list's rules were read before the feeds'
 		build.userRegexDB = tables.userRegexDB
 		s := composeSnapshot(build)
+		s.recordSettings(set)
 		s.noAAAADB = tables.noAAAADB
 		s.safeSearchDB = map[string]safeSearchEntry{}
 		if !m.readSafesearch(s.safeSearchDB) {

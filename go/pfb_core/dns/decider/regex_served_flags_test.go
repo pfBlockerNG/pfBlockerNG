@@ -2,42 +2,11 @@ package decider
 
 import (
 	"fmt"
-	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/regexrules"
 )
-
-// A rule a snapshot file written before every served rule crossed newlines stores as (?i) is held to the same caps as one
-// built now: over a cap it is dropped and logged, and the rest of the file loads, each rule crossing newlines.
-func TestCoresLoadHoldsARuleStoredAsCaseInsensitiveOnlyToTheCaps(t *testing.T) {
-	out := bldCaptureLog(t)
-	s := newSnapshot()
-	s.regexDB.set("Rx#0", &regexEntry{re: regexp.MustCompile(`(?i)^ads?.[0-9]*\.example$`), band: PRIO_FEED_BLOCK,
-		groupOwner: "DNSBL_R", groupOrigin: "custom"})
-	s.regexDB.set("Rx#1", &regexEntry{re: regexp.MustCompile(`(?i)` + strings.Repeat(`\pL`, 5)), band: PRIO_FEED_BLOCK,
-		groupOwner: "DNSBL_R", groupOrigin: "custom"})
-	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
-	if err := writeSnapshotFile(path, s); err != nil {
-		t.Fatal(err)
-	}
-	loaded, err := loadSnapshotFile(path)
-	if err != nil {
-		t.Fatalf("loadSnapshotFile = %v; want the snapshot loaded without the rule over the cap", err)
-	}
-	if _, over := loaded.regexDB.get("Rx#1"); over || loaded.regexDB.len() != 1 {
-		t.Errorf("loaded rules %v; want Rx#0 only (Rx#1 is over the escape cap)", regexRows(loaded.regexDB))
-	}
-	if !strings.Contains(out.String(), "dropping snapshot regex Rx#1") {
-		t.Errorf("log = %q; want the drop of Rx#1 logged", out.String())
-	}
-	if e, ok := loaded.regexDB.get("Rx#0"); !ok || e.re.String() != `(?is)^ads?.[0-9]*\.example$` ||
-		!e.re.MatchString("ad\n1.example") {
-		t.Errorf("loaded Rx#0 = %v; want it served as (?is), crossing a newline", e)
-	}
-}
 
 // atCapRegexInner(i) is a served rule of exactly REGEX_MAX_PATTERN_BYTES bytes, heavy like heavyRegexInner.
 func atCapRegexInner(i int) string {

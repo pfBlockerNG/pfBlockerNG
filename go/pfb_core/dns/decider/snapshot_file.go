@@ -1,14 +1,11 @@
 // The DNSBL snapshot file (issue #4303, slice B-b): the Update worker builds the decider's snapshot from the DNSBL set it
 // published and the Update's dns and policy/dnsbl settings, in memory, and writes it to one file; Core loads it (slice B-c).
 //
-// The file is the magic, a big-endian uint32 version, a gob stream, and the xxh3-128 of all that before it. The stream is a
-// snapshotHeader, then each large table in chunks of at most snapshotChunk records, in the header's order: the block payloads
-// (one flat table, each payload's fallback and apex an index of an earlier one), dataDB, zoneDB, whiteDB, the TOP1M set and
-// SafeSearch. The loader fills its tables chunk by chunk, each name as its hash (nameHashes), so no copy of the whole file or table sits beside them. Keys are
-// written sorted, so one input gives the same bytes. A file whose magic, version, stream or digest does not read is refused
-// whole, so the caller keeps the generation it serves. A regex is stored as its text and compiled again on load.
-//
-// After Baseline's tables come those of each Group Policy's layer in the same form, a snapshotHeader of its own first (snapshot_layers.go).
+// The file is the magic, a big-endian uint32 version, a gob stream, the maps of the listed names, and the xxh3-128 of all that before it.
+// The stream is a snapshotHeader of Baseline's tables, then one of each Group Policy's layer (snapshot_layers.go). The maps are vellum's
+// (name_tables.go), five for each header in the headers' order, and Core uses them in place, in the one copy of the file that it reads
+// (issue #6819). One input gives the same bytes. A file whose magic, version or digest is not right is refused before anything else of it is
+// read, so the caller keeps the generation it serves. A regex is stored as its text and compiled again on load.
 //
 // The file holds the DNSBL tables, SafeSearch and the TLD Allow, IDN Blocking and CNAME Validation settings the build used
 // (fileTLDAllow, fileIDNCname), and of Baseline not what the settings decide at query time (the Group Policy bypass, statistics), which
@@ -18,12 +15,10 @@ package decider
 import (
 	"bufio"
 	"bytes"
-	"cmp"
 	"encoding/binary"
 	"encoding/gob"
 	"errors"
 	"fmt"
-	"hash/maphash"
 	"io"
 	"iter"
 	"maps"
@@ -34,6 +29,7 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"syscall"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/abprule"
 	"github.com/zeebo/xxh3"
@@ -44,36 +40,36 @@ import (
 
 const (
 	snapshotMagic = "pfbDNSBL"
-	// Snapshots written with exclusions need a reader that can enforce them. Version 1 remains readable.
-	snapshotVersionWithoutDenyAllow = 1
-	snapshotVersion                 = 2
-	snapshotChunk                   = 4096
+	// snapshotVersion changes with the stream's shape or meaning: a file of another version is refused.
+	snapshotVersion = 3
+	snapshotHead    = int64(len(snapshotMagic) + 4)
 )
 
 // snapshotTotalRAM is the RAM the worker's gate measures; a test's seam.
 var snapshotTotalRAM = totalPhysicalRAM
 
-// snapshotHeader is the stream's first value: the small tables whole, and the record count of each chunked one.
+// snapshotHeader is a part of the stream: all of a snapshot's tables but the maps of the listed names.
 type snapshotHeader struct {
-	Blocks, Data, Zone, White, Top1m, SafeSearch int
-	Spared                                       int  // top1mSpared; none in a file written without it
-	HasSafeSearch                                bool // false: Core published no SafeSearch table
-	ImportantRules                               bool
-	BuiltinLogFlag                               string
-	FeedGroups                                   [][2]string    // by index
-	Regex                                        [4][]fileRegex // block, allow, user block, user allow
-	Rejects                                      []fileReject
-	PSL                                          [6][]string // icann exact, wildcard, exception; private exact, wildcard, exception
-	// TLDAllow and IDNCname read as nil from a file written without them. Those files keep the same version, as with fileBlock's Regex.
-	TLDAllow *fileTLDAllow
-	IDNCname *fileIDNCname
-	Clients  []byte      // Policies.Clients; nil in a layer's own header
-	Layers   []fileLayer // none in a layer's own header, nor in a file written before there were any
-	NoAAAA   []string    // the names of the sources on No AAAA, with a leading dot for all below one too
+	Maps           [5]int // the length of each map, in the order of nameTables.fileMaps; 0: none
+	Blocks         []fileBlock
+	Allows         []fileWhite
+	SafeSearch     []fileSafeSearch
+	HasSafeSearch  bool // false: Core published no SafeSearch table
+	ImportantRules bool
+	BuiltinLogFlag string
+	FeedGroups     [][2]string    // by index
+	Regex          [4][]fileRegex // block, allow, user block, user allow
+	Rejects        []fileReject
+	PSL            [6][]string // icann exact, wildcard, exception; private exact, wildcard, exception
+	TLDAllow       fileTLDAllow
+	IDNCname       fileIDNCname
+	Clients        []byte      // Policies.Clients; nil in a layer's own header
+	Layers         []fileLayer // none in a layer's own header
+	NoAAAA         []string    // the names of the sources on No AAAA, with a leading dot for all below one too
 }
 
 // fileTLDAllow and fileIDNCname are the settings a query reads that wait for the next Update, as the build had them (issues #4806,
-// #4828). They are two records because a file can hold the first without the second.
+// #4828).
 type fileTLDAllow struct {
 	On           bool
 	TLDs         []string
@@ -86,15 +82,11 @@ type fileIDNCname struct {
 	Cname                              bool
 }
 
-// recordSettings has s carry, as the settings it was built with, those of set that it does not carry yet.
+// recordSettings has s carry set as the settings it was built with.
 func (s *snapshot) recordSettings(set *pfbSettings) {
-	if s.tldAllowBuilt == nil {
-		s.tldAllowBuilt = &fileTLDAllow{On: set.tldAllow, TLDs: set.tldAllowList, AllowPrivate: set.pslAllowPrivate}
-	}
-	if s.idnCnameBuilt == nil {
-		s.idnCnameBuilt = &fileIDNCname{IDN: set.idnMode, BlockMalicious: set.pythonIdnBlockMalicious,
-			EscalateSuspicious: set.pythonIdnEscalateSuspicious, Cname: set.pythonCname}
-	}
+	s.tldAllowBuilt = fileTLDAllow{On: set.tldAllow, TLDs: set.tldAllowList, AllowPrivate: set.pslAllowPrivate}
+	s.idnCnameBuilt = fileIDNCname{IDN: set.idnMode, BlockMalicious: set.pythonIdnBlockMalicious,
+		EscalateSuspicious: set.pythonIdnEscalateSuspicious, Cname: set.pythonCname}
 }
 
 // fileBlock is a blockEntry; Fallback and Apex are 1 + the index of an earlier fileBlock, 0 for none.
@@ -105,22 +97,14 @@ type fileBlock struct {
 	Important, HasGroupOwner, HasGroupOrigin, Top1m, HasTop1m, SubdomainsOnly bool // Top1m: the entry holds the TOP1M set
 	GroupOwner, GroupOrigin                                                   string
 	Fallback, Apex                                                            int
-	// Regex reads as false from a file written without it. Those files keep the same version, since refusing them would
-	// stop blocking until the next Update writes a new one.
-	Regex bool
+	Regex                                                                     bool
+	Served                                                                    bool // an exact or a wildcard name gives it
 }
 
-// fileKeyed is a dataDB or zoneDB key and the index of its fileBlock.
-type fileKeyed struct {
-	Key   string
-	Block int
-}
-
+// fileWhite is a whiteEntry.
 type fileWhite struct {
-	Key                                            string
 	Legacy, Wildcard, Important, HasBand, HasIndex bool
-	Band, Index                                    int
-	WildcardBand                                   int // 0 in a file written without it
+	Band, Index, WildcardBand                      int
 }
 
 type fileRegex struct {
@@ -129,7 +113,7 @@ type fileRegex struct {
 	Important               bool
 	Band                    int
 	GroupOwner, GroupOrigin string
-	Log                     string // "" in a file written without it
+	Log                     string
 }
 
 type fileReject struct {
@@ -191,10 +175,10 @@ func ChargedBytes(feeds []dnsbl.Feed, regexCap bool) uint64 {
 	return retained
 }
 
-// caught has a panic of a snapshot's build be its error.
+// caught has a panic of a snapshot's build or load be its error.
 func caught(err *error) {
 	if v := recover(); v != nil {
-		*err = fmt.Errorf("the DNSBL snapshot build panicked: %v", v)
+		*err = fmt.Errorf("the DNSBL snapshot panicked: %v", v)
 	}
 }
 
@@ -407,19 +391,6 @@ func buildFromSet(set dnsbl.Set, settings *pfbSettings) (*buildResult, error) {
 	return build(manifest, config, func(raw string) iter.Seq2[string, error] { return lineSeq(bodies[raw]) }, set.Top1mEnabled, top1m)
 }
 
-// chunks is s in slices of at most snapshotChunk.
-func chunks[T any](s []T) iter.Seq[[]T] {
-	return func(yield func([]T) bool) {
-		for len(s) > 0 {
-			n := min(len(s), snapshotChunk)
-			if !yield(s[:n]) {
-				return
-			}
-			s = s[n:]
-		}
-	}
-}
-
 // writeSnapshotFile writes s to path through path.tmp, synced and renamed over path, whose file stays as the previous one (keepPrevious):
 // a failure or a panic leaves path as it was and removes path.tmp. A leftover path.tmp is truncated. The name is fixed: only one Update worker runs at a time, under
 // the Update lock.
@@ -464,31 +435,56 @@ func encodeSnapshot(out io.Writer, s *snapshot) error {
 	w.WriteString(snapshotMagic)
 	binary.Write(w, binary.BigEndian, uint32(snapshotVersion))
 	enc := gob.NewEncoder(w)
-	if err := encodeTables(enc, s); err != nil {
+	built, err := encodeTables(enc, s)
+	if err != nil {
 		return err
 	}
-	for _, id := range slices.Sorted(maps.Keys(s.layers)) {
-		if layer := s.layers[id]; layer != nil {
-			if err := encodeTables(enc, layer); err != nil {
-				return fmt.Errorf("the Group Policy %s: %w", id, err)
+	for _, l := range s.fileLayers() {
+		if !l.Bypass {
+			more, err := encodeTables(enc, s.layers[l.ID])
+			if err != nil {
+				return fmt.Errorf("the Group Policy %s: %w", l.ID, err)
 			}
+			built = append(built, more...)
 		}
 	}
-	if err := w.Flush(); err != nil {
+	for _, m := range built {
+		w.Write(m)
+	}
+	if err := w.Flush(); err != nil { // the writes' error too
 		return err
 	}
 	sum := h.Sum128().Bytes()
-	_, err := out.Write(sum[:])
+	_, err = out.Write(sum[:])
 	return err
 }
 
-// encodeTables writes the header and the tables of s. Every zone that holds a TOP1M set must hold the same one, as build() gives
-// them.
-func encodeTables(enc *gob.Encoder, s *snapshot) error {
+// fileLayers are the Group Policies of s, in the file's order.
+func (s *snapshot) fileLayers() (layers []fileLayer) {
+	for _, id := range slices.Sorted(maps.Keys(s.layers)) {
+		layer := fileLayer{ID: id, Bypass: s.layers[id] == nil}
+		if !layer.Bypass {
+			layer.Off = s.layers[id].off
+		}
+		layers = append(layers, layer)
+	}
+	return layers
+}
+
+// encodeTables writes the header of s, and returns the maps of its listed names. Every zone that holds a TOP1M set must hold the same one, as
+// build() gives them.
+func encodeTables(enc *gob.Encoder, s *snapshot) (built [][]byte, err error) {
 	// The payloads, children before parents (the build's graph has no cycle), shared ones once.
-	var blocks []*blockEntry
+	hdr := snapshotHeader{HasSafeSearch: s.safeSearchDB != nil, ImportantRules: s.importantRules, BuiltinLogFlag: s.builtinLogFlag,
+		Clients: s.clients, TLDAllow: s.tldAllowBuilt, IDNCname: s.idnCnameBuilt, Layers: s.fileLayers()}
 	index := map[*blockEntry]int{}
 	top1m := s.top1m
+	ref := func(e *blockEntry) int {
+		if e == nil {
+			return 0
+		}
+		return index[e] + 1
+	}
 	add := func(root *blockEntry) error {
 		for stack := []*blockEntry{root}; len(stack) > 0; {
 			e := stack[len(stack)-1]
@@ -512,33 +508,53 @@ func encodeTables(enc *gob.Encoder, s *snapshot) error {
 					return errors.New("the snapshot's zones hold two TOP1M sets")
 				}
 			}
-			index[e] = len(blocks)
-			blocks = append(blocks, e)
+			index[e] = len(hdr.Blocks)
+			hdr.Blocks = append(hdr.Blocks, fileBlock{Log: e.log, Index: e.index, Band: e.band, Important: e.important, HasGroupOwner: e.hasGroupOwner,
+				HasGroupOrigin: e.hasGroupOrigin, Top1m: e.top1m != nil, HasTop1m: e.hasTop1m, SubdomainsOnly: e.subdomainsOnly,
+				GroupOwner: e.groupOwner, GroupOrigin: e.groupOrigin, Fallback: ref(e.top1mFallback), Apex: ref(e.apex), Regex: e.regex, DenyAllow: e.denyAllow})
 			stack = stack[:len(stack)-1]
 		}
 		return nil
 	}
-	dataKeys, zoneKeys, sparedKeys := slices.Sorted(maps.Keys(s.dataDB)), slices.Sorted(maps.Keys(s.zoneDB)), slices.Sorted(maps.Keys(s.top1mSpared))
-	for _, pair := range []struct {
-		keys []string
-		db   map[string]*blockEntry
-	}{{dataKeys, s.dataDB}, {zoneKeys, s.zoneDB}, {sparedKeys, s.top1mSpared}} {
-		for _, key := range pair.keys {
-			if err := add(pair.db[key]); err != nil {
-				return err
+	keep := func(names []string, number func(name string) int) error {
+		m, err := nameMap(names, number)
+		hdr.Maps[len(built)], built = len(m), append(built, m)
+		return err
+	}
+	for i, db := range []map[string]*blockEntry{s.dataDB, s.zoneDB, s.top1mSpared} {
+		names := slices.Sorted(maps.Keys(db))
+		for _, name := range names {
+			if err := add(db[name]); err != nil {
+				return nil, err
+			}
+			if i < 2 {
+				hdr.Blocks[index[db[name]]].Served = true
 			}
 		}
+		if err := keep(names, func(name string) int { return index[db[name]] }); err != nil {
+			return nil, err
+		}
 	}
-	whiteKeys, top1mNames := slices.Sorted(maps.Keys(s.whiteDB)), slices.Sorted(maps.Keys(top1m))
-	ssHosts := slices.Sorted(maps.Keys(s.safeSearchDB))
-
-	hdr := snapshotHeader{Blocks: len(blocks), Data: len(dataKeys), Zone: len(zoneKeys), White: len(whiteKeys), Top1m: len(top1mNames), Spared: len(sparedKeys),
-		SafeSearch: len(ssHosts), HasSafeSearch: s.safeSearchDB != nil, ImportantRules: s.importantRules, BuiltinLogFlag: s.builtinLogFlag,
-		Clients: s.clients, TLDAllow: s.tldAllowBuilt, IDNCname: s.idnCnameBuilt}
+	allows := map[whiteEntry]int{} // equal entries once, as the payloads are
+	if err := keep(slices.Sorted(maps.Keys(s.whiteDB)), func(name string) int {
+		e := s.whiteDB[name]
+		at, held := allows[e]
+		if !held {
+			at = len(hdr.Allows)
+			allows[e] = at
+			hdr.Allows = append(hdr.Allows, fileWhite{e.legacy, e.wildcard, e.important, e.hasBand, e.hasIndex, e.band, e.index, e.wildcardBand})
+		}
+		return at
+	}); err != nil {
+		return nil, err
+	}
+	if err := keep(slices.Sorted(maps.Keys(top1m)), func(string) int { return 0 }); err != nil {
+		return nil, err
+	}
 	hdr.FeedGroups = make([][2]string, len(s.feedGroupIndexDB))
 	for i, fg := range s.feedGroupIndexDB {
 		if i < 0 || i >= len(hdr.FeedGroups) {
-			return fmt.Errorf("feed/group index %d is not dense", i)
+			return nil, fmt.Errorf("feed/group index %d is not dense", i)
 		}
 		hdr.FeedGroups[i] = [2]string{fg.feed, fg.group}
 	}
@@ -557,295 +573,212 @@ func encodeTables(enc *gob.Encoder, s *snapshot) error {
 	}
 	r := s.pslRules
 	hdr.PSL = [6][]string{r.icannExact, r.icannWildcard, r.icannException, r.privateExact, r.privateWildcard, r.privateException}
-	for _, id := range slices.Sorted(maps.Keys(s.layers)) {
-		layer := fileLayer{ID: id, Bypass: s.layers[id] == nil}
-		if !layer.Bypass {
-			layer.Off = s.layers[id].off
-		}
-		hdr.Layers = append(hdr.Layers, layer)
-	}
 	for _, name := range slices.Sorted(maps.Keys(s.noAAAADB)) {
 		if s.noAAAADB[name] {
 			name = "." + name
 		}
 		hdr.NoAAAA = append(hdr.NoAAAA, name)
 	}
-
-	if err := enc.Encode(hdr); err != nil {
-		return err
+	for _, host := range slices.Sorted(maps.Keys(s.safeSearchDB)) {
+		e := s.safeSearchDB[host]
+		hdr.SafeSearch = append(hdr.SafeSearch, fileSafeSearch{host, e.a, e.aaaa, e.list})
 	}
-	ref := func(e *blockEntry) int {
-		if e == nil {
-			return 0
-		}
-		return index[e] + 1
-	}
-	for part := range chunks(blocks) {
-		out := make([]fileBlock, len(part))
-		for i, e := range part {
-			out[i] = fileBlock{Log: e.log, Index: e.index, Band: e.band, Important: e.important, HasGroupOwner: e.hasGroupOwner,
-				HasGroupOrigin: e.hasGroupOrigin, Top1m: e.top1m != nil, HasTop1m: e.hasTop1m, SubdomainsOnly: e.subdomainsOnly,
-				GroupOwner: e.groupOwner, GroupOrigin: e.groupOrigin, Fallback: ref(e.top1mFallback), Apex: ref(e.apex),
-				Regex: e.regex, DenyAllow: e.denyAllow}
-		}
-		if err := enc.Encode(out); err != nil {
-			return err
-		}
-	}
-	keyed := func(keys []string, db map[string]*blockEntry) error {
-		for part := range chunks(keys) {
-			out := make([]fileKeyed, len(part))
-			for i, key := range part {
-				out[i] = fileKeyed{key, index[db[key]]}
-			}
-			if err := enc.Encode(out); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	if err := cmp.Or(keyed(dataKeys, s.dataDB), keyed(zoneKeys, s.zoneDB)); err != nil {
-		return err
-	}
-	for part := range chunks(whiteKeys) {
-		out := make([]fileWhite, len(part))
-		for i, key := range part {
-			e := s.whiteDB[key]
-			out[i] = fileWhite{key, e.legacy, e.wildcard, e.important, e.hasBand, e.hasIndex, e.band, e.index, e.wildcardBand}
-		}
-		if err := enc.Encode(out); err != nil {
-			return err
-		}
-	}
-	for part := range chunks(top1mNames) {
-		if err := enc.Encode(part); err != nil {
-			return err
-		}
-	}
-	for part := range chunks(ssHosts) {
-		out := make([]fileSafeSearch, len(part))
-		for i, host := range part {
-			e := s.safeSearchDB[host]
-			out[i] = fileSafeSearch{host, e.a, e.aaaa, e.list}
-		}
-		if err := enc.Encode(out); err != nil {
-			return err
-		}
-	}
-	return keyed(sparedKeys, s.top1mSpared)
+	return built, enc.Encode(hdr)
 }
 
-// loadSnapshotFile reads the snapshot path holds, its regex compiled and the listed names as their hashes (nameHashes). A file that does
-// not verify is an error.
-func loadSnapshotFile(path string) (*snapshot, error) {
-	s, err := decodeSnapshot(path)
-	for n := 1; n < hashAttempts && errors.Is(err, errSameHash); n++ {
-		s, err = decodeSnapshot(path)
-	}
+// OlderSnapshot reports whether path has the header of a snapshot from before this version. No old tables are read.
+func OlderSnapshot(path string) bool {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, fmt.Errorf("DNSBL snapshot %s: %w", path, err)
+		return false
 	}
-	return s, nil
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() < snapshotHead+16 {
+		return false
+	}
+	var head [snapshotHead]byte
+	version, err := readSnapshotVersion(f, head[:])
+	return err == nil && version > 0 && version < snapshotVersion
 }
 
-func checkSnapshotHeader(head []byte) error {
+func readSnapshotVersion(in io.Reader, head []byte) (uint32, error) {
+	if _, err := io.ReadFull(in, head); err != nil {
+		return 0, err
+	}
 	if string(head[:len(snapshotMagic)]) != snapshotMagic {
-		return errors.New("not a DNSBL snapshot")
+		return 0, errors.New("not a DNSBL snapshot")
 	}
-	if v := binary.BigEndian.Uint32(head[len(snapshotMagic):]); v != snapshotVersion && v != snapshotVersionWithoutDenyAllow {
-		return fmt.Errorf("version %d, want %d or %d", v, snapshotVersionWithoutDenyAllow, snapshotVersion)
-	}
-	return nil
+	return binary.BigEndian.Uint32(head[len(snapshotMagic):]), nil
 }
 
-func decodeSnapshot(path string) (*snapshot, error) {
+// verify checks the magic, the version and the digest of the snapshot at path, and reads all of it into whole unless that is nil.
+func verify(path string, whole *bytes.Buffer) error {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return nil, err
+		return err
 	}
-	head := make([]byte, len(snapshotMagic)+4)
-	if info.Size() < int64(len(head))+16 {
-		return nil, errors.New("truncated")
+	head := make([]byte, snapshotHead)
+	if info.Size() < snapshotHead+16 {
+		return errors.New("truncated")
 	}
-	if _, err := io.ReadFull(f, head); err != nil {
-		return nil, err
+	v, err := readSnapshotVersion(f, head)
+	if err != nil {
+		return err
 	}
-	if err := checkSnapshotHeader(head); err != nil {
-		return nil, err
+	if v != snapshotVersion {
+		return fmt.Errorf("version %d, want %d", v, snapshotVersion)
 	}
 	h := xxh3.New128()
-	h.Write(head)
-	streamLen := info.Size() - int64(len(head)) - 16
-	r := bufio.NewReaderSize(io.TeeReader(io.LimitReader(f, streamLen), h), 1<<20)
-	dec := gob.NewDecoder(r)
-	seed := newHashSeed()
-	s, hdr, err := decodeTables(dec, streamLen, seed)
-	if err != nil {
-		return nil, err
+	var out io.Writer = h
+	if whole != nil {
+		whole.Grow(int(info.Size()))
+		out = io.MultiWriter(h, whole)
 	}
-	headers := map[*snapshot]snapshotHeader{s: hdr}
-	for _, l := range hdr.Layers {
-		if s.layers == nil {
-			s.layers = map[string]*snapshot{}
-		}
-		s.layers[l.ID] = nil
-		if !l.Bypass {
-			layer, lhdr, err := decodeTables(dec, streamLen, seed)
-			if err != nil {
-				return nil, fmt.Errorf("the Group Policy %s: %w", l.ID, err)
-			}
-			layer.policyID, layer.off, layer.ownWhiteDB = l.ID, l.Off, layer.whiteDB
-			s.layers[l.ID], headers[layer] = layer, lhdr
-		}
-	}
-	if _, err := r.ReadByte(); err == nil {
-		return nil, errors.New("data after the snapshot")
-	} else if err != io.EOF {
-		return nil, err
+	out.Write(head)
+	if n, err := io.CopyBuffer(out, io.LimitReader(f, info.Size()-snapshotHead-16), make([]byte, 1<<20)); err != nil {
+		return err
+	} else if n != info.Size()-snapshotHead-16 {
+		return errors.New("truncated")
 	}
 	sum := make([]byte, 16)
 	if _, err := io.ReadFull(f, sum); err != nil {
-		return nil, err
+		return err
 	}
 	if want := h.Sum128().Bytes(); !bytes.Equal(sum, want[:]) {
-		return nil, errors.New("digest mismatch")
+		return errors.New("digest mismatch")
 	}
-	for part, hdr := range headers {
-		if err := part.takeHeader(hdr); err != nil {
+	return nil
+}
+
+// loadSnapshotFile reads the snapshot path holds, its regex compiled and the listed names looked up in the file's bytes (nameTables). A file
+// that does not verify is an error.
+func loadSnapshotFile(path string) (_ *snapshot, err error) {
+	defer func() {
+		if err != nil {
+			err = fmt.Errorf("DNSBL snapshot %s: %w", path, err)
+		}
+	}()
+	var whole bytes.Buffer
+	if err := verify(path, &whole); err != nil {
+		return nil, err
+	}
+	return decodeSnapshot(whole.Bytes()[snapshotHead:])
+}
+
+// decodeSnapshot is the snapshot of a file's stream and maps, which are verified.
+func decodeSnapshot(data []byte) (s *snapshot, err error) {
+	defer func() {
+		if err != nil {
+			s = nil
+		}
+	}()
+	defer caught(&err)              // by what the digest did not find
+	stream := bytes.NewReader(data) // gob takes no more of it than it decodes: it is an io.ByteReader
+	dec := gob.NewDecoder(stream)
+	type part struct {
+		s    *snapshot
+		maps [5]int
+	}
+	var parts []part
+	var layers []fileLayer
+	read := func() (*snapshot, error) {
+		var hdr snapshotHeader
+		if err := dec.Decode(&hdr); err != nil {
 			return nil, err
 		}
+		s := newSnapshot()
+		if s.listed, err = hdr.names(); err != nil {
+			return nil, err
+		}
+		if parts = append(parts, part{s, hdr.Maps}); len(parts) == 1 {
+			layers = hdr.Layers
+		}
+		return s, s.takeHeader(hdr)
+	}
+	if s, err = read(); err != nil {
+		return nil, err
+	}
+	for _, l := range layers {
+		if s.layers == nil {
+			s.layers = map[string]*snapshot{}
+		}
+		if s.layers[l.ID] = nil; l.Bypass {
+			continue
+		}
+		layer, err := read()
+		if err != nil {
+			return nil, fmt.Errorf("the Group Policy %s: %w", l.ID, err)
+		}
+		layer.policyID, layer.off, layer.ownWhiteDB = l.ID, l.Off, layer.whiteDB
+		s.layers[l.ID] = layer
+	}
+	data = data[len(data)-stream.Len():]
+	for _, p := range parts {
+		for i, table := range p.s.listed.fileMaps() {
+			n := p.maps[i]
+			if n < 0 || n > len(data) {
+				return nil, errors.New("a map is longer than the file")
+			}
+			if err := table.open(data[:n:n]); err != nil {
+				return nil, err
+			}
+			data = data[n:]
+		}
+	}
+	if len(data) > 0 {
+		return nil, errors.New("data after the snapshot")
 	}
 	return s, nil
 }
 
-// decodeTables reads what encodeTables wrote: the tables of one snapshot, and its header, whose own rows takeHeader adds once the
-// digest is verified.
-func decodeTables(dec *gob.Decoder, streamLen int64, seed maphash.Seed) (*snapshot, snapshotHeader, error) {
-	var hdr snapshotHeader
-	if err := dec.Decode(&hdr); err != nil {
-		return nil, hdr, err
-	}
-	// Each record takes at least a byte: a count past the stream's length is a damaged header. A count only sizes a capacity hint
-	// up to one chunk, so a damaged header costs no allocation before the digest refuses it.
-	for _, n := range []int{hdr.Blocks, hdr.Data, hdr.Zone, hdr.White, hdr.Top1m, hdr.SafeSearch, hdr.Spared} {
-		if n < 0 || int64(n) > streamLen {
-			return nil, hdr, errors.New("a table's record count exceeds the file")
+// names are hdr's listed names without their maps: the payloads and the allows that those give.
+func (hdr *snapshotHeader) names() (*nameTables, error) {
+	l := &nameTables{blocks: make([]*blockEntry, 0, len(hdr.Blocks))}
+	for _, b := range hdr.Blocks {
+		if max(b.Fallback, b.Apex) > len(l.blocks) || min(b.Fallback, b.Apex) < 0 {
+			return nil, errors.New("a payload names one that is not before it")
+		}
+		e := &blockEntry{log: b.Log, index: b.Index, band: b.Band, important: b.Important, groupOwner: b.GroupOwner,
+			groupOrigin: b.GroupOrigin, hasGroupOwner: b.HasGroupOwner, hasGroupOrigin: b.HasGroupOrigin, hasTop1m: b.HasTop1m,
+			subdomainsOnly: b.SubdomainsOnly, regex: b.Regex, denyAllow: b.DenyAllow}
+		if b.Fallback > 0 {
+			e.top1mFallback = l.blocks[b.Fallback-1]
+		}
+		if b.Apex > 0 {
+			e.apex = l.blocks[b.Apex-1]
+		}
+		if b.Top1m {
+			e.listed = l
+		}
+		if l.blocks = append(l.blocks, e); b.Served {
+			l.served = append(l.served, e)
 		}
 	}
-	s := newSnapshot()
-	hashes := newNameHashes(seed)
-	s.hashes = hashes
-	s.importantRules, s.builtinLogFlag = hdr.ImportantRules, hdr.BuiltinLogFlag
-	s.clients = hdr.Clients
-	s.tldAllowBuilt, s.idnCnameBuilt = hdr.TLDAllow, hdr.IDNCname
-	s.carryRuntime, s.freshSafeSearch = true, true
-	blocks := make([]*blockEntry, 0, min(hdr.Blocks, snapshotChunk))
-	err := records(dec, hdr.Blocks, func(fb []fileBlock) error {
-		for _, b := range fb {
-			at := func(ref int) (*blockEntry, error) {
-				if ref < 0 || ref > len(blocks) {
-					return nil, errors.New("a payload names one that is not before it")
-				}
-				if ref == 0 {
-					return nil, nil
-				}
-				return blocks[ref-1], nil
-			}
-			fallback, err := at(b.Fallback)
-			if err != nil {
-				return err
-			}
-			apex, err := at(b.Apex)
-			if err != nil {
-				return err
-			}
-			e := &blockEntry{log: b.Log, index: b.Index, band: b.Band, important: b.Important, groupOwner: b.GroupOwner,
-				groupOrigin: b.GroupOrigin, hasGroupOwner: b.HasGroupOwner, hasGroupOrigin: b.HasGroupOrigin, hasTop1m: b.HasTop1m,
-				subdomainsOnly: b.SubdomainsOnly, top1mFallback: fallback, apex: apex, regex: b.Regex, denyAllow: b.DenyAllow}
-			if b.Top1m {
-				e.top1mHashes = hashes
-			}
-			blocks = append(blocks, e)
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, hdr, err
+	for _, e := range hdr.Allows {
+		l.allows = append(l.allows, whiteEntry{legacy: e.Legacy, wildcard: e.Wildcard, important: e.Important, band: e.Band, hasBand: e.HasBand,
+			index: e.Index, hasIndex: e.HasIndex, wildcardBand: e.WildcardBand})
 	}
-	hashes.blocks = blocks
-	keyed := func(n int, table map[uint64]uint32) error {
-		return records(dec, n, func(fk []fileKeyed) error {
-			for _, k := range fk {
-				if k.Block < 0 || k.Block >= len(blocks) {
-					return errors.New("a key names no payload")
-				}
-				if err := hashes.add(table, k.Key, k.Block); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
-	}
-	if err := keyed(hdr.Data, hashes.data); err != nil {
-		return nil, hdr, err
-	}
-	if err := keyed(hdr.Zone, hashes.zone); err != nil {
-		return nil, hdr, err
-	}
-	allows := map[whiteEntry]int{} // equal entries once, as the payloads are
-	if err := records(dec, hdr.White, func(fw []fileWhite) error {
-		for _, e := range fw {
-			entry := whiteEntry{legacy: e.Legacy, wildcard: e.Wildcard, important: e.Important, band: e.Band, hasBand: e.HasBand,
-				index: e.Index, hasIndex: e.HasIndex, wildcardBand: e.WildcardBand}
-			index, held := allows[entry]
-			if !held {
-				index = len(hashes.allows)
-				allows[entry], hashes.allows = index, append(hashes.allows, entry)
-			}
-			if err := hashes.add(hashes.white, e.Key, index); err != nil {
-				return err
-			}
-		}
-		return nil
-	}); err != nil {
-		return nil, hdr, err
-	}
-	if err := records(dec, hdr.Top1m, func(names []string) error {
-		for _, name := range names {
-			hashes.top1m[maphash.String(seed, name)] = struct{}{}
-		}
-		return nil
-	}); err != nil {
-		return nil, hdr, err
-	}
-	s.safeSearchDB = nil
-	if hdr.HasSafeSearch {
-		s.safeSearchDB = make(map[string]safeSearchEntry, min(hdr.SafeSearch, snapshotChunk))
-	}
-	if err := records(dec, hdr.SafeSearch, func(fs []fileSafeSearch) error {
-		if s.safeSearchDB == nil {
-			return errors.New("SafeSearch rows where Core published none")
-		}
-		for _, e := range fs {
-			s.safeSearchDB[e.Host] = safeSearchEntry{a: e.A, aaaa: e.AAAA, list: e.List}
-		}
-		return nil
-	}); err != nil {
-		return nil, hdr, err
-	}
-	if err := keyed(hdr.Spared, hashes.spared); err != nil {
-		return nil, hdr, err
-	}
-	return s, hdr, nil
+	return l, nil
 }
 
-// takeHeader fills s with the rows its header holds, each regex compiled.
+// takeHeader fills s with what hdr holds, each regex compiled.
 func (s *snapshot) takeHeader(hdr snapshotHeader) error {
+	s.importantRules, s.builtinLogFlag, s.clients = hdr.ImportantRules, hdr.BuiltinLogFlag, hdr.Clients
+	s.tldAllowBuilt, s.idnCnameBuilt = hdr.TLDAllow, hdr.IDNCname
+	s.carryRuntime, s.freshSafeSearch = true, true
+	s.safeSearchDB = nil
+	if hdr.HasSafeSearch {
+		s.safeSearchDB = make(map[string]safeSearchEntry, len(hdr.SafeSearch))
+		for _, e := range hdr.SafeSearch {
+			s.safeSearchDB[e.Host] = safeSearchEntry{a: e.A, aaaa: e.AAAA, list: e.List}
+		}
+	}
 	for _, name := range hdr.NoAAAA {
 		domain, wildcard := strings.CutPrefix(name, ".")
 		s.noAAAADB[domain] = wildcard
@@ -862,15 +795,10 @@ func (s *snapshot) takeHeader(hdr snapshotHeader) error {
 				dst.set(row.Name, entry)
 				continue
 			}
-			// A rule is stored with REGEX_SERVED_FLAGS; a file written before every served rule crossed newlines stores (?i),
-			// and its rule serves as one built now does. A rule over a cap of its program is dropped and logged, compiled once
-			// at most; the rest loads. A rule stored with neither, which the build never writes, refuses the file.
+			// A rule over a cap of its program is dropped and logged, compiled once at most; the rest loads.
 			inner, served := strings.CutPrefix(row.Pattern, regexrules.REGEX_SERVED_FLAGS)
 			if !served {
-				inner, served = strings.CutPrefix(row.Pattern, "(?i)")
-			}
-			if !served {
-				return fmt.Errorf("regex %s: stored with neither %s nor (?i)", row.Name, regexrules.REGEX_SERVED_FLAGS)
+				return fmt.Errorf("regex %s: stored without %s", row.Name, regexrules.REGEX_SERVED_FLAGS)
 			}
 			re, err := compileRegexText(inner, false)
 			var over *regexrules.OverBound
@@ -896,23 +824,5 @@ func (s *snapshot) takeHeader(hdr snapshotHeader) error {
 	p := hdr.PSL
 	s.pslRules = pslRules{icannExact: p[0], icannWildcard: p[1], icannException: p[2], privateExact: p[3], privateWildcard: p[4],
 		privateException: p[5], cachedIndex: new(atomic.Pointer[[2]pslSets])}
-	return nil
-}
-
-// records decodes the n records of a chunked table, handing each chunk to fill.
-func records[T any](dec *gob.Decoder, n int, fill func([]T) error) error {
-	for n > 0 {
-		var chunk []T
-		if err := dec.Decode(&chunk); err != nil {
-			return err
-		}
-		if len(chunk) == 0 || len(chunk) > min(n, snapshotChunk) {
-			return errors.New("a chunk does not match its table's count")
-		}
-		if err := fill(chunk); err != nil {
-			return err
-		}
-		n -= len(chunk)
-	}
 	return nil
 }

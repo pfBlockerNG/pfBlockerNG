@@ -1,48 +1,15 @@
-// The DNSBL snapshot file's second review (issue #4303, slice B-b): a header's counts do not size an allocation, a write that
-// panics leaves no temp file, an unknown RAM size is said as such, and the RAM gate counts a shared feed body once.
+// The DNSBL snapshot file's second review (issue #4303, slice B-b): a write that panics leaves no temp file, an unknown RAM size is said as such, and the RAM gate counts a shared feed body once.
 package decider
 
 import (
-	"bytes"
-	"encoding/binary"
-	"encoding/gob"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/coretest"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/regexrules"
 )
-
-// A damaged header whose counts the file's length allows is refused without allocating what they ask for.
-func TestHeaderCountsDoNotSizeAnAllocation(t *testing.T) {
-	const n = 40 << 20
-	var b bytes.Buffer
-	b.WriteString(snapshotMagic)
-	binary.Write(&b, binary.BigEndian, uint32(snapshotVersion))
-	if err := gob.NewEncoder(&b).Encode(snapshotHeader{Blocks: n, Data: n, Zone: n, White: n, SafeSearch: n, HasSafeSearch: true}); err != nil {
-		t.Fatal(err)
-	}
-	b.Write(make([]byte, n+16)) // the length the counts need, and no table
-	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
-	if err := os.WriteFile(path, b.Bytes(), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	b.Reset()
-	var before, after runtime.MemStats
-	runtime.GC()
-	runtime.ReadMemStats(&before)
-	s, err := loadSnapshotFile(path)
-	runtime.ReadMemStats(&after)
-	if err == nil || s != nil {
-		t.Fatalf("loadSnapshotFile = %v, %v; want a refusal", s, err)
-	}
-	if grew := after.TotalAlloc - before.TotalAlloc; grew > 32<<20 {
-		t.Errorf("refusing the damaged header allocated %d MiB", grew>>20)
-	}
-}
 
 // A write that panics removes its temp file.
 func TestAWriteThatPanicsLeavesNoTempFile(t *testing.T) {

@@ -213,7 +213,7 @@ func scanBlockBand(qName string, cfg evaluateConfig, dataDB, zoneDB map[string]*
 	}
 	if cfg.zoneDB {
 		for q := range iterDomainSuffixes(qName) {
-			if entry := cmp.Or(zoneDB[q], cfg.hashes.zoneEntry(q)); entry != nil {
+			if entry := cmp.Or(zoneDB[q], cfg.listed.zoneEntry(q)); entry != nil {
 				if entry = zoneEntryFor(qName, q, entry, cfg.top1mOff); entry != nil {
 					if band := blockEntryBand(entry); band > best {
 						best, bestMeta = band, &blockMeta{kind: "zone", block: entry, matched: q}
@@ -284,11 +284,11 @@ func (a *allowRule) take(band int, rule string, unlock bool) {
 
 // takeWhite takes the whitelist entry that allows name: an unlock only where no lasting entry is as strong.
 func (a *allowRule) takeWhite(name string, containers matcherContainers) {
-	band, rule := whiteRule(name, containers.whiteDB, containers.hashes) // the lasting entries too
+	band, rule := whiteRule(name, containers.whiteDB, containers.listed) // the lasting entries too
 	if band <= a.band {
 		return
 	}
-	own, lasting := whiteRule(name, containers.ownWhiteDB, containers.hashes)
+	own, lasting := whiteRule(name, containers.ownWhiteDB, containers.listed)
 	if own == band {
 		rule = lasting
 	}
@@ -398,7 +398,7 @@ type evaluateConfig struct {
 	// top1mOff: a policy before this layer turned TOP1M off, so what its list took out of dataDB, top1mSpared, blocks again.
 	top1mOff    bool
 	top1mSpared map[string]*blockEntry
-	hashes      *nameHashes
+	listed      *nameTables
 }
 
 // turnOff is cfg without the features that the policies before the layer turned off. CNAME Validation, No-AAAA and SafeSearch are
@@ -417,17 +417,17 @@ func (cfg evaluateConfig) turnOff(off Features) evaluateConfig {
 // dataEntry is the exact-match entry that lists a name, also one that TOP1M spared where it is off.
 func (cfg evaluateConfig) dataEntry(qName string, dataDB map[string]*blockEntry) *blockEntry {
 	if cfg.top1mOff { // a name in both is blocked first by the feed that TOP1M filters
-		if spared := cmp.Or(cfg.top1mSpared[qName], cfg.hashes.sparedEntry(qName)); spared != nil {
+		if spared := cmp.Or(cfg.top1mSpared[qName], cfg.listed.sparedEntry(qName)); spared != nil {
 			return spared
 		}
 	}
-	return cmp.Or(dataDB[qName], cfg.hashes.dataEntry(qName))
+	return cmp.Or(dataDB[qName], cfg.listed.dataEntry(qName))
 }
 
 // layerPermit is what of a layer permits qName, and at which band: its own rules and lists, not the temporary unlocks, and its
 // TOP1M list, which comes after every feed's rule and before the administrator's. The band is 0 and the rule "" when nothing does.
 func layerPermit(qName string, cfg evaluateConfig, containers matcherContainers) (band int, rule string) {
-	band, rule = whiteRule(qName, containers.ownWhiteDB, containers.hashes)
+	band, rule = whiteRule(qName, containers.ownWhiteDB, containers.listed)
 	if band > PRIO_SETTING_BLOCK {
 		return band, rule
 	}
@@ -444,7 +444,7 @@ func layerPermit(qName string, cfg evaluateConfig, containers matcherContainers)
 		}
 		scan.report()
 	}
-	if band < PRIO_FEED_ALLOW_IMPORTANT && !cfg.top1mOff && (top1mListed(qName, containers.top1m) || containers.hashes.top1mLists(qName)) {
+	if band < PRIO_FEED_ALLOW_IMPORTANT && !cfg.top1mOff && (top1mListed(qName, containers.top1m) || containers.listed.top1mLists(qName)) {
 		band, rule = PRIO_FEED_ALLOW_IMPORTANT, "TOP1M"
 	}
 	return band, rule
@@ -532,7 +532,7 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 	}
 
 	if !isFound && cfg.zoneDB {
-		matchedQ, zoneEntry := zoneMatch(qName, containers.zoneDB, containers.hashes, cfg.top1mOff)
+		matchedQ, zoneEntry := zoneMatch(qName, containers.zoneDB, containers.listed, cfg.top1mOff)
 		if zoneEntry != nil {
 			isFound = true
 			logType = zoneEntry.log
@@ -730,7 +730,7 @@ func (m *pfbUnbound) evaluateCfg(snap *snapshot) evaluateConfig {
 	if !snap.hasTldAllowRoots {
 		tldAllowList = selectedTldRoots(settings.tldAllowList)
 	}
-	data, zone, spared, white, _ := snap.hashes.counts()
+	data, zone, spared, white, _ := snap.listed.counts()
 	return evaluateConfig{
 		dataDB:                      len(snap.dataDB)+len(snap.top1mSpared)+data+spared > 0,
 		zoneDB:                      len(snap.zoneDB)+zone > 0,
@@ -747,7 +747,7 @@ func (m *pfbUnbound) evaluateCfg(snap *snapshot) evaluateConfig {
 		importantRules:              snap.importantRules || snap.policyID != "", // the plain path has no bands to set a Permit of its own against
 		policyID:                    snap.policyID,
 		top1mSpared:                 snap.top1mSpared,
-		hashes:                      snap.hashes,
+		listed:                      snap.listed,
 		builtinLogFlag:              snap.builtinLogFlag,
 		regex:                       m.regexRuntime,
 	}

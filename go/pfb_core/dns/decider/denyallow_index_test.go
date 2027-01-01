@@ -24,7 +24,7 @@ func TestDenyAllowZoneRetainsFeedOrderAfterReload(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]string{"example.org": "3", "sub.example.org": "3", "skip.example.org": "0"} {
-		key, entry := zoneMatch(name, snap.zoneDB, snap.hashes, false)
+		key, entry := zoneMatch(name, snap.zoneDB, snap.listed, false)
 		if key != "example.org" || entry == nil || entry.log != want {
 			t.Errorf("%s matched %q %+v, want the example.org zone with log flag %q", name, key, entry, want)
 		}

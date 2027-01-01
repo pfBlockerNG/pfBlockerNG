@@ -3,14 +3,8 @@
 package decider
 
 import (
-	"bytes"
-	"encoding/binary"
-	"encoding/gob"
-	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/zeebo/xxh3"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/coretest"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
@@ -129,38 +123,5 @@ func TestWithNoSnapshotBuiltYetASavedTLDAllowBlocksNothing(t *testing.T) {
 	if !blockedBy(t, f, "example.org") || !forwards(t, f, "example.com") {
 		t.Errorf("after the first Update: example.org answers %v, example.com %v; want only example.org blocked",
 			answers(t, f, "example.org"), answers(t, f, "example.com"))
-	}
-}
-
-// A package upgrade finds the snapshot an earlier release wrote, which does not say what TLD Allow it was built with: it still
-// loads, and the user's TLD Allow, taken from the settings, keeps blocking until the next Update writes a new file.
-func TestASnapshotOfAnEarlierReleaseKeepsTheUsersTLDAllow(t *testing.T) {
-	type earlierHeader struct { // the header's fields before issue #4806 that this file needs
-		BuiltinLogFlag string
-		PSL            [6][]string
-	}
-	var b bytes.Buffer
-	b.WriteString("pfbDNSBL")
-	binary.Write(&b, binary.BigEndian, uint32(1))
-	hdr := earlierHeader{BuiltinLogFlag: "1", PSL: [6][]string{{"com", "org", "io"}, nil, nil, {"github.io"}, nil, nil}}
-	if err := gob.NewEncoder(&b).Encode(hdr); err != nil {
-		t.Fatal(err)
-	}
-	sum := xxh3.Hash128(b.Bytes()).Bytes()
-	b.Write(sum[:])
-	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
-	if err := os.WriteFile(path, b.Bytes(), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	dns, policy := tldAllowSaved(map[string]any{"pslAllowPrivate": true}, "com")
-
-	f := openOn(t, path, dns, policy)
-
-	if parts := f.Degraded(); len(parts) != 0 {
-		t.Errorf("Degraded = %+v, want the earlier release's snapshot served", parts)
-	}
-	if !blockedBy(t, f, "example.org") || !forwards(t, f, "example.com") || !forwards(t, f, "x.github.io") {
-		t.Errorf("example.org answers %v, example.com %v, x.github.io %v; want only example.org blocked", answers(t, f, "example.org"),
-			answers(t, f, "example.com"), answers(t, f, "x.github.io"))
 	}
 }

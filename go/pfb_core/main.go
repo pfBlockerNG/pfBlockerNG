@@ -647,6 +647,9 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	// without --jobs-fd on Core's own (#4740); Core without --dns-host never serves it
 	var host *pfbDNS
 	if *dnsHost {
+		if err := update.RebuildDNSBLSnapshot(ctx, stateFolder, dbDir, share, filepath.Join(stateFolder, snapshotFile), resourceStore, snap); err != nil {
+			logger.Printf("cannot rebuild the DNSBL snapshot on upgrade: %v", err)
+		}
 		var rows func(string, []string) // nil: pfB-DNS's rows stay in its logs
 		if dnsJournal != "" {
 			journal := journalport.Open(dnsJournal, logger.Printf)

@@ -3,16 +3,12 @@
 package decider
 
 import (
-	"bufio"
 	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"sync"
-
-	"github.com/zeebo/xxh3"
 )
 
 const (
@@ -46,41 +42,9 @@ func RemoveSnapshot(path string) (err error) {
 	return err
 }
 
-// CheckSnapshot checks the magic, the version and the digest of the file at path without building its tables. A file that ended Core passes:
+// CheckSnapshot checks the magic, the version and the digest of the file at path without opening its tables. A file that ended Core passes:
 // a quarter hour that built it again would have it end Core again.
-func CheckSnapshot(path string) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return err
-	}
-	headLen := len(snapshotMagic) + 4
-	h := xxh3.New128()
-	r := bufio.NewReaderSize(f, 1<<20)
-	got := make([]byte, headLen)
-	if _, err := io.ReadFull(r, got); err != nil {
-		return err
-	}
-	if err := checkSnapshotHeader(got); err != nil {
-		return err
-	}
-	h.Write(got)
-	if _, err := io.CopyN(h, r, info.Size()-int64(headLen)-16); err != nil {
-		return err
-	}
-	sum := make([]byte, 16)
-	if _, err := io.ReadFull(r, sum); err != nil {
-		return err
-	}
-	if want := h.Sum128().Bytes(); !bytes.Equal(sum, want[:]) {
-		return errors.New("digest mismatch")
-	}
-	return nil
-}
+func CheckSnapshot(path string) error { return verify(path, nil) }
 
 // unended is how many loads of the file at path in a row never ended, and what tells the file from another one.
 func unended(path string) (n int, id string, err error) {

@@ -3274,6 +3274,18 @@ pfB-DNS now runs in Core's process and serves the DNSBL snapshot the Update work
 loaded at start and when an Update is done (`GetDNSStatus`'s `snapshot` says when), so nothing reports what it serves and Core keeps no `applied.json`. A call
 is answered `not_found`, as for any method Core does not have.
 
+### DNSBL snapshot upgrades
+
+Keep the resource store and state directory together when upgrading Core. With DNSBL on, Core detects an older
+`<state>/dnsbl.snapshot` before it starts DNS and rebuilds it from the local `dnsbl/manifest`, the lists it references,
+and the local settings and data. This requires no feed downloads. The manifest, resource IDs, and API responses keep their
+existing formats. The binary snapshot is private to Core and version 2 requires a Core that supports version 2, including
+for `dnsbl.snapshot.previous`.
+
+While the rebuild runs, Core has yet to start its DNS listeners. If the rebuild fails and Core has no usable snapshot,
+clients receive SERVFAIL once the listeners start. A subsequent Update can rebuild and activate the snapshot. After a
+downgrade, run an Update with the older Core to regenerate a snapshot it can serve.
+
 ## List scripts
 
 Core keeps the list scripts a feed's `script_pre` and `script_post` name (issue #4454); each feed has its

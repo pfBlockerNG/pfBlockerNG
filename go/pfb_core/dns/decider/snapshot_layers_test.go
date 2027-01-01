@@ -26,9 +26,7 @@ func layerOf(id string, rows []string, edit func(dns, policy map[string]any)) La
 // decides is what s alone answers for name: whether it is blocked, and by which feed.
 func decides(s *snapshot, name string) (blocked bool, feed, log string) {
 	set := newModuleSettings("")
-	if t := s.tldAllowBuilt; t != nil {
-		set.tldAllow, set.tldAllowList = t.On, t.TLDs
-	}
+	set.tldAllow, set.tldAllowList = s.tldAllowBuilt.On, s.tldAllowBuilt.TLDs
 	m, c := &pfbUnbound{regexRuntime: newRegexRuntime()}, *s
 	c.settings = &set
 	d := evaluateDomain(name, name, getTldFromName(name), false, m.evaluateCfg(&c), c.containers())

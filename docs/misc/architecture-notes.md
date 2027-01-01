@@ -22,15 +22,11 @@ downloads and parses the feeds and publishes the result as `dnsbl/*` resources (
 builds the decider's snapshot from the set it published and the Update's settings, in memory, behind the reload's RAM gate, and writes it to `dnsbl.snapshot` in Core's
 state folder (removed while DNSBL is off). When the new lists do not pass that gate, the feeds that grew the most since the last
 publication keep their last list, or are left out when they have none, until the rest passes (`DNSBLSet.fitRAM()`, #6032): the choice is
-made before the publication and once for Baseline and all Group Policies, and a Custom List never waits. The snapshot file is a magic and version header, gob tables in sorted chunks that the loader fills the
-maps from one at a time, and an xxh3-128 trailer; each regex stored as text and compiled again on load, a file that does not
-verify refused whole (`go/pfb_core/dns/decider/snapshot_file.go`; #4303 slice B-b). Core's pfB-DNS serves it (slice B-c).
-Core keeps the block, allow and TOP1M names of that file as 64-bit `hash/maphash` hashes, not as text (`nameHashes`, #6776): a query
-brings its name. The seed is random for each load and only in memory, so nobody outside can prepare a name with the hash of a listed one.
-By chance, with 10 million listed names, 1 looked-up name in about 1.8 trillion is taken for a listed one. Two names of one table with
-one hash are noticed, and the file is read with up to three seeds before it is refused. Names of different tables are not compared: with
-two tables of 10 million names each, 1 load in about 180,000 has such a pair, and one of the two names can then get the other's rule until
-the next load.
+made before the publication and once for Baseline and all Group Policies, and a Custom List never waits. In version 2, the
+snapshot starts with the magic and version, followed by gob metadata for Baseline and each Group Policy. The Update worker
+adds a separate Vellum map keyed by the full name for exact blocks, wildcard blocks, blocks spared by TOP1M, allows, and
+TOP1M membership (#6819). The xxh3-128 trailer covers the header, metadata, and all maps. Core verifies the digest before
+opening the maps in the verified bytes. It compiles each stored regex text again on load.
 Its tests run the build oracle and the parity corpus through it. Decision-equivalence is pinned by the Go decider's tests (`TestDnsblBuildFromManifestMatchesPython`,
 `TestBuild*`, the parity corpus, over the `tests/fixtures/adr06_golden/` and `tests/fixtures/dnsbl_corpus/` fixtures); the init/peak-RAM kill-gate is
 `legacy/benchmarks/spike_adr06_build.py` — it exits non-zero on NO-GO (`--report-only` forces exit 0).
@@ -245,11 +241,8 @@ A Custom List on Deny outranks TLD Allow and IDN Blocking there, so the log name
 nothing loaded that needs that path (an allow, a regex or an `$important` rule of a feed, a Permit
 source, a Custom List's block of a domain with its subdomains or of a TLD, a user's regex, a Group Policy), the first match is still the one logged. As with a Custom List
 entry, the rule that wins also gives the answer and the logging. The TOP1M list of a Group Policy is
-a downloaded list, so it does not open such a name either, as in Baseline. A snapshot file from before
-has the user's rules at 5 and 6. It needs no new version: the user's allows still lift the settings,
-and a user's block ties with them, so the name stays blocked and only the rule logged, and with it the
-answer and the logging, can differ. The entries of the former TLD Blacklist in it keep their band until the next
-Update.
+a downloaded list, so it does not open such a name either, as in Baseline. Version 1 snapshots written before this change
+kept the earlier ranks until the next Update. Version 2 rebuilds those rules using the current ranks.
 
 **Amended by issue #4286 (ported to devel by #4287): a `$badfilter` prunes only a rule of its own
 type.** The build (and `reconcile()`, for a list) prunes a feed rule whose kind (block or allow) and signature both match a feed
@@ -361,7 +354,9 @@ Resolver change and a host that is down (`DnsProxyReloadRestartTest`).
 **Core hosts pfB-DNS** (issue #4303 slice B-c): `pfb-core` runs the gateway in its own
 process (`go/pfb_core/pfb_dns.go`). The decider boots from `<state>/dnsbl.snapshot`, the file the Update worker writes, and
 from Core's `dns` and `policy/dnsbl` projections; the temporary unlocks Core holds and those settings are an overlay composed
-on the loaded snapshot and swapped in as one generation (`decider/snapshot_host.go`). Core loads the file again when an
+on the loaded snapshot and swapped in as one generation (`decider/snapshot_host.go`). On upgrade, Core takes the Update
+lock and rebuilds an older snapshot from the published manifest and the local lists it references, before starting DNS.
+A running Update retains ownership of the snapshot and can supply the replacement. Core loads the file again when an
 Update is done, with the settings Core read again for that Update
 (a change no page announced, such as a restore or an HA sync, is served then). That load is queued before `GetUpdate` stops
 reporting the Update running and can end after it; `GetDNSStatus`'s `snapshot` says when it is over (issue #4850). `SettingsChanged` and `SetTemporaryUnlocks`
@@ -373,16 +368,15 @@ before it, which the worker keeps when it writes a new one unless that one is da
 an unfiltered answer, until the next Update; the firewall's own queries (plain DNS over loopback) are still answered, as that Update needs them. A box
 that has no snapshot at all has not had its first Update, and forwards. All but the last are reported as a degraded `dnsbl` and in the notice
 `pfBlockerNG DNSBL snapshot`, which the next good snapshot closes, or pfB-DNS turned off. A quarter hour starts a `retry` Update for a snapshot that is missing or damaged (`manifestMissing`), once a day while it stays so, but not for one that ended Core, as building it again would have it end Core again. A stop of Core during a load does not count. A load has no time limit: at a start nothing is answered while it lasts. There is no poll, no cache folder, no `pfb_unbound.ini`, no
-manifest, no `ReportApplied` and no RAM-disk archive: the coreinput package, `--core-socket`, `--user` (the Outpost
+sidecar manifest, no `ReportApplied` and no RAM-disk archive: the coreinput package, `--core-socket`, `--user` (the Outpost
 starts Core as `_pfblockerng`) and the `pfb_dns_proxy` rc service and its `pfb_dns.sh` dispatcher are gone. While it hosts pfB-DNS, Core runs a
 GC before each load and sets a soft memory limit of half the box's RAM, so a swap's two generations do not take the box.
 A DNSBL page save marks its settings pending and tells Core; it starts no Update (issue #4706, owner 2026-12-17, as on 3.3
 and 4.0). What the build reads (the PSL feed policies and private switches, TLD Wildcard, TLD Allow, the regex cap) reaches
 pfB-DNS through the next Update's snapshot. TLD Allow with its PSL private switch, IDN Blocking with its two Confusable switches,
 and CNAME Validation are read at query time, so the file carries the values the build used, and those are served, after a Core
-restart too, whatever the settings say meanwhile (issues #4806, #4828). A file an earlier version wrote can lack them: the
-settings' values are served for what it lacks until the next Update, as that version did. While no file has loaded (none yet, or
-a damaged one), TLD Allow and IDN Blocking block nothing.
+restart too, whatever the settings say meanwhile (issues #4806, #4828). Rebuilding an older format captures those values
+from the settings at upgrade. While no file has loaded, TLD Allow and IDN Blocking block nothing.
 What the snapshot file leaves to Core's settings (the old bypass list until it is a Group Policy: `snapshot_file.go`)
 is served as the last Update had it (issue #6100, "What waits for an Update" below). The decision cache cap (`snapshot_host.go`) takes
 effect when Core is told.
