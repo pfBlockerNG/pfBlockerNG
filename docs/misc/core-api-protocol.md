@@ -603,8 +603,9 @@ pfb-core --check-settings [--current-settings PATH] [--list-scripts PATH] < docu
   clean or convert (a group name, a feed header, a legacy token, an integer outside its range) is accepted only where the
   settings in force hold the same value in the same place: the same field, and for a list entry the entry stored under the same
   key, each of which stands for one entry. Anywhere else it is validated as given. So an added or changed value gets the verdict and
-  the field errors `SaveSettings` gives it, except for the references below, and that a retired field is still dropped and a read-only projection still
-  checked, where `SaveSettings` refuses both by name. The check does not know the platform either: `SaveSettings` also refuses
+  the field errors `SaveSettings` gives it, except for the references below, that a retired field is still dropped and a read-only projection still
+  checked, where `SaveSettings` refuses both by name, and that white space around the address of a feed or a mirror is refused (`pattern_mismatch`), where
+  `SaveSettings` takes it off. The check does not know the platform either: `SaveSettings` also refuses
   an alias in a User Group or a Schedule in a Group Policy on a platform without them, and one a change adds that the platform does not hold
   (`platform_without_aliases`, `platform_without_schedules`, `missing_alias`, `missing_schedule`).
   One more case differs: when an added entry takes the name or header that a stored one is cleaned to, `SaveSettings` refuses the

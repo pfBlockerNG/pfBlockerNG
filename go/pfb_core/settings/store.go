@@ -997,12 +997,16 @@ func applyAs(p Projection, base map[string]any, given map[string]json.RawMessage
 			continue
 		}
 		v, why := decode(f, given[name])
+		if f.Trim && why == nil {
+			if trimmed := strings.TrimSpace(v.(string)); !whole {
+				v = trimmed
+			} else if admit && v != trimmed && v != base[name] {
+				why = patternMismatch.With(`^(\P{Z}(.*\P{Z})?)?$`)
+			}
+		}
 		if why != nil {
 			errs = append(errs, at(prefix+"."+name, why))
 			continue
-		}
-		if f.Trim && (!whole || admit && v != base[name]) {
-			v = strings.TrimSpace(v.(string))
 		}
 		if f.Check != nil {
 			if cerrs := f.Check(map[string]any{name: v}); cerrs != nil {

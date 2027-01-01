@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 )
 
 // GIVEN a feed whose address, or a mirror's, has white space around it, which the download trims
-// WHEN saved, tried without the write, or checked against the settings in force THEN it is refused for what it is without the white space (issue #6809).
+// WHEN saved, or tried without the write, THEN it is refused for what it is without the white space; a check against the settings in force, which cannot
+// trim what its caller stores, refuses the white space (issue #6809).
 func TestWhiteSpaceAroundAFeedAddressHidesNothing(t *testing.T) {
 	for _, space := range []string{" ", "\u00a0"} {
 		for _, c := range []struct{ more, want string }{
@@ -21,8 +23,11 @@ func TestWhiteSpaceAroundAFeedAddressHidesNothing(t *testing.T) {
 		} {
 			doc := fmt.Sprintf(`{"feeds": [%s]}`, feedJSON(feedA, "A", c.more))
 			errs, _, _ := Check(Production(), changes(t, `{"feeds/ipv4": `+doc+`}`), changes(t, `{}`))
-			for call, got := range map[string][]string{"Save": saveShared(t, sharedStore(t), "feeds/ipv4", doc), "Validate": dryRunShared(t, sharedStore(t), "feeds/ipv4", doc),
-				"Check": refusals(t, "Check", "feeds/ipv4", &ValidationError{Fields: errs})} {
+			field, _, _ := strings.Cut(c.want, " ")
+			if got, want := refusals(t, "Check", "feeds/ipv4", &ValidationError{Fields: errs}), []string{"feeds[0]." + field + " pattern_mismatch"}; !reflect.DeepEqual(got, want) {
+				t.Errorf("Check of %s = %v, want %v", c.more, got, want)
+			}
+			for call, got := range map[string][]string{"Save": saveShared(t, sharedStore(t), "feeds/ipv4", doc), "Validate": dryRunShared(t, sharedStore(t), "feeds/ipv4", doc)} {
 				if want := []string{"feeds[0]." + c.want}; !reflect.DeepEqual(got, want) {
 					t.Errorf("%s of %s = %v, want %v", call, c.more, got, want)
 				}
@@ -59,6 +64,17 @@ func TestAStoredLoginBehindASpaceStillLoads(t *testing.T) {
 	for name, current := range map[string]map[string]map[string]json.RawMessage{"load": nil, "check": stored} {
 		if errs, _, _ := Check(Production(), doc(`, "state": "hold"`), current); errs != nil {
 			t.Errorf("%s: refused: %v", name, errs)
+		}
+	}
+}
+
+// GIVEN feeds that are valid only without the white space around their address WHEN checked against the settings in force THEN they are refused, as
+// Core would not load them.
+func TestACheckTakesNoAddressThatOnlyTrimmingMakesValid(t *testing.T) {
+	for _, more := range []string{`, "url": " https://a.example/l", "credentials": "u:p"`, `, "typed": true, "text": "192.0.2.1", "url": " "`} {
+		doc := changes(t, fmt.Sprintf(`{"feeds/ipv4": {"feeds": [%s]}}`, feedJSON(feedA, "A", more)))
+		if errs, _, _ := Check(Production(), doc, changes(t, `{}`)); errs == nil {
+			t.Errorf("%s is taken", more)
 		}
 	}
 }

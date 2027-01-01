@@ -58,7 +58,7 @@ type Field struct {
 	// alias name in config.xml); the load writes a value it changed back.
 	Sanitize func(string) string `json:"-"`
 	// Trim has a save take the white space off both ends of a string that its Pattern takes. A load keeps it, as one value that it refuses
-	// fails all settings, and a check against the settings in force keeps it where those hold the same value.
+	// fails all settings. A check against the settings in force, whose caller stores what it gave, refuses it, unless those hold the same value.
 	Trim bool `json:"-"`
 	// OutOfRangeDefault has a load read a stored integer outside Min..Max as Default, for a range the schema narrowed
 	// (decisionCacheMax, issue #4607): the next save stores the default, and the API refuses the stored value.
