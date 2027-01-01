@@ -35,6 +35,8 @@ declare(strict_types=1);
  * while pfB-DNS fronts the Resolver (its python keys are stored, and unbound.conf in the state directory loads the observer);
  * without it the seed carries none. `stale`: this process's copy of config.xml predates the takeover (the user's Resolver, no snapshot)
  * while config.xml on disk holds the moved Resolver and its snapshot, as when another apply moved it after this process started.
+ * `heldLock` (feed | dispatch): another holder keeps that lock of an Update for the whole removal. `geoipSwap`: an Update that was ended
+ * left the GeoIP swap unfinished. `badBackup`: a leftover no pass can recover from, so the disable pass is skipped each time.
  */
 
 $workerArgv = $argv;
@@ -45,6 +47,7 @@ $state = (string) $scenario['state'];
 $paths = [];
 $returned = FALSE;
 
+define('PFB_REMOVAL_LOCK_WAIT', 0.3);	// the removal's wait for a held lock
 // Defined before the bootstrap, whose seams and doubles are all guarded: the rc scripts live in the state directory.
 define('WORKER_STATE', $state);
 define('RCFILEPREFIX', "{$state}/rc.d/");
@@ -279,6 +282,7 @@ register_shutdown_function(static function () use ($resultFile, &$paths, &$retur
 		'snapshot'  => ($disk['installedpackages']['pfblockerngdns']['config'][0]['pfb_dns_saved'] ?? '') !== '',
 		'marker'    => (string) ($disk['installedpackages']['pfblockerngdns']['config'][0]['pfb_dns_saved'] ?? ''),
 		'interface' => $disk['unbound']['active_interface'] ?? NULL,
+		'aliases'   => array_column($disk['aliases']['alias'] ?? [], 'name'),
 		'pythonScript' => $disk['unbound']['python_script'] ?? NULL,
 		'unboundConf' => (string) @file_get_contents("{$state}/unbound/unbound.conf"),
 		'sections'  => array_keys($disk['installedpackages'] ?? []),
@@ -321,6 +325,9 @@ global $pfb, $g;
 $tmp = $GLOBALS['pfb_test_tmp'];
 $g['unbound_chroot_path'] = "{$tmp}/unbound";
 mkdir($g['unbound_chroot_path'], 0777, TRUE);
+// What a stopped removal leaves for the next removal step is read by that step's own process
+$g['varrun_path'] = "{$state}/run";
+@mkdir($g['varrun_path'], 0777, TRUE);
 $GLOBALS['worker_survivor'] = $scenario['failure'] === 'survivor';
 $GLOBALS['worker_scenario'] = $scenario;
 $GLOBALS['pfb_test_rcfile_dir'] = rtrim(RCFILEPREFIX, '/');
@@ -428,6 +435,10 @@ if (is_file("{$state}/config.json")) {
 	}
 
 	// The package installed next to another package's service and menu entry, before and after its own
+	config_set_path('aliases/alias', [
+		['name' => 'pfB_Worker_v4', 'type' => 'urltable', 'url' => 'https://127.0.0.1:443/pfblockerng/pfblockerng.php?pfb=pfB_Worker_v4', 'updatefreq' => '32', 'address' => '', 'descr' => 'pfBlockerNG Auto [s]', 'detail' => 'DO NOT EDIT THIS ALIAS'],
+		['name' => 'mine', 'type' => 'host', 'address' => '192.0.2.1', 'descr' => '', 'detail' => ''],
+	]);
 	config_set_path('installedpackages/service', [WORKER_FOREIGN_SERVICE]);
 	config_set_path('installedpackages/menu', [WORKER_FOREIGN_MENU]);
 	worker_core_register();
@@ -488,6 +499,21 @@ if (!empty($scenario['iniGone'])) {
 if (!empty($scenario['iniFolderGone'])) {
 	// The folder of the module's ini is not there, so it cannot be written
 	$pfb['unbound_py_conf'] = "{$state}/missing/pfb_unbound.ini";
+}
+
+$heldLock = ['feed' => "{$pfb['dbdir']}/pfb_feed_pass.lock", 'dispatch' => "{$state}/pfb_schedule_dispatch.lock"][$scenario['heldLock'] ?? ''] ?? NULL;
+if ($heldLock !== NULL) {
+	$holder = fopen($heldLock, 'c');
+	flock($holder, LOCK_EX);
+}
+if (!empty($scenario['geoipSwap'])) {
+	$pfb['ccdir'] = "{$state}/cc";
+	mkdir($pfb['ccdir']);
+	touch("{$pfb['ccdir']}/.pfb_generation_swapping");
+}
+if (!empty($scenario['badBackup'])) {
+	mkdir("{$pfb['dbdir']}/.pfbstagebak2_blocked");
+	touch("{$pfb['dbdir']}/blocked");
 }
 
 // The removal's core prelude has run when the hook starts
