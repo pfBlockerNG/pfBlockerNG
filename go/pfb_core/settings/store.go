@@ -302,6 +302,11 @@ func check(schema Schema, projections, current map[string]map[string]json.RawMes
 		if references != nil {
 			errs = append(errs, references(inForce, r.values)...)
 		}
+		place := func(e FieldError) int {
+			id, _, _ := strings.Cut(e.Field, ".")
+			return slices.IndexFunc(schema.Projections, func(p Projection) bool { return p.ID == id })
+		}
+		slices.SortStableFunc(errs, func(a, b FieldError) int { return place(a) - place(b) })
 		r.errs = r.left.under("", errs)
 	}
 	return r.errs, r.faults, r.values

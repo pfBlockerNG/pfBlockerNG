@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -389,5 +390,30 @@ func TestCheckSettingsRefusesALAPIURLTheBouncerWouldNotTake(t *testing.T) {
 				wantVerdict(t, exit, stdout, stderr, "crowdsec.lapiUrl", tc.code, nil)
 			}
 		})
+	}
+}
+
+// #6821: the errors of the reference checks come in schema order, whichever check finds them.
+func TestCheckSettingsOrdersTheReferenceErrorsByProjection(t *testing.T) {
+	saved := coreShare
+	defer func() { coreShare = saved }()
+	coreShare = func() (string, error) { return packageShare, nil }
+	feeds := func(kind, script string) string {
+		return `"feeds/` + kind + `":{"feeds":[` + feedJSON("F", `"url":"https://example.org/f","credential":"none","preScript":"`+script+`"`) +
+			`],"groups":[{"name":"A","action":"Deny_Both","listClass":"deny","entries":[` + entryJSON("F") + `]}]}`
+	}
+	names := filepath.Join(t.TempDir(), "scripts.json")
+	if err := os.WriteFile(names, []byte(`[]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, stdout, stderr := runCheckSettings(t, []string{"--check-settings", "--list-scripts", names},
+		`{"crowdsec":{"enabled":true,"lapiUrl":"x"},`+feeds("ipv6", "ip_pre_x.star")+`,`+feeds("ipv4", "ip_pre_x.star")+`}`)
+	var got []string
+	for _, e := range report(t, stdout).FieldErrors {
+		got = append(got, e.Field)
+	}
+	want := []string{"feeds/ipv4.feeds[0].credential", "feeds/ipv4.feeds[0].preScript", "feeds/ipv6.feeds[0].credential", "feeds/ipv6.feeds[0].preScript", "crowdsec.lapiUrl"}
+	if !slices.Equal(got, want) {
+		t.Errorf("fields %q, want %q (stderr %q)", got, want, stderr)
 	}
 }

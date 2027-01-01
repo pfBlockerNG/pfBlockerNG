@@ -113,7 +113,9 @@ type ipGroup struct {
 	generated                    bool // a continent or DNSBLIP: its id wins over a configured group's
 	keepsStates                  bool // States Removal is off
 	lists                        []ipList
-	refused                      []string // the rows left out of lists (withoutRefused)
+	uses                         []feedset.Use // what the settings make the lists from, and
+	from                         any           // what else decides them (setInputs)
+	refused                      []string      // the rows left out of lists (withoutRefused)
 }
 
 // noCountry tells a set that has country lists, and no other list with a network, when none of them has one either.
@@ -529,6 +531,7 @@ func configuredGroups(settings map[string]map[string]any, family string) []ipGro
 		if group.CIDRLimit > 0 && flag(settings["ingest"], "reservedFilter") {
 			limit = group.CIDRLimit
 		}
+		g.uses, g.from = group.Uses, limit
 		var typed []ipList
 		for _, u := range group.Uses {
 			l := ipList{name: g.group + "." + u.Name + "_" + short(family), stem: u.List.Stem}

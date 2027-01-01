@@ -106,7 +106,9 @@
 //	--current-settings PATH
 //	                    with --check-settings: the settings in force, a file of the same document as stdin's (#4752). What the
 //	                    candidate adds or changes is then held to a save's rules: those for an added item (IP
-//	                    groups), and a value a load would clean or convert passes only where they hold it too
+//	                    groups), and a value a load would clean or convert passes only where they hold it too. Each of
+//	                    the sets then has "unchanged", and the report "crowdsecUnchanged" (#6821): whether the settings that
+//	                    decide what the set, or CrowdSec's two tables, hold are the same in both
 //	--list-scripts PATH
 //	                    with --check-settings: the names of the administrator's list scripts, a JSON list of strings (#4549). A
 //	                    feed that is on, in a group that is on, is then at fault when its pre-script or post-script
@@ -188,7 +190,7 @@
 // Exit status: 0 after a clean stop, 1 when it cannot serve (including settings it cannot read at start), 2 for a usage error.
 // With --check-regex: 0 when every pattern is served, 1 when one is not, 2 for a usage error or a list it cannot read.
 // With --check-settings: 0 when Core would load the document, it refuses none of its feeds' credentials (and, with --list-scripts, none of
-// their list scripts) and, with --current-settings, what it adds or changes passes a save's rules; 1 when not; 2 for a usage
+// their list scripts) nor its CrowdSec LAPI URL and, with --current-settings, what it adds or changes passes a save's rules; 1 when not; 2 for a usage
 // error, input that is not a settings document (nothing on stdout), --current-settings Core would not load, --list-scripts
 // or a feeds bundle it cannot use, or a report it cannot write.
 // With --move-earlier: 0 once the moves ran (one that fails is logged and stays), 1 when a Core holds the state directory, 2
@@ -987,7 +989,8 @@ func checkRegexList(list io.Reader, capped, syntaxOnly bool, stderr io.Writer) i
 
 // checkSettingsDocument is --check-settings (#4548): a dry run of Core's read of doc, a candidate settings document, that
 // changes nothing. The file currentPath ("": none) holds the settings in force, which make the check hold what doc adds to a
-// save's rules (#4752). The file scriptsPath ("": the scripts are not checked) names the administrator's list scripts (#4549). It prints the JSON report (fieldErrors, faults with their codes, and the firewall sets doc needs, #4839) and answers 0
+// save's rules (#4752). The file scriptsPath ("": the scripts are not checked) names the administrator's list scripts (#4549). It prints the JSON report (fieldErrors, faults with their codes, and the firewall sets doc needs, #4839, with the
+// settings in force also whether each is unchanged, #6821) and answers 0
 // when Core would take doc, 1 when not, and 2 when doc is no settings document, the settings in force or the list
 // scripts cannot be used or the report cannot be written.
 func checkSettingsDocument(doc io.Reader, currentPath, scriptsPath string, stdout, stderr io.Writer) int {
@@ -1024,13 +1027,19 @@ func checkSettingsDocument(doc io.Reader, currentPath, scriptsPath string, stdou
 	catalog := feedbundle.InstalledCatalog(share, share)
 	errs, faults, values := settings.CheckReferences(settings.Production(), projections, current, catalog, hasScript)
 	report := struct {
-		FieldErrors []fieldError         `json:"fieldErrors"`
-		Faults      []string             `json:"faults"`
-		FaultCodes  []*reason.Reason     `json:"faultCodes"` // of Faults, in its order
-		Sets        []update.FirewallSet `json:"sets"`
-	}{[]fieldError{}, []string{}, append([]*reason.Reason{}, faults...), []update.FirewallSet{}}
-	if errs == nil {
+		FieldErrors       []fieldError         `json:"fieldErrors"`
+		Faults            []string             `json:"faults"`
+		FaultCodes        []*reason.Reason     `json:"faultCodes"` // of Faults, in its order
+		Sets              []update.FirewallSet `json:"sets"`
+		CrowdSecUnchanged *bool                `json:"crowdsecUnchanged,omitempty"` // of CrowdSec's two tables, which Sets does not have
+	}{FieldErrors: []fieldError{}, Faults: []string{}, FaultCodes: append([]*reason.Reason{}, faults...), Sets: []update.FirewallSet{}}
+	switch {
+	case errs != nil:
+	case current == nil:
 		report.Sets = update.Sets(values)
+	default: // what the settings in force lack was accepted when they were: only their values, with the catalog, count here
+		_, _, inForce := settings.CheckReferences(settings.Production(), current, nil, catalog, nil)
+		report.Sets, report.CrowdSecUnchanged = update.SetsSince(inForce, values), new(crowdSecUnchanged(inForce, values))
 	}
 	for _, f := range errs {
 		report.FieldErrors = append(report.FieldErrors, settingFault("", f))
