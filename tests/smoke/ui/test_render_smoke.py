@@ -625,6 +625,25 @@ def test_general_page_asks_for_corrections_of_a_translation(webui: WebUI, smoke_
     assert issues in body
 
 
+def test_user_manager_names_the_privileges_in_the_language_of_pfsense(webui: WebUI, smoke_vm: SmokeVM) -> None:
+    """The privileges that User Manager offers keep their keys and have French names in French (#6691)."""
+    page = "/system_usermanager_addprivs.php?userid=0"
+    names = {
+        "en_US": "WebCfg - Dashboard Widget (pfBlockerNG)",
+        "fr_FR": "WebCfg - Widget du tableau de bord (pfBlockerNG)",
+    }
+    language = helpers.config_get_state(smoke_vm, "system/language")
+    try:
+        for locale, name in names.items():
+            helpers.config_set(smoke_vm, "system/language", locale)
+            body = html.unescape(webui.get(page).text)
+            shown = re.search(r'<option value="page-dashboard-pfblockerng"[^>]*>([^<]*)</option>', body)
+            assert shown is not None, f"{locale}: User Manager does not offer the privilege"
+            assert shown[1].strip() == name
+    finally:
+        helpers.config_restore_state(smoke_vm, "system/language", language)
+
+
 # issue #1845: every page that ships pfBlockerNG.js must render the include with an
 # mtime cache-buster, and that token must be non-zero. Without the token a browser keeps
 # its pre-upgrade copy of the script (the response carries no Expires/Cache-Control, so

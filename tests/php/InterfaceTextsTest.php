@@ -19,6 +19,8 @@ final class InterfaceTextsTest extends TestCase
 {
 	private const SRC = __DIR__ . '/../../src';
 	private const TEXTS = self::SRC . '/usr/local/pkg/pfblockerng/i18n';
+	/** Issue #6691: pfblockerng.priv.inc holds these itself, and PrivilegeTextsTest compares them. */
+	private const PRIVILEGES = ['privilege.pages.descr', 'privilege.pages.name', 'privilege.widget.descr', 'privilege.widget.name'];
 
 	private mixed $priorConfig;
 	private string $dir;
@@ -142,7 +144,7 @@ final class InterfaceTextsTest extends TestCase
 
 	public function testEveryKeyInUseHasAnEnglishTextAndNoKeyIsUnused(): void
 	{
-		$used = array_unique(array_column(self::calls(), 'key'));
+		$used = array_unique([...array_column(self::calls(), 'key'), ...self::PRIVILEGES]);
 		sort($used, SORT_STRING);
 		$this->assertSame($used, array_keys(self::english()));
 	}

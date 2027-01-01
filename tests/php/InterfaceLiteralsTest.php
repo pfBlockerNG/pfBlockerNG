@@ -16,12 +16,6 @@ final class InterfaceLiteralsTest extends TestCase
 	private const SRC = __DIR__ . '/../../src/';
 	/** Texts that are not converted yet, each with the issue that says so. Convert a text instead of adding it here. */
 	private const NOT_CONVERTED = [
-		'etc/inc/priv/pfblockerng.priv.inc' => [
-			'WebCfg - Firewall: pfBlockerNG' => '#6691',
-			'Allow access to pfBlockerNG package gui' => '#6691',
-			'WebCfg - Dashboard Widget (pfBlockerNG)' => '#6691',
-			'Allow access to dashboard (pfBlockerNG)' => '#6691',
-		],
 		'usr/local/pkg/pfblockerng/haproxy/ban.html' => [
 			'Access denied' => '#6692',
 			'This site\'s firewall has blocked this request.' => '#6692',
