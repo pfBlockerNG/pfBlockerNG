@@ -22,7 +22,7 @@ pytestmark = [pytest.mark.smoke, pytest.mark.timeout(7200)]
 ROOT = Path(__file__).resolve().parents[2]
 PROBE = Path(__file__).parent / "probe6819"
 RSS = "/root/p6819.rss"
-ORDERS = ("BE", "EB", "BE", "EB", "BE")
+ORDERS = ("BGE", "EGB", "GBE", "EBG")
 
 
 def say(what: str, /, **kw: Any) -> None:
@@ -123,7 +123,7 @@ def test_probe_6819(
 
     say("guest", version=sh(vm, "cat /etc/version; uname -r; sysctl -n hw.physmem hw.ncpu hw.model").split("\n"))
     version = sh(vm, "pkg query -x '%v' pfBlockerNG").split()[0]
-    for v in "BE":
+    for v in "BGE":
         tree = tmp_path / f"go{v}"
         shutil.copytree(ROOT / "go", tree, ignore=shutil.ignore_patterns("vendor"))
         (tree / "pfb_core/dns/decider/name_hashes.go").unlink()

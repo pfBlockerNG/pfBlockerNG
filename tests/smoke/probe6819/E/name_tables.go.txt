@@ -51,9 +51,6 @@ func (t *nameTable) add(name string, number int) error {
 		*start, *end, t.names = *start+need, *end+need, t.names+1
 		return nil
 	}
-	if *start < need {
-		return errors.New("the file changed while it was read")
-	}
 	*start -= need
 	entry := t.body[*start:]
 	entry[0] = byte(len(name))
