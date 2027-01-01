@@ -9065,65 +9065,30 @@ function pfb_package_removal_recover(): array {
 				pfb_metrics_client_apply();
 			}
 		}
+		// The Update that the removal ended can have left Unbound stopped; while pfB-DNS is on, Core starts it
+		if (!pfb_dns_on()) {
+			pfb_core_unbound('start');
+		}
 	} catch (\Throwable $e) {
 		$failed[] = 'the recovery stopped on an error: ' . $e->getMessage();
 	}
 	return $failed;
 }
 
-/** Where a stopped removal notes the package operation it belongs to (pfb_removal_pkg_process()). */
-function pfb_removal_stopped_file(): string {
-	global $g;
-	return "{$g['varrun_path']}/pfb_removal_stopped";
-}
-
-/** The outermost pkg(8) this process runs under, as its pid and start time; '' when there is none. */
-function pfb_removal_pkg_process(): string {
-	$table = pfb_process_table();
-	$pkg = 0;
-	for ($pid = (int) getmypid(), $hops = 0; isset($table[$pid]) && $hops < 64; $pid = $table[$pid][0], $hops++) {
-		if (in_array(basename(strtok($table[$pid][1], ' ')), ['pkg', 'pkg-static'], TRUE)) {
-			$pkg = $pid;
-		}
-	}
-	return $pkg === 0 ? '' : trim((string) exec("/bin/ps -o pid= -o lstart= -p {$pkg} 2>/dev/null"));
-}
-
-/** TRUE iff an earlier removal step of this same package operation was stopped. */
-function pfb_removal_stopped_before(): bool {
-	$stopped = (string) @file_get_contents(pfb_removal_stopped_file());
-	return $stopped !== '' && $stopped === pfb_removal_pkg_process();
-}
-
-/** @param list<string> $holders fstat(1)'s lines for the locks: USER CMD PID FD ... */
-function pfb_removal_lock_reason(bool $contended, array $holders): string {
-	if (!$contended) {
-		return 'a lock that keeps an Update from running meanwhile could not be opened (see the pfBlockerNG log)';
-	}
-	$names = [];
-	foreach ($holders as $line) {
-		if (preg_match('/^\S+\s+(.*?)\s+(\d+)\s/', $line, $m) === 1 && (int) $m[2] !== getmypid()) {
-			$names[] = "{$m[1]} [ {$m[2]} ]";
-		}
-	}
-	return 'another process holds a lock of the pfBlockerNG Update' . ($names === [] ? '' : ' (' . implode(', ', array_unique($names)) . ')');
-}
-
 /**
- * The removal stops: a lock of an Update could not be taken or the disable pass could not run ($pfb['removal_blocked'], the reason), or
+ * The removal stops: a lock of an Update could not be taken or the disable pass could not run ($blocked, the reason), or
  * config.xml did not take the removal of Unbound's python settings ($pfb['python_removal_failed']). Put back what pfSense took, then say so. FALSE is the hook's answer, which keeps the package installed.
  */
-function pfb_package_removal_stopped(): bool {
-	global $pfb;
+function pfb_package_removal_stopped(string $blocked = ''): bool {
 	pfb_stdout_close_line();
 	// pfSense's own half of the removal has already stopped the proxy and deleted what registers it: put that back
 	$failed = pfb_package_removal_recover();
 	$tail = ($failed === [] ? ', and its service entries were registered again' : ', but the recovery did not complete: ' . implode('; ', $failed));
-	@file_put_contents(pfb_removal_stopped_file(), pfb_removal_pkg_process());
-	if (!empty($pfb['removal_blocked'])) {
-		$text = "pfBlockerNG removal was stopped: {$pfb['removal_blocked']}. Nothing was torn down: pfBlockerNG's files and settings were " .
-		    "left in place{$tail}. If an Update is running, wait until it has ended. Then remove the package again. If it stops again, " .
-		    'restart the firewall first.';
+	if ($blocked !== '') {
+		// pkg(8) of pfSense 26.10 deletes the files whatever the hook answers, hence "no longer listed"
+		$text = "pfBlockerNG removal was stopped: {$blocked}. pfBlockerNG's files and settings were left in place{$tail}. If an Update is " .
+		    'running, wait until it has ended. Then remove the package again; if it is no longer listed, install it again first. If it ' .
+		    'stops again, restart the firewall first.';
 	} else {
 		$text = 'pfBlockerNG removal was stopped: config.xml could not be written, so the DNS Resolver still loads pfBlockerNG\'s Unbound python ' .
 		    'script, which the removal would delete. pfBlockerNG\'s files and settings were left in place' .
@@ -18566,42 +18531,39 @@ function pfb_install_feed_pass_hold(float $timeout_s = PFB_INSTALL_FEED_PASS_WAI
 	return FALSE;
 }
 
-/** The files of the two locks an Update holds while it runs (pfb_feed_pass_acquire(), pfb_schedule_dispatch_begin()). */
-function pfb_update_lock_files(): array {
-	global $pfb;
-	return ["{$pfb['outpostdir']}/pfb_feed_pass.lock", ($pfb['schedule_state_dir'] ?? '/usr/local/etc') . '/pfb_schedule_dispatch.lock'];
-}
-
 /**
- * The processes of pfBlockerNG's running Update, its apply: each one that has a lock of it open and runs the package's own PHP program, then
- * everything it started. A web server process that holds a lock is not one of them: it serves pfSense's pages. Never Unbound and what it
- * started, nor $self and what $self runs under (the package operation).
+ * Each process of $table in $roots, and everything it started. Never Unbound and what it started, nor $self and what $self runs under
+ * (the package operation).
  *
- * @param list<string> $open fstat(1)'s lines for the lock files
+ * @param list<int> $roots
  * @param array<int, array{int, string}> $table parent and command of every process (pfb_process_table())
  * @return array<int, array{int, string}> those of $table, a parent before its children
  */
-function pfb_update_processes(array $open, array $table, int $self): array {
+function pfb_process_tree(array $roots, array $table, int $self): array {
 	$spared = [];
 	for ($pid = $self; isset($table[$pid]) && !isset($spared[$pid]); $pid = $table[$pid][0]) {
 		$spared[$pid] = TRUE;
 	}
-	$queue = [];
-	foreach ($open as $line) {	// USER CMD PID FD ...
-		if (preg_match('/^\S+\s+.*?\s(\d+)\s/', $line, $m) === 1
-		    && preg_match('#^(\S*/)?php\S* (.* )?/usr/local/(www|pkg)/pfblockerng/pfblockerng\.(php|inc)( |$)#', $table[(int) $m[1]][1] ?? '') === 1) {
-			$queue[] = (int) $m[1];
-		}
-	}
 	$found = [];
-	while (($pid = array_shift($queue)) !== NULL) {
-		if (isset($spared[$pid]) || isset($found[$pid]) || preg_match('#^(\S*/)?unbound( |$)#', $table[$pid][1]) === 1) {
+	while (($pid = array_shift($roots)) !== NULL) {
+		if (!isset($table[$pid]) || isset($spared[$pid]) || isset($found[$pid]) || preg_match('#^(\S*/)?unbound( |$)#', $table[$pid][1]) === 1) {
 			continue;
 		}
 		$found[$pid] = $table[$pid];
-		array_push($queue, ...array_keys(array_filter($table, static fn(array $process): bool => $process[0] === $pid)));
+		array_push($roots, ...array_keys(array_filter($table, static fn(array $process): bool => $process[0] === $pid)));
 	}
 	return $found;
+}
+
+/**
+ * The processes of pfBlockerNG's running Update, its apply: each one that has a lock of it open and runs the package's own PHP program, and
+ * everything it started (pfb_process_tree()). A web server process that holds a lock is not one of them: it serves pfSense's pages.
+ *
+ * @param list<int> $holders pfb_update_lock_holders()
+ */
+function pfb_update_processes(array $holders, array $table, int $self): array {
+	return pfb_process_tree(array_values(array_filter($holders, static fn(int $pid): bool =>
+	    preg_match('#^(\S*/)?php\S* (.* )?/usr/local/(www|pkg)/pfblockerng/pfblockerng\.(php|inc)( |$)#', $table[$pid][1] ?? '') === 1)), $table, $self);
 }
 
 /** @return array<int, array{int, string}> parent and command line of every process, by pid */
@@ -18616,11 +18578,13 @@ function pfb_process_table(): array {
 	return $table;
 }
 
-/** @return list<string> fstat(1)'s lines: who has a lock of an Update open */
+/** @return list<int> who has a lock of an Update open (pfb_feed_pass_acquire(), pfb_schedule_dispatch_begin()) */
 function pfb_update_lock_holders(): array {
 	global $pfb;
-	exec(escapeshellarg($pfb['fstat'] ?? '/usr/bin/fstat') . ' ' . implode(' ', array_map('escapeshellarg', pfb_update_lock_files())) . ' 2>/dev/null', $lines);
-	return $lines;
+	$files = ["{$pfb['outpostdir']}/pfb_feed_pass.lock", ($pfb['schedule_state_dir'] ?? '/usr/local/etc') . '/pfb_schedule_dispatch.lock'];
+	exec(escapeshellarg($pfb['fstat'] ?? '/usr/bin/fstat') . ' ' . implode(' ', array_map('escapeshellarg', $files)) . ' 2>/dev/null', $lines);
+	// USER CMD PID FD ...
+	return array_values(array_filter(array_map(static fn(string $line): int => preg_match('/^\S+\s+.*?\s(\d+)\s/', $line, $m) === 1 ? (int) $m[1] : 0, $lines)));
 }
 
 /**
@@ -18649,11 +18613,9 @@ function pfb_removal_update_end(): bool {
 		for ($poll = 0; $running !== [] && $poll < PFB_REMOVAL_KILL_GRACE * 10; $poll++) {
 			usleep(100000);
 			$table = pfb_process_table();
-			// by its command line too: the pid of an ended process can be another's by now
+			// By its command line too: the pid of an ended process can be another's by now. With what it started since.
 			$running = array_filter($running, static fn(array $process, int $pid): bool => ($table[$pid][1] ?? NULL) === $process[1], ARRAY_FILTER_USE_BOTH);
-		}
-		if ($running === []) {
-			break;
+			$running = pfb_process_tree(array_keys($running), $table, (int) getmypid());
 		}
 	}
 	unlock($lock);
@@ -19727,26 +19689,17 @@ function pfblockerng_php_pre_deinstall_command(): bool {
 		return TRUE;
 	}
 
-	// pfSense 26.10 runs this step twice in one `pkg delete`: a removal that stopped stays stopped (issue #6747)
-	if (pfb_removal_stopped_before()) {
-		pfb_package_removal_recover();
-		update_status("pfBlockerNG removal stays stopped, for the reason given above.\n");
-		return FALSE;
-	}
-
 	if (!pfb_removal_update_end()) {
-		$pfb['removal_blocked'] = 'an Update is running, and config.xml stayed locked by another save, so the Update could not be ended safely';
-		return pfb_package_removal_stopped();
+		return pfb_package_removal_stopped('an Update is running, and config.xml stayed locked by another save, so the Update could not be ended safely');
 	}
 
-	// A removal with Keep Settings off removed this folder in the first of 26.10's two steps: the second needs it for the lock, and removes it again
-	@mkdir($pfb['outpostdir'], 0755, TRUE);
+	// pfSense 26.10 runs this step twice in one `pkg delete`. With Keep Settings off the first one removed this folder, which the lock needs
+	$pfb_folder_made = @mkdir($pfb['outpostdir'], 0755, TRUE);
 	// issues #3090/#3107: both locks of an Update are held across the whole removal: without one the disable pass below would be skipped
 	update_status('Waiting for the locks of a pfBlockerNG Update...');
 	if (!pfb_feed_pass_acquire($pfb_contended, PFB_REMOVAL_LOCK_WAIT) || !pfb_schedule_dispatch_begin(PFB_REMOVAL_LOCK_WAIT, $pfb_contended)) {
 		update_status(" not taken.\n");
-		$pfb['removal_blocked'] = pfb_removal_lock_reason($pfb_contended, pfb_update_lock_holders());
-		return pfb_package_removal_stopped();
+		return pfb_package_removal_stopped('another process holds a lock of the pfBlockerNG Update, or the lock file could not be opened (see the pfBlockerNG log)');
 	}
 	update_status(" done.\n");
 
@@ -19768,8 +19721,7 @@ function pfblockerng_php_pre_deinstall_command(): bool {
 	update_status("Removing pfBlockerNG...");
 	// The teardown below deletes what only the pass takes out of config.xml, so it never follows a skipped one
 	if (!pfb_outpost_disable_pass()) {
-		$pfb['removal_blocked'] = 'pfBlockerNG could not be turned off (see the line above, and the pfBlockerNG log)';
-		return pfb_package_removal_stopped();
+		return pfb_package_removal_stopped('pfBlockerNG could not be turned off (see the line above, and the pfBlockerNG log)');
 	}
 	// issue #3515: the disable pass can move the Resolver again, so the check runs once more: Unbound's python settings the
 	// pass could not remove stop the removal
@@ -19899,6 +19851,9 @@ function pfblockerng_php_pre_deinstall_command(): bool {
 	}
 	else {
 		update_status(" All customizations/data will be retained...");
+	}
+	if ($pfb_folder_made) {
+		pfb_remove_nofollow($pfb['outpostdir']);
 	}
 
 	unlink_if_exists('/usr/local/sbin/lighttpd_pfb');
