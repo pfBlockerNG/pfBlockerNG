@@ -4,8 +4,8 @@
 // The file is the magic, a big-endian uint32 version, a gob stream, and the xxh3-128 of all that before it. The stream is a
 // snapshotHeader, then each large table in chunks of at most snapshotChunk records, in the header's order: the block payloads
 // (one flat table, each payload's fallback and apex an index of an earlier one), dataDB, zoneDB, whiteDB, the TOP1M set and
-// SafeSearch. The loader fills its tables chunk by chunk, each name as its hash (nameHashes), so no copy of the whole file or table sits beside them. Keys are
-// written sorted, so one input gives the same bytes. A file whose magic, version, stream or digest does not read is refused
+// SafeSearch. The loader reads the file twice, chunk by chunk, to count and then to fill its tables (nameTables), so no copy of the whole file
+// or table sits beside them. Keys are written sorted, so one input gives the same bytes and the loader sees a name listed twice. A file whose magic, version, stream or digest does not read is refused
 // whole, so the caller keeps the generation it serves. A regex is stored as its text and compiled again on load.
 //
 // After Baseline's tables come those of each Group Policy's layer in the same form, a snapshotHeader of its own first (snapshot_layers.go).
@@ -23,7 +23,6 @@ import (
 	"encoding/gob"
 	"errors"
 	"fmt"
-	"hash/maphash"
 	"io"
 	"iter"
 	"maps"
@@ -613,13 +612,10 @@ func encodeTables(enc *gob.Encoder, s *snapshot) error {
 	return keyed(sparedKeys, s.top1mSpared)
 }
 
-// loadSnapshotFile reads the snapshot path holds, its regex compiled and the listed names as their hashes (nameHashes). A file that does
+// loadSnapshotFile reads the snapshot path holds, its regex compiled and the listed names in their tables (nameTables). A file that does
 // not verify is an error.
 func loadSnapshotFile(path string) (*snapshot, error) {
 	s, err := decodeSnapshot(path)
-	for n := 1; n < hashAttempts && errors.Is(err, errSameHash); n++ {
-		s, err = decodeSnapshot(path)
-	}
 	if err != nil {
 		return nil, fmt.Errorf("DNSBL snapshot %s: %w", path, err)
 	}
@@ -636,11 +632,30 @@ func decodeSnapshot(path string) (*snapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	head := make([]byte, len(snapshotMagic)+4)
-	if info.Size() < int64(len(head))+16 {
+	sum := make([]byte, 16)
+	if info.Size() < int64(len(snapshotMagic)+4+len(sum)) {
 		return nil, errors.New("truncated")
 	}
-	if _, err := io.ReadFull(f, head); err != nil {
+	if _, err := f.ReadAt(sum, info.Size()-int64(len(sum))); err != nil {
+		return nil, err
+	}
+	content := io.NewSectionReader(f, 0, info.Size()-int64(len(sum)))
+	tables := map[string]*nameTables{}
+	if _, err := readSnapshot(content, sum, tables); err != nil {
+		return nil, err
+	}
+	return readSnapshot(content, sum, tables)
+}
+
+// readSnapshot reads content, whose digest must be sum: first, into no tables, to count the names of each, and then to fill those tables,
+// which are by the ID of their Group Policy and "" for Baseline. The same sum twice is the same content twice.
+func readSnapshot(content *io.SectionReader, sum []byte, tables map[string]*nameTables) (*snapshot, error) {
+	filling := len(tables) > 0
+	if _, err := content.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	head := make([]byte, len(snapshotMagic)+4)
+	if _, err := io.ReadFull(content, head); err != nil {
 		return nil, err
 	}
 	if string(head[:len(snapshotMagic)]) != snapshotMagic {
@@ -651,11 +666,9 @@ func decodeSnapshot(path string) (*snapshot, error) {
 	}
 	h := xxh3.New128()
 	h.Write(head)
-	streamLen := info.Size() - int64(len(head)) - 16
-	r := bufio.NewReaderSize(io.TeeReader(io.LimitReader(f, streamLen), h), 1<<20)
+	r := bufio.NewReaderSize(io.TeeReader(content, h), 1<<20)
 	dec := gob.NewDecoder(r)
-	seed := newHashSeed()
-	s, hdr, err := decodeTables(dec, streamLen, seed)
+	s, hdr, err := decodeTables(dec, content.Size(), tables, "")
 	if err != nil {
 		return nil, err
 	}
@@ -664,9 +677,12 @@ func decodeSnapshot(path string) (*snapshot, error) {
 		if s.layers == nil {
 			s.layers = map[string]*snapshot{}
 		}
+		if _, twice := s.layers[l.ID]; twice || l.ID == "" {
+			return nil, errors.New("a Group Policy is there twice or has no ID")
+		}
 		s.layers[l.ID] = nil
 		if !l.Bypass {
-			layer, lhdr, err := decodeTables(dec, streamLen, seed)
+			layer, lhdr, err := decodeTables(dec, content.Size(), tables, l.ID)
 			if err != nil {
 				return nil, fmt.Errorf("the Group Policy %s: %w", l.ID, err)
 			}
@@ -679,12 +695,11 @@ func decodeSnapshot(path string) (*snapshot, error) {
 	} else if err != io.EOF {
 		return nil, err
 	}
-	sum := make([]byte, 16)
-	if _, err := io.ReadFull(f, sum); err != nil {
-		return nil, err
-	}
 	if want := h.Sum128().Bytes(); !bytes.Equal(sum, want[:]) {
 		return nil, errors.New("digest mismatch")
+	}
+	if !filling {
+		return s, nil
 	}
 	for part, hdr := range headers {
 		if err := part.takeHeader(hdr); err != nil {
@@ -694,23 +709,30 @@ func decodeSnapshot(path string) (*snapshot, error) {
 	return s, nil
 }
 
-// decodeTables reads what encodeTables wrote: the tables of one snapshot, and its header, whose own rows takeHeader adds once the
-// digest is verified.
-func decodeTables(dec *gob.Decoder, streamLen int64, seed maphash.Seed) (*snapshot, snapshotHeader, error) {
+// decodeTables reads what encodeTables wrote: the tables of one snapshot, which are tables[id], and its header, whose own rows
+// takeHeader adds once the digest is verified.
+func decodeTables(dec *gob.Decoder, streamLen int64, tables map[string]*nameTables, id string) (*snapshot, snapshotHeader, error) {
 	var hdr snapshotHeader
 	if err := dec.Decode(&hdr); err != nil {
 		return nil, hdr, err
 	}
 	// Each record takes at least a byte: a count past the stream's length is a damaged header. A count only sizes a capacity hint
-	// up to one chunk, so a damaged header costs no allocation before the digest refuses it.
+	// up to one chunk, and a table's groups at a byte for each name, so a damaged header costs little before the digest refuses it.
 	for _, n := range []int{hdr.Blocks, hdr.Data, hdr.Zone, hdr.White, hdr.Top1m, hdr.SafeSearch, hdr.Spared} {
 		if n < 0 || int64(n) > streamLen {
 			return nil, hdr, errors.New("a table's record count exceeds the file")
 		}
 	}
 	s := newSnapshot()
-	hashes := newNameHashes(seed)
-	s.hashes = hashes
+	listed := tables[id]
+	if listed != nil {
+		listed.place()
+	} else {
+		listed = &nameTables{data: newNameTable(hdr.Data), zone: newNameTable(hdr.Zone), spared: newNameTable(hdr.Spared),
+			white: newNameTable(hdr.White), top1m: newNameTable(hdr.Top1m)}
+		tables[id] = listed
+	}
+	s.listed = listed
 	s.importantRules, s.builtinLogFlag = hdr.ImportantRules, hdr.BuiltinLogFlag
 	s.clients = hdr.Clients
 	s.tldAllowBuilt, s.idnCnameBuilt = hdr.TLDAllow, hdr.IDNCname
@@ -739,7 +761,7 @@ func decodeTables(dec *gob.Decoder, streamLen int64, seed maphash.Seed) (*snapsh
 				groupOrigin: b.GroupOrigin, hasGroupOwner: b.HasGroupOwner, hasGroupOrigin: b.HasGroupOrigin, hasTop1m: b.HasTop1m,
 				subdomainsOnly: b.SubdomainsOnly, top1mFallback: fallback, apex: apex, regex: b.Regex}
 			if b.Top1m {
-				e.top1mHashes = hashes
+				e.listed = listed
 			}
 			blocks = append(blocks, e)
 		}
@@ -748,24 +770,24 @@ func decodeTables(dec *gob.Decoder, streamLen int64, seed maphash.Seed) (*snapsh
 	if err != nil {
 		return nil, hdr, err
 	}
-	hashes.blocks = blocks
-	keyed := func(n int, table map[uint64]uint32) error {
+	listed.blocks = blocks
+	keyed := func(n int, table *nameTable) error {
 		return records(dec, n, func(fk []fileKeyed) error {
 			for _, k := range fk {
 				if k.Block < 0 || k.Block >= len(blocks) {
 					return errors.New("a key names no payload")
 				}
-				if err := hashes.add(table, k.Key, k.Block); err != nil {
+				if err := table.add(k.Key, k.Block); err != nil {
 					return err
 				}
 			}
 			return nil
 		})
 	}
-	if err := keyed(hdr.Data, hashes.data); err != nil {
+	if err := keyed(hdr.Data, &listed.data); err != nil {
 		return nil, hdr, err
 	}
-	if err := keyed(hdr.Zone, hashes.zone); err != nil {
+	if err := keyed(hdr.Zone, &listed.zone); err != nil {
 		return nil, hdr, err
 	}
 	allows := map[whiteEntry]int{} // equal entries once, as the payloads are
@@ -775,10 +797,10 @@ func decodeTables(dec *gob.Decoder, streamLen int64, seed maphash.Seed) (*snapsh
 				index: e.Index, hasIndex: e.HasIndex, wildcardBand: e.WildcardBand}
 			index, held := allows[entry]
 			if !held {
-				index = len(hashes.allows)
-				allows[entry], hashes.allows = index, append(hashes.allows, entry)
+				index = len(listed.allows)
+				allows[entry], listed.allows = index, append(listed.allows, entry)
 			}
-			if err := hashes.add(hashes.white, e.Key, index); err != nil {
+			if err := listed.white.add(e.Key, index); err != nil {
 				return err
 			}
 		}
@@ -788,7 +810,9 @@ func decodeTables(dec *gob.Decoder, streamLen int64, seed maphash.Seed) (*snapsh
 	}
 	if err := records(dec, hdr.Top1m, func(names []string) error {
 		for _, name := range names {
-			hashes.top1m[maphash.String(seed, name)] = struct{}{}
+			if err := listed.top1m.add(name, 0); err != nil {
+				return err
+			}
 		}
 		return nil
 	}); err != nil {
@@ -809,7 +833,7 @@ func decodeTables(dec *gob.Decoder, streamLen int64, seed maphash.Seed) (*snapsh
 	}); err != nil {
 		return nil, hdr, err
 	}
-	if err := keyed(hdr.Spared, hashes.spared); err != nil {
+	if err := keyed(hdr.Spared, &listed.spared); err != nil {
 		return nil, hdr, err
 	}
 	return s, hdr, nil

@@ -66,7 +66,7 @@ func TestALongApexChainRoundTrips(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := 0
-	for e := loaded.hashes.zoneEntry("deep.example"); e != nil; e = e.apex {
+	for e := loaded.listed.zoneEntry("deep.example"); e != nil; e = e.apex {
 		if e.index != depth-1-n {
 			t.Fatalf("link %d has index %d", n, e.index)
 		}

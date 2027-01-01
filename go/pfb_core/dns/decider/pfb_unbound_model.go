@@ -67,7 +67,7 @@ type blockEntry struct {
 	// top1m is the one immutable name set every zone of a TOP1M-filtered Group shares.
 	top1m         map[string]struct{}
 	hasTop1m      bool
-	top1mHashes   *nameHashes // in a loaded snapshot, where the set is instead of in top1m
+	listed        *nameTables // in a loaded snapshot, whose TOP1M set is there instead of in top1m
 	top1mFallback *blockEntry // nil = Python None
 	// subdomainsOnly marks a '.host^' zone (issue #4284), whose apex is the next entry in rank: zoneEntryFor
 	// resolves it for the key itself. nil (Python's "apex": False) when there is none.
@@ -253,9 +253,9 @@ type snapshot struct {
 	ownWhiteDB  map[string]whiteEntry
 	top1m       map[string]struct{}    // the build's TOP1M set: in a policy's layer, names it permits
 	top1mSpared map[string]*blockEntry // the exact entries the TOP1M set took out of dataDB
-	// hashes has the block, allow and TOP1M names of a snapshot file, whose tables by name then hold only the temporary unlocks; nil in a
+	// listed has the block, allow and TOP1M names of a snapshot file, whose tables by name then hold only the temporary unlocks; nil in a
 	// snapshot that was built, not loaded.
-	hashes *nameHashes
+	listed *nameTables
 	// tldAllowBuilt and idnCnameBuilt are the settings the snapshot file was built with, which compose serves; nil: the file does not say.
 	tldAllowBuilt *fileTLDAllow
 	idnCnameBuilt *fileIDNCname
@@ -338,7 +338,7 @@ type matcherContainers struct {
 	pslFeedIcannPolicy   string
 	top1m                map[string]struct{}
 	ownWhiteDB           map[string]whiteEntry
-	hashes               *nameHashes
+	listed               *nameTables
 }
 
 func (s *snapshot) containers() matcherContainers {
@@ -360,7 +360,7 @@ func (s *snapshot) containers() matcherContainers {
 		pslFeedIcannPolicy:   s.pslFeedIcannPolicy,
 		top1m:                s.top1m,
 		ownWhiteDB:           s.ownWhiteDB,
-		hashes:               s.hashes,
+		listed:               s.listed,
 	}
 }
 
@@ -623,7 +623,7 @@ func iterDomainSuffixes(name string) iter.Seq[string] {
 // issue #4284: a '.host^' entry blocks key itself only through its apex payload, the next in rank. That one
 // can be a '.host^' or filtered too, so it is resolved like the entry.
 func zoneEntryFor(qName, key string, entry *blockEntry, top1mOff bool) *blockEntry {
-	if !top1mOff && entry.hasTop1m && (top1mListed(qName, entry.top1m) || entry.top1mHashes.top1mLists(qName)) {
+	if !top1mOff && entry.hasTop1m && (top1mListed(qName, entry.top1m) || entry.listed.top1mLists(qName)) {
 		if entry.top1mFallback == nil {
 			return nil
 		}
@@ -639,9 +639,9 @@ func zoneEntryFor(qName, key string, entry *blockEntry, top1mOff bool) *blockEnt
 }
 
 // zoneMatch returns the matching zone key and its payload; a nil payload is Python's (None, None).
-func zoneMatch(qName string, zoneDB map[string]*blockEntry, hashes *nameHashes, top1mOff bool) (string, *blockEntry) {
+func zoneMatch(qName string, zoneDB map[string]*blockEntry, listed *nameTables, top1mOff bool) (string, *blockEntry) {
 	for q := range iterDomainSuffixes(qName) {
-		if entry := cmp.Or(zoneDB[q], hashes.zoneEntry(q)); entry != nil {
+		if entry := cmp.Or(zoneDB[q], listed.zoneEntry(q)); entry != nil {
 			if entry = zoneEntryFor(qName, q, entry, top1mOff); entry != nil {
 				return q, entry
 			}
@@ -746,14 +746,14 @@ func resolveFeedGroup(index int, feedGroupIndexDB map[int]feedGroup) (string, st
 	return "Unknown", "Unknown"
 }
 
-// whiteRule is the highest allow band of whiteDB and hashes together that matches name (exact, www.-strip, then the wildcard
+// whiteRule is the highest allow band of whiteDB and listed together that matches name (exact, www.-strip, then the wildcard
 // suffix walk up to the TLD); 0 if none matches. All matching entries compete, so an exact feed allow cannot hide
 // a higher-band user wildcard (#3648). The string is the entry that has the band, with a leading dot when it has that band for the names below
 // it too; the closest one when several do.
-func whiteRule(name string, whiteDB map[string]whiteEntry, hashes *nameHashes) (int, string) {
+func whiteRule(name string, whiteDB map[string]whiteEntry, listed *nameTables) (int, string) {
 	best, rule := 0, ""
 	take := func(key string, exact bool) {
-		entry, ok := hashes.allow(key)
+		entry, ok := listed.allow(key)
 		if added, found := whiteDB[key]; found && ok {
 			entry = whiteWidenEntry(entry, added)
 		} else if found {

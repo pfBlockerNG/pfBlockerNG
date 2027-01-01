@@ -1,55 +1,19 @@
-// A snapshot that Core loads holds the hashes of the listed names, not the names (issue #6776).
+// What Core decides with the listed names of a snapshot that it loaded (issues #6776 and #6819).
 package decider
 
 import (
 	"fmt"
 	"maps"
 	"path/filepath"
-	"reflect"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/coretest"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 )
 
-// stringsIn adds every string that v reaches to found.
-func stringsIn(v reflect.Value, found map[string]bool, seen map[any]bool) {
-	switch v.Kind() {
-	case reflect.String:
-		found[v.String()] = true
-	case reflect.Pointer, reflect.Map:
-		if key := [2]any{v.Pointer(), v.Type()}; v.IsNil() || seen[key] {
-			return
-		} else {
-			seen[key] = true
-		}
-		if v.Kind() == reflect.Pointer {
-			stringsIn(v.Elem(), found, seen)
-			return
-		}
-		for it := v.MapRange(); it.Next(); {
-			stringsIn(it.Key(), found, seen)
-			stringsIn(it.Value(), found, seen)
-		}
-	case reflect.Interface:
-		if !v.IsNil() {
-			stringsIn(v.Elem(), found, seen)
-		}
-	case reflect.Slice, reflect.Array:
-		for i := range v.Len() {
-			stringsIn(v.Index(i), found, seen)
-		}
-	case reflect.Struct:
-		for i := range v.NumField() {
-			stringsIn(v.Field(i), found, seen)
-		}
-	}
-}
-
-// hashedSet lists a name in each of the tables that hold hashes, and a SafeSearch host, which stays by name.
-func hashedSet() dnsbl.Set {
+// listedSet lists a name in each of the tables that the lists fill.
+func listedSet() dnsbl.Set {
 	set := smallSet()
 	set.Top1m = []string{"popular.example", "spared.example", "www.host.example"}
 	set.Feeds = []dnsbl.Feed{
@@ -73,43 +37,21 @@ func loadedFrom(t *testing.T, set dnsbl.Set, policies ...Policies) *snapshot {
 	return s
 }
 
-func TestALoadedSnapshotHoldsNoListedName(t *testing.T) {
+func TestALoadedSnapshotCountsItsListedNames(t *testing.T) {
 	layer := layerOf("p.one", nil, nil)
-	layer.Set = hashedSet()
-	for i, name := range layer.Set.Top1m {
-		layer.Set.Top1m[i] = "layer-" + name
-	}
-	for _, f := range layer.Set.Feeds {
-		for i, row := range f.Rows {
-			at := strings.LastIndex(row, "|") + 1
-			f.Rows[i] = row[:at] + "layer-" + row[at:]
-		}
-	}
-	s := loadedFrom(t, hashedSet(), Policies{Layers: []Layer{layer}})
+	layer.Set = listedSet()
+	s := loadedFrom(t, listedSet(), Policies{Layers: []Layer{layer}})
 	for _, part := range []*snapshot{s, s.layers["p.one"]} {
-		if data, zone, spared, white, _ := part.hashes.counts(); data == 0 || zone == 0 || spared == 0 || white == 0 {
-			t.Fatalf("%d exact, %d wildcard, %d spared, %d allowed names, want some of each", data, zone, spared, white)
-		}
-	}
-	found := map[string]bool{}
-	stringsIn(reflect.ValueOf(s), found, map[any]bool{})
-	if !found["www.google.com"] || !found["DNSBL_G"] {
-		t.Fatal("the SafeSearch host or a group is not found, so this test does not see what the snapshot holds")
-	}
-	for _, name := range []string{"exact.example", "wild.example", "allowed.wild.example", "popular.example", "spared.example", "www.host.example",
-		"host.example"} {
-		for _, name := range []string{name, "layer-" + name} {
-			if found[name] {
-				t.Errorf("the loaded snapshot holds the name %s", name)
-			}
+		if data, zone, spared, white, top1m := part.listed.counts(); data != 2 || zone != 3 || spared != 1 || white != 1 || top1m != 3 {
+			t.Errorf("%d exact, %d wildcard, %d spared, %d allowed and %d TOP1M names", data, zone, spared, white, top1m)
 		}
 	}
 }
 
-// What the hashes decide, and the name a rule is reported by, is what the names decided.
-func TestALoadedSnapshotDecidesByItsHashes(t *testing.T) {
+// The names decide, and a rule is reported by the listed name.
+func TestALoadedSnapshotDecidesByItsListedNames(t *testing.T) {
 	m := &pfbUnbound{}
-	s := loadedFrom(t, hashedSet())
+	s := loadedFrom(t, listedSet())
 	s.settings = &pfbSettings{}
 	for _, c := range []struct {
 		name, by string // by "": not blocked
@@ -133,9 +75,9 @@ func TestALoadedSnapshotDecidesByItsHashes(t *testing.T) {
 	}
 }
 
-// A temporary unlock is a name that Core adds while it runs, over the hashed allows: both count, and it ends without a trace.
-func TestAnUnlockWorksOverHashedNames(t *testing.T) {
-	set := hashedSet()
+// A temporary unlock is a name that Core adds while it runs, over the listed allows: both count, and it ends without a trace.
+func TestAnUnlockWorksOverListedNames(t *testing.T) {
+	set := listedSet()
 	set.Feeds = append(set.Feeds, dnsbl.Feed{Name: "Both", Group: "DNSBL_Both", LogFlag: "1", Rows: []string{"@@||both.example^", "||both.example^$important"}})
 	base := loadedFrom(t, set)
 	m := &pfbUnbound{}
@@ -175,10 +117,10 @@ func TestAnUnlockWorksOverHashedNames(t *testing.T) {
 	}
 }
 
-// The Groups whose rows a loaded snapshot counts are known without the names: of exact and wildcard rows, and of the rule that blocks
+// The Groups whose rows a loaded snapshot counts are known from its tables: of exact and wildcard rows, and of the rule that blocks
 // below a wildcard TOP1M lists.
 func TestALoadedSnapshotNamesTheGroupsItCountsInto(t *testing.T) {
-	set := hashedSet()
+	set := listedSet()
 	set.Feeds = []dnsbl.Feed{
 		{Name: "Exact", Group: "DNSBL_Exact", LogFlag: "1", Rows: []string{"exact.example"}},
 		{Name: "Wild", Group: "DNSBL_Wild", LogFlag: "1", Rows: []string{"||wild.example^"}},

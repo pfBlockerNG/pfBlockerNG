@@ -425,7 +425,7 @@ func (s *snapshot) useSettings(set *pfbSettings) {
 
 // entries is the number of names that s blocks, exact, wildcard and with an asterisk.
 func (s *snapshot) entries() int {
-	data, zone, _, _, _ := s.hashes.counts()
+	data, zone, _, _, _ := s.listed.counts()
 	n := len(s.dataDB) + len(s.zoneDB) + data + zone
 	for _, db := range []*regexDB{s.regexDB, s.userRegexDB} {
 		for _, e := range db.items() {
@@ -439,7 +439,7 @@ func (s *snapshot) entries() int {
 
 // hasRules is whether the snapshot can decide a name. An exact entry that TOP1M spared counts: it blocks where a policy turned TOP1M off.
 func (s *snapshot) hasRules() bool {
-	_, _, spared, _, _ := s.hashes.counts()
+	_, _, spared, _, _ := s.listed.counts()
 	return s.entries()+len(s.top1mSpared)+spared+s.regexDB.len()+s.allowRegexDB.len()+s.userRegexDB.len()+s.userAllowRegexDB.len() > 0
 }
 
