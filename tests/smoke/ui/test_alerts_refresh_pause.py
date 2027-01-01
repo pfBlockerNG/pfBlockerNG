@@ -61,13 +61,19 @@ def _assert_stopped(page: Page, cause: str) -> None:
 
 def _assert_reloads(page: Page) -> None:
     page.wait_for_function("() => window.pfbAlive !== true", timeout=30_000)
+    _expect()(page.locator(ICON).first).to_have_class(PAUSE)  # the Alerts page again, and its refresh runs
 
 
 def test_an_untouched_page_still_refreshes(alerts_page: Page, webui: WebUI) -> None:
-    """Given nothing was opened or changed, the page loads itself again, which also proves that the tests can see it."""
-    _load(alerts_page, webui)
-    alerts_page.evaluate(ARM, REFRESH)
-    _assert_reloads(alerts_page)
+    """Given nothing was opened or changed, the page loads itself again and stays where the reader scrolled to."""
+    page = alerts_page
+    page.set_viewport_size({"width": 1280, "height": 400})
+    _load(page, webui)
+    page.evaluate(ARM, REFRESH)
+    page.evaluate("window.scrollTo(0, 150)")
+    assert page.evaluate("window.scrollY") == 150, "the page is too short to scroll"
+    _assert_reloads(page)
+    page.wait_for_function("() => window.scrollY === 150", timeout=10_000)
 
 
 def test_the_alert_settings_stop_the_refresh(alerts_page: Page, webui: WebUI) -> None:
