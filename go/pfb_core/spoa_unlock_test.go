@@ -78,6 +78,13 @@ func TestAnUnlockLiftsNothingWhereTheSetsCannotBeRead(t *testing.T) {
 	if text, err := os.ReadFile(filepath.Join(dir, "index.json")); err != nil || string(text) != "{" {
 		t.Errorf("the store's index = %q, %v, want it left alone", text, err)
 	}
+	if err := os.Remove(filepath.Join(dir, "index.json")); err != nil {
+		t.Fatal(err)
+	}
+	eng.Reload()
+	if got := spoaBlock(t, eng, "198.51.100.8", ""); got != "pfB_Bad_v4" {
+		t.Errorf("without an index, 198.51.100.8 is blocked by %q, want pfB_Bad_v4", got)
+	}
 }
 
 // GIVEN a Core that holds an unlock WHEN it starts again THEN HAProxy is told of the unlock from the start (#6786).
