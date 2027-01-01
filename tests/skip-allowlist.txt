@@ -168,3 +168,7 @@ smoke:tests.smoke.test_ha_policy_authority::test_unreachable_peer_is_reported_tr
 # smoke -- the HA Auto VIP module rides the same CE-only pair (issue #3540).
 smoke:tests.smoke.test_ha_auto_vip::test_secondary_creates_its_vip_at_the_address_the_primary_chose  # HA pair is CE-only; Plus legs are out of scope (#3540)
 smoke:tests.smoke.test_ha_auto_vip::test_secondary_with_the_address_in_use_creates_no_vip_and_reports_it  # HA pair is CE-only; Plus legs are out of scope (#3540)
+
+# smoke: pfB-DNS across a package removal on pfSense 26.10 (issue #6778).
+smoke:tests.smoke.test_smoke_dns_proxy::test_a_package_upgrade_keeps_pfb_dns_on_and_serving  # pfSense 26.10 runs a package's removal step twice; not fixed for the experimental pfB-DNS on 4.0 (#6778)
+smoke:tests.smoke.test_smoke_dns_proxy::test_an_aborted_removal_keeps_pfb_dns_serving_and_a_retry_removes_the_package  # pfSense 26.10 runs a package's removal step twice; not fixed for the experimental pfB-DNS on 4.0 (#6778)

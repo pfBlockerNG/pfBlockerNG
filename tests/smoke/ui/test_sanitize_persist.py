@@ -568,7 +568,7 @@ def test_category_edit_rowhelper_url_sanitized(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
 ) -> None:
-    """DNSBL alias rowhelper ``url-0`` sanitizes BOM/NBSP at ingestion (#1737).
+    """IPv4 alias rowhelper ``url-0`` sanitizes BOM/NBSP at ingestion (#1737).
 
     Companion to ``test_category_edit_rowhelper_header_sanitized`` above -- the
     #1737 contract update sanitizes BOTH ``header-N`` and ``url-N`` at
@@ -576,7 +576,7 @@ def test_category_edit_rowhelper_url_sanitized(
     empty ``url-0`` skips every state-gated url check entirely -- it never
     proves the ingestion sanitizer runs ahead of THOSE. This test keeps
     ``state-0='Enabled'``/``format-0='geoip'`` instead (the deterministic,
-    no-network-fetch shape ``test_dnsbl_url_geoip_value_persists_byte_identical``
+    no-network-fetch shape ``test_ipv4_url_geoip_value_persists_byte_identical``
     in ``test_category_edit.py`` already uses -- 'auto'/'regex'/'rsync' would
     need a real resolvable feed host) so the row actually persists through
     BOTH the non-empty-gated control-char guard AND the state-gated geoip
@@ -592,8 +592,8 @@ def test_category_edit_rowhelper_url_sanitized(
     (geoip's prefix check sees a clean ``'US'``) and persists as ``'US CA'``.
     """
     vm = smoke_vm
-    rowid = tce._free_rowid(vm, tce.CFG_DNSBL)
-    base = f"{tce.CFG_DNSBL}/{rowid}"
+    rowid = tce._free_rowid(vm, tce.CFG_IPV4)
+    base = f"{tce.CFG_IPV4}/{rowid}"
     aliasname = "smokeurlsan"
     orig_key, orig_account = tce._capture_maxmind_creds(vm)
     try:
@@ -605,7 +605,7 @@ def test_category_edit_rowhelper_url_sanitized(
         expected = "US CA"
         tce._post_form(
             webui,
-            tce._dnsbl_payload(
+            tce._ipv4_payload(
                 rowid,
                 aliasname,
                 **{"state-0": "Enabled", "header-0": "hdr", "format-0": "geoip", "url-0": raw},
@@ -620,7 +620,7 @@ def test_category_edit_rowhelper_url_sanitized(
             f"{helpers.config_get(vm, f'{base}/row/0/url')!r}"
         )
     finally:
-        tce._del_rowid(vm, tce.CFG_DNSBL, rowid)
+        tce._del_rowid(vm, tce.CFG_IPV4, rowid)
         tce._restore_maxmind_creds(vm, orig_key, orig_account)
 
 
