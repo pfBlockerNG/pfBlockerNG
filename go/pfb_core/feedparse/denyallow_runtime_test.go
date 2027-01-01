@@ -17,6 +17,36 @@ func TestDenyAllowConditionalRules(t *testing.T) {
 		top1m                  bool
 	}{
 		{
+			name:    "last exclusion option wins",
+			rules:   []string{"||example.org^$denyallow=a.example.org,denyallow=b.example.org"},
+			blocked: "example.org a.example.org",
+			passed:  "b.example.org",
+		},
+		{
+			name:    "bare anchor is a reference substring",
+			rules:   []string{"example.org$denyallow=skip.example.org"},
+			blocked: "example.org notexample.org example.org.other.net",
+			passed:  "skip.example.org",
+		},
+		{
+			name:    "bare end anchor is a reference suffix",
+			rules:   []string{"ample.org^|$denyallow=skip.ample.org"},
+			blocked: "example.org ample.org",
+			passed:  "skip.ample.org ample.org.other.net",
+		},
+		{
+			name:    "modifier-only block and exception",
+			rules:   []string{"$denyallow=skip.example.org", "@@$denyallow=keep.example.org"},
+			blocked: "keep.example.org",
+			passed:  "other.org skip.example.org",
+		},
+		{
+			name:    "short conditional allows",
+			rules:   []string{"||example.org^", "||example.net^", "@@|example.org^$denyallow=unrelated.org", "@@example.net^|$denyallow=skip.example.net"},
+			blocked: "child.example.org skip.example.net",
+			passed:  "example.org example.net other.example.net",
+		},
+		{
 			name:    "exclusion leaves a separate block",
 			rules:   []string{"||example.org^$denyallow=skip.example.org", "||force.skip.example.org^"},
 			blocked: "example.org x.example.org force.skip.example.org notskip.example.org",

@@ -635,8 +635,7 @@ func iterDomainSuffixes(name string) iter.Seq[string] {
 
 // zoneEntryFor is the zone payload at key that blocks qName (issue #3648): a key won by a TOP1M-filtered
 // Group yields, for a name TOP1M lists, to the key's best unfiltered entry, or blocks nothing (nil) when there is none.
-// issue #4284: a '.host^' entry blocks key itself only through its apex payload, the next in rank. That one
-// can be a '.host^' or filtered too, so it is resolved like the entry.
+// An entry can also yield to the next ranked rule at its apex or when its $denyallow excludes the query.
 func zoneEntryFor(qName, key string, entry *blockEntry, top1mOff bool) *blockEntry {
 	for entry != nil {
 		if !top1mOff && entry.hasTop1m && (top1mListed(qName, entry.top1m) || entry.top1mHashes.top1mLists(qName)) {

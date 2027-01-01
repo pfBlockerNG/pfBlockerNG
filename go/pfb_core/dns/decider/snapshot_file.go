@@ -35,6 +35,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/abprule"
 	"github.com/zeebo/xxh3"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/regexrules"
@@ -284,6 +285,21 @@ func cappedRetainedBytes(set dnsbl.Set, regexCap bool, budget uint64) (retained 
 	retained = uint64(entries) * RELOAD_BYTES_PER_ENTRY
 	if retained > budget {
 		return retained, entries
+	}
+	for _, rows := range bodies {
+		for _, row := range rows {
+			if !strings.Contains(row, "denyallow") {
+				continue
+			}
+			options := abprule.Options(row)
+			if abprule.HasDenyAllow(options) {
+				// Charge the option text and one string slot per possible exclusion.
+				retained += uint64(len(options) + 16*(1+strings.Count(options, "|")))
+				if retained > budget {
+					return retained, entries
+				}
+			}
+		}
 	}
 	for _, r := range feedRegexRules(set) {
 		patterns = append(patterns, r.keyOrPattern)

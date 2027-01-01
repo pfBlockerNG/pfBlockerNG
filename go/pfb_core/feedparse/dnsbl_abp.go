@@ -7,6 +7,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/abprule"
 )
 
 // pfb_dnsbl_abp_extract_ip(): the IP an ABP '||' anchor or a hosts line names, "" when it names none; ok is false
@@ -64,20 +66,22 @@ const abpCosmeticPrefix = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0
 // abpSubdomainMaskRE is AdGuard's subdomain-only mask '.host^', optionally with '$options' (issue #4284).
 var abpSubdomainMaskRE = regexp.MustCompile(`(?s)^\.[A-Za-z0-9_.-]+\^(?:\$.*)?$`)
 
-var shortDenyAllowAnchorRE = regexp.MustCompile(`^\|?[^|^$*/:]+(?:\^\|?|\|)\$`)
-
-func isShortDenyAllowRule(line string) bool {
-	return strings.Contains(line, "denyallow=") && shortDenyAllowAnchorRE.MatchString(line)
-}
-
 // The former PHP pfb_dnsbl_is_abp_rule_line(): the line is an ABP-shaped rule ('||'/'@@' anchor, '.host^' mask, element hiding,
 // '/regex/').
 func isABPRuleLine(line string) bool {
 	if strings.HasPrefix(line, ",") {
 		return false
 	}
+	conditional := line
+	if strings.Contains(line, "denyallow") {
+		conditional = abpCommentRE.ReplaceAllString(line, "")
+		if strings.HasPrefix(line, "/") || strings.HasPrefix(line, "@@/") {
+			conditional = RuleWithoutComment(line)
+		}
+	}
+	_, matchAll := abprule.MatchAllDenyAllow(conditional)
 	if strings.HasPrefix(line, "||") || strings.HasPrefix(line, "@@") ||
-		strings.HasPrefix(line, "*$") && strings.Contains(line, "denyallow=") || isShortDenyAllowRule(line) || abpSubdomainMaskRE.MatchString(line) {
+		matchAll || abprule.ShortDenyAllow(conditional) || abpSubdomainMaskRE.MatchString(line) {
 		return true
 	}
 	if strings.Contains(line, "#") {
@@ -116,6 +120,15 @@ func abpHostToASCII(line string, out *DNSBLLine) string {
 		return line
 	}
 	m := abpHostRE.FindStringSubmatch(line)
+	if m == nil && abprule.ShortDenyAllow(line) {
+		host, options, _ := strings.Cut(line, "$")
+		prefix := ""
+		if bare, allow := strings.CutPrefix(host, "@@"); allow {
+			prefix, host = "@@", bare
+		}
+		name := strings.TrimRight(host, "^|")
+		m = []string{line, prefix, name, host[len(name):] + "$" + options}
+	}
 	if m == nil || ctypePrint(m[2]) {
 		return line
 	}

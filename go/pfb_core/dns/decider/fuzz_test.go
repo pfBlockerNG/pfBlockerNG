@@ -12,7 +12,7 @@ import (
 
 // A regex or match-all rule preserves its action and options. Classifying the canonical options is idempotent.
 func FuzzABPRegexRule(f *testing.F) {
-	for _, line := range []string{"/ads[0-9]/", "@@/ads/$important", `/a\/b/$badfilter,important`, "/ads/$third-party", "/a/$b/$important", "||example.com^", "/ads/$denyallow=skip.example.org", "*$denyallow=example.*", "@@*$important,denyallow=net"} {
+	for _, line := range []string{"/ads[0-9]/", "@@/ads/$important", `/a\/b/$badfilter,important`, "/ads/$third-party", "/a/$b/$important", "||example.com^", "/ads/$denyallow=skip.example.org", "*$denyallow=example.*", "@@*$important,denyallow=net", "$denyallow=net", "example.org^|$denyallow=skip.example.org"} {
 		f.Add(line)
 	}
 	f.Fuzz(func(t *testing.T, line string) {
@@ -22,11 +22,12 @@ func FuzzABPRegexRule(f *testing.F) {
 		}
 		prefix := map[string]string{DNSBL_KIND_ALLOW: "@@", DNSBL_KIND_BLOCK: ""}[kind]
 		rule := prefix + "/" + inner + "/"
-		matchAll := strings.HasPrefix(line, prefix+"*$")
-		if matchAll {
-			rule = prefix + "*"
+		anchor, _, conditional := strings.Cut(line, "$")
+		shorthand := conditional && !strings.HasPrefix(strings.TrimPrefix(line, "@@"), "/")
+		if shorthand {
+			rule = anchor
 		}
-		if inner == "" || !matchAll && strings.Contains(opts, "/$") || line != rule+"$"+opts && (line != rule || opts != "") {
+		if inner == "" || !shorthand && strings.Contains(opts, "/$") || line != rule+"$"+opts && (line != rule || opts != "") {
 			t.Fatalf("%q reads as %s of %q with the options %q", line, kind, inner, opts)
 		}
 		kept, exclusions, important, badfilter, ok := dnsblClassifyOptions(opts)

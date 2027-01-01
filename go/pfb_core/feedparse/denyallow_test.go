@@ -1,6 +1,7 @@
 package feedparse_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
@@ -62,6 +63,40 @@ func TestDenyAllowOptionDoesNotAcceptPaddedTokens(t *testing.T) {
 	} {
 		if !decider.IgnoredRule(line) {
 			t.Errorf("the malformed modifier allows the rule to activate: %q", line)
+		}
+	}
+}
+
+func TestDenyAllowCommentDoesNotSelectAdblock(t *testing.T) {
+	abp, err := feedparse.DNSBLFeedIsABP(strings.NewReader("! Example rule example.org^$denyallow=skip.example.org\nrouter.lan\n"), false)
+	if err != nil || abp {
+		t.Fatalf("plain feed became Adblock: %t, %v", abp, err)
+	}
+	cfg := feedparse.DNSBLConfig{ABPFeed: true, ICANN: feedparse.AnyTLD}
+	rows := rowsOf("example.org^$important # denyallow=skip.example.org", cfg)
+	if len(rows) != 1 || rows[0] != "||example.org^$important" {
+		t.Errorf("staged %q, want the original important rule", rows)
+	}
+}
+
+func TestDenyAllowMalformedCompanionIsIgnored(t *testing.T) {
+	if row := "||example.org^$important ,denyallow=skip.example.org"; !decider.IgnoredRule(row) {
+		t.Errorf("malformed rule was accepted: %s", row)
+	}
+}
+
+func TestDenyAllowBareUnicodeIsStagedAsASCII(t *testing.T) {
+	rows := rowsOf("bücher.org^$denyallow=skip.xn--bcher-kva.org", feedparse.DNSBLConfig{ABPFeed: true})
+	if len(rows) != 1 || rows[0] != "xn--bcher-kva.org^$denyallow=skip.xn--bcher-kva.org" {
+		t.Fatalf("staged %q, want the ASCII anchor", rows)
+	}
+}
+
+func TestDenyAllowMalformedDownloadStagesNoRows(t *testing.T) {
+	cfg := feedparse.DNSBLConfig{ABPFeed: true}
+	for _, line := range []string{"*$denyallow=", "||example.org^$denyallow=bad_domain.net", "*$important, denyallow=example.org"} {
+		if rows := rowsOf(line, cfg); len(rows) != 0 {
+			t.Errorf("%s staged malformed rows: %v", line, rows)
 		}
 	}
 }

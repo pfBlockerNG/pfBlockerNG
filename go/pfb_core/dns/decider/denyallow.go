@@ -25,9 +25,14 @@ func denyAllowExcludes(name string, exclusions []string) bool {
 	if len(exclusions) == 0 {
 		return false
 	}
+	var suffix string
+	var lookedUp, icann bool
 	for _, domain := range exclusions {
 		if stem, wildcard := strings.CutSuffix(domain, ".*"); wildcard {
-			suffix, icann := publicsuffix.PublicSuffix(name)
+			if !lookedUp {
+				suffix, icann = publicsuffix.PublicSuffix(name)
+				lookedUp = true
+			}
 			if icann && withinDomain(name, stem+"."+suffix) {
 				return true
 			}

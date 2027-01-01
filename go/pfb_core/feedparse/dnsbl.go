@@ -3,6 +3,8 @@ package feedparse
 import (
 	"strconv"
 	"strings"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/abprule"
 )
 
 // DNSBLConfig is what the DNSBL feed parse depends on besides the feed: whether IPs in a domain feed are collected
@@ -114,8 +116,12 @@ func UnspecifiedIPv6(s string) bool {
 func (p *DNSBLParser) Line(raw string) DNSBLLine {
 	var out DNSBLLine
 	line := scrubLine(stripBOM(raw))
-	if p.cfg.Custom { // the decider takes no text behind a rule
+	if p.cfg.Custom || strings.Contains(line, "denyallow") {
 		line = RuleWithoutComment(line)
+		if options := abprule.Options(line); abprule.HasDenyAllow(options) && !abprule.ValidDenyAllowOptions(options) {
+			p.fail(&out, line)
+			return out
+		}
 	}
 
 	// An ABP anchor or hosts-line target that is itself an IP goes to the firewall alias, never to the decider. An Adblock
