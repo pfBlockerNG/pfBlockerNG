@@ -76,7 +76,7 @@ function loadPage(texts = pageTexts(SOURCE), permit = []) {
 	// In a browser `domain` and `table` resolve to the form inputs of the same id (truthy elements).
 	const context = vm.createContext({
 		$, domain: {}, table: {},
-		window: { stop: () => stops.push(true) },
+		stop_refresh: () => stops.push(true),
 		confirm: () => true,
 		prompt: () => '',
 		texts,
@@ -193,16 +193,14 @@ test('a dialog keeps every button when a language has the same word for two of t
 	assert.deepEqual(page.labels(page.press('1. Wildcard Whitelist')), ['Yes', 'Cancel', 'Cancel']);
 });
 
-// Issue #6452: the browser keeps a reload that it has scheduled when its tag is removed; only window.stop() cancels it.
-test('opening a dialog stops the automatic refresh that the browser has scheduled', () => {
+// Issue #6743: the page would load itself again and close the dialog.
+test('opening a dialog stops the automatic refresh', () => {
 	const page = loadPage();
 	page.click(TLD_ICON);
 	assert.equal(page.stops.length, 1);
 
-	const removals = SOURCE.split("$('meta[http-equiv=refresh]').remove();").length - 1;
-	const stopped = SOURCE.split(/\$\('meta\[http-equiv=refresh\]'\)\.remove\(\);\n\s*window\.stop\(\);/).length - 1;
-	assert.ok(removals >= 4, 'the dialogs remove the refresh tag');
-	assert.equal(stopped, removals, 'each place that removes the refresh tag stops the scheduled reload');
+	const stopping = SOURCE.match(/if \(confirm\(event\.target\.title\)\) \{\n\t*stop_refresh\(\);/g);
+	assert.equal(stopping.length, 3, 'the domain, the Exempt and the IP whitelist dialog');
 });
 
 // Issue #6441: an IP address added to a Permit alias is whitelisted, not blocked.

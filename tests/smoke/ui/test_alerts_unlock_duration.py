@@ -41,8 +41,7 @@ def test_choosing_an_unlock_duration_stops_the_auto_refresh(
 ) -> None:
     """Given Auto-Refresh on, when 24 hours is chosen, then the page does not reload at its refresh time.
 
-    It keeps 24 hours. Removing the refresh tag does not cancel a reload the browser has already scheduled, so the test
-    waits that time out.
+    It keeps 24 hours, and the icon shows that the refresh is paused.
     """
     sync_api = pytest.importorskip("playwright.sync_api", reason="playwright not installed (Tier-B browser dep)")
     expect = sync_api.expect
@@ -56,16 +55,16 @@ def test_choosing_an_unlock_duration_stops_the_auto_refresh(
         # before: the page reloads itself at its refresh time, which proves the wait below can see a reload
         with page.expect_navigation(wait_until="domcontentloaded", timeout=JS_TIMEOUT_MS * 3):
             pass
-        refresh = page.locator('meta[http-equiv="refresh"]')
+        running = page.locator("[id=PauseRefresh].fa-pause-circle")
         duration = page.locator("#unlock_duration")
-        expect(refresh).to_have_count(1)
+        expect(running.first).to_be_visible()
         expect(duration).to_have_value("300")  # before: the 5-minute default
 
         duration.select_option("86400")
 
         with pytest.raises(sync_api.TimeoutError):
             page.wait_for_event("framenavigated", timeout=REFRESH_S * 4 * 1000)
-        expect(refresh).to_have_count(0)
+        expect(running).to_have_count(0)
         expect(duration).to_have_value("86400")
     finally:
         page.unroute("**/pfblockerng/pfblockerng_alerts.php*")

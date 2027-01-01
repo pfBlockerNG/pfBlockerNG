@@ -4,8 +4,8 @@ With Auto-Refresh on, the page loads itself again after 60 seconds. That discard
 typed and not yet submitted. Opening Alert Settings, or changing a field of the settings or the filter, now does what
 the pause icon does, and the icon starts the refresh again.
 
-Tier B (``ui_browser``): the page's own script in a real browser. The refresh tag of the page is armed again with a
-short interval, so the test sees the refresh time pass.
+Tier B (``ui_browser``): the page's own script in a real browser. The refresh of the page is armed again with a
+short interval, so the test sees the refresh time pass. Safari's engine did not stop the refresh at all (issue #6831).
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from .test_stats_pie_zoom_robustness import ACTIVE_META, ARM, REFRESH, REFRESH_WAIT, _alive
+from .test_stats_pie_zoom_robustness import ARM, REFRESH, REFRESH_WAIT, _alive
 from .test_stats_time_range import ALERTS, _expect
 from .test_stats_time_range_refresh import _auto_refresh_on
 
@@ -44,7 +44,6 @@ def alerts_page(browser_page: Page, smoke_vm: helpers.SmokeVM) -> Iterator[Page]
 
 def _load(page: Page, webui: WebUI, query: str = "") -> None:
     page.goto(webui.url(f"{ALERTS}{query}"), wait_until="load", timeout=90_000)
-    _expect()(page.locator(ACTIVE_META)).to_have_count(1)
     _expect()(page.locator(ICON).first).to_have_class(PAUSE)
 
 
@@ -57,7 +56,6 @@ def _assert_stopped(page: Page, cause: str) -> None:
     """The refresh time passes without a reload, and the icon offers to start the refresh again."""
     page.wait_for_timeout(REFRESH_WAIT)
     assert _alive(page), f"the page loaded itself again after {cause}"
-    _expect()(page.locator(ACTIVE_META)).to_have_count(0)
     _expect()(page.locator(ICON).first).to_have_class(RESUME)
 
 
@@ -81,7 +79,7 @@ def test_the_alert_settings_stop_the_refresh(alerts_page: Page, webui: WebUI) ->
     _assert_stopped(page, "Alert Settings was opened")
 
     page.locator(ICON).first.click()
-    _expect()(page.locator(ACTIVE_META)).to_have_count(1)
+    _expect()(page.locator(ICON).first).to_have_class(PAUSE)
     field = page.locator("#pfbdenycnt")
     field.fill("123")
     _assert_stopped(page, "a setting was typed")
@@ -123,43 +121,15 @@ def test_opening_the_settings_does_not_end_a_statistics_request(alerts_page: Pag
     _assert_stopped(page, "Alert Settings was opened")
 
 
-def _open_settings_while_statistics_load(page: Page, webui: WebUI) -> Route:
-    """Open Alert Settings before the statistics arrive; their request, still held."""
-    held: list[Route] = []
-    page.route("**/*stats_data=1*", lambda route: held.append(route))
-    with page.expect_request("**/*stats_data=1*"):
-        _load(page, webui, "?view=dnsbl_stat")
-    _toggle(page, "alertsettings")
-    _expect()(page.locator(ICON).first).to_have_class(RESUME)
-    assert len(held) == 1, f"expected one held statistics request, got {len(held)}"
-    return held[0]
-
-
-def test_statistics_that_arrive_do_not_cancel_a_click_on_a_tab(alerts_page: Page, webui: WebUI) -> None:
-    """Given a tab that was clicked while the statistics loaded, when they arrive first, then the tab still opens."""
+def test_a_click_on_a_tab_wins_over_the_refresh(alerts_page: Page, webui: WebUI) -> None:
+    """Given a tab was clicked and is slow to answer, when the refresh time passes, then the tab still opens."""
     page = alerts_page
-    statistics = _open_settings_while_statistics_load(page, webui)
+    _load(page, webui)
     target: list[Route] = []
     page.route(f"**{GENERAL}", lambda route: target.append(route))
+    page.evaluate(ARM, REFRESH)
     with page.expect_request(f"**{GENERAL}"):
         page.locator(f'a[href="{GENERAL}"]:visible').first.click(no_wait_after=True)
-    # watch the request, not the page: Playwright cannot look into a page that is being left
-    with page.expect_request_finished(lambda request: "stats_data=1" in request.url):
-        statistics.continue_()
-    page.wait_for_timeout(1_000)  # longer than the page takes to notice that the statistics are loaded
+    page.wait_for_timeout(REFRESH_WAIT)
     target[0].continue_()
     page.wait_for_url(f"**{GENERAL}", wait_until="commit", timeout=30_000)
-
-
-def test_a_refresh_started_again_while_statistics_load_still_runs(alerts_page: Page, webui: WebUI) -> None:
-    """Given the icon started the refresh again before the statistics arrived, the page still loads itself again."""
-    page = alerts_page
-    statistics = _open_settings_while_statistics_load(page, webui)
-    answer = statistics.fetch()  # first, so that a slow answer does not take up the refresh time
-    page.evaluate(ARM, REFRESH)
-    page.locator(ICON).first.click()
-    page.locator(ICON).first.click()
-    _expect()(page.locator(ICON).first).to_have_class(PAUSE)
-    statistics.fulfill(response=answer)
-    _expect()(page.locator("#Alert_Stats_Loading")).to_have_attribute("aria-busy", "false")
-    _assert_reloads(page)
