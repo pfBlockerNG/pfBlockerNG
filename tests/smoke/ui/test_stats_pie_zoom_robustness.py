@@ -26,10 +26,9 @@ if TYPE_CHECKING:
 EMPTY = {"dnsbl_reply_stat": "replytld3", "ip_block_stat": "ipsrcport"}  # a pie panel the seed leaves without data
 NEXT = {"dnsbl_reply_stat": "replysrcip", "ip_block_stat": "ipdstport"}  # the panel drawn right below it
 DRAWN_FACTOR = {1440: 2.0, 1024: 2.0, 768: 1.5, 375: 1.5}  # zoomed pie's drawn area over the inline pie's, by width
-REFRESH = 3  # s: the page's refresh meta is re-armed to this, so a refresh that is not paused shows within the test
+REFRESH = 3  # s: the page's refresh is armed again with this, so a refresh that is not paused shows within the test
 REFRESH_WAIT = 4_500  # ms: longer than REFRESH
-META = "meta#AlertRefresh"
-ACTIVE_META = f'{META}[http-equiv="refresh"]'
+ACTIVE = "[id=PauseRefresh].fa-pause-circle"  # the icon of each panel while the refresh runs
 
 # The empty panel's pie box, and how far its body scrolls (a Stats panel body clips its overflow: overflow-x: auto).
 HOLDER = """(stat) => {
@@ -71,14 +70,13 @@ DRAWN = """(scope) => {
 # Everything the zoom dialog creates outside its own markup.
 ZOOM_NODES = """() => Array.from(document.querySelectorAll('[id$="_zoom"], [id*="tooltip" i]')).map((e) => e.id)"""
 
+# The refresh, due after this many seconds: pausing it and starting it again with the icon takes the new time.
 ARM = """(seconds) => {
-    const old = document.getElementById('AlertRefresh');
-    if (old) { old.remove(); }
-    const meta = document.createElement('meta');
-    meta.id = 'AlertRefresh';
-    meta.httpEquiv = 'refresh';
-    meta.content = seconds + ';url=' + location.href;
-    document.body.appendChild(meta);
+    const tag = document.getElementById('AlertRefresh');
+    tag.content = tag.content.replace(/^\\d+/, seconds);
+    const icon = document.getElementById('PauseRefresh');
+    icon.click();
+    icon.click();
     window.pfbAlive = true;  // gone if the page reloads
 }"""
 DISARM = "() => { document.getElementById('AlertRefresh')?.remove(); window.pfbAlive = true; }"
@@ -280,14 +278,15 @@ def _refresh_running(page: Page, view: str, short: str) -> list[str]:
     page.evaluate(ARM, REFRESH)
     dialog = _press_zoom(page, _zoom_button(page, short))
     problems = (
-        [f"{view}: the refresh meta is still in the page under the open dialog"] if page.locator(META).count() else []
+        [f"{view}: the icon shows a running refresh under the open dialog"] if page.locator(ACTIVE).count() else []
     )
     page.wait_for_timeout(REFRESH_WAIT)
     if not _alive(page):
         return [*problems, f"{view}: the page refreshed under the open dialog"]
     _close(page, dialog)
-    if page.locator(ACTIVE_META).count() != 1:
-        problems.append(f"{view}: closing the dialog did not hand the refresh back")
+    if not page.locator(ACTIVE).count():
+        return [*problems, f"{view}: closing the dialog did not hand the refresh back"]
+    page.wait_for_function("() => window.pfbAlive !== true", timeout=30_000)
     return problems
 
 
@@ -295,14 +294,14 @@ def _refresh_paused(page: Page, view: str, short: str) -> list[str]:
     """A refresh the user paused stays paused after the dialog, and Resume still restarts it."""
     page.evaluate(ARM, REFRESH)
     page.locator("[id=PauseRefresh]").first.click()
-    assert page.locator(ACTIVE_META).count() == 0, f"{view}: Pause left the refresh running"
+    assert page.locator(ACTIVE).count() == 0, f"{view}: Pause left the refresh running"
     _close(page, _press_zoom(page, _zoom_button(page, short)))
     page.wait_for_timeout(REFRESH_WAIT)
     if not _alive(page):
         return [f"{view}: closing the dialog resumed a paused refresh"]
-    problems = [f"{view}: closing the dialog restarted a paused refresh"] if page.locator(ACTIVE_META).count() else []
+    problems = [f"{view}: closing the dialog restarted a paused refresh"] if page.locator(ACTIVE).count() else []
     page.locator("[id=PauseRefresh]").first.click()
-    if page.locator(ACTIVE_META).count() != 1:
+    if not page.locator(ACTIVE).count():
         problems.append(f"{view}: Resume no longer restarts the refresh after the dialog")
     return problems
 
@@ -311,7 +310,7 @@ def _refresh_absent(page: Page, view: str, short: str) -> list[str]:
     """Without a refresh on the page the dialog has nothing to hold and conjures none."""
     page.evaluate(DISARM)
     _close(page, _press_zoom(page, _zoom_button(page, short)))
-    return [f"{view}: closing the dialog put a refresh meta in the page"] if page.locator(META).count() else []
+    return [f"{view}: closing the dialog started a refresh"] if page.locator(ACTIVE).count() else []
 
 
 @pytest.mark.ui_browser

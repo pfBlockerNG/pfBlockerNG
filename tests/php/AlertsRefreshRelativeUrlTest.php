@@ -51,7 +51,7 @@ final class AlertsRefreshRelativeUrlTest extends TestCase
 
 	public function testTheRefreshIsRelativeWhateverHostTheRequestNamed(): void
 	{
-		$want = "<meta id=\"AlertRefresh\" http-equiv=\"refresh\" content=\"60;url=/pfblockerng/pfblockerng_alerts.php\" />\n";
+		$want = "<meta id=\"AlertRefresh\" content=\"60;url=/pfblockerng/pfblockerng_alerts.php\" />\n";
 		foreach ([['https', 'firewall.home.arpa'], ['http', 'firewall.home.arpa:8080'], ['https', '192.0.2.1'],
 		    ['https', 'evil.example"><script>alert(1)</script>'], ['', '']] as [$scheme, $host]) {
 			$this->assertSame($want, self::refreshFor($scheme, $host), "Host {$host}");
@@ -60,11 +60,11 @@ final class AlertsRefreshRelativeUrlTest extends TestCase
 
 	public function testTheRefreshKeepsTheViewAndTheFilter(): void
 	{
-		$this->assertSame("<meta id=\"AlertRefresh\" http-equiv=\"refresh\" content=\"60;url=/pfblockerng/pfblockerng_alerts.php?view=dnsbl_stat&range=24\" />\n",
+		$this->assertSame("<meta id=\"AlertRefresh\" content=\"60;url=/pfblockerng/pfblockerng_alerts.php?view=dnsbl_stat&range=24\" />\n",
 		    self::refreshFor('https', 'firewall.home.arpa', 'dnsbl_stat'));
 		$GLOBALS['pfb']['filterlogentries'] = TRUE;
 		$out = pfb_alerts_oracle_refresh(PfbToggle::On, 'alert', FALSE, '24', ['srcip' => '192.0.2.9']);
-		$this->assertSame('<meta id="AlertRefresh" http-equiv="refresh" content="60;url=/pfblockerng/pfblockerng_alerts.php?refresh='
+		$this->assertSame('<meta id="AlertRefresh" content="60;url=/pfblockerng/pfblockerng_alerts.php?refresh='
 		    . urlencode(json_encode(['srcip' => '192.0.2.9'])) . "\" />\n", $out);
 	}
 

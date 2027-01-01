@@ -4835,7 +4835,7 @@ if ($alertrefresh === PfbToggle::On) {
 
 	// Refresh page with 'Filter options', if defined; issue #4510: a path on the host the browser already uses, never a URL built from the Host header
 	$refresh = $pfb['filterlogentries'] ? '?refresh=' . urlencode(json_encode($filterfieldsarray)) : '';
-	print ("<meta id=\"AlertRefresh\" http-equiv=\"refresh\" content=\"60;url=/pfblockerng/pfblockerng_alerts.php{$refresh}{$pageview}\" />\n");
+	print ("<meta id=\"AlertRefresh\" content=\"60;url=/pfblockerng/pfblockerng_alerts.php{$refresh}{$pageview}\" />\n");
 }
 
 ?>
@@ -5066,6 +5066,27 @@ function pfb_chg_filerfields_bkgd(field) {
 	field.style.color = field.value !== '' ? 'white' : 'black';
 }
 
+// Issues #6743, #6831: a timer loads the page again, because a browser can keep the reload of a refresh tag that is gone.
+var refresh_timer = null;
+
+function start_refresh() {
+	var tag = $('#AlertRefresh');
+	if (tag.length) {
+		var due = tag.attr('content').split(';url=');	// seconds, address
+		refresh_timer = setTimeout(function() {
+			// unlike location.replace(), a refresh tag keeps the scroll position
+			$('<meta http-equiv="refresh">').attr('content', '0;url=' + due[1]).appendTo('head');
+		}, due[0] * 1000);
+		$('[id=PauseRefresh]').removeClass('fa-undo').addClass('fa-pause-circle').attr('title', texts.pause);
+	}
+}
+
+function stop_refresh() {
+	clearTimeout(refresh_timer);
+	refresh_timer = null;
+	$('[id=PauseRefresh]').removeClass('fa-pause-circle').addClass('fa-undo').attr('title', texts.resume);
+}
+
 events.push(function() {
 
 	document.querySelectorAll('input[id^="filterlogentries_"], select[id^="filterlogentries_"]').forEach(function(field) {
@@ -5077,35 +5098,36 @@ events.push(function() {
 			if (event.target.matches('input[id^="filterlogentries_"], select[id^="filterlogentries_"]')) {
 				pfb_chg_filerfields_bkgd(event.target);
 			}
+			if (event.target.closest('#alertsettings, #alertfilter')) {
+				stop_refresh();
+			}
 		});
+	});
+	$('#alertsettings').on('show.bs.collapse', stop_refresh);
+
+	start_refresh();
+
+	// A click that leaves the page wins over a refresh that is due before the answer.
+	$(window).on('beforeunload', function() {
+		clearTimeout(refresh_timer);
 	});
 
 	// Pause Alert tab auto-refresh 
 	$(document).on('click', '[id=PauseRefresh]', function() {
-		var metaId = $('meta[id=AlertRefresh]');
-		var pr = $('[id=PauseRefresh]');
-
-		if (metaId.attr('http-equiv') == 'refresh') {
-			metaId.removeAttr('http-equiv');
-			pr.removeClass('fa-solid fa-pause-circle').addClass('fa-solid fa-undo').attr('title', texts.resume);
-			window.stop();
+		if (refresh_timer) {
+			stop_refresh();
 		} else {
-			metaId.attr('http-equiv', 'refresh');
-			pr.removeClass('fa-solid fa-undo').addClass('fa-solid fa-pause-circle').attr('title', texts.pause);
+			start_refresh();
 		}
 	})
 
 	// issue #1508: a reloaded page selects the default duration again, so a chosen one stops the auto-refresh
-	$('#unlock_duration').on('change', function() {
-		$('meta[http-equiv=refresh]').remove();
-		window.stop(); // the browser keeps a reload it already scheduled when its tag is removed
-	});
+	$('#unlock_duration').on('change', stop_refresh);
 
 
 	$('[id^=DNSBLWT]').click(function(event) {
 		if (confirm(event.target.title)) {
-			$('meta[http-equiv=refresh]').remove();
-			window.stop(); // the browser keeps a reload it already scheduled when its tag is removed
+			stop_refresh();
 			var arr = pfb_alerts_id_operands(this.id);
 
 			var DNSBLWT_Type = arr[1];	// add/delete/exclude
@@ -5190,8 +5212,7 @@ events.push(function() {
 
 	$('[id^=PFBIPSUP]').click(function(event) {
 		if (confirm(event.target.title)) {
-			$('meta[http-equiv=refresh]').remove();
-			window.stop(); // the browser keeps a reload it already scheduled when its tag is removed
+			stop_refresh();
 			var arr = pfb_alerts_id_operands(this.id);
 			$('#ip').val(arr[2]);
 			$('#table').val(arr[3]);
@@ -5226,8 +5247,7 @@ events.push(function() {
 
 	$('[id^=PFBIPWHITE]').click(function(event) {
 		if (confirm(event.target.title)) {
-			$('meta[http-equiv=refresh]').remove();
-			window.stop(); // the browser keeps a reload it already scheduled when its tag is removed
+			stop_refresh();
 			var arr = pfb_alerts_id_operands(this.id);
 			$('#ip').val(arr[1]);
 
