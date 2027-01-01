@@ -29,7 +29,9 @@ declare(strict_types=1);
  * for each write_config() whose description contains `match`, and config.xml on disk is left as it was; every other write goes
  * through. `observer`: Unbound runs the proxy's upstream observer, as an earlier version left it (its python keys are stored, and
  * unbound.conf in the state directory loads the observer); without it the seed carries none. pfB-DNS serves in Unbound mode by the
- * stored switches (issue #4303): config.xml keeps the Resolver as the admin set it.
+ * stored switches (issue #4303): config.xml keeps the Resolver as the admin set it. `heldLock` (feed | dispatch): another holder keeps
+ * that lock of an Update for the whole removal. `resolver` (stopped | broken): Unbound does not run, though it is enabled | and does not start.
+ * `fstat`: the program that answers for fstat(1). `foldersGone`: an earlier step removed pfBlockerNG's folders.
  */
 
 $workerArgv = $argv;
@@ -40,6 +42,7 @@ $state = (string) $scenario['state'];
 $paths = [];
 $returned = FALSE;
 
+define('PFB_REMOVAL_LOCK_WAIT', 0.3);	// the removal's wait for a held lock
 // Defined before the bootstrap, whose seams and doubles are all guarded: the rc scripts live in the state directory.
 define('WORKER_STATE', $state);
 // Whether Core's gateway serves (#4459: Core reports it through GetDNSStatus): state a retry's process finds as the first one left it
@@ -125,6 +128,7 @@ function worker_service_down(string $name): void
 /** The hook's progress line. */
 function update_status($status)
 {
+	$GLOBALS['worker_output'] = ($GLOBALS['worker_output'] ?? '') . $status;
 }
 
 function start_service($name, $after_sync = FALSE)
@@ -306,6 +310,7 @@ register_shutdown_function(static function () use ($resultFile, &$paths, &$retur
 		'returned'  => $returned,
 		// What survived on disk: the only thing that outlives the process
 		'interface' => $disk['unbound']['active_interface'] ?? NULL,
+		'aliases'   => array_column($disk['aliases']['alias'] ?? [], 'name'),
 		'pythonScript' => $disk['unbound']['python_script'] ?? NULL,
 		'unboundConf' => (string) @file_get_contents("{$state}/unbound/unbound.conf"),
 		'sections'  => array_keys($disk['installedpackages'] ?? []),
@@ -323,6 +328,8 @@ register_shutdown_function(static function () use ($resultFile, &$paths, &$retur
 		'running'   => array_values(array_merge(array_map(static fn (string $f): string => substr(basename($f), 8), glob("{$state}/running.*") ?: []),
 			is_file("{$state}/pfb_dns_proxy.pid") ? ['pfb_dns_proxy'] : [])),
 		'events'    => is_file("{$state}/events.log") ? array_values(array_filter(explode("\n", (string) file_get_contents("{$state}/events.log")))) : [],
+		'lockFolder' => is_dir($GLOBALS['pfb']['outpostdir']),
+		'output'    => $GLOBALS['worker_output'] ?? '',
 		'notices'   => array_column($GLOBALS['pfb_test_file_notices'] ?? [], 'notice'),
 		'writes'    => $GLOBALS['pfb_test_write_config_calls'] ?? [],
 	], JSON_THROW_ON_ERROR));
@@ -360,6 +367,9 @@ global $pfb, $g;
 $tmp = $GLOBALS['pfb_test_tmp'];
 $g['unbound_chroot_path'] = "{$tmp}/unbound";
 mkdir($g['unbound_chroot_path'], 0777, TRUE);
+// The pid files of this removal, and of a second step of it
+$g['varrun_path'] = "{$state}/run";
+@mkdir($g['varrun_path'], 0777, TRUE);
 $GLOBALS['worker_scenario'] = $scenario;
 $GLOBALS['pfb_test_rcfile_dir'] = rtrim(RCFILEPREFIX, '/');
 $GLOBALS['pfb_test_mwexec_hook'] = 'worker_mwexec';
@@ -443,6 +453,10 @@ if (is_file("{$state}/config.json")) {
 		'enablessl'        => '',
 		'custom_options'   => base64_encode('do-ip6: no'),
 	];
+	if (in_array($scenario['resolver'] ?? '', ['stopped', 'broken'], TRUE)) {
+		$GLOBALS['config']['unbound']['enable'] = '';
+		config_set_path('installedpackages/pfblockerngdns/config/0/pfb_dns', '');	// while pfB-DNS is on, Core starts Unbound
+	}
 	if (!empty($scenario['observer'])) {
 		$GLOBALS['config']['unbound'] += ['python' => '', 'python_order' => 'pre_validator', 'python_script' => PFB_DNS_PROXY_OBSERVER];
 	}
@@ -450,6 +464,10 @@ if (is_file("{$state}/config.json")) {
 	$GLOBALS['config']['cert'] = [['refid' => 'cert1', 'caref' => '', 'crt' => base64_encode($scenario['certificate']['cert']), 'prv' => base64_encode($scenario['certificate']['key'])]];
 
 	// The package installed next to another package's service and menu entry, before and after its own
+	config_set_path('aliases/alias', [
+		['name' => 'pfB_Worker_v4', 'type' => 'urltable', 'url' => 'https://127.0.0.1:443/pfblockerng/pfblockerng.php?pfb=pfB_Worker_v4', 'updatefreq' => '32', 'address' => '', 'descr' => 'pfBlockerNG Auto [s]', 'detail' => 'DO NOT EDIT THIS ALIAS'],
+		['name' => 'mine', 'type' => 'host', 'address' => '192.0.2.1', 'descr' => '', 'detail' => ''],
+	]);
 	config_set_path('installedpackages/service', [WORKER_FOREIGN_SERVICE]);
 	config_set_path('installedpackages/menu', [WORKER_FOREIGN_MENU]);
 	worker_core_register();
@@ -496,6 +514,23 @@ if (!is_file("{$state}/baseline.json")) {
 	}
 }
 
+$heldLock = ['feed' => "{$pfb['outpostdir']}/pfb_feed_pass.lock", 'dispatch' => "{$state}/pfb_schedule_dispatch.lock"][$scenario['heldLock'] ?? ''] ?? NULL;
+if ($heldLock !== NULL) {
+	$holder = fopen($heldLock, 'c');
+	flock($holder, LOCK_EX);
+}
+
+if (isset($scenario['resolver'])) {
+	// unbound.conf is there: pfBlockerNG has the Resolver write one only where it is missing
+	$pfb['dnsbldir'] = "{$state}/unbound";
+	@mkdir($pfb['dnsbldir'], 0777, TRUE);
+	file_put_contents("{$pfb['dnsbldir']}/unbound.conf", "server:\n\tinterface: 127.0.0.1\n");
+	$GLOBALS['pfb_test_unbound_configure_hook'] = static fn (): bool => $scenario['resolver'] !== 'broken' && touch(WORKER_STATE . '/running.unbound');
+}
+if (isset($scenario['fstat'])) {
+	$pfb['fstat'] = $scenario['fstat'];
+}
+
 // The removal's core prelude has run when the hook starts
 worker_core_prelude();
 
@@ -506,5 +541,8 @@ set_include_path("{$tmp}/inc" . PATH_SEPARATOR . get_include_path());
 ini_set('open_basedir', "{$tmp}:{$state}:" . dirname($resultFile) . ":{$repo}:/usr/share/php:/dev/null:/dev/urandom");
 
 $xml = simplexml_load_file($repo . '/src/usr/local/pkg/pfblockerng.xml');
+if (!empty($scenario['foldersGone'])) {
+	rmdir_recursive($pfb['outpostdir']);
+}
 @eval((string) $xml->custom_php_pre_deinstall_command);
 $returned = TRUE;

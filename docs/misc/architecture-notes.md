@@ -759,7 +759,7 @@ to a directory after the drop (`chroot(2)`) is not done here: follow-up #3525.
 Protocol, limits and log lines: `docs/misc/dns-gateway-transports.md`. Pinned by `DnsProxyCertificateExportTest`, the Outpost's
 `listeners_cert_test.go` and the gateway's `ctl_status_test.go`, `tls_reload_test.go` and `tlsconfig_test.go`.
 
-Lifecycle: the package removal does not touch the Resolver (issue #4303): config.xml never holds it moved, and Core's stop gives Unbound back (the Outpost, then the rc stop). `pfb_dns_proxy_deinstall()` runs before the uninstall disable pass and again after it: it removes the certificate file, and returns FALSE only while Unbound's python settings stay stored after the disable pass (below); `pfblockerng_php_pre_deinstall_command()` then stops the removal before the live-object teardown and the Keep Settings wipe, which would destroy the recovery path (pending-changes marker, generated files, package settings). Only status 3 makes pkg(8) abandon a removal: `rc.packages` discards the hook's return value and exits 0, and pkg only logs a failed DEINSTALL script and removes the files anyway (libpkg `pkg_delete()` aborts on a failed pre-deinstall script in developer mode only), while `pkg_script_run_child()` ends the whole pkg process with exit 0 on a script status of 3 (same code in pkg 1.12 to 2.4; observed against a pkg 2.1.0 build). So `pfblockerng.xml` exits with `PFB_PKG_REMOVAL_ABORT` (3) when the hook returns FALSE, and the package stays installed, with its runtime files and settings.
+Lifecycle: the package removal does not touch the Resolver (issue #4303): config.xml never holds it moved, and Core's stop gives Unbound back (the Outpost, then the rc stop). `pfb_dns_proxy_deinstall()` runs before the uninstall disable pass and again after it: it removes the certificate file, and returns FALSE only while Unbound's python settings stay stored after the disable pass (below); `pfblockerng_php_pre_deinstall_command()` then stops the removal before the live-object teardown and the Keep Settings wipe, which would destroy the recovery path (pending-changes marker, generated files, package settings). Only status 3 makes pkg(8) abandon a removal: `rc.packages` discards the hook's return value and exits 0, and pkg only logs a failed DEINSTALL script and removes the files anyway (libpkg `pkg_delete()` aborts on a failed pre-deinstall script in developer mode only), while `pkg_script_run_child()` ends the whole pkg process with exit 0 on a script status of 3 (same code in pkg 1.12 to 2.4; observed against a pkg 2.1.0 build). So `pfblockerng.xml` exits with `PFB_PKG_REMOVAL_ABORT` (3) when the hook returns FALSE, and the package stays installed, with its runtime files and settings (pkg of pfSense 26.10 deletes the files all the same, see "A removal ends the Update" below).
 pfSense's own half of the removal has already run when the hook starts, and persisted: `delete_package_xml()` stops the registered service (Core, which hosts pfB-DNS and the CrowdSec bouncer), unlinks its rc script, deletes its registration and the package's menu entry, and writes config.xml, and only then loads the package's include and evaluates the hook (pfSense master `9363ac5b`, `pkg-utils.inc` 1002-1097, and RELENG_2_7_2 `ec956d34` 993-1090; the pinned lines and a probe of a real pkg 2.1.0 delete are in the issue-3515 handoff). At the abort the proxy is therefore stopped, nothing is registered that could start it (`start_service()` and `stop_service()` act only on a registered service whose rc script exists), and a retry would find no registered service to stop, so the proxy would survive its stop and the removal would abort again for ever. `pfb_package_removal_recover()` puts that back, from what config.xml stores and without an apply: it drops the removal's masks (`$pfb['install']`, `save` and the lifecycle context) and re-reads `pfb_global()`, so Core is given the stored DNSBL state and not the uninstall's; `pfb_package_registration_restore()` appends the menu entry and the service from the installed `pfblockerng.xml` (`install_package_xml()`'s own append-and-dedupe over the copy `delete_package_xml()` just wrote, `write_config()` as pfSense writes its half: other packages' entries are untouched, nothing is registered twice); the rc script is written again; Core is told to serve pfB-DNS (`pfb_dns_proxy_reconfigure()`) and waited for to be READY (`pfb_dns_proxy_await_ready()`) while pfB-DNS serves (`pfb_dns_proxy_unbound_serves()` or Standalone), and Core is started when it is not running. The TOP1M teardown removes the DNSBL manifest and raw lists a restarted proxy loads its blocklists from, so it runs after the abort check and an aborted removal keeps them. Registration that cannot be written starts nothing, because a start through an unregistered service does nothing and a proxy started past it could never be stopped by a retry; the rc script is still written, and the notice names the failed step and the rc script's `start` command. The recovery never throws (a status other than 3 lets pkg delete the files) and never claims success it did not observe. What the removal's disable pass changed beyond that (an auto-created DNSBL VIP, the DNS-redirect and DoT/DoQ block rules, pf rules and tables) is not re-applied. The removal stops when config.xml does not take the write that removes Unbound's python settings (an earlier version's observer or DNSBL module). The order inside the disable pass matters: `pfb_unbound_python()` makes that write first, then `pfb_unbound_dnsbl()` patches unbound.conf and stages or tears down the scripts (`pfblockerng.sh dnsbl_cache stage|teardown`) by the script Unbound is given, all before the hook's second `pfb_dns_proxy_deinstall()` reads the outcome. A refused write therefore keeps the settings stored, schedules no unmount of the python libraries and sets `$pfb['python_removal_failed']`, and `pfb_unbound_dnsbl()` takes the script config.xml still names as the one Unbound is given: unbound.conf keeps loading it and its files stay staged, where a pass that treated it as removed would have torn them down before the removal stopped. `pfb_dns_proxy_deinstall()` then returns FALSE, before the TOP1M teardown and the hook's own `dnsbl_cache teardown` (the one the abort skips), and the notice says config.xml could not be written (`DnsProxyUninstallAbortTest`, `DnsProxyModuleGatingTest`). Known limit: the removal's last write (`remove package config sections on deinstall`, which persists the Keep Settings off wipe) is not checked, because the hook can no longer abort there (see Known limits). The operator removes the package again once config.xml can be written;
 `pfb_reload_unbound()`'s restart path tells Core to reconfigure pfB-DNS after Unbound's restart and waits for READY
 (`pfb_dns_proxy_restart()`, see "Readiness" below); the apply ledger reads the result. The zero-downtime swap never restarts
@@ -2782,8 +2782,8 @@ Unbound chroot (`pfblockerng.sh dnsbl_cache stage`), drops cache databases, and 
 services — the same files and daemon a pass publishes into — so it takes the same lock before it
 touches any of them (`pfb_install_feed_pass_hold()`, right after `pfb_global()`) and keeps it until
 the install process exits. The
-package operations (install here, uninstall below) are the only holders that **wait** rather
-than skipping: `pfb_feed_pass_acquire()`'s optional `$timeout_s`
+package operations are the only holders that **wait** rather
+than skipping (the removal in its own way, see below): `pfb_feed_pass_acquire()`'s optional `$timeout_s`
 (default `0.0` — the single non-blocking attempt every dispatcher must keep) is set to
 `PFB_INSTALL_FEED_PASS_WAIT` (300 s). The wait is bounded and failure is non-fatal, because a
 half-installed package is worse than an overlap: on expiry the install proceeds and logs
@@ -2794,15 +2794,29 @@ live-punch paths do, but those stay non-blocking); that inverts the order every 
 uses, and cannot deadlock only because every other feed-pass acquire is non-blocking and every
 dispatcher acquire is bounded.
 
-**The uninstall holds it too (issue #3090).** `pfblockerng_php_pre_deinstall_command()` tears the
-same state down — stops the pfB services, removes the Unbound chroot module and generated DNSBL
-files, kills the pf tables — through a disable pass whose own feed-pass acquire is the
-non-blocking dispatcher shape: on contention it **defers**, and the teardown after it ran anyway.
-So the teardown branch takes the same hold first (`pfb_install_feed_pass_hold(PFB_INSTALL_FEED_PASS_WAIT,
-'uninstall')`, right after the #697 pkg-operation check so an upgrade never waits), the disable
-pass reenters it, and the same bounded wait / proceed-anyway-with-a-log policy applies — an
-uninstall may not be abandoned either. The `$op` argument only names the operation in the log
-lines (`Package uninstall proceeding WITHOUT the feed-pass lock`).
+**A removal ends the Update and takes both locks (issues #3090, #3107, #6747).** `pfblockerng_php_pre_deinstall_command()`
+tears the same state down, and only its disable pass takes the `pfB_` aliases out of `config.xml` and their rules out
+of pf. That pass is skipped while a lock of an Update is taken, so the teardown must never follow a skipped pass:
+the aliases and rules would stay. On a real removal
+(never on an upgrade or reinstall) the hook therefore:
+
+1. ends the running Update. pfSense stops `pfb_core` before the hook, which ends Core's own part, but the PHP process of
+   the apply (`core_update`) runs on with the locks. `pfb_removal_update_end()` sends TERM, then KILL after
+   `PFB_REMOVAL_KILL_GRACE` (5 s), to the processes that hold a lock file open (`fstat`) **and** run the package's own
+   PHP program, and to what they started and still runs under them (an update hook too). It spares Unbound, web server processes and the package operation itself, and
+   holds pfSense's `config` lock meanwhile, so no write of `config.xml` is cut short
+   (if that lock stays taken, the removal stops);
+2. takes the feed-pass lock and the dispatcher lock, waiting `PFB_REMOVAL_LOCK_WAIT` (60 s) for each;
+3. runs the disable pass (`pfb_outpost_disable_pass()` answers whether it ran).
+
+If a lock stays taken or the pass is skipped, the removal stops through `pfb_package_removal_stopped()`, with the
+reason and before any teardown. Both ways out start an enabled Resolver that does not run, because the Update can have
+been ended in the middle of a restart of it, and say so when it does not run afterwards.
+
+pfSense 26.10 runs the removal step twice in one `pkg delete`, and its `pkg` deletes the files whatever the steps answer.
+The second step therefore runs like the first one, and completes the removal when nothing blocks it any more. Known
+limit there: when something other than pfBlockerNG's own Update keeps a lock through both steps, the files go and the
+`pfB_` aliases and rules stay. To clean up, install the package again, then remove it.
 
 **The due-ledger** is a single JSON sidecar `pfb_due_ledger.json` under `$pfb['dbdir']` (helpers `pfb_due_ledger_*` in
 `pfblockerng_extra.inc`). A corrupt or partial ledger reads as absent.
