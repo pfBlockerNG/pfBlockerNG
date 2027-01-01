@@ -31,11 +31,13 @@ final class AlertsFilterTest extends TestCase
 	}
 
 	/** The filter the page has after the form $post, whose other fields are empty. */
-	private static function posted(array $fields, array $post): array
+	private static function posted(array $fields, array $post, ?bool &$filtered = NULL): array
 	{
 		$_POST = $post + array_fill_keys(array_map(static fn(string $field): string => "filterlogentries_{$field}", $fields), '');
-		return pfb_test_page_eval(pfb_test_page_region(self::PAGE, '$filter_type = array();', '// Clear Filter Alerts'),
-			['pfb' => [], 'filterfieldsarray' => self::placeholders()])['filterfieldsarray'];
+		$scope = pfb_test_page_eval(pfb_test_page_region(self::PAGE, '$filter_type = array();', '// Clear Filter Alerts'),
+			['pfb' => [], 'filterfieldsarray' => self::placeholders()]);
+		$filtered = $scope['pfb']['filterlogentries'];
+		return $scope['filterfieldsarray'];
 	}
 
 	/** The page's own empty fields. */
@@ -88,16 +90,11 @@ final class AlertsFilterTest extends TestCase
 		}
 	}
 
-	/** Issue #6515: the cells of a DNSBL row are HTML, so a filter with a special character is compared with their text. */
-	public function testAFilterWithASpecialCharacterFindsItsDnsblRow(): void
+	/** A filter of white space alone is no filter either. */
+	public function testAFilterOfWhiteSpaceIsNoFilter(): void
 	{
-		$saved = $GLOBALS['filterfieldsarray'] ?? NULL;
-		$call = pfb_test_page_statement(self::PAGE, '/\$dnsbl_match = /');
-		foreach (['a&b' => TRUE, 'a&amp;b' => FALSE] as $filter => $matches) {
-			$scope = pfb_test_page_eval($call, ['pfbalertdnsbl' => [13 => pfb_hsc('a&b')], 'filterfieldsarray' => [1 => [13 => $filter]]]);
-			$this->assertSame($matches, $scope['dnsbl_match'], $filter);
-		}
-		$GLOBALS['filterfieldsarray'] = $saved;
+		$this->assertSame([], self::posted(self::IP, ['filterlogentries_ipsrcip' => '   ', 'filterlogentries_submit' => 'Apply Filter'], $filtered));
+		$this->assertFalse($filtered);
 	}
 
 	/** Issue #6517: a row button whose value has two parts filters for both, also when one is 0. */

@@ -154,6 +154,16 @@ final class AlertsDnsblLimitGateTest extends TestCase
         );
     }
 
+    /** Issue #6515: the cells of the row are HTML, and the filter is compared with their text. */
+    public function test_a_filter_with_a_special_character_finds_its_row(): void
+    {
+        foreach (['^a&b$' => true, 'a&amp;b' => false] as $filter => $matches) {
+            $GLOBALS['dnsblfilterlimit'] = false;
+            $GLOBALS['filterfieldsarray'] = [1 => [13 => $filter]];
+            $this->assertSame($matches, convert_dnsbl_log('non_unified', $this->dnsblFields('a&b')), $filter);
+        }
+    }
+
     public function test_matching_row_past_filter_limit_does_trip_limit_flag(): void
     {
         // Given a filter on the Group field (index 13) that this row's group

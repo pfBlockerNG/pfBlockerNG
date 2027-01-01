@@ -734,6 +734,7 @@ if (isset($_POST) && !empty($_POST)) {
 
 		// Remove blank entries in Filter Fields Array
 		$filterfieldsarray = pfb_alerts_filters($filterfieldsarray);
+		$pfb['filterlogentries'] = $filterfieldsarray !== array();
 	}
 
 	// Clear Filter Alerts
@@ -2463,8 +2464,7 @@ function convert_dnsbl_log($mode, $fields) {
 		if (empty($filterfieldsarray[1])) {
 			return TRUE;
 		}
-		$dnsbl_match = pfb_match_filter_field(array_map('htmlspecialchars_decode', $pfbalertdnsbl), $filterfieldsarray[1]);	// its cells are HTML
-		if (!$dnsbl_match) {
+		if (!pfb_match_filter_field(array_map('htmlspecialchars_decode', $pfbalertdnsbl), $filterfieldsarray[1])) {	// its cells are HTML
 			return FALSE;
 		}
 		if ($dnsblfilterlimitentries != 0 && $counter[$mode == 'Unified' && !$pfb['filterlogentries'] ? 'Unified' : 'DNSBL'] >= $dnsblfilterlimitentries) {
