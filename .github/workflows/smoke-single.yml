@@ -380,8 +380,8 @@ jobs:
       options: --init --device /dev/kvm --cap-add NET_ADMIN
     # issue #2614: the smoke suite stands a real on-box flock holder up against the
     # feed-pass lock, and a flock(2) acquire has no timeout of its own, so this budget
-    # is the only bound on a stuck lock. Observed worst sampled leg 17.8 min.
-    timeout-minutes: 45
+    # is the only bound on a stuck lock. Observed worst shard 39 min, on pfSense 26.10.
+    timeout-minutes: 75
     steps:
       - name: Checkout
         uses: actions/checkout@v7
