@@ -35,6 +35,7 @@ final class CrowdsecHardeningTest extends TestCase
 		yield 'no-break space'        => ["http://lapi.example\u{00A0}:8080/"];
 		yield 'Unicode control inside the host' => ["http://lapi.exa\u{0085}mple/"];
 		yield 'ASCII control inside the host' => ["http://lapi.exa\tmple/"];
+		yield 'invalid UTF-8 inside the host' => ["http://lapi.exa\x80mple/"];
 		yield 'IPv4 in brackets'      => ['http://[1.2.3.4]:8080/'];
 		yield 'name in brackets'      => ['http://[lapi]/'];
 		yield 'bracket inside'        => ['http://lapi[.example/'];
@@ -51,10 +52,15 @@ final class CrowdsecHardeningTest extends TestCase
 	public function testAValidEscapeAndAnIpv6ZoneArePlainUrls(): void
 	{
 		foreach (['http://lapi.example/a%20b', 'http://[fe80::1%25em0]:8080/', 'http://[::ffff:1.2.3.4]:1/', 'http://lapi.example:/', 'http://10.0.0.1:65535/',
-		    'http://[fd00::1]:08080/'] as $url) {
+		    'http://[fd00::1]:08080/', "http://l\u{00E4}pi.example/a\u{00A0}b"] as $url) {
 			$out = pfb_crowdsec_validate(['lapi_url' => $url, 'log_level' => 'info', 'rules_all_interfaces' => 'on'], '', ['wan']);
 			$this->assertSame([], $out['errors'], $url);
 		}
+	}
+
+	public function testTheStatusLookupRefusesAnInvalidUtf8Host(): void
+	{
+		$this->assertFalse(pfb_crowdsec_url_valid("http://lapi.exa\x80mple/"));
 	}
 
 	public function testARepeatedInterfaceIsStoredOnce(): void

@@ -135,7 +135,7 @@ function pfb_crowdsec_url_valid(string $url): bool {
 	    || !preg_match('~^(?:\[([0-9A-Fa-f:.]+)(?:%25[^%\]/]+)?\]|([^\[\]:%@]+))(?::([0-9]*))?$~D', $m[1], $a)) {
 		return FALSE;
 	}
-	if (preg_match('/[\p{Z}\p{Cc}]/u', $m[1]) || (($a[3] ?? '') !== '' && ((int)$a[3] < 1 || (int)$a[3] > 65535))) {
+	if (preg_match('/[\p{Z}\p{Cc}]/u', $m[1]) !== 0 || (($a[3] ?? '') !== '' && ((int)$a[3] < 1 || (int)$a[3] > 65535))) {
 		return FALSE;
 	}
 	return ($a[2] ?? '') !== '' || filter_var($a[1], FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== FALSE;
@@ -143,7 +143,7 @@ function pfb_crowdsec_url_valid(string $url): bool {
 
 /** Prepare a posted URL without letting the text sanitizer silently remove a control character from its authority. */
 function pfb_crowdsec_posted_url(mixed $value): ?string {
-	if (!is_string($value) || preg_match('~^[\p{Z}\p{C}]*https?://[^/]*\p{Cc}~iu', trim($value, " \t\r\n"))) {
+	if (!is_string($value) || preg_match('~^[\p{Z}\p{C}]*https?://[^/]*\p{Cc}~iu', trim($value, " \t\r\n")) !== 0) {
 		return NULL;
 	}
 	return pfb_sanitize_text($value);
