@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
 ALIAS_DIR = "/var/db/aliastables"
-LOG_MARKERS = ("Log/File Browser selections",)
+LOG_MARKERS = ("Log/File Browser Selections",)
 TABLES_PRIV = "page-diagnostics-tables"
 TABLES_PRIV_LABEL = "WebCfg - Diagnostics: pf Table IP addresses"
 REFUSED = "|3|Invalid filename/path|IA==|"

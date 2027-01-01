@@ -675,7 +675,12 @@ function loadComplete(req) {
 
 	if (values.shift() == "0") {
 		var fileinfo = values.shift();
-		var fileContent = new TextDecoder().decode(Uint8Array.from(window.atob(values[0]), function(c) { return c.charCodeAt(0); }));
+		var binary = window.atob(values[0]);
+		var bytes = new Uint8Array(binary.length);
+		for (var i = 0; i < bytes.length; i++) {
+			bytes[i] = binary.charCodeAt(i);
+		}
+		var fileContent = new TextDecoder().decode(bytes);
 		$("#fileStatus").html(fileinfo);
 		$("#fbTarget").text($("#logFile").val());
 		$("#fileRefreshBtn").show();
