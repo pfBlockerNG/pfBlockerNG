@@ -119,7 +119,7 @@ func (p *DNSBLParser) Line(raw string) DNSBLLine {
 	line := scrubLine(stripBOM(raw))
 	if p.cfg.Custom || strings.Contains(line, "denyallow") {
 		line = RuleWithoutComment(line)
-		if options := abprule.Options(line); abprule.HasDenyAllow(options) && !abprule.ValidDenyAllowOptions(options) {
+		if options := abprule.Options(line); p.cfg.ValidateConditional != nil && abprule.HasDenyAllow(options) && !abprule.ValidDenyAllowOptions(options) {
 			p.fail(&out, line)
 			return out
 		}

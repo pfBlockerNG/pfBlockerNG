@@ -93,7 +93,7 @@ func TestDenyAllowBareUnicodeIsStagedAsASCII(t *testing.T) {
 }
 
 func TestDenyAllowMalformedDownloadStagesNoRows(t *testing.T) {
-	cfg := feedparse.DNSBLConfig{ABPFeed: true}
+	cfg := feedparse.DNSBLConfig{ABPFeed: true, ValidateConditional: decider.ValidConditionalFeedRule}
 	for _, line := range []string{"*$denyallow=", "||example.org^$denyallow=bad_domain.net", "*$important, denyallow=example.org"} {
 		if rows := rowsOf(line, cfg); len(rows) != 0 {
 			t.Errorf("%s staged malformed rows: %v", line, rows)
