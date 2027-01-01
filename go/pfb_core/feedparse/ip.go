@@ -81,16 +81,17 @@ func parseIPLine(rawLine string, cfg IPConfig) ipParsed {
 	}
 
 	parseError := false
+	autoCIDRColumns := false
 	if v4 && auto {
 		line, _, _ = strings.Cut(line, " ")
 		line, _, _ = strings.Cut(line, "#")
 		line = phpTrim(line)
 		columnEnd := strcspnLen(line, "\t,;|\"'")
 		firstColumn := line[:columnEnd]
-		if strings.Contains(firstColumn, "/") && strings.Contains(line[columnEnd:], "/") &&
-			ipv4Re(firstColumn, 0, func(end int) bool { return end == len(firstColumn) }) {
+		autoCIDRColumns = strings.Contains(firstColumn, "/") && strings.Contains(line[columnEnd:], "/") &&
+			ipv4Re(firstColumn, 0, func(end int) bool { return end == len(firstColumn) })
+		if autoCIDRColumns {
 			// A network before a slash-bearing column goes to the pattern parser without the later ranges.
-			parseError = true
 			if strings.Contains(rawLine, "-") {
 				rawLine = withoutIPv4Ranges(rawLine)
 			}
@@ -181,8 +182,8 @@ func parseIPLine(rawLine string, cfg IPConfig) ipParsed {
 		}
 	}
 
-	if v4 && auto {
-		if !parseError && strings.IndexByte(line, '-') >= 0 {
+	if v4 && auto && !autoCIDRColumns {
+		if strings.IndexByte(line, '-') >= 0 {
 			m := strings.Split(line, "-")
 			if len(m) == 2 && validateIPv4(m[0]) && validateIPv4(m[1]) {
 				if cidrs := ipRangeToSubnets(m[0], m[1]); len(cidrs) > 0 {
@@ -218,8 +219,8 @@ func parseIPLine(rawLine string, cfg IPConfig) ipParsed {
 		}
 	}
 
-	if v4 && (!auto || parseError) {
-		if strings.IndexByte(rawLine, '-') >= 0 && strings.IndexByte(rawLine, '.') >= 0 {
+	if v4 && (!auto || parseError || autoCIDRColumns) {
+		if !autoCIDRColumns && strings.IndexByte(rawLine, '-') >= 0 && strings.IndexByte(rawLine, '.') >= 0 {
 			if a, b, ok := ipv4RangeMatch(rawLine); ok {
 				for _, cidr := range ipRangeToSubnets(a, b) {
 					addr, okc, msgs := sanitizeIPv4(cidr, cfg.Custom, cfg.FloorV4, cfg.ReservedFilter)
@@ -592,7 +593,7 @@ func withoutIPv4Ranges(s string) string {
 		}
 		return next(i)
 	}
-	withSpaces := seq(quadV4, spaces, lit('-'), spaces, quadV4, notAhead(wordDot))
+	withSpaces := seq(quadV4, spaces, lit('-'), spaces, quadV4, notAhead(wordDotSlash))
 	var out strings.Builder
 	last := 0
 	scanAll(withSpaces, wordDot, s, func(start, end int) bool {
