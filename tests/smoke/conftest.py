@@ -72,7 +72,7 @@ if TYPE_CHECKING:
 
 SMOKE_DIR = Path(__file__).resolve().parent
 BOOT_VM_SH = SMOKE_DIR / "boot_vm.sh"
-os.environ["SMOKE_VM_MEM"] = "5120"  # the probe of #6819 with six million names
+os.environ["SMOKE_VM_MEM"] = "3840"  # dedicated #6819 benchmark guest
 WAIT_READY_SH = SMOKE_DIR / "wait_ready.sh"
 BUILD_PREV_PKG_SH = SMOKE_DIR.parents[1] / "scripts" / "build-prev-pkg.sh"
 FIXTURES_DIR = SMOKE_DIR / "fixtures"

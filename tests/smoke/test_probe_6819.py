@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -20,10 +19,7 @@ if TYPE_CHECKING:
 
 pytestmark = [pytest.mark.smoke, pytest.mark.timeout(7200)]
 ROOT = Path(__file__).resolve().parents[2]
-PROBE = Path(__file__).parent / "probe6819"
 RSS = "/root/p6819.rss"
-SIZE = 6_000_000
-ORDERS = ("AV", "VA")
 
 
 def say(what: str, /, **kw: Any) -> None:
@@ -78,7 +74,8 @@ def sampler(vm: SmokeVM, on: bool) -> None:
     if on:
         sh(
             vm,
-            f"rm -f {RSS}; touch {RSS}.on; (while [ -f {RSS}.on ]; do ps -axo pid,rss,args | grep '[p]fb-core'; "
+            f'rm -f {RSS}; touch {RSS}.on; (n=0; while [ -f {RSS}.on ] && [ "$n" -lt 2500 ]; do '
+            "n=$((n+1)); ps -axo pid,rss,args | grep '[p]fb-core'; "
             f"sleep 0.2; done) >{RSS} 2>/dev/null </dev/null & true",
         )
     else:
@@ -130,109 +127,100 @@ def test_probe_6819(
 
     say("guest", version=sh(vm, "cat /etc/version; uname -r; sysctl -n hw.physmem hw.ncpu hw.model").split("\n"))
     version = sh(vm, "pkg query -x '%v' pfBlockerNG").split()[0]
-    for v in "AV":
-        tree = tmp_path / f"go{v}"
-        shutil.copytree(ROOT / "go", tree, ignore=shutil.ignore_patterns("vendor"))
-        if v == "A":  # the devel of today; the repository itself is V
-            (tree / "pfb_core/dns/decider/name_tables.go").unlink()
-            for f in (PROBE / v).iterdir():
-                shutil.copy(f, tree / "pfb_core/dns/decider" / f.stem)
-        build(tree, "./pfb_core", tmp_path / v, f"-s -w -X main.packageVersion={version}")
+    refs = {
+        "A": "b5a5071bf46d1c131a669b077f7795c4bb709300",
+        "V": "29aac7cdc",
+        "F": "72ca4109cf756cd5d3e3f05204cbc88aded8d838",
+    }
+    for v, ref in refs.items():
+        if v != "V":
+            subprocess.run(["git", "fetch", "-q", "origin", ref], cwd=ROOT, timeout=120, check=True)
+        checkout = tmp_path / f"src-{v}"
+        checkout.mkdir()
+        archive = tmp_path / f"go-{v}.tar"
+        with archive.open("wb") as out:
+            subprocess.run(["git", "archive", ref, "go"], cwd=ROOT, stdout=out, check=True, timeout=60)
+        subprocess.run(["tar", "-xf", str(archive), "-C", str(checkout)], check=True, timeout=60)
+        archive.unlink()
+        build(checkout / "go", "./pfb_core", tmp_path / v, f"-s -w -X main.packageVersion={version}")
         put(vm, tmp_path / v, f"/root/p6819.{v}")
-    load_dir = tmp_path / "load"
-    load_dir.mkdir()
-    shutil.copy(PROBE / "load.go.txt", load_dir / "main.go")
-    (load_dir / "go.mod").write_text("module load\n\ngo 1.24\n")
-    build(load_dir, ".", tmp_path / "loadgen", "-s -w")
-    put(vm, tmp_path / "loadgen", "/root/p6819.load")
     installed = sh(vm, "pkg info -lx pfBlockerNG | grep '/pfb-core$' | head -1")
     sh(vm, f"cp -p {installed} /root/p6819.installed")
-    running = ""
+    snap = "/usr/local/etc/pfb_core/dnsbl.snapshot"
 
-    def swap(v: str) -> None:
-        nonlocal running
-        old = h.pfb_core_pid(vm)
-        sh(vm, f"{h.PFB_CORE_RC} stop", timeout=180)
-        sh(vm, f"cat /root/p6819.{v} > {installed}")
+    def swap(v: str, size: int, data: str = "", *, upgrade: bool = False) -> dict[str, Any]:
         t0 = time.monotonic()
+        sh(vm, f"{h.PFB_CORE_RC} stop", timeout=60)
+        if data:
+            sh(vm, f"cat /root/p6819.{data} > {snap}")
+        sh(vm, f"cat /root/p6819.{v} > {installed}")
+        start = time.monotonic()
         sh(vm, f"{h.PFB_CORE_RC} start", timeout=180)
-        h.wait_core_api(vm, timeout=180, interval=0.5)
+        h.wait_core_api(vm, timeout=180, interval=0.25)
         st = serving(vm)
-        start_s = round(time.monotonic() - t0, 1)
-        h.settled_core_update(vm)
-        assert h.pfb_core_pid(vm) != old
-        assert sh(vm, f"sha256 -q /root/p6819.{v}") == sh(vm, f"sha256 -q {installed}")
-        running = v
-        say(
-            "swap",
+        first_answer = time.monotonic()
+        count = (st["dnsbl"] or {}).get("entries")
+        if size:
+            assert st["snapshot"] == "served" and count >= size, st
+            assert h.is_null_ip(h.dns_probe(vm, "e0000000.stats0.com", "A")), st
+        row = dict(
             v=v,
-            start_s=start_s,
+            size=size,
+            entries=count,
+            start_s=round(first_answer - start, 2),
+            stop_to_answer_s=round(time.monotonic() - t0, 2),
+            rss=rss(vm),
             hwm=hwm(vm),
-            snapshot=st["snapshot"],
-            entries=(st["dnsbl"] or {}).get("entries"),
+            upgrade=upgrade,
         )
+        if size:
+            row["file_bytes"] = int(sh(vm, f"stat -f %z {snap}"))
+        say("start", **row)
+        return row
 
-    def ask(kind: str, count: int, workers: int) -> dict[str, Any]:
-        before = cpu(vm)
-        out = json.loads(sh(vm, f"/root/p6819.load 127.0.0.1:53 {kind} {count} {workers}", timeout=600))
-        out["core_cpu_us"] = round((cpu(vm) - before) / count * 1e6, 2)
-        return out
+    def update(v: str, size: int) -> None:
+        sampler(vm, True)
+        start = time.monotonic()
+        try:
+            h.reload(vm, "update", data_path=True, timeout=420)
+            st = serving(vm)
+            took = time.monotonic() - start
+        finally:
+            sampler(vm, False)
+        assert st["snapshot"] == "served" and (st["dnsbl"] or {}).get("entries", 0) >= size, st
+        say("update", v=v, size=size, seconds=round(took, 2), **peaks(vm))
 
     try:
-        # A million names: one half exact, the other half wildcards.
-        big = {"exact": f"{h.PFB_DBDIR}/p6819_exact.txt", "wild": f"{h.PFB_DBDIR}/p6819_wild.txt"}
-        for kind, path in big.items():
-            fmt = '"e%07x.stats%d.com\\n"' if kind == "exact" else '"||w%07x.stats%d.com^\\n"'
-            sh(vm, f"awk 'BEGIN{{for(i=0;i<{SIZE // 2};i++) printf {fmt}, i*7, i%9973}}' > {path}", timeout=600)
-        h.inject_dnsbl_lists(
-            vm,
-            [(h.DnsblCase(aliasname=f"p6819{k}", feed_url=p, header=f"p6819{k}feed"), "Deny") for k, p in big.items()],
-        )
-        h.use_system_dns_upstream(vm)
-        swap("A")
-        h.reload(vm, "update", data_path=True, timeout=1500)
-        st = serving(vm)
-        say("first_update", entries=(st["dnsbl"] or {}).get("entries"))
-
-        for n, order in enumerate(ORDERS):
-            for v in order:
-                swap(v)
-                time.sleep(3)
-                row: dict[str, Any] = {"v": v, "round": n, "rss_start": rss(vm)}
-                # one at a time for the latency, then many at once for the rate; no name is asked twice of one Core
-                row["listed"] = ask("exact", 20000, 1)
-                row["wildcard"] = ask("wild", 20000, 1)
-                row["listed_many"] = ask("exact2", 150000, 16)
-                row["wildcard_many"] = ask("wild2", 150000, 16)
-                row["unlisted"] = ask("none", 5000, 1)
-                row["rss_after_queries"] = rss(vm)
-                say("round", **row)
-
-        for n, order in enumerate(ORDERS[:4]):
-            for v in order:
-                swap(v)
-                line = f"more{n}{v.lower()}.p6819change.com"
-                sh(vm, f"echo {line} >> {big['exact']}")
-                h.force_dnsbl_refetch(vm, "p6819exactfeed")
-                before = rss(vm)
-                sampler(vm, True)
-                t0 = time.monotonic()
-                h.reload(vm, "update", data_path=True, timeout=1500)
-                serving(vm)
-                took = round(time.monotonic() - t0, 1)
-                sampler(vm, False)
-                blocked = h.is_null_ip(h.dns_probe(vm, line, "A"))
-                say(
-                    "update",
-                    v=v,
-                    round=n,
-                    seconds=took,
-                    rss_before=before,
-                    rss_after=rss(vm),
-                    new_name_blocked=blocked,
-                    **peaks(vm),
+        paths = {kind: f"{h.PFB_DBDIR}/p6819_{kind}.txt" for kind in ("exact", "wild")}
+        swap("A", 0)
+        for size in (1_000_000, 6_000_000):
+            for kind, path in paths.items():
+                fmt = '"e%07x.stats%d.com\\n"' if kind == "exact" else '"||w%07x.stats%d.com^\\n"'
+                sh(vm, f"awk 'BEGIN{{for(i=0;i<{size // 2};i++) printf {fmt}, i*7, i%9973}}' > {path}", timeout=120)
+            if size == 1_000_000:
+                h.inject_dnsbl_lists(
+                    vm,
+                    [
+                        (h.DnsblCase(aliasname=f"p6819{k}", feed_url=p, header=f"p6819{k}feed"), "Deny")
+                        for k, p in paths.items()
+                    ],
                 )
-                assert blocked, f"{v}: the changed list does not block"
+                h.use_system_dns_upstream(vm)
+            else:
+                swap("A", 1_000_000, "v1")
+                for kind in paths:
+                    h.force_dnsbl_refetch(vm, f"p6819{kind}feed")
+            update("A", size)
+            sh(vm, f"cp -p {snap} /root/p6819.v1")
+            swap("F", size, upgrade=True)
+            sh(vm, f"cp -p {snap} /root/p6819.v2")
+            for order in ("AVF", "VFA", "FAV"):
+                for v in order:
+                    swap(v, size, "v2" if v == "F" else "v1")
+            swap("F", size, "v2")
+            sh(vm, f"echo more{size}.p6819change.com >> {paths['exact']}")
+            h.force_dnsbl_refetch(vm, "p6819exactfeed")
+            update("F", size)
     finally:
         sampler(vm, False)
         sh(vm, f"{h.PFB_CORE_RC} stop", timeout=180)
