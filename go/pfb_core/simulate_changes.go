@@ -172,8 +172,8 @@ func (c changer) names(trace dns.Trace, name string, action listAction) (out []c
 }
 
 // overruled is whether something beats a new entry of the user with this action in the first layer, and in Baseline. What the user wrote beats
-// every feed and setting of all layers, and of two such entries the first layer's stands, or the Permit of one layer. No Permit lifts what a
-// feature hides (decider.LayerTrace.Hides).
+// every feed and setting of all layers, and of two such entries the first layer's stands, or the Permit of one layer. What a feature hides
+// (decider.LayerTrace.Hides) is lifted only by a Permit of a layer before it.
 func overruled(layers []decider.LayerTrace, aliases []decider.AliasTrace, action listAction) (inFirst, inBaseline bool) {
 	if action == actionDeny {
 		permitted := func(l decider.LayerTrace) bool {
@@ -225,6 +225,9 @@ func (c changer) list(policy string, action listAction, name string) (_ change, 
 
 // takes is whether name is a rule in a Custom List of domains with this text.
 func takes(text, name string) bool {
+	if strings.ContainsFunc(name, func(c rune) bool { return !strings.ContainsRune("abcdefghijklmnopqrstuvwxyz0123456789-_.", c) }) {
+		return false // a client can ask for any characters, and a list takes `!x` for a comment and `*.x` for more than that name
+	}
 	lines := customsource.Read(text+"\n"+name, "dnsbl")
 	return lines[len(lines)-1].Kind == customsource.Rule
 }
@@ -305,6 +308,9 @@ func (c changer) freeAddress(ctx context.Context, judged []simulatedAddress) []c
 	own := map[string]bool{} // the user's lists that hold it
 	feeds := false
 	for _, s := range a.Sets {
+		if s.Effect == "unknown" { // it can block the address too
+			return nil
+		}
 		if s.Effect != "blocks" {
 			continue
 		}

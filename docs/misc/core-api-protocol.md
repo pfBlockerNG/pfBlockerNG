@@ -2335,11 +2335,11 @@ firewall's own rules, the route and the server.
 | `dns` | `blocked`, `cname_blocked` (a CNAME target, `name`), `no_aaaa` (No AAAA) and `safesearch` (SafeSearch hides the name or its IPv6), each with `policy` and `rule`; `refused` and `no_reply`: the Resolver ACL; `resolution_failed` and `no_record`, with `rcode`; `no_record` as a second finding, without it: the name has no address of the type asked; `unknown` (`because`: the segments) |
 | `ip` | `blocked`, `some_blocked`, `firewall_decides`, `unknown`, `not_resolved`. Beside `some_blocked` there is a second finding when an address is not known |
 
-**Changes.** What turns the result around (issue #6739): what lets a blocked target through, or blocks one that nothing blocks. Of the same layer each works alone, and the one that affects the fewest clients comes
+**Changes.** What turns the result around (issue #6739): what lets a blocked target through, or blocks one that nothing blocks. Of the same layer each works alone, and the one that affects the fewest policies comes
 first. When DNS and an IP list both block the target, it needs one of each layer, and `diagnosis` names both layers also when one of them has no change here. The list is empty where Core is not certain that a change works:
 the outcome is not known, or a temporary lock or unlock, a bypass, No AAAA, the Resolver ACL, CrowdSec or a list of countries that is no entry of a group decides it. It is empty for `ingress` too. The settings of the last save count, and
 a change applies with the next Update. The platform adds the changes of its own firewall rules, and leaves out an `ip` change after which its
-rules still decide as before: [SimulateFirewall](#simulatefirewall) with `Tables` says so.
+rules still decide as before, where there is a client to ask for: [SimulateFirewall](#simulatefirewall) with `Tables` says so.
 
 | Field | Meaning |
 |---|---|

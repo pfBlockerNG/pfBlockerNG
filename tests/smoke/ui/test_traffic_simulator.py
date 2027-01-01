@@ -17,8 +17,8 @@ which is then simulated in that direction. The link fills in the form and asks n
 In a browser, "Copy Report" puts the report on the clipboard, each row of the page has a label, and the result can be
 read in the light and the dark theme (issue #6705). The words themselves are PfbSimulatorTest's.
 
-A result that can be turned around has a link that opens a box with the changes that do it (issue #6739). Each kind of
-change is made here as the box says, and the page then says the opposite.
+A result that can be turned around has a link that opens a box with the changes that do it (issue #6739). The
+changes of DNS lists are made here as the box says, and the page then says the opposite.
 """
 
 from __future__ import annotations

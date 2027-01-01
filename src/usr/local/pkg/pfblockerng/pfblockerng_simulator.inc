@@ -1045,9 +1045,11 @@ function pfb_simulator_change_html(array $change): string {
 	$gtype = $change['layer'] === 'dns' ? 'dnsbl' : (str_contains($entry, ':') ? 'ipv6' : 'ipv4');
 	if ($change['code'] === 'turn_off') {
 		$policy = (string) ($change['policy'] ?? '');
-		return "{$who} " . pfb_text_html('diagnostics.simulator.change.turn_off', [], ['link' => $policy === ''
-			? $link('/pfblockerng/pfblockerng_safesearch.php', pfb_text('tab.dnsbl_safesearch'))
-			: $link(PFB_GROUP_POLICIES_PAGE . '?act=policy&id=' . rawurlencode($policy), pfb_policy_names()[$policy] ?? $policy)]);
+		return "{$who} " . pfb_text_html('diagnostics.simulator.change.turn_off', [], ['link' => match (TRUE) {
+			$policy !== ''                         => $link(PFB_GROUP_POLICIES_PAGE . '?act=policy&id=' . rawurlencode($policy), pfb_policy_names()[$policy] ?? $policy),
+			$change['feature'] === 'safeSearchDoh' => $link('/pfblockerng/pfblockerng_dnsbl.php', pfb_text('tab.dnsbl')),
+			default                                => $link('/pfblockerng/pfblockerng_safesearch.php', pfb_text('tab.dnsbl_safesearch')),
+		}]);
 	}
 	if (($change['list'] ?? '') !== '') {
 		$name = array_column(pfb_shared_feeds_stored("feeds/{$gtype}", 0), 'name', 'id')[$change['list']] ?? NULL;
@@ -1088,10 +1090,6 @@ function pfb_simulator_rule_html(bool $allow, string $descr, string $tracker, st
 	$rules = config_get_path('filter/rule', []);
 	$who = pfb_text_html('diagnostics.simulator.change.client') . ' ';
 	$link = static fn (string $query, string $name): string => '<a href="/firewall_rules_edit.php?' . htmlspecialchars($query) . '">' . htmlspecialchars($name) . '</a>';
-	if (preg_match('/^Default deny rule IPv[46]$/D', $descr) === 1) {
-		return $allow && $traffic['key'] !== ''
-			? $who . pfb_text_html('diagnostics.simulator.change.pass_on', ['client' => $client], ['link' => $link(http_build_query(['if' => $traffic['key']]), $traffic['name'])]) : '';
-	}
 	$before = -1; // the user's rules of an interface are read from the top, and `after` is the place of the one above
 	foreach ($rules as $at => $rule) {
 		if (!is_array($rule) || isset($rule['floating']) || ($rule['interface'] ?? '') !== $traffic['key']) {
@@ -1102,15 +1100,18 @@ function pfb_simulator_rule_html(bool $allow, string $descr, string $tracker, st
 			continue;
 		}
 		if (pfb_rule_is_pfb_owned($rule)) {
-			break;
+			return '';
 		}
-		// The next Update can move it below the rule that decides
-		$moves = PfbConfig::read('ip/enable_float') !== PfbToggle::On && in_array(PfbConfig::read('ip/pass_order'), $allow ? ['order_4'] : ['order_1', 'order_2', 'order_3'], TRUE);
-		$to = $link(http_build_query(['if' => $traffic['key'], 'after' => $before]), ($rule['descr'] ?? '') !== '' ? $rule['descr'] : $descr);
+		// The next Update can move it below the rule that decides (pfb_dot_rule_placed() for the DoT/DoQ rule)
+		[$floats, $order] = [PfbConfig::read('ip/enable_float') === PfbToggle::On, PfbConfig::read('ip/pass_order')];
+		$moves = str_starts_with($rule['descr'] ?? '', PFB_DOT_BLOCK_DESCR_PFX) ? $floats || !in_array($order, ['order_1', 'order_2'], TRUE)
+			: !$floats && in_array($order, $allow ? ['order_4'] : ['order_1', 'order_2', 'order_3'], TRUE);
+		$to = $link(http_build_query(['if' => $traffic['key'], 'after' => $before]), ($rule['descr'] ?? '') ?: $descr ?: pfb_text('diagnostics.simulator.change.unnamed_rule'));
 		return $moves ? '' : $who . ($allow ? pfb_text_html('diagnostics.simulator.change.pass_above', ['client' => $client], ['link' => $to])
 			: pfb_text_html('diagnostics.simulator.change.block_above', ['client' => $client], ['link' => $to]));
 	}
-	return '';
+	return $allow && $traffic['key'] !== '' && preg_match('/^Default deny rule IPv[46]$/D', $descr) === 1
+		? $who . pfb_text_html('diagnostics.simulator.change.pass_on', ['client' => $client], ['link' => $link(http_build_query(['if' => $traffic['key']]), $traffic['name'])]) : '';
 }
 
 /** The simulation as plain text, to copy. */

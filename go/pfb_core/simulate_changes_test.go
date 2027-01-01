@@ -97,7 +97,7 @@ func (r *listedRig) configure(values map[string]map[string]any) {
 	r.lister.settings = st
 }
 
-// Scenario (#6739): the changes are those that work, and the narrowest comes first. Each is made, and the same traffic then ends the other way.
+// Scenario (#6739): the changes are those that work, and the narrowest comes first. Each of DNS is made, and the same traffic then ends the other way.
 func TestSimulateTrafficNamesWhatTurnsADomainAround(t *testing.T) {
 	r := newSimulatorRig(t)
 	r.lists.configure(changeSettings())
@@ -174,6 +174,9 @@ func TestSimulateTrafficNamesTheFeatureThatHidesAName(t *testing.T) {
 		{"nor by Baseline's No AAAA", strings.Replace(kidAsks("dual.example"), "{", `{"qtype": "AAAA", `, 1), "dns add_entry permit dual.example list=KidsYes group=Kids for=p.kids", func() {
 			r.layers[0].Set.Feeds = append(r.layers[0].Set.Feeds, blockingSet("dual.example").Feeds...)
 		}},
+		{"a feed of all blocks what the policy hides", kidAsks("blocked.example"), "", func() {
+			r.layers[0].Set.SafeSearch = []dnsbl.SafeSearch{{Host: "blocked.example", A: "nxdomain", AAAA: "nxdomain", List: "doh"}}
+		}},
 		{"both in the policy", kidAsks("kids.example"), "", func() { r.layers[0].Set.SafeSearch = []dnsbl.SafeSearch{kids} }},
 	} {
 		r.build(nil, nil)
@@ -210,6 +213,11 @@ func TestNoChangeForWhatIsTemporaryOrOff(t *testing.T) {
 	}
 	if got := c.names(dns.Trace{Segments: []dns.Segment{{ID: "layers", Details: layer(decider.NameTrace{Blocked: true})}}}, "blocked.example", "permit"); len(got) != 1 {
 		t.Errorf("a list blocks it: %+v, want one change", got)
+	}
+	for _, name := range []string{"!x.blocked.example", "*.blocked.example", "||blocked.example", "x.blocked.example#"} { // a comment, or a rule for more than the name
+		if got := c.names(dns.Trace{Segments: []dns.Segment{{ID: "layers", Details: layer(decider.NameTrace{Blocked: true})}}}, name, "permit"); len(got) > 0 {
+			t.Errorf("%s is no name that a list can have: %+v", name, got)
+		}
 	}
 }
 
@@ -380,6 +388,7 @@ func TestNoChangeForAnAddressThatCoreIsNotSureOf(t *testing.T) {
 	}{
 		{"listed", true, func(*simulatedAddress) {}, 1},
 		{"by its reputation", true, func(a *simulatedAddress) { a.Sets[0].Reputation = &eventlog.Reputed{} }, 0},
+		{"another set cannot be read", true, func(a *simulatedAddress) { a.Sets = append(a.Sets, listedSet{Effect: "unknown"}) }, 0},
 		{"its feeds are not read", true, func(a *simulatedAddress) { a.Unknown = []string{"feeds"} }, 0},
 		{"not listed", false, func(a *simulatedAddress) { a.Sets = nil }, 1},
 		{"permitted", false, func(a *simulatedAddress) { a.Sets[0].Effect = "permits" }, 0},

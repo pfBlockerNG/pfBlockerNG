@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 /** Issue #6739: the box of the traffic simulator that says how to turn its result around. */
@@ -35,6 +36,8 @@ final class PfbSimulatorChangesTest extends TestCase
 	private array $supposed = [];
 	/** The sets of the address that an unlock opened. */
 	private array $unlocked = [];
+	/** What pf calls its rules. */
+	private array $pf = [11 => 'pfB_Ads_v4 auto rule', 13 => 'Block guests', 14 => 'LAN to any', 15 => 'Floating', 20 => 'Default deny rule IPv4', 21 => 'Block bogon'];
 
 	protected function setUp(): void
 	{
@@ -103,7 +106,7 @@ final class PfbSimulatorChangesTest extends TestCase
 				return ['status' => 200, 'body' => ['Verdict' => $this->then ?? (in_array(TRUE, (array) $asked['Tables'], TRUE) ? 3 : 1)], 'error' => NULL];
 			}
 			return ['status' => 200, 'body' => $method === 'SimulateTraffic' ? $core : array_shift($firewall), 'error' => NULL];
-		}, static fn (): array => [11 => 'pfB_Ads_v4 auto rule', 13 => 'Block guests', 14 => 'LAN to any', 15 => 'Floating', 20 => 'Default deny rule IPv4', 21 => 'Block bogon'],
+		}, fn (): array => $this->pf,
 			static fn (): array => [11 => '11', 13 => '13', 14 => '14', 15 => '15', 20 => '1000000103', 21 => '11000']);
 		$html = pfb_simulator_html($sim);
 		if (preg_match('~<button type="button" class="pfb-sim-how" popovertarget="pfb-sim-change">Not what you expected\? Click here\.</button><div popover id="pfb-sim-change"[^>]*>(.*?)</div></div>~s', $html, $box) !== 1) {
@@ -127,8 +130,10 @@ final class PfbSimulatorChangesTest extends TestCase
 	{
 		$off = ['layer' => 'dns', 'code' => 'turn_off', 'feature' => 'safeSearchDoh'];
 		$this->assertSame(implode("\n", ['Allow ads.example', 'Clients of the policy Kids: turn it off in [Kids](/pfblockerng/pfblockerng_group_policies.php?act=policy&id=p.kids).',
-			'Every client: turn it off in [DNSBL SafeSearch](/pfblockerng/pfblockerng_safesearch.php).', self::APPLIES]),
+			'Every client: turn it off in [DNSBL](/pfblockerng/pfblockerng_dnsbl.php).', self::APPLIES]),
 			$this->box([['layer' => 'dns', 'code' => 'safesearch']], [$off + ['policy' => 'p.kids', 'policies' => ['p.kids']], $off], [self::firewall(TRUE, '14')]));
+		$this->assertStringContainsString('Every client: turn it off in [DNSBL SafeSearch](/pfblockerng/pfblockerng_safesearch.php).',
+			$this->box([['layer' => 'dns', 'code' => 'safesearch']], [['feature' => 'safeSearch'] + $off], [self::firewall(TRUE, '14')]));
 	}
 
 	public function testAnAddressLeavesTheListsThatBlockIt(): void
@@ -151,6 +156,27 @@ final class PfbSimulatorChangesTest extends TestCase
 			$this->box([self::NONE], [self::DENY], [self::firewall(TRUE, '14')], '198.51.100.7'));
 		config_set_path('filter/rule/1', ['interface' => 'wan', 'descr' => 'moved', 'tracker' => '9']);
 		$this->assertStringContainsString('after=-1)', $this->box([self::NONE], [], [self::firewall(FALSE, '13')], '198.51.100.7'), 'the first rule of its interface');
+		$this->assertStringContainsString('add a Pass rule', $this->box([self::NONE], [], [['Verdict' => 3] + self::firewall(FALSE, '13')], '198.51.100.7'), 'a Reject rule');
+		config_set_path('filter/rule/3/descr', '');
+		$this->pf[13] = '';
+		$this->assertStringContainsString('above [the rule without a description](/firewall_rules_edit.php?if=lan&after=-1)', $this->box([self::NONE], [], [self::firewall(FALSE, '13')], '198.51.100.7'));
+		config_set_path('filter/rule/3/descr', 'Default deny rule IPv4');
+		$this->pf[13] = 'Default deny rule IPv4';
+		$this->assertStringContainsString('above [Default deny rule IPv4](/firewall_rules_edit.php?if=lan&after=-1)', $this->box([self::NONE], [], [self::firewall(FALSE, '13')], '198.51.100.7'), 'a rule of the user with the name of that of pfSense');
+	}
+
+	/** The next Update puts the DoT/DoQ rule above the first rule of the user again, but for the orders that let the user's Pass rules go first. */
+	#[TestWith(['order_0', '', FALSE])]
+	#[TestWith(['order_1', '', TRUE])]
+	#[TestWith(['order_2', '', TRUE])]
+	#[TestWith(['order_3', '', FALSE])]
+	#[TestWith(['order_1', 'on', FALSE])]
+	public function testNoPassRuleAboveTheDotRuleThatGoesBackUp(string $order, string $float, bool $shown): void
+	{
+		$this->set('pass_order', $order);
+		$this->set('enable_float', $float);
+		config_set_path('filter/rule/3/descr', 'pfB_DoT_Block_lan');
+		$this->assertSame($shown, str_contains($this->box([self::NONE], [], [self::firewall(FALSE, '13')], '198.51.100.7'), 'This client: '));
 	}
 
 	#[DataProvider('orders')]
@@ -210,7 +236,6 @@ final class PfbSimulatorChangesTest extends TestCase
 		$gone = 'c1000000-0000-4000-8000-0000000000ff';
 		return [
 			'Core has none' => [[self::DNS], [], [self::firewall(TRUE, '14')], 'ads.example'],
-			'an older Core' => [[self::IP], [], [self::firewall(FALSE, '11')]],
 			'a floating rule' => [[self::NONE], [], [self::firewall(FALSE, '15')]],
 			'a rule of pfSense' => [[self::NONE], [], [self::firewall(FALSE, '21')]],
 			'a rule on the way out' => [[self::NONE], [], [self::firewall(FALSE, '13', 5)]],
@@ -218,7 +243,6 @@ final class PfbSimulatorChangesTest extends TestCase
 			'a floating rule on an address of a list' => [[self::IP], [self::EXEMPT], [self::firewall(FALSE, '15')], '198.51.100.7', [], 2],
 			'a rule on the way out, too' => [[self::IP], [self::EXEMPT], [self::firewall(FALSE, '13', 5)], '198.51.100.7', [], 2],
 			'a port forward' => [[self::NONE], [], [self::firewall(TRUE, '14', 0, '192.0.2.99')]],
-			'a list that no rule uses' => [[self::IP], [['list' => '', 'group' => ''] + self::EXEMPT], [self::firewall(TRUE, '15')]],
 			'the outcome is not known' => [[['layer' => 'dns', 'code' => 'unknown']], [self::PERMIT], [self::firewall(TRUE, '14')], 'ads.example'],
 			'the addresses differ' => [[self::NONE], [], [self::firewall(TRUE, '14'), self::firewall(FALSE, '13')], 'ads.example'],
 			'two rules' => [[self::NONE], [], [self::firewall(FALSE, '20'), self::firewall(FALSE, '13')], 'ads.example'],

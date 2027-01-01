@@ -338,6 +338,7 @@
 	"diagnostics.simulator.change.policy": "**Clients of the policy {policy}:**",
 	"diagnostics.simulator.change.remove": "remove `{entry}` from the Custom List {link}.",
 	"diagnostics.simulator.change.turn_off": "turn it off in {link}.",
+	"diagnostics.simulator.change.unnamed_rule": "the rule without a description",
 	"diagnostics.simulator.client.skip.disabled": "Disabled",
 	"diagnostics.simulator.client.skip.missing": "Missing: {names}",
 	"diagnostics.simulator.client.skip.not_in_group": "Client not in its User Groups",
