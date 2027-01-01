@@ -3,7 +3,6 @@ package decider
 
 import (
 	"fmt"
-	"hash/maphash"
 	"os"
 	"strings"
 	"testing"
@@ -32,9 +31,9 @@ func writeRaw(t *testing.T, parts ...[]string) string {
 func TestNamesThatShareAHashAreReadAgainWithAnotherSeed(t *testing.T) {
 	real := newHashSeed
 	t.Cleanup(func() { newHashSeed = real })
-	var seeds []maphash.Seed
+	var seeds []hashKey
 	onSeed := func() {}
-	newHashSeed = func() maphash.Seed { onSeed(); seeds = append(seeds, real()); return seeds[len(seeds)-1] }
+	newHashSeed = func() hashKey { onSeed(); seeds = append(seeds, real()); return seeds[len(seeds)-1] }
 
 	good, twice := []string{"a.example", "b.example"}, []string{"a.example", "a.example"}
 	if s, err := loadSnapshotFile(writeRaw(t, good)); err != nil || s.entries() != 2 || len(seeds) != 1 {
@@ -67,7 +66,9 @@ func TestNamesThatShareAHashAreReadAgainWithAnotherSeed(t *testing.T) {
 
 // sharesKey gives name the entry that table holds for listed, as if the two had the same 64-bit hash.
 func sharesKey[V any](h *nameHashes, table map[uint64]V, name, listed string) {
-	table[maphash.String(h.seed, name)] = table[maphash.String(h.seed, listed)]
+	key, _ := h.hash(name)
+	of, _ := h.hash(listed)
+	table[key] = table[of]
 }
 
 // A name whose hash is that of a listed name has nothing of the listed name's rules, in the same table or in another one (issue #6819).
