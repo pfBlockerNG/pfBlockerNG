@@ -1,16 +1,22 @@
 package decider
 
 import (
+	"crypto/rand"
+	"encoding/binary"
 	"errors"
-	"hash/maphash"
 	"strings"
+
+	"github.com/dchest/siphash"
 )
 
-// nameHashes are the tables of a loaded snapshot that the lists fill, each name as its 64-bit hash under a random seed (issue #6776), with
-// a 32-bit check under a second one (#6819). Two names of one table with one hash are an error of add; names of different tables are not
+// hashKey is the random key of the hashes of a load.
+type hashKey [2]uint64
+
+// nameHashes are the tables of a loaded snapshot that the lists fill, each name by 96 bits of its SipHash-2-4 under a random key (issues
+// #6776, #6819): 64 are the key of the map, 32 a check in its value. Two names of one table with one hash are an error of add; names of different tables are not
 // compared, and the check tells them apart. The chances are in docs/misc/architecture-notes.md.
 type nameHashes struct {
-	seed, checkSeed maphash.Seed
+	key hashKey
 	// data, zone and spared give an index in blocks: dataDB, zoneDB and top1mSpared. An index, unlike a pointer, is nothing for the
 	// garbage collector to follow.
 	data, zone, spared map[uint64]checked
@@ -28,36 +34,45 @@ type checked struct{ index, check uint32 }
 const hashAttempts = 3
 
 // newHashSeed is the seed of a load; a test's seam.
-var newHashSeed = maphash.MakeSeed
+var newHashSeed = func() hashKey {
+	var b [16]byte
+	rand.Read(b[:]) // never fails
+	return hashKey{binary.LittleEndian.Uint64(b[:8]), binary.LittleEndian.Uint64(b[8:])}
+}
 
 var errSameHash = errors.New("two names of a table share a hash")
 
-func newNameHashes(seed maphash.Seed) *nameHashes {
-	return &nameHashes{seed: seed, checkSeed: maphash.MakeSeed(), data: map[uint64]checked{}, zone: map[uint64]checked{},
+func newNameHashes(key hashKey) *nameHashes {
+	return &nameHashes{key: key, data: map[uint64]checked{}, zone: map[uint64]checked{},
 		spared: map[uint64]checked{}, white: map[uint64]checked{}, top1m: map[uint64]checked{}}
 }
 
 // add puts name in table, one of h's, with the index of its value.
 func (h *nameHashes) add(table map[uint64]checked, name string, index int) error {
-	hash := maphash.String(h.seed, name)
+	hash, check := h.hash(name)
 	if _, held := table[hash]; held {
 		return errSameHash
 	}
-	table[hash] = checked{uint32(index), h.check(name)}
+	table[hash] = checked{uint32(index), check}
 	return nil
 }
 
-func (h *nameHashes) check(name string) uint32 {
-	return uint32(maphash.String(h.checkSeed, name))
+// hash is the key and the check of name. The library takes bytes only, so name is copied to the stack: no allocation up to the longest
+// DNS name.
+func (h *nameHashes) hash(name string) (key uint64, check uint32) {
+	var b [256]byte
+	key, rest := siphash.Hash128(h.key[0], h.key[1], append(b[:0], name...))
+	return key, uint32(rest)
 }
 
-// find is the index that table, one of h's, gives for name. Most names asked are not listed, so the check is made only of one that is found.
+// find is the index that table, one of h's, gives for name.
 func (h *nameHashes) find(table map[uint64]checked, name string) (uint32, bool) {
 	if len(table) == 0 {
 		return 0, false
 	}
-	v, ok := table[maphash.String(h.seed, name)]
-	return v.index, ok && v.check == h.check(name)
+	key, check := h.hash(name)
+	v, ok := table[key]
+	return v.index, ok && v.check == check
 }
 
 // block is the payload of name in table, one of h's; nil for none.
