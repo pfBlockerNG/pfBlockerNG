@@ -4,7 +4,7 @@
 // The file is the magic, a big-endian uint32 version, a gob stream, and the xxh3-128 of all that before it. The stream is a
 // snapshotHeader, then each large table in chunks of at most snapshotChunk records, in the header's order: the block payloads
 // (one flat table, each payload's fallback and apex an index of an earlier one), dataDB, zoneDB, whiteDB, the TOP1M set and
-// SafeSearch. The loader fills the maps chunk by chunk, so no copy of the whole file or table sits beside them. Keys are
+// SafeSearch. The loader fills its tables chunk by chunk, each name as its hash (nameHashes), so no copy of the whole file or table sits beside them. Keys are
 // written sorted, so one input gives the same bytes. A file whose magic, version, stream or digest does not read is refused
 // whole, so the caller keeps the generation it serves. A regex is stored as its text and compiled again on load.
 //
@@ -23,6 +23,7 @@ import (
 	"encoding/gob"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"io"
 	"iter"
 	"maps"
@@ -612,9 +613,13 @@ func encodeTables(enc *gob.Encoder, s *snapshot) error {
 	return keyed(sparedKeys, s.top1mSpared)
 }
 
-// loadSnapshotFile reads the snapshot path holds, its regex compiled. A file that does not verify is an error.
+// loadSnapshotFile reads the snapshot path holds, its regex compiled and the listed names as their hashes (nameHashes). A file that does
+// not verify is an error.
 func loadSnapshotFile(path string) (*snapshot, error) {
 	s, err := decodeSnapshot(path)
+	for n := 1; n < hashAttempts && errors.Is(err, errSameHash); n++ {
+		s, err = decodeSnapshot(path)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("DNSBL snapshot %s: %w", path, err)
 	}
@@ -649,7 +654,8 @@ func decodeSnapshot(path string) (*snapshot, error) {
 	streamLen := info.Size() - int64(len(head)) - 16
 	r := bufio.NewReaderSize(io.TeeReader(io.LimitReader(f, streamLen), h), 1<<20)
 	dec := gob.NewDecoder(r)
-	s, hdr, err := decodeTables(dec, streamLen)
+	seed := newHashSeed()
+	s, hdr, err := decodeTables(dec, streamLen, seed)
 	if err != nil {
 		return nil, err
 	}
@@ -660,7 +666,7 @@ func decodeSnapshot(path string) (*snapshot, error) {
 		}
 		s.layers[l.ID] = nil
 		if !l.Bypass {
-			layer, lhdr, err := decodeTables(dec, streamLen)
+			layer, lhdr, err := decodeTables(dec, streamLen, seed)
 			if err != nil {
 				return nil, fmt.Errorf("the Group Policy %s: %w", l.ID, err)
 			}
@@ -690,7 +696,7 @@ func decodeSnapshot(path string) (*snapshot, error) {
 
 // decodeTables reads what encodeTables wrote: the tables of one snapshot, and its header, whose own rows takeHeader adds once the
 // digest is verified.
-func decodeTables(dec *gob.Decoder, streamLen int64) (*snapshot, snapshotHeader, error) {
+func decodeTables(dec *gob.Decoder, streamLen int64, seed maphash.Seed) (*snapshot, snapshotHeader, error) {
 	var hdr snapshotHeader
 	if err := dec.Decode(&hdr); err != nil {
 		return nil, hdr, err
@@ -703,12 +709,12 @@ func decodeTables(dec *gob.Decoder, streamLen int64) (*snapshot, snapshotHeader,
 		}
 	}
 	s := newSnapshot()
-	s.top1mSpared = map[string]*blockEntry{}
+	hashes := newNameHashes(seed)
+	s.hashes = hashes
 	s.importantRules, s.builtinLogFlag = hdr.ImportantRules, hdr.BuiltinLogFlag
 	s.clients = hdr.Clients
 	s.tldAllowBuilt, s.idnCnameBuilt = hdr.TLDAllow, hdr.IDNCname
 	s.carryRuntime, s.freshSafeSearch = true, true
-	top1m := map[string]struct{}{} // filled below; the payloads share it
 	blocks := make([]*blockEntry, 0, min(hdr.Blocks, snapshotChunk))
 	err := records(dec, hdr.Blocks, func(fb []fileBlock) error {
 		for _, b := range fb {
@@ -733,7 +739,7 @@ func decodeTables(dec *gob.Decoder, streamLen int64) (*snapshot, snapshotHeader,
 				groupOrigin: b.GroupOrigin, hasGroupOwner: b.HasGroupOwner, hasGroupOrigin: b.HasGroupOrigin, hasTop1m: b.HasTop1m,
 				subdomainsOnly: b.SubdomainsOnly, top1mFallback: fallback, apex: apex, regex: b.Regex}
 			if b.Top1m {
-				e.top1m = top1m
+				e.top1mHashes = hashes
 			}
 			blocks = append(blocks, e)
 		}
@@ -742,29 +748,39 @@ func decodeTables(dec *gob.Decoder, streamLen int64) (*snapshot, snapshotHeader,
 	if err != nil {
 		return nil, hdr, err
 	}
-	keyed := func(n int, db map[string]*blockEntry) error {
+	hashes.blocks = blocks
+	keyed := func(n int, table map[uint64]uint32) error {
 		return records(dec, n, func(fk []fileKeyed) error {
 			for _, k := range fk {
 				if k.Block < 0 || k.Block >= len(blocks) {
 					return errors.New("a key names no payload")
 				}
-				db[k.Key] = blocks[k.Block]
+				if err := hashes.add(table, k.Key, k.Block); err != nil {
+					return err
+				}
 			}
 			return nil
 		})
 	}
-	s.dataDB, s.zoneDB = make(map[string]*blockEntry, min(hdr.Data, snapshotChunk)), make(map[string]*blockEntry, min(hdr.Zone, snapshotChunk))
-	if err := keyed(hdr.Data, s.dataDB); err != nil {
+	if err := keyed(hdr.Data, hashes.data); err != nil {
 		return nil, hdr, err
 	}
-	if err := keyed(hdr.Zone, s.zoneDB); err != nil {
+	if err := keyed(hdr.Zone, hashes.zone); err != nil {
 		return nil, hdr, err
 	}
-	s.whiteDB = make(map[string]whiteEntry, min(hdr.White, snapshotChunk))
+	allows := map[whiteEntry]int{} // equal entries once, as the payloads are
 	if err := records(dec, hdr.White, func(fw []fileWhite) error {
 		for _, e := range fw {
-			s.whiteDB[e.Key] = whiteEntry{legacy: e.Legacy, wildcard: e.Wildcard, important: e.Important, band: e.Band, hasBand: e.HasBand,
+			entry := whiteEntry{legacy: e.Legacy, wildcard: e.Wildcard, important: e.Important, band: e.Band, hasBand: e.HasBand,
 				index: e.Index, hasIndex: e.HasIndex, wildcardBand: e.WildcardBand}
+			index, held := allows[entry]
+			if !held {
+				index = len(hashes.allows)
+				allows[entry], hashes.allows = index, append(hashes.allows, entry)
+			}
+			if err := hashes.add(hashes.white, e.Key, index); err != nil {
+				return err
+			}
 		}
 		return nil
 	}); err != nil {
@@ -772,13 +788,12 @@ func decodeTables(dec *gob.Decoder, streamLen int64) (*snapshot, snapshotHeader,
 	}
 	if err := records(dec, hdr.Top1m, func(names []string) error {
 		for _, name := range names {
-			top1m[name] = struct{}{}
+			hashes.top1m[maphash.String(seed, name)] = struct{}{}
 		}
 		return nil
 	}); err != nil {
 		return nil, hdr, err
 	}
-	s.top1m = top1m
 	s.safeSearchDB = nil
 	if hdr.HasSafeSearch {
 		s.safeSearchDB = make(map[string]safeSearchEntry, min(hdr.SafeSearch, snapshotChunk))
@@ -794,7 +809,7 @@ func decodeTables(dec *gob.Decoder, streamLen int64) (*snapshot, snapshotHeader,
 	}); err != nil {
 		return nil, hdr, err
 	}
-	if err := keyed(hdr.Spared, s.top1mSpared); err != nil {
+	if err := keyed(hdr.Spared, hashes.spared); err != nil {
 		return nil, hdr, err
 	}
 	return s, hdr, nil

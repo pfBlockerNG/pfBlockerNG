@@ -11,6 +11,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"iter"
+	"maps"
 	"net/url"
 	"os"
 	"slices"
@@ -462,8 +464,8 @@ func missingEpochOwners(epochs map[[2]string]string, s *snapshot) [][2]string {
 			missing[[2]string{owner, origin}] = true
 		}
 	}
-	for _, rules := range []map[string]*blockEntry{s.dataDB, s.zoneDB} {
-		for _, entry := range rules {
+	for _, entries := range []iter.Seq[*blockEntry]{maps.Values(s.dataDB), maps.Values(s.zoneDB), slices.Values(s.hashes.served())} {
+		for entry := range entries {
 			for pending := []*blockEntry{entry}; len(pending) > 0; {
 				rule := pending[len(pending)-1]
 				pending = pending[:len(pending)-1]

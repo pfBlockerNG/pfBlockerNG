@@ -31,7 +31,7 @@ func builtAndLoaded(t *testing.T, set dnsbl.Set) map[string]*snapshot {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return map[string]*snapshot{"built": built, "loaded": loaded}
+	return map[string]*snapshot{"built": built, "loaded": named(loaded, built)}
 }
 
 // payloadSet is two feeds that list many names each, exact and wildcard, and one more with TOP1M, over a feed below it.
@@ -122,6 +122,36 @@ func TestMarkedAndSparedNamesShareTheirPayloads(t *testing.T) {
 				t.Errorf("%s, %s: payloads %p and %p, want one", name, pair.what, pair.a, pair.b)
 			}
 		}
+	}
+}
+
+// What answers in place of a payload is part of it: names that one feed lists share nothing when other feeds list them below it.
+func TestEqualPayloadsOverOtherFeedsKeepTheirOwn(t *testing.T) {
+	set := smallSet()
+	set.Feeds = []dnsbl.Feed{
+		{Name: "Top", Group: "DNSBL_T", LogFlag: "1", Top1m: true, Rows: []string{"||t1.example^", "||t2.example^", "||t3.example^"}},
+		{Name: "Hosts", Group: "DNSBL_H", LogFlag: "1", Rows: []string{".h1.example^", ".h2.example^", ".h3.example^"}},
+		{Name: "Low1", Group: "DNSBL_1", LogFlag: "1", Rows: []string{"||t1.example^", "||h1.example^"}},
+		{Name: "Low2", Group: "DNSBL_2", LogFlag: "1", Rows: []string{"||t2.example^", "||h2.example^"}}, // another group
+		{Name: "Low3", Group: "DNSBL_1", LogFlag: "2", Rows: []string{"||t3.example^", "||h3.example^"}}, // another log mode
+	}
+	for name, s := range builtAndLoaded(t, set) {
+		t.Run(name, func(t *testing.T) {
+			for i, want := range []struct{ feed, group, log string }{{"Low1", "DNSBL_1", "1"}, {"Low2", "DNSBL_2", "1"}, {"Low3", "DNSBL_1", "2"}} {
+				for what, low := range map[string]*blockEntry{
+					"fallback": s.zoneDB[fmt.Sprintf("t%d.example", i+1)].top1mFallback,
+					"apex":     s.zoneDB[fmt.Sprintf("h%d.example", i+1)].apex,
+				} {
+					if low == nil {
+						t.Errorf("name %d has no %s", i+1, what)
+						continue
+					}
+					if at := s.feedGroupIndexDB[low.index]; at.feed != want.feed || at.group != want.group || low.log != want.log {
+						t.Errorf("name %d: %s %+v with log %s, want %+v", i+1, what, at, low.log, want)
+					}
+				}
+			}
+		})
 	}
 }
 

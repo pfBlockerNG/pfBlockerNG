@@ -259,6 +259,7 @@ func (s *snapshot) has() (on Features) {
 	set(FeatureTLDAllow, s.settings.tldAllow)
 	set(FeatureIDN, s.settings.idnMode != IdnModeOff)
 	set(FeatureCNAME, s.settings.pythonCname)
-	set(FeatureTop1m, len(s.top1m)+len(s.top1mSpared) > 0)
+	_, _, spared, _, top1m := s.hashes.counts()
+	set(FeatureTop1m, len(s.top1m)+len(s.top1mSpared)+top1m+spared > 0)
 	return on
 }

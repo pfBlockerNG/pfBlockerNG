@@ -377,7 +377,7 @@ func (m *pfbUnbound) deinit() {
 // the settings. A snapshot's own settings are never written here.
 func (m *pfbUnbound) finishSnapshot(s *snapshot, set *pfbSettings, statsWanted bool) {
 	s.groupEpochs = m.dbGroupEpochs(statsWanted, s)
-	s.counts = len(s.dataDB) + len(s.zoneDB)
+	s.counts = s.entries()
 	s.regexCount = s.regexes()
 	s.useSettings(set)
 }
@@ -423,9 +423,16 @@ func (s *snapshot) useSettings(set *pfbSettings) {
 	s.pslFeedIcannPolicy = set.pslFeedIcannPolicy
 }
 
+// entries is the number of names that s blocks, exact and wildcard.
+func (s *snapshot) entries() int {
+	data, zone, _, _, _ := s.hashes.counts()
+	return len(s.dataDB) + len(s.zoneDB) + data + zone
+}
+
 // hasRules is whether the snapshot can decide a name. An exact entry that TOP1M spared counts: it blocks where a policy turned TOP1M off.
 func (s *snapshot) hasRules() bool {
-	return len(s.dataDB)+len(s.zoneDB)+len(s.top1mSpared)+s.regexDB.len()+s.allowRegexDB.len()+s.userRegexDB.len()+s.userAllowRegexDB.len() > 0
+	_, _, spared, _, _ := s.hashes.counts()
+	return s.entries()+len(s.top1mSpared)+spared+s.regexDB.len()+s.allowRegexDB.len()+s.userRegexDB.len()+s.userAllowRegexDB.len() > 0
 }
 
 // blocking has DNSBL block, or not.
