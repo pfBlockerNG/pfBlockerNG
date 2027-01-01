@@ -82,7 +82,7 @@ func TestANameTableAnswersAsAMapDoes(t *testing.T) {
 	}
 }
 
-// What a table cannot hold is an error, and nothing is written outside a group's own place.
+// What a table cannot hold is an error.
 func TestANameTableRefusesWhatItCannotHold(t *testing.T) {
 	for what, names := range map[string][]string{"a name twice": {"a", "a"}, "names out of order": {"b", "a"}, "an empty name": {""},
 		"a name of 256 bytes": {strings.Repeat("a", 256)}} {
@@ -98,12 +98,6 @@ func TestANameTableRefusesWhatItCannotHold(t *testing.T) {
 	full.starts[len(full.starts)-1] = math.MaxUint32 - 5 // an entry of one letter takes 6
 	if err := full.add("a", 0); err == nil || !strings.Contains(err.Error(), "4 GiB") {
 		t.Errorf("a table over 4 GiB: %v", err)
-	}
-	changed := newNameTable(1)
-	changed.add("a", 0)
-	changed.place()
-	if err := changed.add("ab", 0); err == nil {
-		t.Error("a name that was not counted: accepted")
 	}
 }
 

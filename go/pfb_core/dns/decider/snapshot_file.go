@@ -4,7 +4,7 @@
 // The file is the magic, a big-endian uint32 version, a gob stream, and the xxh3-128 of all that before it. The stream is a
 // snapshotHeader, then each large table in chunks of at most snapshotChunk records, in the header's order: the block payloads
 // (one flat table, each payload's fallback and apex an index of an earlier one), dataDB, zoneDB, whiteDB, the TOP1M set and
-// SafeSearch. The loader reads the file twice, chunk by chunk, to count and then to fill its tables (nameTables), so no copy of the whole file
+// SafeSearch. The loader verifies the file and then reads it twice, chunk by chunk, to count and to fill its tables (nameTables), so no copy of the whole file
 // or table sits beside them. Keys are written sorted, so one input gives the same bytes and the loader sees a name listed twice. A file whose magic, version, stream or digest does not read is refused
 // whole, so the caller keeps the generation it serves. A regex is stored as its text and compiled again on load.
 //
@@ -632,30 +632,11 @@ func decodeSnapshot(path string) (*snapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	sum := make([]byte, 16)
-	if info.Size() < int64(len(snapshotMagic)+4+len(sum)) {
+	head, sum := make([]byte, len(snapshotMagic)+4), make([]byte, 16)
+	if info.Size() < int64(len(head)+len(sum)) {
 		return nil, errors.New("truncated")
 	}
-	if _, err := f.ReadAt(sum, info.Size()-int64(len(sum))); err != nil {
-		return nil, err
-	}
-	content := io.NewSectionReader(f, 0, info.Size()-int64(len(sum)))
-	tables := map[string]*nameTables{}
-	if _, err := readSnapshot(content, sum, tables); err != nil {
-		return nil, err
-	}
-	return readSnapshot(content, sum, tables)
-}
-
-// readSnapshot reads content, whose digest must be sum: first, into no tables, to count the names of each, and then to fill those tables,
-// which are by the ID of their Group Policy and "" for Baseline. The same sum twice is the same content twice.
-func readSnapshot(content *io.SectionReader, sum []byte, tables map[string]*nameTables) (*snapshot, error) {
-	filling := len(tables) > 0
-	if _, err := content.Seek(0, io.SeekStart); err != nil {
-		return nil, err
-	}
-	head := make([]byte, len(snapshotMagic)+4)
-	if _, err := io.ReadFull(content, head); err != nil {
+	if _, err := io.ReadFull(f, head); err != nil {
 		return nil, err
 	}
 	if string(head[:len(snapshotMagic)]) != snapshotMagic {
@@ -666,9 +647,33 @@ func readSnapshot(content *io.SectionReader, sum []byte, tables map[string]*name
 	}
 	h := xxh3.New128()
 	h.Write(head)
-	r := bufio.NewReaderSize(io.TeeReader(content, h), 1<<20)
+	stream := io.NewSectionReader(f, int64(len(head)), info.Size()-int64(len(head)+len(sum)))
+	if _, err := io.Copy(h, stream); err != nil {
+		return nil, err
+	}
+	if _, err := f.ReadAt(sum, info.Size()-int64(len(sum))); err != nil {
+		return nil, err
+	}
+	if want := h.Sum128().Bytes(); !bytes.Equal(sum, want[:]) {
+		return nil, errors.New("digest mismatch")
+	}
+	tables := map[string]*nameTables{}
+	if _, err := readSnapshot(stream, tables); err != nil {
+		return nil, err
+	}
+	return readSnapshot(stream, tables)
+}
+
+// readSnapshot reads the gob stream: first, into no tables, to count the names of each, and then to fill those tables, which are by the
+// ID of their Group Policy and "" for Baseline.
+func readSnapshot(stream *io.SectionReader, tables map[string]*nameTables) (*snapshot, error) {
+	filling := len(tables) > 0
+	if _, err := stream.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	r := bufio.NewReaderSize(stream, 1<<20)
 	dec := gob.NewDecoder(r)
-	s, hdr, err := decodeTables(dec, content.Size(), tables, "")
+	s, hdr, err := decodeTables(dec, stream.Size(), tables, "")
 	if err != nil {
 		return nil, err
 	}
@@ -682,7 +687,7 @@ func readSnapshot(content *io.SectionReader, sum []byte, tables map[string]*name
 		}
 		s.layers[l.ID] = nil
 		if !l.Bypass {
-			layer, lhdr, err := decodeTables(dec, content.Size(), tables, l.ID)
+			layer, lhdr, err := decodeTables(dec, stream.Size(), tables, l.ID)
 			if err != nil {
 				return nil, fmt.Errorf("the Group Policy %s: %w", l.ID, err)
 			}
@@ -694,9 +699,6 @@ func readSnapshot(content *io.SectionReader, sum []byte, tables map[string]*name
 		return nil, errors.New("data after the snapshot")
 	} else if err != io.EOF {
 		return nil, err
-	}
-	if want := h.Sum128().Bytes(); !bytes.Equal(sum, want[:]) {
-		return nil, errors.New("digest mismatch")
 	}
 	if !filling {
 		return s, nil
@@ -710,14 +712,13 @@ func readSnapshot(content *io.SectionReader, sum []byte, tables map[string]*name
 }
 
 // decodeTables reads what encodeTables wrote: the tables of one snapshot, which are tables[id], and its header, whose own rows
-// takeHeader adds once the digest is verified.
+// takeHeader adds.
 func decodeTables(dec *gob.Decoder, streamLen int64, tables map[string]*nameTables, id string) (*snapshot, snapshotHeader, error) {
 	var hdr snapshotHeader
 	if err := dec.Decode(&hdr); err != nil {
 		return nil, hdr, err
 	}
-	// Each record takes at least a byte: a count past the stream's length is a damaged header. A count only sizes a capacity hint
-	// up to one chunk, and a table's groups at a byte for each name, so a damaged header costs little before the digest refuses it.
+	// Each record takes at least a byte: a count past the stream's length is a damaged header.
 	for _, n := range []int{hdr.Blocks, hdr.Data, hdr.Zone, hdr.White, hdr.Top1m, hdr.SafeSearch, hdr.Spared} {
 		if n < 0 || int64(n) > streamLen {
 			return nil, hdr, errors.New("a table's record count exceeds the file")

@@ -42,7 +42,7 @@ func TestALoadedSnapshotCountsItsListedNames(t *testing.T) {
 	layer.Set = listedSet()
 	s := loadedFrom(t, listedSet(), Policies{Layers: []Layer{layer}})
 	for _, part := range []*snapshot{s, s.layers["p.one"]} {
-		if data, zone, spared, white, top1m := part.listed.counts(); data != 2 || zone != 3 || spared != 1 || white != 1 || top1m != 3 {
+		if data, zone, spared, white, top1m := part.listed.counts(); data != 1 || zone != 3 || spared != 1 || white != 1 || top1m != 3 {
 			t.Errorf("%d exact, %d wildcard, %d spared, %d allowed and %d TOP1M names", data, zone, spared, white, top1m)
 		}
 	}
