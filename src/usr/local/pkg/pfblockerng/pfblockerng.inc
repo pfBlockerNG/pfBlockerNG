@@ -420,6 +420,9 @@ const PFB_UNBOUND_PY_BYTES_PER_ENTRY = 320;
 const PFB_UNBOUND_PY_BYTES_PER_ABP_LINE = 828;
 const PFB_UNBOUND_PY_RAM_HEADROOM_BYTES = 64 * 1024 * 1024;
 const PFB_UNBOUND_PY_LINE_CLASSIFY_BYTES = 65536;
+// What pfb_unbound_py_distinct_lines_bytes() charges each further copy of an ABP rule: 475 B traced, 520 B
+// or more of process growth. No twin in the module, which charges every line of every file in full.
+const PFB_UNBOUND_PY_BYTES_PER_ABP_COPY = 480;
 // The most lines pfb_unbound_py_distinct_lines_bytes() keeps in its hash set (about 20 MiB of PHP).
 const PFB_UNBOUND_PY_DISTINCT_SAMPLE = 262144;
 
@@ -19216,15 +19219,17 @@ function pfb_unbound_py_incoming_bytes(string $manifest_path): ?int {
 }
 
 
-// An overlap-free estimate of what the build holds from $paths: each distinct line once, at the charge
-// of a line the build surely keeps -- PFB_UNBOUND_PY_BYTES_PER_ENTRY for a plain line, and
+// A low estimate of what the build holds from $paths: each distinct line once, at the charge of a line
+// the build surely keeps -- PFB_UNBOUND_PY_BYTES_PER_ENTRY for a plain line, and
 // PFB_UNBOUND_PY_BYTES_PER_ABP_LINE for an ABP rule of the shape parse_abp() always builds ('||host^',
 // '@@||host^', '.host^', each also with '$important'; two or more labels, a letter, a last label that is
 // not a number), and PFB_UNBOUND_PY_BYTES_PER_ENTRY for a regex rule ('/re/', '@@/re/', either with
 // '$important') whose pattern the resolver's admission rules admit (pfb_unbound_py_admitted_regex()), as
 // the swap gate charges each admitted regex. Other ABP lines, regex rules the rules refuse or cannot
 // judge, ABP lines of the $plain_only files (allow feeds), blank lines and lines over
-// PFB_UNBOUND_PY_LINE_CLASSIFY_BYTES cost nothing. Above 4 B a line for PFB_UNBOUND_PY_DISTINCT_SAMPLE
+// PFB_UNBOUND_PY_LINE_CLASSIFY_BYTES cost nothing. Each further copy of a charged ABP rule (not of a regex
+// rule), in the same file or another, adds PFB_UNBOUND_PY_BYTES_PER_ABP_COPY: the build holds every copy
+// until it has read all feeds. Above 4 B a line for PFB_UNBOUND_PY_DISTINCT_SAMPLE
 // lines, a seeded 1-in-$step hash sample is scaled up and lowered by four standard errors.
 // $sample is array($step, $seed) and replaces that sample; NULL keeps it. Returns NULL when a path is not a readable file.
 function pfb_unbound_py_distinct_lines_bytes(array $paths, array $plain_only = array(), ?array $sample = NULL): ?int {
@@ -19272,7 +19277,7 @@ function pfb_unbound_py_distinct_lines_bytes(array $paths, array $plain_only = a
 			if (preg_match('/^(?:(?:@@)?\|\||\.)(?=[^^]{1,253}\^$)(?=[^^]*[A-Za-z])'
 			    . '(?![^^]*\.(?:[0-9]+|0[xX][0-9A-Fa-f]*)\.?\^$)(?:[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?\.)+'
 			    . '[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?\.?\^$/D', $rule) === 1) {
-				$seen[$key] = PFB_UNBOUND_PY_BYTES_PER_ABP_LINE;
+				$seen[$key] = isset($seen[$key]) ? $seen[$key] + PFB_UNBOUND_PY_BYTES_PER_ABP_COPY : PFB_UNBOUND_PY_BYTES_PER_ABP_LINE;
 			} elseif (preg_match('/^(?:@@)?\/(.+)\/(?:\$important)?$/sD', $text, $match) === 1) {
 				$regex[$key] = $match[1];
 			}
@@ -19333,7 +19338,8 @@ function pfb_unbound_py_admitted_regex(array $patterns): array {
 // $whitelist_entries whitelist entries on its own? Every restart (a swap the RAM gate declines, a
 // reboot, a service restart) frees the live set and builds the published lists with no RAM gate,
 // so lists that cannot fit alone would take the DNS service out of memory. FALSE only when the
-// overlap-free figure (pfb_unbound_py_distinct_lines_bytes(), with the $plain_only allow-feed files)
+// low figure of pfb_unbound_py_distinct_lines_bytes() (each line once, plus the further copies of an ABP
+// rule), with the $plain_only allow-feed files,
 // plus the whitelist and the headroom exceed hw.usermem; NULL when RAM or a file cannot be read,
 // which refuses nothing.
 function pfb_unbound_py_new_lists_fit_alone(array $paths, int $whitelist_entries, array $plain_only = array()): ?bool {
