@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
@@ -57,6 +58,41 @@ func TestIPinfoLiteAnswersAsTheOtherDatabases(t *testing.T) {
 		if got, err := geoip.ASN(db, ip); got != want[1] || err != nil {
 			t.Errorf("ASN(%q) = %q, %v; want %q, nil", ip, got, err, want[1])
 		}
+	}
+}
+
+// #6818: the fields are those of the text, as the database has them, of each kind of database; nil for no AS.
+func TestASIsTheTextsFields(t *testing.T) {
+	ip2location := filepath.Join(t.TempDir(), "ip2location.mmdb")
+	geoiptest.Write(t, ip2location, []any{"en"}, []geoiptest.Network{
+		{Prefix: netip.MustParsePrefix("198.51.100.0/24"), Record: map[string]any{"autonomous_system_number": 64500, "autonomous_system_organization": "A | B, \"C\""}},
+		{Prefix: netip.MustParsePrefix("203.0.113.0/24"), Record: map[string]any{"autonomous_system_number": 4200000000, "autonomous_system_organization": "-"}},
+		{Prefix: netip.MustParsePrefix("192.0.2.0/24"), Record: map[string]any{"autonomous_system_number": 0, "autonomous_system_organization": "-"}}})
+	const old, lite = "testdata/asn-test.mmdb", "testdata/ipinfo-lite-test.mmdb"
+	for _, tc := range []struct {
+		db, ip string
+		want   *geoip.AS
+	}{
+		{old, "192.0.2.7", &geoip.AS{Number: 64500, Name: "Example, Inc.", Domain: "example.com"}},
+		{old, "203.0.113.9", &geoip.AS{Number: 64502, Name: "No Domain"}},
+		{old, "198.51.100.1", nil},
+		{old, "bogus", nil},
+		{lite, "2001:218::1", &geoip.AS{Number: 64501, Name: "Exämple   Net", Domain: "example.net"}},
+		{lite, "2.125.163.1", &geoip.AS{Number: 64503}},
+		{lite, "2.125.161.1", nil},
+		{ip2location, "198.51.100.1", &geoip.AS{Number: 64500, Name: `A | B, "C"`}},
+		{ip2location, "192.0.2.1", nil},
+		{ip2location, "203.0.113.1", &geoip.AS{Number: 4200000000}},
+	} {
+		d := geoip.Database{Path: tc.db}
+		if got, err := d.AS(tc.ip); !reflect.DeepEqual(got, tc.want) || err != nil {
+			t.Errorf("AS(%q) of %s = %+v, %v; want %+v, nil", tc.ip, filepath.Base(tc.db), got, err, tc.want)
+		}
+		d.Close()
+	}
+	d := geoip.Database{Path: filepath.Join(t.TempDir(), "none.mmdb")}
+	if got, err := d.AS("192.0.2.7"); got != nil || err == nil {
+		t.Errorf("without the database: %+v, %v; want an error", got, err)
 	}
 }
 

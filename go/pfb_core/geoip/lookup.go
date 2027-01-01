@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/oschwald/maxminddb-golang/v2"
@@ -58,28 +59,9 @@ func ASN(db, ip string) (string, error) {
 
 // ASN is the package's ASN, in d.
 func (d *Database) ASN(ip string) (string, error) {
-	res, ok, err := d.lookup(ip)
-	if !ok {
+	rec, err := d.asRecord(ip)
+	if rec == nil {
 		return "", err
-	}
-	var rec map[string]any
-	if err := res.Decode(&rec); err != nil {
-		return "", err
-	}
-	if _, lite := rec["country_code"]; lite {
-		text := func(key string) string { s, _ := rec[key].(string); return s } // Lite leaves an empty field out, where asn.mmdb has it empty
-		if text("asn") == "" {
-			return "", nil
-		}
-		rec = map[string]any{"asn": text("asn"), "domain": text("as_domain"), "name": text("as_name")}
-	}
-	if _, ok := rec["autonomous_system_number"]; ok {
-		var as ip2locationAS
-		if err := res.Decode(&as); err != nil {
-			return "", err
-		}
-		asn, name := as.values()
-		rec = map[string]any{"asn": asn, "domain": "", "name": name}
 	}
 	var blob strings.Builder
 	for _, key := range slices.Sorted(maps.Keys(rec)) {
@@ -99,6 +81,55 @@ func (d *Database) ASN(ip string) (string, error) {
 		fmt.Fprintf(&blob, " %s:  %s|", label, value)
 	}
 	return blob.String(), nil
+}
+
+// AS is an autonomous system as the ASN database has it.
+type AS struct {
+	Number uint32 `json:"number"`
+	Name   string `json:"name"`   // "": the database has none
+	Domain string `json:"domain"` // likewise
+}
+
+// AS is the AS of ip, the fields that ASN writes as one text (#6818); nil when the database has no AS for ip.
+func (d *Database) AS(ip string) (*AS, error) {
+	rec, err := d.asRecord(ip)
+	if rec == nil {
+		return nil, err
+	}
+	text := func(key string) string { s, _ := rec[key].(string); return s }
+	number, err := strconv.ParseUint(strings.TrimPrefix(text("asn"), "AS"), 10, 32)
+	if err != nil || number == 0 {
+		return nil, nil
+	}
+	return &AS{Number: uint32(number), Name: text("name"), Domain: text("domain")}, nil
+}
+
+// asRecord is the record of ip with the keys of asn.mmdb (asn, domain and name), whichever database it is of; nil when there is none, or one of Lite names no AS.
+func (d *Database) asRecord(ip string) (map[string]any, error) {
+	res, ok, err := d.lookup(ip)
+	if !ok {
+		return nil, err
+	}
+	var rec map[string]any
+	if err := res.Decode(&rec); err != nil {
+		return nil, err
+	}
+	if _, lite := rec["country_code"]; lite {
+		text := func(key string) string { s, _ := rec[key].(string); return s } // Lite leaves an empty field out, where asn.mmdb has it empty
+		if text("asn") == "" {
+			return nil, nil
+		}
+		rec = map[string]any{"asn": text("asn"), "domain": text("as_domain"), "name": text("as_name")}
+	}
+	if _, ok := rec["autonomous_system_number"]; ok {
+		var as ip2locationAS
+		if err := res.Decode(&as); err != nil {
+			return nil, err
+		}
+		asn, name := as.values()
+		rec = map[string]any{"asn": asn, "domain": "", "name": name}
+	}
+	return rec, nil
 }
 
 // Database is a database that stays open between lookups, for a caller with many: each lookup is in the file that Path named at the last

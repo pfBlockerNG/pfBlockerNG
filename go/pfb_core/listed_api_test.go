@@ -23,6 +23,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/eventlog"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
@@ -168,6 +169,7 @@ type listedReply struct {
 			Feeds                                                                    []struct{ Feed, Kind, Entry string }
 		}
 		Country, ASN string
+		AS           *geoip.AS
 		Unknown      []string
 	}
 	Domains []struct {
@@ -252,6 +254,9 @@ func TestLookupListedNamesEverySetOfAnAddress(t *testing.T) {
 	first, second := reply.Addresses[0], reply.Addresses[1]
 	if first.Address != "2.125.160.216" || first.Country != "GB" || second.ASN == "" || second.Country != "" || first.Unknown == nil || len(first.Unknown) != 0 {
 		t.Errorf("the country and the AS: %+v\n%+v", first, second)
+	}
+	if want := (geoip.AS{Number: 64500, Name: "Example, Inc.", Domain: "example.com"}); first.AS != nil || second.AS == nil || *second.AS != want {
+		t.Errorf("the AS as fields (#6818): %+v and %+v, want none and %+v", first.AS, second.AS, want)
 	}
 	if !reflect.DeepEqual(second, reply.Addresses[2]) {
 		t.Errorf("an address asked twice: %+v and %+v", second, reply.Addresses[2])
