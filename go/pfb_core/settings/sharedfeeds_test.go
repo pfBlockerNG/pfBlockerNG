@@ -408,3 +408,40 @@ func TestAnAdblockExpressionOfBeforeStandsInNoSavesWay(t *testing.T) {
 		}
 	}
 }
+
+// GIVEN a Custom List of domains WHEN a changed text has an Adblock rule that DNSBL ignores (issue #6796) THEN the save refuses it, and takes each one
+// that DNSBL uses; a line that the text had before stands in no save's way.
+func TestACustomListTakesNoRuleThatIsIgnored(t *testing.T) {
+	st := sharedStore(t)
+	save := func(lines ...string) []string {
+		text, _ := json.Marshal(strings.Join(lines, "\n"))
+		return saveShared(t, st, "feeds/dnsbl", fmt.Sprintf(`{"feeds": [{"id": %q, "name": "Mine", "typed": true, "text": %s}]}`, typed, text))
+	}
+	refused := []string{"feeds[0].text typed_line"}
+	for _, line := range []string{
+		`/^ads[0-9]+\./$script`, `@@/^bad(?=x)`, "||ads.example.com^$third-party", "||ads*.example.com^$script", "||example.com/ads*", "||*^", "||ads*.müll*.de^",
+		"||10.0.*^", "@@|example.com^", "example.com##.ad", "||ads*.example.com^$badfilter",
+	} {
+		if got := save(line); !reflect.DeepEqual(got, refused) {
+			t.Errorf("%s: %v, want %v", line, got, refused)
+		}
+	}
+	used := []string{"||ads*.example.com^", "@@||email.microsoft*.com^ # mine", "||*.loan^", "||ads*.müller.de^", "||müller.de^", "||ads*.example.com^$important",
+		`/^ads[0-9]+\./$important`, "||192.0.2.1^", ".example.net^", "@@|example.org^|", "! note", "# note", "plain.example"}
+	if got := save(used...); got != nil {
+		t.Errorf("rules that DNSBL uses: %v, want none refused", got)
+	}
+
+	values, err := st.GetClear("feeds/dnsbl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	values["feeds"].([]any)[0].(map[string]any)["text"] = "example.com##.ad"
+	stores(t, st, map[string]map[string]any{"feeds/dnsbl": values})
+	if got := save("example.com##.ad", "new.example"); got != nil {
+		t.Errorf("beside a line of before: %v, want none refused", got)
+	}
+	if got := save("example.com##.ad", "example.com##.new"); !reflect.DeepEqual(got, refused) {
+		t.Errorf("a new line beside one of before: %v, want %v", got, refused)
+	}
+}
