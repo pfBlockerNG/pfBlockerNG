@@ -262,7 +262,7 @@ func TestACraftedASNDatabaseIsNotReadForever(t *testing.T) {
 	geoiptest.ShareTree(t, db, geoiptest.WriteASN, "1.0.0.0,1.0.0.255,AS64500,Example\n")
 	n := 0
 	err := EachASNetwork(db, func(string, string, netip.Prefix) { n++ })
-	if err == nil || n > 1<<20 {
-		t.Errorf("%d networks and %v, want an error after at most %d", n, err, 1<<20)
+	if err == nil || !strings.Contains(err.Error(), "too many networks") || n > 1<<20 {
+		t.Errorf("%d networks and %v, want too many networks after at most %d", n, err, 1<<20)
 	}
 }
