@@ -1490,7 +1490,7 @@ if ($pfb['filterlogentries']) {
 }
 
 // Define common variables and arrays for report tables
-$continents	= array_flip(array('pfB_Africa', 'pfB_Antarctica', 'pfB_Asia', 'pfB_Europe', 'pfB_NAmerica', 'pfB_Oceania', 'pfB_SAmerica', 'pfB_Top'));
+$continents	= array_flip($pfb['continents']);
 
 // Collect Interfaces
 $dnsbl_int = array();

@@ -2396,12 +2396,16 @@ def test_alerts_rows_render_whitelist_icons_oracle(
             against a ``/23`` (so ``$mask_v4_host``/``$mask_unlock`` are both
             FALSE and the row reaches the FALLBACK gate), listed in a GeoIP
             continent-folder feed file, is appended.
+        (c) the same for ``203.0.113.89`` and the GeoIP tab's Proxy and Satellite
+            list (alias ``pfB_PS_v4``), which no Exempt group and no unlock opens.
     Then:
         (a) the trash-can un-whitelist icon renders for ``203.0.113.77`` --
             ``DNSBLWT|delete_ipwhitelist|203.0.113.77`` (the Exempt gate's
             whitelist sub-path, via ``pfb_whitelist_trash_icon()``).
         (b) the "+" whitelist icon renders for ``203.0.113.88`` --
             ``PFBIPWHITE|203.0.113.88`` (the fallback block's else-branch).
+        (c) the same "+" renders for ``203.0.113.89``, and neither the Exempt
+            icon (``PFBIPSUP|``) nor the unlock icon (``IPULCK|``).
 
     Both id strings, and the condition each path needs (host present vs. absent
     in a Permit alias's Custom Source), are exactly what step 2's helper extraction
@@ -2416,6 +2420,7 @@ def test_alerts_rows_render_whitelist_icons_oracle(
 
     trash_host = "203.0.113.77"  # RFC 5737 TEST-NET-3 -- IN the seeded Permit alias
     plus_host = "203.0.113.88"  # same block, NOT in the seeded Permit alias
+    satellite_host = "203.0.113.89"  # as plus_host, in the list of Proxy and Satellite
 
     ts = time.strftime("%b %d %H:%M:%S")  # e.g. "Jun 18 12:00:00"
     # ip_block.log CSV format (23 fields, see the Exempt-icon
@@ -2433,12 +2438,19 @@ def test_alerts_rows_render_whitelist_icons_oracle(
         "in,US,pfB_Europe_v4,"
         "203.0.113.0/23,798GeoFeed,Unknown,Unknown,Unknown,,,+\n"
     )
+    satellite_csv = (
+        f"{ts},100,em0,WAN,block,4,6,TCP,"
+        f"{satellite_host},10.0.0.12,12345,443,"
+        "in,US,pfB_PS_v4,"
+        "203.0.113.0/23,pfB_798PsFeed_v4,Unknown,Unknown,Unknown,,,+\n"
+    )
 
     ip_block_log = helpers.IP_BLOCK_LOG
     deny_feed = "/var/db/pfblockerng/core/deny/pfB_798BlockFeed_v4.txt"
     # GeoIP rows re-validate against $pfb['ccdir'] (alerts.php: $folder for
     # $pfb_geoip), filtered by the row's feed column + '.txt'.
     geo_feed = "/usr/local/share/pfb_core/geoip/cc/798GeoFeed.txt"
+    satellite_feed = "/var/db/pfblockerng/core/deny/pfB_798PsFeed_v4.txt"
 
     rowid = _seed_source_group(vm, "v4", "Wlorc798", "Permit_Inbound", [trash_host])
 
@@ -2458,7 +2470,8 @@ def test_alerts_rows_render_whitelist_icons_oracle(
         seed_result = vm.ssh(
             f"mkdir -p /var/db/pfblockerng/core/deny /usr/local/share/pfb_core/geoip/cc && "
             f"printf '{trash_host}/32\\n' > {deny_feed} && "
-            f"printf '203.0.113.0/23\\n' > {geo_feed}",
+            f"printf '203.0.113.0/23\\n' > {geo_feed} && "
+            f"printf '203.0.113.0/23\\n' > {satellite_feed}",
             timeout=15,
         )
         assert seed_result.returncode == 0, (
@@ -2469,7 +2482,11 @@ def test_alerts_rows_render_whitelist_icons_oracle(
         # BEFORE (no false pass): neither icon marker is present yet.
         pre = webui.get(ALERTS_PAGE)
         assert not looks_like_login_page(pre.text), "alerts page GET returned login form before mutation (session lost)"
-        for marker in (f"DNSBLWT|delete_ipwhitelist|{trash_host}", f"PFBIPWHITE|{plus_host}"):
+        for marker in (
+            f"DNSBLWT|delete_ipwhitelist|{trash_host}",
+            f"PFBIPWHITE|{plus_host}",
+            f"PFBIPWHITE|{satellite_host}",
+        ):
             assert marker not in pre.text, f"Precondition failed: {marker!r} already present before the synthetic rows"
 
         # WHEN: append the synthetic Block + GeoIP-Block rows and GET the
@@ -2477,7 +2494,7 @@ def test_alerts_rows_render_whitelist_icons_oracle(
         # what routes it to the fallback gate).
         append_result = subprocess.run(
             vm.ssh_argv("tee", "-a", ip_block_log),
-            input=block_csv + geo_csv,
+            input=block_csv + geo_csv + satellite_csv,
             capture_output=True,
             text=True,
             timeout=15,
@@ -2507,6 +2524,10 @@ def test_alerts_rows_render_whitelist_icons_oracle(
             f"'+' whitelist icon missing for {plus_host!r} -- the IP Whitelist Icon fallback "
             f"block did not render; nearby body excerpt: {html_body[:200]!r}"
         )
+        # THEN (c): Proxy and Satellite is a list of the GeoIP tab like the continents.
+        assert f"PFBIPWHITE|{satellite_host}" in html_body, f"'+' whitelist icon missing for {satellite_host!r}"
+        for icon in (f"PFBIPSUP|add|{satellite_host}", f"IPULCK|{satellite_host}"):
+            assert icon not in html_body, f"{icon!r} is offered for a list that it does not change"
     finally:
         truncate_block = subprocess.run(
             vm.ssh_argv("/usr/bin/truncate", "-s", original_block_size, ip_block_log),
@@ -2519,7 +2540,7 @@ def test_alerts_rows_render_whitelist_icons_oracle(
             f"Failed to restore {ip_block_log!r} to size={original_block_size!r}: "
             f"rc={truncate_block.returncode}, stderr={truncate_block.stderr!r}"
         )
-        vm.ssh(f"rm -f {deny_feed} {geo_feed}", timeout=15)
+        vm.ssh(f"rm -f {deny_feed} {geo_feed} {satellite_feed}", timeout=15)
         _del_source_group(vm, "v4", rowid)
 
 
