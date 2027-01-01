@@ -996,11 +996,13 @@ func applyAs(p Projection, base map[string]any, given map[string]json.RawMessage
 			}
 			continue
 		}
-		f.Trim = f.Trim && !whole
 		v, why := decode(f, given[name])
 		if why != nil {
 			errs = append(errs, at(prefix+"."+name, why))
 			continue
+		}
+		if f.Trim && (!whole || admit && v != base[name]) {
+			v = strings.TrimSpace(v.(string))
 		}
 		if f.Check != nil {
 			if cerrs := f.Check(map[string]any{name: v}); cerrs != nil {
@@ -1120,9 +1122,6 @@ func decode(f Field, raw json.RawMessage) (any, *reason.Reason) {
 		var str string
 		if json.Unmarshal(raw, &str) != nil {
 			return nil, notAString.With()
-		}
-		if f.Trim {
-			str = strings.TrimSpace(str)
 		}
 		switch {
 		case f.Type == TypeEnum && !slices.Contains(f.Enum, str):

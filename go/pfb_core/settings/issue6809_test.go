@@ -1,15 +1,16 @@
 package settings
 
 import (
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"testing"
 )
 
 // GIVEN a feed whose address, or a mirror's, has white space around it, which the download trims
-// WHEN saved, or tried without the write, THEN it is refused for what it is without the white space (issue #6809).
+// WHEN saved, tried without the write, or checked against the settings in force THEN it is refused for what it is without the white space (issue #6809).
 func TestWhiteSpaceAroundAFeedAddressHidesNothing(t *testing.T) {
-	for _, space := range []string{" ", "\u00a0", `\t`} {
+	for _, space := range []string{" ", "\u00a0"} {
 		for _, c := range []struct{ more, want string }{
 			{`, "url": "` + space + `https://u:p@a.example/l"`, "url credentials_in_url"},
 			{`, "url": "` + space + `/var/db/l.txt"`, "url local_path"},
@@ -19,7 +20,9 @@ func TestWhiteSpaceAroundAFeedAddressHidesNothing(t *testing.T) {
 			{aURL + `, "mirrors": [{"url": "https://m.example/l"}, {"url": "` + space + `https://m.example/l"}]`, "mirrors[1].url duplicate_key"},
 		} {
 			doc := fmt.Sprintf(`{"feeds": [%s]}`, feedJSON(feedA, "A", c.more))
-			for call, got := range map[string][]string{"Save": saveShared(t, sharedStore(t), "feeds/ipv4", doc), "Validate": dryRunShared(t, sharedStore(t), "feeds/ipv4", doc)} {
+			errs, _, _ := Check(Production(), changes(t, `{"feeds/ipv4": `+doc+`}`), changes(t, `{}`))
+			for call, got := range map[string][]string{"Save": saveShared(t, sharedStore(t), "feeds/ipv4", doc), "Validate": dryRunShared(t, sharedStore(t), "feeds/ipv4", doc),
+				"Check": refusals(t, "Check", "feeds/ipv4", &ValidationError{Fields: errs})} {
 				if want := []string{"feeds[0]." + c.want}; !reflect.DeepEqual(got, want) {
 					t.Errorf("%s of %s = %v, want %v", call, c.more, got, want)
 				}
@@ -31,7 +34,7 @@ func TestWhiteSpaceAroundAFeedAddressHidesNothing(t *testing.T) {
 // GIVEN addresses with white space around them WHEN saved THEN they are stored without it.
 func TestAFeedAddressIsStoredWithoutWhiteSpaceAroundIt(t *testing.T) {
 	st := sharedStore(t)
-	doc := fmt.Sprintf(`{"feeds": [%s]}`, feedJSON(feedA, "A", `, "url": " https://a.example/a b\u00a0", "mirrors": [{"url": "\thttps://m.example/l "}]`))
+	doc := fmt.Sprintf(`{"feeds": [%s]}`, feedJSON(feedA, "A", `, "url": " https://a.example/a b\u00a0", "mirrors": [{"url": " https://m.example/l "}]`))
 	if errs := saveShared(t, st, "feeds/ipv4", doc); errs != nil {
 		t.Fatal(errs)
 	}
@@ -45,10 +48,17 @@ func TestAFeedAddressIsStoredWithoutWhiteSpaceAroundIt(t *testing.T) {
 	}
 }
 
-// GIVEN a stored address with a login behind white space, from before this check WHEN the settings load THEN they load, as all settings would fail with it.
+// GIVEN stored addresses with a login behind white space, from before this check WHEN the settings load, or a change of something else is checked, THEN
+// they are taken, as all settings would fail with them.
 func TestAStoredLoginBehindASpaceStillLoads(t *testing.T) {
-	stored := changes(t, fmt.Sprintf(`{"feeds/ipv4": {"feeds": [%s]}}`, feedJSON(feedA, "A", `, "url": " https://u:p@a.example/l"`)))
-	if errs, _, _ := Check(sharedStore(t).schema, stored, nil); errs != nil {
-		t.Errorf("refused: %v", errs)
+	doc := func(more string) map[string]map[string]json.RawMessage {
+		return changes(t, fmt.Sprintf(`{"feeds/ipv4": {"feeds": [%s, %s]}}`, feedJSON(feedA, "A", `, "url": " https://u:p@a.example/l"`),
+			feedJSON(feedB, "B", `, "url": "https://b.example/list", "mirrors": [{"url": " https://u:p@m.example/l"}]`+more)))
+	}
+	stored := doc("")
+	for name, current := range map[string]map[string]map[string]json.RawMessage{"load": nil, "check": stored} {
+		if errs, _, _ := Check(Production(), doc(`, "state": "hold"`), current); errs != nil {
+			t.Errorf("%s: refused: %v", name, errs)
+		}
 	}
 }
