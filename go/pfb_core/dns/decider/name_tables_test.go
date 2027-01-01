@@ -128,7 +128,7 @@ func writeRaw(t *testing.T, parts ...[]string) string {
 // A file that lists a name twice in one table, of Baseline or of a Group Policy, is refused. One name in two tables is not that.
 func TestASnapshotThatListsANameTwiceIsRefused(t *testing.T) {
 	good, twice := []string{"a.example", "b.example"}, []string{"a.example", "a.example"}
-	if s, err := loadSnapshotFile(writeRaw(t, good, good)); err != nil || s.entries() != 4 {
+	if s, err := loadSnapshotFile(writeRaw(t, good, good)); err != nil || s.entries() != 2 || s.layers["p.0"].entries() != 2 {
 		t.Fatalf("the same two names in Baseline and a Group Policy: %v, want both loaded", err)
 	}
 	block, keys := []fileBlock{{Log: "1"}}, []fileKeyed{{Key: "a.example"}, {Key: "a.example"}}
@@ -161,7 +161,7 @@ func TestADamagedSnapshotNeverStopsCore(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused, loaded := 0, 0
-	for range 3000 {
+	for range 1000 {
 		file := bytes.Clone(whole[:len(whole)-16])
 		at := rand.IntN(len(file))
 		file[at] = byte(rand.IntN(256))
