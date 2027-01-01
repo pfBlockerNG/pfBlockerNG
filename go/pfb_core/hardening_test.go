@@ -205,7 +205,7 @@ func limitsOf(s *server) limits {
 
 func TestListenDefaultsAreTheDocumentedLimits(t *testing.T) {
 	h := start(t, nil, nil)
-	want := limits{readHeader: 5 * time.Second, read: 10 * time.Second, write: 45 * time.Second, idle: 60 * time.Second, maxHeaderBytes: 16384, maxBody: 1 << 20}
+	want := limits{readHeader: 5 * time.Second, read: 10 * time.Second, write: 45 * time.Second, idle: 60 * time.Second, maxHeaderBytes: 16384, maxBody: 16 << 20}
 	if got := limitsOf(h.srv); got != want {
 		t.Errorf("limits = %+v, want %+v", got, want)
 	}

@@ -504,7 +504,24 @@ final class FeedPagesTest extends TestCase
 		$this->assertSame(['ValidateSettings', ['feeds/ipv4'], ['Mine', 'New'], ['A']],
 			[$method, array_keys($params['changes']), array_column($params['changes']['feeds/ipv4']['feeds'], 'name'), array_column($params['changes']['feeds/ipv4']['groups'], 'name')]);
 
-		$this->answers['ValidateSettings'] = ['status' => 0, 'body' => NULL, 'error' => 'down'];
+	}
+
+	/** Issue #6793: a check that did not run is no pass. */
+	#[TestWith([['status' => 0, 'body' => NULL, 'error' => 'the pfBlockerNG service did not answer: Timeout was reached'],
+		'pfBlockerNG could not check your entries, so nothing was saved: the pfBlockerNG service did not answer: Timeout was reached'])]
+	#[TestWith([['status' => 503, 'body' => ['error' => ['code' => 'unavailable', 'message' => 'not now']], 'error' => NULL],
+		'pfBlockerNG could not check your entries, so nothing was saved: unavailable: not now'])]
+	#[TestWith([['status' => 413, 'body' => ['error' => ['code' => 'payload_too_large', 'message' => 'the request body is larger than 16777216 bytes']], 'error' => NULL],
+		'The Custom Lists of this type are too large together, so nothing was saved. Make them shorter, or host a large list on a server and add it as a feed.'])]
+	public function testASaveThatCoreDidNotCheckIsRefused(array $answer, string $says): void
+	{
+		$before = $GLOBALS['config'];
+		$this->answers['ValidateSettings'] = $answer;
+		$post = self::post(['new' => 'typed', 'text' => '1.1.1.1']);
+		$this->assertSame([$says], pfb_feed_save($post, 'ipv4')['errors']);
+		$this->assertSame($before, $GLOBALS['config']);
+
+		$this->answers['ValidateSettings'] = ['status' => 200, 'body' => [], 'error' => NULL];
 		$this->assertSame([], pfb_feed_save($post, 'ipv4')['errors']);
 	}
 
