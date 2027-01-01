@@ -458,7 +458,7 @@ def test_get_failed_recognized_alias_builds_deep_link(
 
 @pytest.mark.ui_render
 @pytest.mark.ui_e2e
-def test_get_failed_offers_clear_only_for_an_entry_the_click_closes(
+def test_get_failed_offers_reset_for_a_retry_limit_or_dismissable_issue(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
     clean_ledger: None,
@@ -470,7 +470,7 @@ def test_get_failed_offers_clear_only_for_an_entry_the_click_closes(
     reset is available with a retry limit. Without a limit, the icon appears only when there is an entry to dismiss.
     """
     vm = smoke_vm
-    limit = "installedpackages/pfblockerngglobal/skipfeed"
+    limit = "installedpackages/pfblockerng/config/0/skipfeed"
     prior_limit = helpers.config_get_state(vm, limit)
     apply_msg = "smoke: synthetic apply failure (icon gate)"
     download_msg = "smoke: synthetic download failure (icon gate)"
