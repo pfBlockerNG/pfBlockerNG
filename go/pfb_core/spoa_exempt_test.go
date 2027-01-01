@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
@@ -27,12 +28,12 @@ func TestAnExemptGroupLetsAClientThroughHAProxyUnlessCrowdSecBansIt(t *testing.T
 	sets.FeedDirs["ipv4"], sets.FeedDirs["ipv6"] = filepath.Join(db, "feeds"), filepath.Join(db, "feeds")
 	feed := func(id, text string) map[string]any {
 		writeFile(t, filepath.Join(db, "feeds", id+".parsed.ip"), text)
-		return map[string]any{"id": id, "name": id, "state": "enabled", "url": "https://example.org/" + id, "format": "auto"}
+		return map[string]any{"id": id, "name": strings.TrimSuffix(id, "_v4"), "state": "enabled", "url": "https://example.org/" + id, "format": "auto"}
 	}
 	group := func(name, action, class, feed string) map[string]any {
 		return map[string]any{"name": name, "action": action, "listClass": class, "entries": []any{map[string]any{"kind": "feed", "ref": feed, "enabled": true}}}
 	}
-	settings := map[string]map[string]any{"policy/ip": {}, "ingest": {"reservedFilter": false}, "feeds/ipv6": {"feeds": []any{}, "groups": []any{}},
+	settings := map[string]map[string]any{"policy/ip": {}, "ingest": {"reservedFilter": true}, "feeds/ipv6": {"feeds": []any{}, "groups": []any{}},
 		"feeds/ipv4": {"feeds": []any{feed("Bad_v4", "192.0.2.1\n192.0.2.2\n"), feed("Ours_v4", "192.0.2.1\n")},
 			"groups": []any{group("Block", "Deny_Both", "deny", "Bad_v4"), group("Free", "Exempt", "none", "Ours_v4")}}}
 	if out, err := sets.Build(context.Background(), update.IPInput{Settings: settings}); err != nil || len(out.Issues) > 0 {
@@ -46,8 +47,16 @@ func TestAnExemptGroupLetsAClientThroughHAProxyUnlessCrowdSecBansIt(t *testing.T
 	if got := spoaBlock(t, eng, "192.0.2.1", ""); got != "" {
 		t.Errorf("192.0.2.1 of the Exempt group is blocked by %q, want it let in", got)
 	}
-	eng.crowdSec = func(context.Context, netip.Addr, spoa.Message, bool, bool) ([]spoa.Action, bool) { return nil, true }
+	// CrowdSec bans what no Permit alias before it has: it is asked about the exempted address as about one in no list.
+	asked, listsBan, permitted := false, false, false
+	eng.crowdSec = func(_ context.Context, _ netip.Addr, _ spoa.Message, ban, permit bool) ([]spoa.Action, bool) {
+		asked, listsBan, permitted = true, ban, permit
+		return nil, !permit
+	}
 	if _, blocked, _ := eng.Handle(context.Background(), []spoa.Message{{Name: "pfb-check", Args: []spoa.KV{{Key: "src-ip", Value: spoa.IPValue(netip.MustParseAddr("192.0.2.1"))}}}}); !blocked {
 		t.Error("an address of an Exempt group that CrowdSec bans is let in")
+	}
+	if !asked || listsBan || permitted {
+		t.Errorf("CrowdSec is asked about the exempted address: %t, told that the lists ban it: %t, that a Permit alias has it: %t; want true, false, false", asked, listsBan, permitted)
 	}
 }
