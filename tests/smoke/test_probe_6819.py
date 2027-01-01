@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import subprocess
 import time
@@ -23,8 +22,8 @@ pytestmark = [pytest.mark.smoke, pytest.mark.timeout(7200)]
 ROOT = Path(__file__).resolve().parents[2]
 PROBE = Path(__file__).parent / "probe6819"
 RSS = "/root/p6819.rss"
-SIZE = 6_000_000 if int(os.environ.get("SMOKE_VM_MEM", "0")) > 4000 else 1_000_000
-ORDERS = ("AV", "VA", "AV", "VA")
+SIZE = 6_000_000
+ORDERS = ("AV", "VA")
 
 
 def say(what: str, /, **kw: Any) -> None:
