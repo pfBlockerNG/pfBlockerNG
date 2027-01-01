@@ -135,8 +135,8 @@ func TestTheLogIsTodays(t *testing.T) {
 	}
 }
 
-// A database that cannot be read whole converts nothing, and the previous generation stays: missing, a folder, cut short, or with a damaged
-// tree, which would lose the networks after the damage.
+// A database that cannot be read whole converts nothing, and the previous generation stays: missing, a folder, cut short, with a damaged
+// tree, which would lose the networks after the damage, or with a crafted one, which has too many networks for its size.
 func TestADatabaseThatCannotBeReadKeepsThePreviousGeneration(t *testing.T) {
 	for name, damage := range map[string]func(t *testing.T, db string){
 		"missing": func(t *testing.T, db string) { os.Remove(db) },
@@ -146,6 +146,9 @@ func TestADatabaseThatCannotBeReadKeepsThePreviousGeneration(t *testing.T) {
 		},
 		"cut short":    func(t *testing.T, db string) { os.Truncate(db, 100) },
 		"damaged tree": func(t *testing.T, db string) { geoiptest.DamageTree(t, db) },
+		"crafted tree of 2^24 networks": func(t *testing.T, db string) {
+			geoiptest.ShareTree(t, db, geoiptest.WriteCountries, "1.0.0.0/24,CN,CN\n")
+		},
 		"damaged tree of IPv4 networks alone": func(t *testing.T, db string) {
 			geoiptest.WriteCountries(t, db, "1.0.0.0/8,CN,CN\n3.0.0.0/8,US,US\n")
 			geoiptest.DamageTree(t, db)
