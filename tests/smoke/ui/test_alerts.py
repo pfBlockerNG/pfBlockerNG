@@ -2321,8 +2321,7 @@ def test_alerts_rows_render_exempt_icons_for_v6_and_broad_v4(
 # whitelist sub-path ("Check if host is in a Permit Whitelist Alias", reached
 # only for a Block row not covered by any Exempt entry) and the
 # standalone "IP Whitelist Icon" fallback block below it (reached by every
-# OTHER row -- Permit, Match, GeoIP -- since a Block/non-GeoIP row is excluded
-# from it per its own gate comment). Issue #798 extracts the shared "is $host
+# Block row by a list of the GeoIP tab). Issue #798 extracts the shared "is $host
 # in a Permit alias -> trash-can" logic into pfb_whitelist_trash_icon(); THIS
 # test is the behaviour-preserving ORACLE (CLAUDE.md test-mandate exception:
 # pins the CURRENT rendering, deliberately not red->green, and must stay green
@@ -2412,7 +2411,6 @@ def test_alerts_rows_render_whitelist_icons_oracle(
     Cleanup (``finally``, order-independent): the log is truncated back to its
     original size, the seeded deny/GeoIP feed files are removed, the seeded
     Permit alias config row is deleted.
-    restored to its original value.
     """
     vm = smoke_vm
 
@@ -2488,8 +2486,8 @@ def test_alerts_rows_render_whitelist_icons_oracle(
         ):
             assert marker not in pre.text, f"Precondition failed: {marker!r} already present before the synthetic rows"
 
-        # WHEN: append the synthetic Block + GeoIP-Block rows and GET the
-        # Alerts page (both ride ip_block.log; the GeoIP row's alias prefix is
+        # WHEN: append the synthetic Block + two GeoIP-Block rows and GET the
+        # Alerts page (all ride ip_block.log; a GeoIP row's alias is
         # what routes it to the fallback gate).
         append_result = subprocess.run(
             vm.ssh_argv("tee", "-a", ip_block_log),
@@ -2541,6 +2539,7 @@ def test_alerts_rows_render_whitelist_icons_oracle(
         )
         vm.ssh(f"rm -f {deny_feed} {geo_feed} {satellite_feed}", timeout=15)
         _del_source_group(vm, "v4", rowid)
+        helpers.reread_lists(vm)
 
 
 # --------------------------------------------------------------------------- #
