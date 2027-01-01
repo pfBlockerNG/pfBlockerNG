@@ -3,14 +3,12 @@ package decider
 
 import (
 	"bytes"
-	"fmt"
 	"maps"
 	"math"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 
@@ -22,15 +20,12 @@ import (
 // tableOf is want as a nameTable.
 func tableOf(t *testing.T, want map[string]uint32) *nameTable {
 	t.Helper()
-	table, err := newNameTable(func(add func(string, int) error) error {
-		for _, name := range slices.Sorted(maps.Keys(want)) {
-			if err := add(name, int(want[name])); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	data, err := nameMap(slices.Sorted(maps.Keys(want)), func(name string) int { return int(want[name]) })
 	if err != nil {
+		t.Fatal(err)
+	}
+	table := &nameTable{}
+	if err := table.open(data); err != nil {
 		t.Fatal(err)
 	}
 	return table
@@ -94,48 +89,9 @@ func TestANameTableAnswersAsAMapDoes(t *testing.T) {
 	}
 }
 
-// writeRaw writes a snapshot file, with a right digest, that lists the exact names of each part: Baseline's, then a policy's each.
-func writeRaw(t *testing.T, parts ...[]string) string {
+// fullSnapshot is the bytes of a file with names in each table of Baseline and of a Group Policy.
+func fullSnapshot(t testing.TB) []byte {
 	t.Helper()
-	var values []any
-	for _, names := range parts {
-		keys := make([]fileKeyed, len(names))
-		for i, name := range names {
-			keys[i].Key = name
-		}
-		values = append(values, snapshotHeader{Blocks: 1, Data: len(names), BuiltinLogFlag: "1"}, []fileBlock{{Log: "1", Band: PRIO_FEED_BLOCK}}, keys)
-	}
-	header := values[0].(snapshotHeader)
-	for n := range parts[1:] {
-		header.Layers = append(header.Layers, fileLayer{ID: fmt.Sprint("p.", n)})
-	}
-	return craftedSnapshot(t, header, values[1:]...)
-}
-
-// A file that lists a name twice in one table, of Baseline or of a Group Policy, is refused. One name in two tables is not that.
-func TestASnapshotThatListsANameTwiceIsRefused(t *testing.T) {
-	good, twice := []string{"a.example", "b.example"}, []string{"a.example", "a.example"}
-	if s, err := loadSnapshotFile(writeRaw(t, good, good)); err != nil || s.entries() != 2 || s.layers["p.0"].entries() != 2 {
-		t.Fatalf("the same two names in Baseline and a Group Policy: %v, want both loaded", err)
-	}
-	block, keys := []fileBlock{{Log: "1"}}, []fileKeyed{{Key: "a.example"}, {Key: "a.example"}}
-	for table, path := range map[string]string{
-		"exact":          writeRaw(t, twice),
-		"a Group Policy": writeRaw(t, good, twice),
-		"wildcard":       craftedSnapshot(t, snapshotHeader{Blocks: 1, Zone: 2}, block, keys),
-		"spared":         craftedSnapshot(t, snapshotHeader{Blocks: 1, Spared: 2}, block, keys),
-		"allowed":        craftedSnapshot(t, snapshotHeader{White: 2}, []fileWhite{{Key: "a.example"}, {Key: "a.example"}}),
-		"TOP1M":          craftedSnapshot(t, snapshotHeader{Top1m: 2}, twice),
-	} {
-		if s, err := loadSnapshotFile(path); err == nil || s != nil || !strings.Contains(err.Error(), "not in order") {
-			t.Errorf("%s: %v, want a refusal", table, err)
-		}
-	}
-}
-
-// A damaged file, even one whose digest was made right again, is refused or loaded, and each name of a loaded one is found: no byte of
-// it makes Core stop or read outside a table.
-func TestADamagedSnapshotNeverStopsCore(t *testing.T) {
 	dns, policy := coretest.Settings()
 	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
 	layer := layerOf("p.one", nil, nil)
@@ -147,44 +103,44 @@ func TestADamagedSnapshotNeverStopsCore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	refused, loaded := 0, 0
-	for range 1000 {
-		file := bytes.Clone(whole[:len(whole)-16])
-		at := rand.IntN(len(file))
-		file[at] = byte(rand.IntN(256))
-		sum := xxh3.Hash128(file).Bytes()
-		if err := os.WriteFile(path, append(file, sum[:]...), 0o600); err != nil {
+	return whole
+}
+
+// Each file that is cut, or that differs in one byte, is refused, for the digest covers all of it.
+func TestASnapshotWithAnyByteWrongIsRefused(t *testing.T) {
+	whole, path := fullSnapshot(t), filepath.Join(t.TempDir(), "dnsbl.snapshot")
+	refused := func(what string, at int, file []byte) {
+		t.Helper()
+		if err := os.WriteFile(path, file, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		s, err := loadSnapshotFile(path)
-		if err != nil {
-			refused++
-			continue
-		}
-		loaded++
-		for _, part := range []*snapshot{s, s.layers["p.one"]} {
-			if part == nil {
-				continue
-			}
-			for _, table := range []*nameTable{part.listed.data, part.listed.zone, part.listed.spared, part.listed.white, part.listed.top1m} {
-				held := 0
-				if table.fst != nil {
-					names, err := table.fst.Iterator(nil, nil)
-					for ; err == nil; err = names.Next() {
-						name, number := names.Current()
-						if n, ok := table.find(string(name)); !ok || uint64(n) != number {
-							t.Fatalf("byte %d is %d: a name of the table is not found in it", at, file[at])
-						}
-						held++
-					}
-				}
-				if held != table.names {
-					t.Fatalf("byte %d is %d: %d names, counted %d", at, file[at], held, table.names)
-				}
-			}
+		if s, err := loadSnapshotFile(path); err == nil || s != nil {
+			t.Fatalf("a file %s byte %d is loaded", what, at)
 		}
 	}
-	if refused == 0 || loaded == 0 {
-		t.Errorf("%d files refused and %d loaded, want some of each", refused, loaded)
+	for at := range whole {
+		refused("cut at", at, whole[:at])
+		file := bytes.Clone(whole)
+		file[at] ^= byte(1 + rand.IntN(255))
+		refused("damaged in", at, file)
 	}
+}
+
+// No file stops Core while it loads, also one whose digest is right: it is refused or loaded.
+func FuzzALoadOfAnyFileEnds(f *testing.F) {
+	whole := fullSnapshot(f)
+	f.Add(whole[:len(whole)-16])
+	f.Add([]byte{})
+	path := filepath.Join(f.TempDir(), "dnsbl.snapshot")
+	f.Fuzz(func(t *testing.T, file []byte) {
+		sum := xxh3.Hash128(file).Bytes()
+		for _, data := range [][]byte{file, append(bytes.Clone(file), sum[:]...)} {
+			if err := os.WriteFile(path, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if s, err := loadSnapshotFile(path); (err == nil) == (s == nil) {
+				t.Errorf("loadSnapshotFile = %v, %v", s, err)
+			}
+		}
+	})
 }

@@ -58,8 +58,8 @@ func named(s, like *snapshot) *snapshot {
 		}
 		return db
 	}
-	out.dataDB, out.zoneDB = table(like.dataDB, s.listed.data), table(like.zoneDB, s.listed.zone)
-	out.top1mSpared = table(like.top1mSpared, s.listed.spared)
+	out.dataDB, out.zoneDB = table(like.dataDB, &s.listed.data), table(like.zoneDB, &s.listed.zone)
+	out.top1mSpared = table(like.top1mSpared, &s.listed.spared)
 	out.whiteDB = map[string]whiteEntry{}
 	for name := range like.whiteDB {
 		if e, ok := s.listed.allow(name); ok {

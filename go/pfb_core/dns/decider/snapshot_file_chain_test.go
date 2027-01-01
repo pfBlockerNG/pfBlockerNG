@@ -12,17 +12,14 @@ import (
 	"github.com/zeebo/xxh3"
 )
 
-// craftedSnapshot is a file of the current format holding hdr and the given chunks, with a valid digest.
-func craftedSnapshot(t *testing.T, hdr snapshotHeader, chunks ...any) string {
+// craftedSnapshot is a file of the current format holding hdr, with a valid digest.
+func craftedSnapshot(t *testing.T, hdr snapshotHeader) string {
 	t.Helper()
 	var b bytes.Buffer
 	b.WriteString(snapshotMagic)
 	binary.Write(&b, binary.BigEndian, uint32(snapshotVersion))
-	enc := gob.NewEncoder(&b)
-	for _, v := range append([]any{hdr}, chunks...) {
-		if err := enc.Encode(v); err != nil {
-			t.Fatal(err)
-		}
+	if err := gob.NewEncoder(&b).Encode(hdr); err != nil {
+		t.Fatal(err)
 	}
 	sum := xxh3.Hash128(b.Bytes()).Bytes()
 	b.Write(sum[:])
@@ -34,13 +31,14 @@ func craftedSnapshot(t *testing.T, hdr snapshotHeader, chunks ...any) string {
 }
 
 // A payload may name only one before it, so a crafted file cannot loop or nest without bound: a payload naming itself or one
-// after it, or a key naming no payload, is refused.
+// after it, or a map longer than the file, is refused.
 func TestASnapshotPayloadMayNameOnlyAnEarlierOne(t *testing.T) {
 	for name, path := range map[string]string{
-		"self apex":       craftedSnapshot(t, snapshotHeader{Blocks: 1}, []fileBlock{{Apex: 1}}),
-		"later fallback":  craftedSnapshot(t, snapshotHeader{Blocks: 2}, []fileBlock{{Fallback: 2}, {}}),
-		"key past blocks": craftedSnapshot(t, snapshotHeader{Blocks: 1, Data: 1}, []fileBlock{{}}, []fileKeyed{{"a.example", 1}}),
-		"count past file": craftedSnapshot(t, snapshotHeader{Blocks: 1 << 40}),
+		"self apex":        craftedSnapshot(t, snapshotHeader{Blocks: []fileBlock{{Apex: 1}}}),
+		"later fallback":   craftedSnapshot(t, snapshotHeader{Blocks: []fileBlock{{Fallback: 2}, {}}}),
+		"before the first": craftedSnapshot(t, snapshotHeader{Blocks: []fileBlock{{Apex: -1}}}),
+		"map past file":    craftedSnapshot(t, snapshotHeader{Maps: [5]int{1 << 40}}),
+		"negative map":     craftedSnapshot(t, snapshotHeader{Maps: [5]int{-1}}),
 	} {
 		if s, err := loadSnapshotFile(path); err == nil || s != nil {
 			t.Errorf("%s: loadSnapshotFile = %v, %v; want a refusal", name, s, err)
