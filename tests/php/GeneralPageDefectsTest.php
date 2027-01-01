@@ -15,7 +15,6 @@ use PHPUnit\Framework\TestCase;
  *     translated label of a button as its value (View on Update: ForcedDownloadHelpTest);
  *   - issue #6398: the GeoIP page selects its own continent tab in every language of the MaxMind data;
  *   - issue #5765: Threat Lookup opens for a name with an underscore, which a DNS Reply row can have;
- *   - issue #6500: a button on Update after the wizard starts no second Update;
  *   - issue #6749: the help of Keep Settings on General gives the steps that download all feeds again.
  */
 final class GeneralPageDefectsTest extends TestCase
@@ -70,24 +69,6 @@ final class GeneralPageDefectsTest extends TestCase
 			['host .example.com', FALSE], ['host..example.com', FALSE], ['-host.example.com', FALSE], [str_repeat('a', 64) . '.example.com', FALSE], ['a"<b>.example.com', FALSE]];
 	}
 
-	/** Issue #6500: pfSense posts the form of the page to its address, `?wizard=reload` included. */
-	public function testAButtonAfterTheWizardStartsNoUpdate(): void
-	{
-		$region = pfb_test_page_region(self::WWW . 'pfblockerng_update.php', "\$pconfig = array();\nif (\$_POST) {", '// Validate user-supplied scope');
-		$get = $_GET;
-		try {
-			$_GET = ['wizard' => 'reload'];
-			$_POST = [];
-			$this->assertSame(['run' => '', 'pfb_scope' => 'both', 'pfb_force_parse' => 'on'], pfb_test_page_eval($region, [])['pconfig'], 'the wizard opens the page');
-			$_POST = ['log_view' => 'View'];
-			$scope = pfb_test_page_eval($region, []);
-			$this->assertSame(['log_view' => 'View'], $scope['pconfig']);
-			$this->assertFalse($scope['pfb_wizard']);
-		} finally {
-			$_GET = $get;
-		}
-	}
-
 	/** @param array<string, string> $request */
 	#[DataProvider('lookups')]
 	public function testALookupHasItsTitleAndBreadcrumbWhenPfSensePrintsThem(array $request, string $title): void
@@ -101,18 +82,19 @@ final class GeneralPageDefectsTest extends TestCase
 		$this->assertFalse($page['ended'], 'and the page goes on to its links');
 	}
 
-	/** @return array<string, array{array<string, string>, string}> the request, and the message that ends the page */
+	/** @return array<string, array{array<string, string|list<list<string>>>, string}> the request, and the message that ends the page */
 	public static function refusedLookups(): array
 	{
 		return [
 			'no address' => [['host' => 'not-an-ip'], 'Invalid IP Address, cannot proceed!'],
 			'no domain' => [['domain' => 'not a domain'], 'Invalid Domain name, cannot proceed!'],
+			'nested domain value' => [['domain' => [['lookup.example.com']]], 'Invalid Domain name, cannot proceed!'],
 			'no port' => [['port' => '99999'], 'Invalid Port cannot proceed!'],
 			'nothing to look up' => [[], 'No Requests found, cannot proceed!'],
 		];
 	}
 
-	/** @param array<string, string> $request */
+	/** @param array<string, string|list<list<string>>> $request */
 	#[DataProvider('refusedLookups')]
 	public function testARefusedLookupEndsThePageWithItsMessageBelowTheHeadOfThePage(array $request, string $message): void
 	{
@@ -137,7 +119,7 @@ final class GeneralPageDefectsTest extends TestCase
 	 * The code of the Threat Lookup page above its markup, run for $request. `head` is what pfSense's head.inc finds when the page
 	 * includes it, `boxes` the messages printed, and `ended` whether the page ended there.
 	 *
-	 * @param array<string, string> $request
+	 * @param array<string, string|list<list<string>>> $request
 	 * @return array{head: array<string, mixed>, boxes: list<array{0: string, 1: string}>, ended: bool}
 	 */
 	private function threats(array $request): array

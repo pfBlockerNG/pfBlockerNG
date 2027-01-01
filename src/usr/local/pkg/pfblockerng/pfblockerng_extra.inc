@@ -5391,7 +5391,9 @@ function pfb_header_reserved_error(string $header): string
 function pfb_ip_group_name_reserved_error(string $name): string
 {
 	global $pfb;
-	if ($name === 'DNSBLIP' || in_array("pfB_{$name}", $pfb['continents'], TRUE) || preg_match('/^(?:DoT_Block|DNS_Redirect)(?:_|$)/D', $name) === 1) {
+	$rule_prefix = PFB_MANAGED_FILTER_PFX . $name . '_';
+	if ($name === 'DNSBLIP' || in_array("pfB_{$name}", $pfb['continents'], TRUE)
+	    || str_starts_with($rule_prefix, PFB_DOT_BLOCK_DESCR_PFX) || str_starts_with($rule_prefix, PFB_DNS_REDIR_DESCR_V4_PFX)) {
 		return pfb_text('group.error.name_reserved', ['name' => $name]);
 	}
 	return '';

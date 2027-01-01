@@ -18927,9 +18927,6 @@ function pfb_sweep_legacy_tmp(string $tmp = '/tmp', ?int $owner = NULL): void {
 	foreach (array('dnsbl_unlock', 'dnsbl_unlock.data', 'pfb_debug', 'pfb_continent', 'pfb_states') as $name) {
 		@unlink("{$tmp}/{$name}");
 	}
-	foreach (preg_grep('/_(?:\d{4}-\d{2}-\d{2}|[A-Z][a-z]{2}_\d{1,2})\.orig$/D', glob("{$tmp}/Error_*.orig") ?: []) as $copy) {	// of a feed without domains, by its date
-		@unlink($copy);
-	}
 	$dir = "{$tmp}/geoip_cc";
 	$stat = @lstat($dir);
 	if ($stat === FALSE) {

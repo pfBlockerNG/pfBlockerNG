@@ -11,7 +11,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class LegacyTmpSweepTest extends TestCase
 {
-	private const FILES = ['dnsbl_unlock', 'dnsbl_unlock.data', 'pfb_debug', 'pfb_continent', 'pfb_states', 'Error_EasyList_2026-10-01.orig', 'Error_My_Feed_Oct_1.orig'];
+	private const FILES = ['dnsbl_unlock', 'dnsbl_unlock.data', 'pfb_debug', 'pfb_continent', 'pfb_states'];
 
 	private string $tmp;
 	private string $outside;
@@ -45,7 +45,7 @@ final class LegacyTmpSweepTest extends TestCase
 		}
 		file_put_contents("{$this->tmp}/ip_unlock_other", "keep\n");
 		file_put_contents("{$this->tmp}/pfb_debug.log", "keep\n");
-		file_put_contents("{$this->tmp}/Error_report.orig", "keep\n");
+		file_put_contents("{$this->tmp}/Error_External_2026-10-01.orig", "keep\n");
 
 		pfb_sweep_legacy_tmp($this->tmp);
 
@@ -54,7 +54,7 @@ final class LegacyTmpSweepTest extends TestCase
 		}
 		$this->assertFileExists("{$this->tmp}/ip_unlock_other", 'a file that is not one of ours was removed');
 		$this->assertFileExists("{$this->tmp}/pfb_debug.log", 'a file that is not one of ours was removed');
-		$this->assertFileExists("{$this->tmp}/Error_report.orig", 'a file that is not one of ours was removed');
+		$this->assertFileExists("{$this->tmp}/Error_External_2026-10-01.orig", 'a file that is not one of ours was removed');
 	}
 
 	public function testRemovesALinkAtEachNameWithoutFollowingIt(): void

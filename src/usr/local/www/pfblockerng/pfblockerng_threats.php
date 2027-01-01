@@ -36,7 +36,7 @@ if (isset($_REQUEST['host'])) {
 }
 elseif (isset($_REQUEST['domain'])) {
 	// An underscore is valid in a DNS name (_dmarc, _sip._tcp), though not in the name of a host: it is checked as a letter
-	if (!filter_var(str_replace('_', 'a', $_REQUEST['domain']), FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)) {
+	if (!is_string($_REQUEST['domain']) || !filter_var(str_replace('_', 'a', $_REQUEST['domain']), FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)) {
 		$pfb_threat_error = pfb_text_html('threats.error.domain');
 	} else {
 		$title	= pfb_text('threats.title.domain');
