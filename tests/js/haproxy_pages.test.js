@@ -28,8 +28,8 @@ function visit(page, languages) {
 		querySelectorAll: (selector) => selector === '[data-text]' ? nodes : assert.fail(selector),
 	};
 	const context = vm.createContext({ document, navigator: { languages } });
-	for (const [, script] of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
-		vm.runInContext(script, context);
+	for (const script of html.split('<script>').slice(1)) {
+		vm.runInContext(script.split('</script>')[0], context);
 	}
 	for (const node of nodes) {
 		assert.match(node.dataset.text, /^visitor\./);
