@@ -145,6 +145,8 @@ smoke:tests.smoke.test_ha_policy_sync::test_one_receive_applies_once_and_enforce
 smoke:tests.smoke.test_ha_policy_sync::test_policy_change_reaches_b_and_b_keeps_its_local_values[automatic]  # HA pair is CE-only; Plus legs are out of scope (#3455)
 smoke:tests.smoke.test_ha_policy_sync::test_policy_change_reaches_b_and_b_keeps_its_local_values[manual]  # HA pair is CE-only; Plus legs are out of scope (#3455)
 smoke:tests.smoke.test_ha_policy_sync::test_repeat_and_timed_out_retry_are_idempotent  # HA pair is CE-only; Plus legs are out of scope (#3455)
+smoke:tests.smoke.test_ha_policy_sync::test_wrapped_whitelist_syncs_and_a_control_character_stops_the_policy[automatic]  # HA pair is CE-only; Plus legs are out of scope (#3455)
+smoke:tests.smoke.test_ha_policy_sync::test_wrapped_whitelist_syncs_and_a_control_character_stops_the_policy[manual]  # HA pair is CE-only; Plus legs are out of scope (#3455)
 
 # smoke -- the HA authority module rides the same CE-only pair (issue #3455).
 smoke:tests.smoke.test_ha_policy_authority::test_a_failed_apply_keeps_the_change_pending  # HA pair is CE-only; Plus legs are out of scope (#3455)
