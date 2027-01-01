@@ -63,6 +63,18 @@ final class LogCoreRoutingTest extends TestCase
 		return ['status' => $status, 'body' => ['error' => ['code' => $code, 'message' => 'no']], 'error' => NULL];
 	}
 
+	/** Issue #5276: pfSense keeps the table of every URL Table alias in this folder, and shows those of others on a page with a privilege of its own. */
+	public function testOnlyTheAliasFilesOfThePackageAreOffered(): void
+	{
+		$types = pfb_log_test_types(self::PFB);
+		$this->assertSame('/var/db/aliastables/', $types['aliaslogs']['logdir']);
+		foreach (['pfB_Mine_v4.txt' => TRUE, 'Office_pfB_hosts.txt' => FALSE, 'PFB_other.txt' => FALSE, 'pfB_Mine_v4.orig' => FALSE] as $file => $offered) {
+			foreach (['load', 'download'] as $action) {
+				$this->assertSame($offered, pfb_validate_filepath("/var/db/aliastables/{$file}", $types, $action), "{$action} {$file}");
+			}
+		}
+	}
+
 	public static function coreFiles(): array
 	{
 		return [

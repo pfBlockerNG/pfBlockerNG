@@ -42,7 +42,7 @@ global $pfb;
 pfb_global();
 
 // Get log files from directory
-function getlogs($logdir, $log_extentions = array('log')) {
+function getlogs($logdir, $log_extentions = array('log'), $prefix = '*') {
 	if (!is_array($log_extentions)) {
 		$log_extentions = array($log_extentions);
 	}
@@ -51,7 +51,7 @@ function getlogs($logdir, $log_extentions = array('log')) {
 	$log_filenames = array();
 	foreach ($log_extentions as $extention) {
 		if ($extention != '*') {
-			$log_filenames = array_merge($log_filenames, glob($logdir . '*' . $extention));
+			$log_filenames = array_merge($log_filenames, glob($logdir . $prefix . $extention));
 		} else {
 			$log_filenames = array_merge($log_filenames, glob($logdir . '*'));
 		}
@@ -157,7 +157,8 @@ $pfb_logtypes = array(	'defaultlogs'	=> array('name'		=> pfb_text('logs.type.pac
 						'clear'		=> TRUE
 						),
 			'aliaslogs'	=> array('name'		=> pfb_text('logs.type.alias'),
-						'ext'		=> 'txt',
+						'ext'		=> '*.txt',
+						'prefix'	=> 'pfB_',
 						'logdir'	=> "{$pfb['aliasdir']}/",
 						'download'	=> TRUE,
 						'clear'		=> FALSE
@@ -259,7 +260,7 @@ function pfb_validate_filepath($validate, $pfb_logtypes, $action) {
 		}
 		if (isset($type['ext'])) {
 			foreach ((array)$type['ext'] as $extention) {
-				if ($extention == '*' || fnmatch("*{$extention}", $file)) {
+				if ($extention == '*' || fnmatch(($type['prefix'] ?? '*') . $extention, $file)) {
 					return TRUE;
 				}
 			}
@@ -556,7 +557,7 @@ if (isset($pfb_sel['logs'])) {
 		print_info_box(pfb_text_html('logs.error.list'), 'danger');
 	}
 } else {
-	$logs = getlogs($pfb_sel['logdir'], $pfb_sel['ext']);
+	$logs = getlogs($pfb_sel['logdir'], $pfb_sel['ext'], $pfb_sel['prefix'] ?? '*');
 }
 
 $logdir		= $pfb_sel['logdir'] ?: '/var/db/pfblockerng';
@@ -674,9 +675,9 @@ function loadComplete(req) {
 
 	if (values.shift() == "0") {
 		var fileinfo = values.shift();
-		var fileContent = window.atob(values[0]);
+		var fileContent = new TextDecoder().decode(Uint8Array.from(window.atob(values[0]), function(c) { return c.charCodeAt(0); }));
 		$("#fileStatus").html(fileinfo);
-		$("#fbTarget").html($("#logFile").val());
+		$("#fbTarget").text($("#logFile").val());
 		$("#fileRefreshBtn").show();
 		$("#fileContent").prop("disabled", false);
 		$("#fileContent").val(fileContent);
