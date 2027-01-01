@@ -6,7 +6,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>Access denied</title>
+<title data-text="visitor.ban.title">Access denied</title>
 <style>
 body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; font-family: system-ui, sans-serif; background: #f4f5f7; color: #1f2933; }
 main { max-width: 32rem; padding: 2rem; background: #fff; border-radius: .75rem; box-shadow: 0 1px 4px rgba(0, 0, 0, .12); }
@@ -16,9 +16,36 @@ h1 { margin-top: 0; font-size: 1.5rem; }
 </head>
 <body>
 <main>
-<h1>Access denied</h1>
-<p>This site's firewall has blocked this request.</p>
-<p>If you think this is a mistake, contact the site's administrator.</p>
+<h1 data-text="visitor.ban.title">Access denied</h1>
+<p data-text="visitor.ban.reason">This site's firewall has blocked this request.</p>
+<p data-text="visitor.ban.help">If you think this is a mistake, contact the site's administrator.</p>
 </main>
+<script>
+// The page in the first language that the browser asks for and that is here, else in English. These are copies of the "visitor." texts of
+// pfBlockerNG's language files (i18n/): tests/js/haproxy_pages.test.js refuses a difference.
+var texts = {
+	"fr": {
+		"visitor.ban.help": "Si vous pensez qu'il s'agit d'une erreur, contactez l'administrateur du site.",
+		"visitor.ban.reason": "Le pare-feu de ce site a bloqué cette requête.",
+		"visitor.ban.title": "Accès refusé"
+	},
+	"pt-BR": {
+		"visitor.ban.help": "Se você acha que isso é um engano, entre em contato com o administrador do site.",
+		"visitor.ban.reason": "O firewall deste site bloqueou esta solicitação.",
+		"visitor.ban.title": "Acesso negado"
+	}
+};
+(navigator.languages || []).some(function (language) {
+	var base = language.split('-')[0];
+	var found = texts[language] ? language : base;
+	if (texts[found]) {
+		document.documentElement.lang = found;
+		document.querySelectorAll('[data-text]').forEach(function (element) {
+			element.textContent = texts[found][element.dataset.text];
+		});
+	}
+	return texts[found] || base === 'en';
+});
+</script>
 </body>
 </html>

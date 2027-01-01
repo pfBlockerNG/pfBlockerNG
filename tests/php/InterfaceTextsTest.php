@@ -144,7 +144,8 @@ final class InterfaceTextsTest extends TestCase
 
 	public function testEveryKeyInUseHasAnEnglishTextAndNoKeyIsUnused(): void
 	{
-		$used = array_unique([...array_column(self::calls(), 'key'), ...self::PRIVILEGES]);
+		preg_match_all('/ data-text="([^"]+)"/', implode('', array_map('file_get_contents', (array) glob(self::SRC . '/usr/local/pkg/pfblockerng/haproxy/*.html'))), $visitor);
+		$used = array_unique([...array_column(self::calls(), 'key'), ...self::PRIVILEGES, ...$visitor[1]]);
 		sort($used, SORT_STRING);
 		$this->assertSame($used, array_keys(self::english()));
 	}

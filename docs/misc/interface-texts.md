@@ -33,6 +33,9 @@ translation, and a weekly job lists such keys in an issue for each language.
 - The names of the privileges in **System > User Manager** stand twice: in the language files and in `src/etc/inc/priv/pfblockerng.priv.inc`, which pfSense
   loads on every page of the firewall and which therefore reads no file. `tests/php/PrivilegeTextsTest.php` refuses a difference: who translates a
   `privilege.` key adds the text there too.
+- HAProxy shows two pages to the visitors of a protected site, `haproxy/ban.html` and `haproxy/captcha.html`. They are in the first language that
+  the visitor's browser asks for and that the page has, else in English. HAProxy serves each as one file, so the page holds copies of the
+  `visitor.` texts. `tests/js/haproxy_pages.test.js` refuses a difference: who translates these keys adds the texts there too. Without JavaScript the page is in English.
 - **Firewall** in a page title is a menu of pfSense, which pfSense translates: it stays `gettext('Firewall')`.
 
 ## Use a text
@@ -95,8 +98,6 @@ It refuses:
 
 Exceptions are listed in the test, by file and text. One counts for its text in the whole file:
 
-- `NOT_CONVERTED` holds the texts that a person sees and that have no key yet, each with its issue. Do not add to it to get a pull request
-  through: give the text a key.
 - `NOT_SHOWN` holds what only looks like a text of a page, such as an entry of the configuration history, each with the reason.
 
 The test refuses an exception that is no longer needed.

@@ -14,22 +14,9 @@ require_once __DIR__ . '/InterfaceLiterals.php';
 final class InterfaceLiteralsTest extends TestCase
 {
 	private const SRC = __DIR__ . '/../../src/';
-	/** Texts that are not converted yet, each with the issue that says so. Convert a text instead of adding it here. */
-	private const NOT_CONVERTED = [
-		'usr/local/pkg/pfblockerng/haproxy/ban.html' => [
-			'Access denied' => '#6692',
-			'This site\'s firewall has blocked this request.' => '#6692',
-			'If you think this is a mistake, contact the site\'s administrator.' => '#6692',
-		],
-		'usr/local/pkg/pfblockerng/haproxy/captcha.html' => [
-			'Checking your browser' => '#6692',
-			'One more step' => '#6692',
-			'Enable JavaScript to solve the challenge.' => '#6692',
-			'This site\'s firewall asks you to prove you are not a robot before it lets requests from your network address through.' => '#6692',
-		],
-	];
 	/** What looks like a text of a page and is none, with the reason. */
 	private const NOT_SHOWN = [
+		'usr/local/pkg/pfblockerng/haproxy/captcha.html' => ['Enable JavaScript to solve the challenge.' => 'only shown without JavaScript, which is what picks the language'],
 		'usr/local/pkg/pfblockerng/pfblockerng.inc' => ['pfBlockerNG GeoIP aliases' => 'name of a group', 'DNS General' => 'internal name of a page', 'pfb_sync_policy_merge: invalid incoming value at *' => 'log'],
 		'usr/local/pkg/pfblockerng/pfblockerng_credentials.inc' => [
 			'moved feed keys to credential sets' => 'configuration history',
@@ -82,7 +69,10 @@ final class InterfaceLiteralsTest extends TestCase
 			$read[] = $name;
 			$source = (string) file_get_contents($path);
 			$page = str_starts_with($name, 'usr/local/www/') || str_ends_with($name, '_page.inc') || str_ends_with($name, '/pfblockerng_stats.inc');
-			$known = (self::NOT_CONVERTED[$name] ?? []) + (self::NOT_SHOWN[$name] ?? []);
+			if ($file->getExtension() === 'html') {	// tests/js/haproxy_pages.test.js compares a text that names its key with the language files
+				$source = (string) preg_replace(['/(<\w+ data-text="[^"]+">)[^<]*/', '/("visitor\.[^"]+": )"(?:[^"\\\\]|\\\\.)*"/'], '$1', $source);
+			}
+			$known = self::NOT_SHOWN[$name] ?? [];
 			$texts = $file->getExtension() === 'js' ? InterfaceLiterals::inScript($source) : InterfaceLiterals::inPhp($source, $page);
 			$texts = array_map(static fn(array $text): array => [$text[0], strtok($text[1], "\n")], $texts);
 			foreach ($texts as [$line, $text]) {
@@ -96,7 +86,7 @@ final class InterfaceLiteralsTest extends TestCase
 		}
 		sort($found);
 		$this->assertSame([], $found, 'Give each text a key in i18n/en.json and use pfb_text() or pfb_text_html(): docs/misc/interface-texts.md');
-		$this->assertSame([], array_diff([...array_keys(self::NOT_CONVERTED), ...array_keys(self::NOT_SHOWN)], $read), 'an exception for a file that is gone');
+		$this->assertSame([], array_diff(array_keys(self::NOT_SHOWN), $read), 'an exception for a file that is gone');
 		foreach (['usr/local/www/pfblockerng/pfblockerng_ip.php', 'usr/local/pkg/pfblockerng/pfblockerng_feed_pages.inc', 'usr/local/www/pfblockerng/pfBlockerNG.js'] as $name) {
 			$this->assertContains($name, $read);
 		}

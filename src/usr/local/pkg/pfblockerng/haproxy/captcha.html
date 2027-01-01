@@ -7,7 +7,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>Checking your browser</title>
+<title data-text="visitor.captcha.title">Checking your browser</title>
 <script src="%[var(txn.pfb.captcha_frontend_js)]" async defer></script>
 <style>
 body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; font-family: system-ui, sans-serif; background: #f4f5f7; color: #1f2933; }
@@ -18,14 +18,41 @@ h1 { margin-top: 0; font-size: 1.5rem; }
 </head>
 <body>
 <main>
-<h1>One more step</h1>
-<p>This site's firewall asks you to prove you are not a robot before it lets requests from your network address through.</p>
+<h1 data-text="visitor.captcha.heading">One more step</h1>
+<p data-text="visitor.captcha.reason">This site's firewall asks you to prove you are not a robot before it lets requests from your network address through.</p>
 <form method="post" action="" id="pfb-captcha">
 <input type="hidden" name="pfb_captcha_page" value="1">
 <div class="%[var(txn.pfb.captcha_frontend_key)]" data-sitekey="%[var(txn.pfb.captcha_site_key)]" data-callback="pfbCaptchaSolved"></div>
 <noscript><p>Enable JavaScript to solve the challenge.</p></noscript>
 </form>
 </main>
+<script>
+// The page in the first language that the browser asks for and that is here, else in English. These are copies of the "visitor." texts of
+// pfBlockerNG's language files (i18n/): tests/js/haproxy_pages.test.js refuses a difference.
+var texts = {
+	"fr": {
+		"visitor.captcha.heading": "Encore une étape",
+		"visitor.captcha.reason": "Le pare-feu de ce site vous demande de prouver que vous n'êtes pas un robot avant de laisser passer les requêtes de votre adresse réseau.",
+		"visitor.captcha.title": "Vérification de votre navigateur"
+	},
+	"pt-BR": {
+		"visitor.captcha.heading": "Só mais uma etapa",
+		"visitor.captcha.reason": "O firewall deste site pede que você prove que não é um robô antes de permitir solicitações do seu endereço de rede.",
+		"visitor.captcha.title": "Verificando seu navegador"
+	}
+};
+(navigator.languages || []).some(function (language) {
+	var base = language.split('-')[0];
+	var found = texts[language] ? language : base;
+	if (texts[found]) {
+		document.documentElement.lang = found;
+		document.querySelectorAll('[data-text]').forEach(function (element) {
+			element.textContent = texts[found][element.dataset.text];
+		});
+	}
+	return texts[found] || base === 'en';
+});
+</script>
 <script>
 function pfbCaptchaSolved() {
 	document.getElementById('pfb-captcha').submit();
