@@ -10,8 +10,11 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 )
 
-// RELOAD_BYTES_PER_ENTRY is the steady-state retained bytes per matcher entry (ADR-05 3a / ADR-10 spike: 274-276), which
-// projects the both-resident transient of a build; RELOAD_RAM_HEADROOM_BYTES is what the projection must leave free.
+// RELOAD_BYTES_PER_ENTRY is half of what the gate charges for a row of any kind: the gate counts it twice, 552 B. Measured on
+// Linux (issue #6776: 1 to 10 million names of about 21 characters, peak process memory of the worker with its rows plus that of
+// Core, which holds the served snapshot while it loads the new one), a row that blocks costs at most 385 B, plain or Adblock,
+// and one that allows at most 501 B. The gate compares with the box's total RAM, so what is left over is for the rest of the
+// system. RELOAD_RAM_HEADROOM_BYTES is what the projection must leave free.
 const (
 	RELOAD_BYTES_PER_ENTRY    = 276
 	RELOAD_RAM_HEADROOM_BYTES = 64 * 1024 * 1024
