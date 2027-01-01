@@ -37,11 +37,12 @@ type Config struct {
 	// Lower case, no trailing dot; "": none
 	LocalDomain string
 	// Has is whether the gateway itself answers name (lower case, no trailing dot) or one below it, so name exists; nil: it answers none.
-	Has       func(name string) bool `json:"-"`
-	Bootstrap []netip.AddrPort       // plain DNS servers that resolve a server named by host only (its A and AAAA)
-	CacheMax  time.Duration          // a cached reply's longest lifetime; 0 caches nothing
-	CacheSize int                    // the most replies cached; 0 caches nothing
-	Timeout   time.Duration          // per upstream exchange; 0 is 5 s
+	Has               func(name string) bool `json:"-"`
+	Bootstrap         []netip.AddrPort       // plain DNS servers that resolve a server named by host only (its A and AAAA)
+	CacheMax          time.Duration          // a cached reply's longest lifetime; 0 caches nothing
+	CacheSize         int                    // the most replies cached; 0 caches nothing
+	SecondServerDelay time.Duration          // 0 asks servers one at a time
+	Timeout           time.Duration          // per upstream exchange; 0 is 5 s
 }
 
 // Seams are a test's: the clock of the cache and the health, and the TLS roots. The zero value is production.
@@ -83,6 +84,8 @@ type Router struct {
 	ctx           context.Context
 	cancel        context.CancelFunc
 	probing       sync.WaitGroup
+
+	secondServers secondServerBudget
 
 	hop *Hop // of a trace's router: where its exchange went; nil: nobody asks
 }
@@ -404,11 +407,31 @@ func (rt *route) exchange(ctx context.Context, wire []byte) []byte {
 			resting = append(resting, u)
 		}
 	}
+	order = append(order, resting...)
 	var last []byte
-	for _, u := range append(order, resting...) {
-		if ctx.Err() != nil {
-			break
+	var lastServer *upstream
+	raced := false
+	for len(order) > 0 && ctx.Err() == nil {
+		u := order[0]
+		if !raced && len(order) > 1 && u.r.cfg.SecondServerDelay > 0 && order[1].healthy() &&
+			(!u.s.Transport.Encrypted() || order[1].s.Transport.Encrypted()) {
+			group := rt.askFirstTwo(ctx, wire, order[:2])
+			raced = group.started == 2
+			if group.selected >= 0 {
+				if raced {
+					rt.recordSecondServerResult(order[group.selected])
+				}
+				return group.replies[group.selected].wire
+			}
+			for i, answer := range group.replies[:group.started] {
+				if answer.wire != nil {
+					last, lastServer = answer.wire, order[i]
+				}
+			}
+			order = order[group.started:]
+			continue
 		}
+		order = order[1:]
 		reply := u.exchange(ctx, wire)
 		if u.r.hop != nil {
 			u.r.saw(rt.id, u.asked(reply))
@@ -416,14 +439,28 @@ func (rt *route) exchange(ctx context.Context, wire []byte) []byte {
 		if reply == nil {
 			continue
 		}
-		if rcode := reply[3] & 0x0f; rcode == byte(dnsmessage.RCodeServerFailure) || rcode == byte(dnsmessage.RCodeRefused) ||
-			reply[2]&0x02 != 0 || binary.BigEndian.Uint16(reply[4:6]) == 0 {
-			last = reply
+		if !usableReply(reply) {
+			last, lastServer = reply, u
 			continue
+		}
+		if raced {
+			rt.recordSecondServerResult(u)
 		}
 		return reply
 	}
+	if raced && lastServer != nil {
+		rt.recordSecondServerResult(lastServer)
+	}
 	return last
+}
+
+func usableReply(reply []byte) bool {
+	if reply == nil {
+		return false
+	}
+	rcode := reply[3] & 0x0f
+	return rcode != byte(dnsmessage.RCodeServerFailure) && rcode != byte(dnsmessage.RCodeRefused) &&
+		reply[2]&0x02 == 0 && binary.BigEndian.Uint16(reply[4:6]) != 0
 }
 
 // endpointKey is one of a server's clients: an address over a transport.
@@ -614,6 +651,9 @@ func (u *upstream) addresses(ctx context.Context) []netip.Addr {
 	}
 	u.mu.Unlock()
 	addrs, ttl := u.r.bootstrap(ctx, u.s.Host)
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return nil
+	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if len(addrs) > 0 {
@@ -636,6 +676,9 @@ func (r *Router) bootstrap(ctx context.Context, host string) ([]netip.Addr, time
 		var addrs []netip.Addr
 		ttl := bootstrapMax
 		for _, qt := range []dnsmessage.Type{dnsmessage.TypeA, dnsmessage.TypeAAAA} {
+			if ctx.Err() != nil {
+				return addrs, ttl
+			}
 			m := dnsmessage.Message{Header: dnsmessage.Header{ID: uint16(rand.IntN(65536)), RecursionDesired: true},
 				Questions: []dnsmessage.Question{{Name: name, Type: qt, Class: dnsmessage.ClassINET}}}
 			wire, _ := m.Pack()
@@ -682,14 +725,15 @@ type RouteState struct {
 
 // State is every upstream's state, and in Unbound mode whether the fallback serves.
 type State struct {
-	Unbound        bool         `json:"unbound"`
-	FallbackActive bool         `json:"fallbackActive"`
-	Routes         []RouteState `json:"routes"`
+	SecondServerDelayMs int64        `json:"secondServerDelayMs,omitempty"`
+	Unbound             bool         `json:"unbound"`
+	FallbackActive      bool         `json:"fallbackActive"`
+	Routes              []RouteState `json:"routes"`
 }
 
 // State is the router's upstreams as they stand.
 func (r *Router) State() State {
-	st := State{Unbound: r.cfg.Unbound, FallbackActive: r.down.Load(), Routes: []RouteState{}}
+	st := State{SecondServerDelayMs: r.cfg.SecondServerDelay.Milliseconds(), Unbound: r.cfg.Unbound, FallbackActive: r.down.Load(), Routes: []RouteState{}}
 	var routes []*route
 	switch {
 	case !r.cfg.Unbound:

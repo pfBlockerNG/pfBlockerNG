@@ -8,9 +8,10 @@ import (
 // Hop is where one exchange of a trace went (issue #4299). Route is "unbound", "default" (Standalone), "fallback", "domain:" and the
 // domain, or "local" for a name that pfB-DNS answered itself (#4357); "" when none was reached.
 type Hop struct {
-	Route   string  `json:"route"`
-	Cached  bool    `json:"cached,omitempty"` // the reply is of the router's cache: no server was asked
-	Servers []Asked `json:"servers,omitempty"`
+	Route          string  `json:"route"`
+	Cached         bool    `json:"cached,omitempty"` // the reply is of the router's cache: no server was asked
+	Servers        []Asked `json:"servers,omitempty"`
+	SelectedServer string  `json:"selectedServer,omitempty"`
 }
 
 // Asked is one server asked, in order: how it answered, or why it did not.

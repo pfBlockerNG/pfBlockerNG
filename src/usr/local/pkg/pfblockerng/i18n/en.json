@@ -819,6 +819,8 @@
 	"dns.save": "Save DNS Settings",
 	"dns.saved": "The DNS settings are saved. {link}.",
 	"dns.saved.link": "See DNS > Status to check the servers",
+	"dns.second_server_delay.help": "If the first query is still waiting after this delay, send the same name to a second server in the same list. Use `0` to ask one server at a time.",
+	"dns.second_server_delay.label": "Second Server Delay (ms)",
 	"dns.section.advanced": "Advanced Settings",
 	"dns.section.ddr": "Discovery of Designated Resolvers (DDR)",
 	"dns.section.doh": "DNS over HTTPS (DoH)",

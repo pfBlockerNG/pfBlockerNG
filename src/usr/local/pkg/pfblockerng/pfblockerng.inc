@@ -5653,6 +5653,8 @@ function pfb_core_maintenance_settings(): array {
 	return $settings;
 }
 
+const PFB_DNS_SECOND_SERVER_DELAY_MAX = 5000;
+
 /**
  * The read-only `pfbdns` projection (issues #4303, #4298): pfB-DNS's own settings as DNS > General stores them (its mode and plain DNS
  * interfaces as pfb_dns_served() has them), which Core derives what pfB-DNS serves from. Lists and ports are the stored text: Core checks them. The custom servers are one per line.
@@ -5684,6 +5686,7 @@ function pfb_core_pfbdns_settings(): array {
 		    static fn(string $v): bool => $v !== '')), pfb_dns_custom_rows((string) PfbConfig::read('dns/pfb_dns_custom_servers')))),
 		'transport'           => (string) PfbConfig::read('dns/pfb_dns_transport'),
 		'unboundFallback'     => TRUE,	// issue #6528: only another platform turns it off
+		'secondServerDelayMs' => $cache('dns/pfb_dns_second_server_delay', PFB_DNS_SECOND_SERVER_DELAY_MAX),
 		'cacheMaxTime'        => $cache('dns/pfb_dns_cache_max', 604800),
 		'cacheSize'           => $cache('dns/pfb_dns_cache_size', 1000000),
 	] + array_combine(array_column(pfb_dns_limits(), 'field'), pfb_dns_limits_read());
@@ -5865,6 +5868,10 @@ function pfb_validate_dns_forwarding_post(array $post): array {
 	if (!in_array($post['pfb_dns_mode'] ?? '', ['unbound', 'standalone'], TRUE) || !in_array($post['pfb_dns_servers'] ?? '', ['system', 'custom'], TRUE)
 	    || !array_key_exists((string) ($post['pfb_dns_transport'] ?? ''), pfb_dns_transport_options())) {
 		$errors[] = pfb_text('dns.forwarding.error.selection');
+	}
+	$delay = $post['pfb_dns_second_server_delay'] ?? '0';
+	if (!is_string($delay) || !ctype_digit($delay) || strlen($delay) > 4 || (int) $delay > PFB_DNS_SECOND_SERVER_DELAY_MAX) {
+		$errors[] = pfb_text('dns.forwarding.error.number', ['label' => pfb_text('dns.second_server_delay.label'), 'max' => PFB_DNS_SECOND_SERVER_DELAY_MAX]);
 	}
 	foreach (['pfb_dns_cache_max' => [pfb_text('dns.cache_max.label'), 604800], 'pfb_dns_cache_size' => [pfb_text('dns.cache_size.label'), 1000000]] as $field => [$label, $max]) {
 		$value = (string) ($post[$field] ?? '');

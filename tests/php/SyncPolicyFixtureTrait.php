@@ -90,6 +90,7 @@ trait SyncPolicyFixtureTrait
 			'dns/pfb_dns_servers',
 			'dns/pfb_dns_custom_servers',
 			'dns/pfb_dns_transport',
+			'dns/pfb_dns_second_server_delay',
 			'dns/pfb_dns_cache_max',
 			'dns/pfb_dns_cache_size',
 			// issue #5728: pfB-DNS's concurrency limits are tuned per node

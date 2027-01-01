@@ -64,7 +64,7 @@ final class PfbDiagExport
 			pfb_dns pfb_dns_dnsbl_migrated pfb_dns_doh pfb_dns_doh_port pfb_dns_doh_port6 pfb_dns_doh_interface pfb_dns_doq pfb_dns_doq_port
 			pfb_dns_doq_port6 pfb_dns_doq_interface pfb_dns_ddr pfb_dns_interface pfb_dns_dot pfb_dns_dot_port pfb_dns_dot_port6
 			pfb_dns_dot_interface pfb_dns_sslcertref pfb_dns_ddr_doh_443_interfaces pfb_zta_exempt pfb_zta_interfaces pfb_zta_mode pfb_dns_mode pfb_dns_servers pfb_dns_transport
-			pfb_dns_cache_max pfb_dns_cache_size pfb_dns_max_* pfb_dns_idle_timeout
+			pfb_dns_cache_max pfb_dns_cache_size pfb_dns_second_server_delay pfb_dns_max_* pfb_dns_idle_timeout
 			enable log_level rules_all_interfaces rules_interfaces rules_log rules_tag rule_v4 rule_v6 appsec_timeout appsec_failure_action captcha_provider
 			aliasname format state header credential catalog_feed catalog_source catalog_script script_pre script_post cron dow order sort logging srcint filter_top1m whois_convert stateremoval
 			schedule_override schedule_weekday schedule_hour schedule_minute config.id config.name item.name kind code asn provider category

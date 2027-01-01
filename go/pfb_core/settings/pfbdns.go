@@ -33,6 +33,7 @@ func pfbDNSProjection() Projection {
 		text("ztaInterfaces", ""), text("ztaExempt", ""),
 		{Name: "transport", Type: TypeEnum, Default: "normal", Enum: []string{"normal", "auto", "doq", "doh", "dot", "odoh"}},
 		{Name: "unboundFallback", Type: TypeBool, Default: true}, // off (#6528): Unbound mode asks no other server while Unbound does not answer
+		limit("secondServerDelayMs", 0, 0, 5000),
 		{Name: "cacheMaxTime", Type: TypeInt, Default: int64(3600), Min: new(int64(0)), Max: new(int64(604800))},
 		{Name: "cacheSize", Type: TypeInt, Default: int64(10000), Min: new(int64(0)), Max: new(int64(1000000))},
 		// what it serves at once (#5728); idleTimeout is in seconds, and longer than a TLS handshake (10 s) or a query (11 s) may take

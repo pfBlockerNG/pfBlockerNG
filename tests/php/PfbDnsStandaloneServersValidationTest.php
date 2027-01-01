@@ -54,6 +54,16 @@ final class PfbDnsStandaloneServersValidationTest extends TestCase
 		$this->assertSame([], pfb_validate_dns_forwarding_post(self::POST));
 	}
 
+	public function testSecondServerDelayMustBeAWholeNumberInRange(): void
+	{
+		foreach (['0', '50', '5000'] as $value) {
+			$this->assertSame([], pfb_validate_dns_forwarding_post(['pfb_dns_second_server_delay' => $value] + self::POST), $value);
+		}
+		foreach (['', '-1', '5001', '0.5', ['50']] as $value) {
+			$this->assertCount(1, pfb_validate_dns_forwarding_post(['pfb_dns_second_server_delay' => $value] + self::POST), json_encode($value));
+		}
+	}
+
 	public function testTurningPfbDnsOffIsNeverRefusedForWantOfAStandaloneServer(): void
 	{
 		// Given Standalone mode with no server to forward to, System or Custom

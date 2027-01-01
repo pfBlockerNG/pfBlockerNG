@@ -247,6 +247,7 @@ LOCAL_SEEDS: dict[str, tuple[str, str]] = {
     # pfB-DNS's reply cache bounds (#4303): any value serves
     f"{DNS}/pfb_dns_cache_max": ("1800", "7200"),
     f"{DNS}/pfb_dns_cache_size": ("5000", "20000"),
+    f"{DNS}/pfb_dns_second_server_delay": ("0", "50"),
     # its concurrency limits (#5728): any value in range serves
     f"{DNS}/pfb_dns_max_udp_queries": ("1024", "256"),
     f"{DNS}/pfb_dns_max_tcp_queries": ("1024", "256"),
