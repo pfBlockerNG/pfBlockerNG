@@ -1,4 +1,4 @@
-// The build reads Adblock rules one at a time, so it holds no list of them all beside its tables (issue #6776).
+// The build reads Adblock rules one at a time, so it holds no list of those that name a domain beside its tables (issue #6776).
 package decider
 
 import (

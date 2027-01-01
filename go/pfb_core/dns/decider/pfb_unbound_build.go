@@ -295,7 +295,8 @@ func newBuildConfig() buildConfig {
 	}
 }
 
-// lineReader yields the raw lines for a feed's `raw` reference, injected so build() stays free of filesystem coupling.
+// lineReader yields the raw lines for a feed's `raw` reference, injected so build() stays free of filesystem coupling. It must yield the same
+// lines each time: build() reads a row with Adblock rules twice.
 type lineReader func(raw string) iter.Seq2[string, error]
 
 // dnsblTop1mNames is the TOP1M list as validated canonical bare domains; retired comma-framed records and invalid
@@ -500,8 +501,8 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 
 	// ADR-07: an ABP-shaped line is routed by the per-line capture guard to the typed Rule stream (Stage A, parse_abp)
 	// and reconciled (Stage B); every other line keeps the ADR-06 lite parse() -> block-only path. The rules are read after all other
-	// lines, one at a time, so that no list of them all is held (issue #6776): this pass keeps the rows that have some, and what the feeds'
-	// $badfilter rules take out, as pruneBadfilter does.
+	// lines, one at a time, so only those that stay regexes are held in a list (issue #6776). This pass keeps the rows that have rules, and what
+	// the feeds' $badfilter rules take out, as pruneBadfilter does.
 	var abpRows []manifestFeed
 	badfilters := map[kindSignature]struct{}{}
 
