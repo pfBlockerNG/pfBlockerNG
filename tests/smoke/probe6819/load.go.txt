@@ -17,13 +17,13 @@ import (
 func name(kind string, i int) string {
 	switch kind {
 	case "exact": // the two exact kinds have no name in common, nor have the wildcard ones
-		return fmt.Sprintf("e%07x.ads%d.com", i*7, i%9973)
+		return fmt.Sprintf("e%07x.stats%d.com", i*7, i%9973)
 	case "exact2":
-		return fmt.Sprintf("e%07x.ads%d.com", (i+30000)*7, (i+30000)%9973)
+		return fmt.Sprintf("e%07x.stats%d.com", (i+30000)*7, (i+30000)%9973)
 	case "wild":
-		return fmt.Sprintf("www.w%07x.ads%d.com", i*7, i%9973)
+		return fmt.Sprintf("www.w%07x.stats%d.com", i*7, i%9973)
 	case "wild2":
-		return fmt.Sprintf("www.w%07x.ads%d.com", (i+30000)*7, (i+30000)%9973)
+		return fmt.Sprintf("www.w%07x.stats%d.com", (i+30000)*7, (i+30000)%9973)
 	}
 	return fmt.Sprintf("n%07x%x.p6819none%d.com", i*7, time.Now().UnixNano()&0xffffff, i%997)
 }

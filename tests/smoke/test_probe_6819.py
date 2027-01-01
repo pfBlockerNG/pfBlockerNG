@@ -22,7 +22,7 @@ pytestmark = [pytest.mark.smoke, pytest.mark.timeout(7200)]
 ROOT = Path(__file__).resolve().parents[2]
 PROBE = Path(__file__).parent / "probe6819"
 RSS = "/root/p6819.rss"
-ORDERS = ("BCD", "CDB", "DBC", "DCB", "BDC")
+ORDERS = ("BE", "EB", "BE", "EB", "BE")
 
 
 def say(what: str, /, **kw: Any) -> None:
@@ -123,11 +123,12 @@ def test_probe_6819(
 
     say("guest", version=sh(vm, "cat /etc/version; uname -r; sysctl -n hw.physmem hw.ncpu hw.model").split("\n"))
     version = sh(vm, "pkg query -x '%v' pfBlockerNG").split()[0]
-    tree = tmp_path / "go"
-    shutil.copytree(ROOT / "go", tree, ignore=shutil.ignore_patterns("vendor"))
-    for v in "BCD":
-        for f in ("name_hashes.go", "snapshot_file.go"):
-            shutil.copy(PROBE / v / f"{f}.txt", tree / "pfb_core/dns/decider" / f)
+    for v in "BE":
+        tree = tmp_path / f"go{v}"
+        shutil.copytree(ROOT / "go", tree, ignore=shutil.ignore_patterns("vendor"))
+        (tree / "pfb_core/dns/decider/name_hashes.go").unlink()
+        for f in (PROBE / v).iterdir():
+            shutil.copy(f, tree / "pfb_core/dns/decider" / f.stem)
         build(tree, "./pfb_core", tmp_path / v, f"-s -w -X main.packageVersion={version}")
         put(vm, tmp_path / v, f"/root/p6819.{v}")
     load_dir = tmp_path / "load"
@@ -164,7 +165,7 @@ def test_probe_6819(
         # A million names: one half exact, the other half wildcards.
         big = {"exact": f"{h.PFB_DBDIR}/p6819_exact.txt", "wild": f"{h.PFB_DBDIR}/p6819_wild.txt"}
         for kind, path in big.items():
-            fmt = '"e%07x.ads%d.com\\n"' if kind == "exact" else '"||w%07x.ads%d.com^\\n"'
+            fmt = '"e%07x.stats%d.com\\n"' if kind == "exact" else '"||w%07x.stats%d.com^\\n"'
             sh(vm, f"awk 'BEGIN{{for(i=0;i<500000;i++) printf {fmt}, i*7, i%9973}}' > {path}", timeout=300)
         h.inject_dnsbl_lists(
             vm,
@@ -190,7 +191,7 @@ def test_probe_6819(
                 row["rss_after_queries"] = rss(vm)
                 say("round", **row)
 
-        for n, order in enumerate(ORDERS[:3]):
+        for n, order in enumerate(ORDERS[:4]):
             for v in order:
                 swap(v)
                 line = f"more{n}{v.lower()}.p6819change.com"
