@@ -11,7 +11,7 @@ declare(strict_types=1);
  */
 
 $source = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng.inc');
-foreach (['pfb_parse_query', 'find_reported_header'] as $name) {
+foreach (['pfb_parse_query', 'pfb_ip_entry_grep_args', 'find_reported_header'] as $name) {
 	if (preg_match('/^function ' . $name . '\(.*?^\}/ms', $source, $match) !== 1) {
 		fwrite(STDERR, "missing function {$name}\n");
 		exit(1);
