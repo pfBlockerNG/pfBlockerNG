@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"net/url"
@@ -860,10 +861,12 @@ func TestATop1MWhitelistThatCannotBeRebuiltKeepsThePreviousOneAndIsAnError(t *te
 }
 
 // GIVEN TOP1M on and no whitelist yet WHEN the first download fails, or no TLD is set THEN the Update publishes the DNSBL
-// lists and the IP sets all the same, and the whitelist is an open failure (#6791, #4526).
+// lists and the IP sets all the same, the missing whitelist is an issue of the Update and an open failure, and the next
+// Update with a list publishes it (#6791, #4526).
 func TestAnUpdateWithoutATop1MWhitelistPublishesEverythingElse(t *testing.T) {
 	t.Parallel()
-	for name, tlds := range map[string][]any{"no download": {map[string]any{"tld": "com"}}, "no TLD": {}} {
+	com := []any{map[string]any{"tld": "com"}}
+	for name, tlds := range map[string][]any{"no download": com, "no TLD": {}} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			fx := newLoopFixture(t)
@@ -889,6 +892,20 @@ func TestAnUpdateWithoutATop1MWhitelistPublishesEverythingElse(t *testing.T) {
 			open, err := fx.failures()
 			if err != nil || !slices.ContainsFunc(open, func(f Failure) bool { return f.Code == "top1m_whitelist_failed" }) {
 				t.Errorf("open failures = %v, %v; want top1m_whitelist_failed", open, err)
+			}
+			if issues := fmt.Sprint(fx.request(t)["issues"]); !strings.Contains(issues, "top1m_whitelist_failed") {
+				t.Errorf("the Update's issues = %s, want the missing whitelist", issues)
+			}
+
+			policy["top1mInclusions"] = com
+			fx.reply(t)
+			touch(t, filepath.Join(fx.db, "top-1m.csv"), "1,www.new.com\n")
+			must(t, fx, manual(), 2000, false)
+			if got := storeMembers(t, fx.storeOf(), dnsbl.Top1mID); !slices.Equal(got, []string{"new.com"}) {
+				t.Errorf("dnsbl/top1m with a list = %q, want new.com", got)
+			}
+			if issues := fmt.Sprint(fx.request(t)["issues"]); strings.Contains(issues, "top1m_whitelist_failed") {
+				t.Errorf("the Update's issues with a list = %s", issues)
 			}
 		})
 	}

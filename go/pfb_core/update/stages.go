@@ -485,7 +485,8 @@ func (u *updater) extrasStage() error {
 }
 
 // top1mWhitelist builds pfbalexawhitelist.txt from top-1m.csv before each DNSBL build that reads it (TOP1M on), as the
-// former PHP pass did (#4522); a build that fails keeps the previous whitelist.
+// former PHP pass did (#4522); a build that fails keeps the previous whitelist, and without one it is an issue
+// of the Update too, since TOP1M then permits nothing (#6791).
 func (u *updater) top1mWhitelist() {
 	const work = "dnsbl/top1m"
 	u.did(work)
@@ -497,7 +498,12 @@ func (u *updater) top1mWhitelist() {
 		Inclusions: settingItems(p["top1mInclusions"], "tld"), Count: num(p, "top1mCount")})
 	if !res.Published {
 		u.sinks.Line(true, "Core Updater: TOP1M whitelist not rebuilt: %s\n", res.Reason)
-		u.did(work, Failure{Resource: work, Stage: "parse", Code: "top1m_whitelist_failed", Message: "the last TOP1M whitelist, if there is one, stays: " + res.Reason})
+		message := "the last TOP1M whitelist stays: " + res.Reason
+		if _, err := os.Stat(u.db("pfbalexawhitelist.txt")); errors.Is(err, fs.ErrNotExist) {
+			message = "there is no TOP1M whitelist, so TOP1M permits nothing: " + res.Reason
+			u.issues = append(u.issues, apply.Issue{Resource: work, Stage: "parse", Code: "top1m_whitelist_failed", Message: message})
+		}
+		u.did(work, Failure{Resource: work, Stage: "parse", Code: "top1m_whitelist_failed", Message: message})
 	}
 }
 
