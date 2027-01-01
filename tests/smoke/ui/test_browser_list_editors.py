@@ -53,15 +53,6 @@ GENERAL_PAGE = "/pfblockerng/pfblockerng_general.php"
 THREE_IPS = "192.0.2.1\n192.0.2.2\n192.0.2.3"
 
 
-def _gate(page: Page, checkbox_id: str) -> None:
-    """Check a section-gating checkbox (default OFF) so its ``.hide()``d section shows."""
-    box = page.locator(f"#{checkbox_id}")
-    expect(box).to_be_attached(timeout=JS_TIMEOUT_MS)
-    if not box.is_checked():
-        box.evaluate("el => el.click()")
-    expect(box).to_be_checked(timeout=JS_TIMEOUT_MS)
-
-
 def _expand(page: Page, section_id: str) -> None:
     """Expand a ``COLLAPSIBLE|SEC_CLOSED`` panel-body (same dance as ``_regex_editor``)."""
     body = page.locator(f"#{section_id}_panel-body")
@@ -103,7 +94,6 @@ def _prep_noop(_page: Page) -> None:
 
 
 def _prep_tld_exclusion(page: Page) -> None:
-    _gate(page, "tld_wildcard")
     _expand(page, "TLD_Exclusion")
 
 

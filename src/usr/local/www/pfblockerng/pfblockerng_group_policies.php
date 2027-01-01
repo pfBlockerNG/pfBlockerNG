@@ -283,7 +283,8 @@ $section->addInput(new Form_StaticText(pfb_text('policy.settings.label'), pfb_te
 $section->addInput($feature('tldWildcard'))
 	->setHelp(pfb_text_html('policy.tld_wildcard.help')
 		. '<div class="infoblock">' . pfb_text_html('policy.tld_wildcard.help.detail') . '</div>');
-$section->addInput($lines('tldExclusions'))->setHelp(pfb_text_html('policy.tld_exclusions.help', ['setting' => $label('tldWildcard')]));
+$section->addInput($lines('tldExclusions'))->setHelp(pfb_text_html('policy.tld_exclusions.help', ['setting' => $label('tldWildcard')])
+	. ' ' . pfb_text_html('dnsbl.tld_exclusions.help.adblock.own_domain'));
 $section->addInput($feature('tldAllow'))
 	->setHelp(pfb_text_html('policy.tld_allow.help')
 		. '<div class="infoblock">' . pfb_text_html('policy.tld_allow.help.psl') . '</div>');
