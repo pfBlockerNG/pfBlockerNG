@@ -173,7 +173,7 @@ func (e *spoaEngine) apply(files bool) *spoaSnapshot {
 	}
 }
 
-// build makes the snapshot of the Deny lists asked for; apply holds reloadMu.
+// build makes the snapshot of the Deny lists asked for, and of what the firewall has of the Permit aliases named; apply holds reloadMu.
 func (e *spoaEngine) build(lists bool, aliases map[string]bool, filter string) *spoaSnapshot {
 	complete := true
 	unread := func(path string, err error) {
