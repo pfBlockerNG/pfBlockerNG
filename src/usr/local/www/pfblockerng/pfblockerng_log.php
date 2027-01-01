@@ -157,8 +157,8 @@ $pfb_logtypes = array(	'defaultlogs'	=> array('name'		=> pfb_text('logs.type.pac
 						'clear'		=> TRUE
 						),
 			'aliaslogs'	=> array('name'		=> pfb_text('logs.type.alias'),
-						'ext'		=> '*.txt',
-						'prefix'	=> 'pfB_',
+						'ext'		=> '.txt',
+						'prefix'	=> function_exists('isAllowedPage') && isAllowedPage('diag_tables.php') ? '*' : PFB_MANAGED_FILTER_PFX . '*',
 						'logdir'	=> "{$pfb['aliasdir']}/",
 						'download'	=> TRUE,
 						'clear'		=> FALSE

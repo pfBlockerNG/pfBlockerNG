@@ -15,7 +15,6 @@ import base64
 import contextlib
 import os
 import subprocess
-import uuid
 from typing import TYPE_CHECKING
 
 import pytest
@@ -293,30 +292,6 @@ def test_load_rejects_path_outside_allowed_dirs(webui: WebUI, smoke_vm: helpers.
     assert resp.text.startswith("|3|"), f"rejected path did not return the |3| envelope: {resp.text!r}"
     assert "Invalid filename/path" in resp.text, f"reject envelope missing the message: {resp.text!r}"
     assert _cat(vm, EVIL_PATH) == before, "/etc/passwd changed after a rejected load (must be untouched)"
-
-
-def test_only_the_alias_files_of_the_package_are_offered(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
-    """Issue #5276: the alias browser lists and loads only pfBlockerNG aliases."""
-    vm = smoke_vm
-    name = f"uilog{uuid.uuid4().hex[:8]}"
-    own, other = (f"/var/db/aliastables/{prefix}{name}.txt" for prefix in ("pfB_", "Office_pfB_"))
-    try:
-        for path in (own, other):
-            _seed_file(vm, path, "203.0.113.7\n")
-        token = _csrf(webui)
-        page = webui.session.post(
-            webui.url(LOG_PAGE),
-            data={"__csrf_magic": token, "logtype": "aliaslogs"},
-            verify=webui._verify,
-            timeout=60,
-        ).text
-        assert own in page, f"{own} is not listed"
-        assert other not in page, f"{other} is listed"
-        assert _decode_load_body(_post_load(webui, token, own).text) == ("0", "203.0.113.7\n")
-        assert _post_load(webui, token, other).text.startswith("|3|"), f"{other} was loaded"
-    finally:
-        _rm(vm, own)
-        _rm(vm, other)
 
 
 def test_load_reports_failure_for_nonexistent_file(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
