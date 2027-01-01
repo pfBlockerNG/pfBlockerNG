@@ -5073,7 +5073,10 @@ function start_refresh() {
 	var tag = $('#AlertRefresh');
 	if (tag.length) {
 		var due = tag.attr('content').split(';url=');	// seconds, address
-		refresh_timer = setTimeout(function() { window.location.replace(due[1]); }, due[0] * 1000);
+		refresh_timer = setTimeout(function() {
+			// unlike location.replace(), a refresh tag keeps the scroll position
+			$('<meta http-equiv="refresh">').attr('content', '0;url=' + due[1]).appendTo('head');
+		}, due[0] * 1000);
 		$('[id=PauseRefresh]').removeClass('fa-undo').addClass('fa-pause-circle').attr('title', texts.pause);
 	}
 }
