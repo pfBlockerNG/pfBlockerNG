@@ -1552,6 +1552,8 @@ def test_dnsbl_fail_closed_broken_manifest(
         # (a PARSE error, not a permission one), keep unbound:unbound ownership so the
         # chrooted module can still OPEN it, then write generation current+1 into the
         # sentinel (the watcher swaps only on a STRICT advance) to trigger the failing build.
+        # The sentinel stays root's, as the package writes it: the next Update sets one of another user back to the
+        # applied number, and would then publish the generation the watcher has just refused.
         snippet = (
             "$m = '/var/unbound/pfb_py_sources.json';\n"
             "file_put_contents($m, '{ this is not valid json');\n"
@@ -1560,7 +1562,6 @@ def test_dnsbl_fail_closed_broken_manifest(
             "$raw = @file_get_contents($s);\n"
             '$cur = ($raw !== FALSE) ? (int) strtok($raw, "\\n") : 0;\n'
             'file_put_contents($s, ($cur + 1) . "\\n");\n'
-            "@chown($s, 'unbound'); @chgrp($s, 'unbound');\n"
             "echo 'OK';"
         )
         res = h.php_eval(deployed_vm, snippet, timeout=60)
