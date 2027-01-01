@@ -244,7 +244,8 @@ type snapshot struct {
 	ownWhiteDB  map[string]whiteEntry
 	top1m       map[string]struct{}    // the build's TOP1M set: in a policy's layer, names it permits
 	top1mSpared map[string]*blockEntry // the exact entries the TOP1M set took out of dataDB
-	// hashes has what the snapshot file lists, and the tables by name above only the temporary unlocks; nil in a snapshot that was built, not loaded.
+	// hashes has the block, allow and TOP1M names of a snapshot file, whose tables by name then hold only the temporary unlocks; nil in a
+	// snapshot that was built, not loaded.
 	hashes *nameHashes
 	// tldAllowBuilt and idnCnameBuilt are the settings the snapshot file was built with, which compose serves; nil: the file does not say.
 	tldAllowBuilt *fileTLDAllow

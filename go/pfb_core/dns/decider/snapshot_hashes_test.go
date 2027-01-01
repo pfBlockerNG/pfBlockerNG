@@ -135,7 +135,9 @@ func TestALoadedSnapshotDecidesByItsHashes(t *testing.T) {
 
 // A temporary unlock is a name that Core adds while it runs, over the hashed allows: both count, and it ends without a trace.
 func TestAnUnlockWorksOverHashedNames(t *testing.T) {
-	base := loadedFrom(t, hashedSet())
+	set := hashedSet()
+	set.Feeds = append(set.Feeds, dnsbl.Feed{Name: "Both", Group: "DNSBL_Both", LogFlag: "1", Rows: []string{"@@||both.example^", "||both.example^$important"}})
+	base := loadedFrom(t, set)
 	m := &pfbUnbound{}
 	m.retired.Store(true) // it has no databases to open
 	o := &overlay{base: base, set: &pfbSettings{}, tables: newSnapshot()}
@@ -148,12 +150,17 @@ func TestAnUnlockWorksOverHashedNames(t *testing.T) {
 	for _, name := range []string{"exact.example", "x.allowed.wild.example"} {
 		_, before[name] = allowed(name)
 	}
-	if ok, _ := allowed("exact.example"); ok {
-		t.Fatal("allowed before the unlock")
+	unlocked := []string{"exact.example", "both.example"} // the second has a listed allow too, which is weaker than its block
+	for _, name := range unlocked {
+		if ok, _ := allowed(name); ok {
+			t.Fatalf("%s: allowed before the unlock", name)
+		}
 	}
-	o.unlocks = []dnsbl.Unlock{{Domain: "exact.example"}}
-	if ok, _ := allowed("exact.example"); !ok {
-		t.Error("blocked in spite of the unlock")
+	o.unlocks = []dnsbl.Unlock{{Domain: "exact.example"}, {Domain: "both.example"}}
+	for _, name := range unlocked {
+		if ok, _ := allowed(name); !ok {
+			t.Errorf("%s: blocked in spite of the unlock", name)
+		}
 	}
 	if ok, _ := allowed("x.allowed.wild.example"); !ok {
 		t.Error("the unlock of another name hides a listed exception")

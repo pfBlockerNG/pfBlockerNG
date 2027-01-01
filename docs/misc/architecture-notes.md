@@ -25,6 +25,12 @@ publication keep their last list, or are left out when they have none, until the
 made before the publication and once for Baseline and all Group Policies, and a Custom List never waits. The snapshot file is a magic and version header, gob tables in sorted chunks that the loader fills the
 maps from one at a time, and an xxh3-128 trailer; each regex stored as text and compiled again on load, a file that does not
 verify refused whole (`go/pfb_core/dns/decider/snapshot_file.go`; #4303 slice B-b). Core's pfB-DNS serves it (slice B-c).
+Core keeps the block, allow and TOP1M names of that file as 64-bit `hash/maphash` hashes, not as text (`nameHashes`, #6776): a query
+brings its name. The seed is random for each load and only in memory, so nobody outside can prepare a name with the hash of a listed one.
+By chance, with 10 million listed names, 1 looked-up name in about 1.8 trillion is taken for a listed one. Two names of one table with
+one hash are noticed, and the file is read with up to three seeds before it is refused. Names of different tables are not compared: with
+two tables of 10 million names each, 1 load in about 180,000 has such a pair, and one of the two names can then get the other's rule until
+the next load.
 Its tests run the build oracle and the parity corpus through it. Decision-equivalence is pinned by the Go decider's tests (`TestDnsblBuildFromManifestMatchesPython`,
 `TestBuild*`, the parity corpus, over the `tests/fixtures/adr06_golden/` and `tests/fixtures/dnsbl_corpus/` fixtures); the init/peak-RAM kill-gate is
 `legacy/benchmarks/spike_adr06_build.py` — it exits non-zero on NO-GO (`--report-only` forces exit 0).

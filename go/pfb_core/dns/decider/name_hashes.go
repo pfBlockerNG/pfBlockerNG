@@ -6,12 +6,9 @@ import (
 	"strings"
 )
 
-// nameHashes are the tables of a loaded snapshot that the lists fill, each name as its 64-bit hash (issue #6776): a query brings the
-// name, so none is stored. What Core adds while it runs, the temporary unlocks, is by name beside them (snapshot.whiteDB).
-//
-// For a uniform hash, a name that is not listed has the hash of a listed one with a chance of 1 in 2^64 for each listed name. The seed is
-// random and only in memory, so whoever looks for such a name has nothing to search with. Two listed names of one hash are an error of
-// add, and the file is read again with another seed; two TOP1M names may share one, for the set gives no value.
+// nameHashes are the tables of a loaded snapshot that the lists fill, each name as its 64-bit hash under a random seed (issue #6776). Two
+// names of one table with one hash are an error of add, except in the TOP1M set, which gives no value; names of different tables are not
+// compared. The chances are in docs/misc/architecture-notes.md.
 type nameHashes struct {
 	seed maphash.Seed
 	// data, zone and spared give an index in blocks: dataDB, zoneDB and top1mSpared. An index, unlike a pointer, is nothing for the
