@@ -749,7 +749,7 @@ func decodeTables(dec *gob.Decoder, streamLen int64, seed maphash.Seed) (*snapsh
 		return nil, hdr, err
 	}
 	hashes.blocks = blocks
-	keyed := func(n int, table map[uint64]uint32) error {
+	keyed := func(n int, table map[uint64]checked) error {
 		return records(dec, n, func(fk []fileKeyed) error {
 			for _, k := range fk {
 				if k.Block < 0 || k.Block >= len(blocks) {
@@ -788,7 +788,9 @@ func decodeTables(dec *gob.Decoder, streamLen int64, seed maphash.Seed) (*snapsh
 	}
 	if err := records(dec, hdr.Top1m, func(names []string) error {
 		for _, name := range names {
-			hashes.top1m[maphash.String(seed, name)] = struct{}{}
+			if err := hashes.add(hashes.top1m, name, 0); err != nil {
+				return err
+			}
 		}
 		return nil
 	}); err != nil {
