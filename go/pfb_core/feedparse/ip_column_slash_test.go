@@ -39,3 +39,37 @@ func TestParseIPLineNetworkBeforeSlashColumn(t *testing.T) {
 		})
 	}
 }
+
+func TestParseIPLineAutoKeepsNetworkBeforeOtherRanges(t *testing.T) {
+	cfg := IPConfig{VType: "_v4", PFType: "auto", FloorV4: "Disabled", FloorV6: "Disabled"}
+	for _, tc := range []struct {
+		line string
+		want []string
+	}{
+		{"198.51.100.0/24,a/b # previous range 203.0.113.0-203.0.113.255", []string{"198.51.100.0/24"}},
+		{"198.51.100.0/24,a/b,203.0.113.0-203.0.113.255,192.0.2.1", []string{"198.51.100.0/24", "192.0.2.1"}},
+		{"note/a,198.51.100.0-198.51.100.255,x/y", []string{"198.51.100.0/24"}},
+	} {
+		got := ParseIPLine(tc.line, cfg)
+		if !slices.Equal(got.Entries, tc.want) || got.ParseFail != 0 {
+			t.Errorf("%q: got entries %q with %d parse failures, want %q and zero failures", tc.line, got.Entries, got.ParseFail, tc.want)
+		}
+	}
+}
+
+func TestParseIPLineBlankBeforeSlashColumn(t *testing.T) {
+	const line = "198.51.100.0/24 ,https://192.0.2.1/list"
+	for _, tc := range []struct {
+		mode string
+		want []string
+	}{
+		{"auto", []string{"198.51.100.0/24"}},
+		{"regex", []string{"198.51.100.0/24", "192.0.2.1"}},
+	} {
+		cfg := IPConfig{VType: "_v4", PFType: tc.mode, FloorV4: "Disabled", FloorV6: "Disabled"}
+		got := ParseIPLine(line, cfg)
+		if !slices.Equal(got.Entries, tc.want) || got.ParseFail != 0 {
+			t.Errorf("%s: got entries %q with %d parse failures, want %q and zero failures", tc.mode, got.Entries, got.ParseFail, tc.want)
+		}
+	}
+}

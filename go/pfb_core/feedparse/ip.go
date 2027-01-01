@@ -173,7 +173,18 @@ func parseIPLine(rawLine string, cfg IPConfig) ipParsed {
 	}
 
 	if v4 && auto {
-		if strings.IndexByte(line, '-') >= 0 {
+		// Read columns with a slash in both the first and a later column through the pattern parser.
+		columnEnd := strcspnLen(line, "\t,;|\"'")
+		firstColumn := line[:columnEnd]
+		if strings.Contains(firstColumn, "/") && strings.Contains(line[columnEnd:], "/") {
+			parseError = true
+			if strings.Contains(rawLine, "-") && ipv4Re(firstColumn, 0, func(end int) bool { return end == len(firstColumn) }) {
+				// The first network takes precedence over ranges in later columns or comments.
+				rawLine = withoutIPv4Ranges(rawLine)
+			}
+		}
+
+		if !parseError && strings.IndexByte(line, '-') >= 0 {
 			m := strings.Split(line, "-")
 			if len(m) == 2 && validateIPv4(m[0]) && validateIPv4(m[1]) {
 				if cidrs := ipRangeToSubnets(m[0], m[1]); len(cidrs) > 0 {
@@ -198,16 +209,12 @@ func parseIPLine(rawLine string, cfg IPConfig) ipParsed {
 			}
 		}
 		if !parseError {
-			// A second slash in a later column is not part of the network. The pattern parser reads both columns.
-			columnEnd := strcspnLen(line, "\t,;|\"'")
-			if !strings.Contains(line[:columnEnd], "/") || !strings.Contains(line[columnEnd:], "/") {
-				addr, ok, msgs := sanitizeIPv4(line, cfg.Custom, cfg.FloorV4, cfg.ReservedFilter)
-				res.messages = append(res.messages, msgs...)
-				if ok && !phpEmpty(addr) && validateIPv4(addr) {
-					res.entries = append(res.entries, addr)
-					res.line = line
-					return res
-				}
+			addr, ok, msgs := sanitizeIPv4(line, cfg.Custom, cfg.FloorV4, cfg.ReservedFilter)
+			res.messages = append(res.messages, msgs...)
+			if ok && !phpEmpty(addr) && validateIPv4(addr) {
+				res.entries = append(res.entries, addr)
+				res.line = line
+				return res
 			}
 			parseError = true
 		}
@@ -578,6 +585,22 @@ func ipv4RangeMatch(s string) (a, b string, ok bool) {
 		return false
 	})
 	return
+}
+
+func withoutIPv4Ranges(s string) string {
+	var out strings.Builder
+	last := 0
+	scanAll(rangeRe, wordDot, s, func(start, end int) bool {
+		out.WriteString(s[last:start])
+		out.WriteByte(' ')
+		last = end
+		return true
+	})
+	if last == 0 {
+		return s
+	}
+	out.WriteString(s[last:])
+	return out.String()
 }
 
 func allMatches(m matcher, behind func(byte) bool, s string) (out []string) {
