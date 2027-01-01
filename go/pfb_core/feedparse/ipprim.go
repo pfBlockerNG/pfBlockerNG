@@ -2,6 +2,7 @@ package feedparse
 
 import (
 	"math"
+	"net/netip"
 	"strconv"
 	"strings"
 )
@@ -691,7 +692,12 @@ func sanitizeIPv6(addr string, custom bool, floor string, supp bool) (string, bo
 			messages = append(messages, "\n  CIDR Limit: "+sIP+"/"+mask)
 			clamped = true
 		}
-		if !phpFilterIP(sIP, false, true, true, true) {
+		filterAddr := sIP
+		if len(bin) == 16 && strings.Contains(sIP, ".") {
+			// PHP's filter treats a dotted tail as IPv4-mapped. Use all eight parsed IPv6 words.
+			filterAddr = netip.AddrFrom16([16]byte(bin)).StringExpanded()
+		}
+		if !phpFilterIP(filterAddr, false, true, true, true) {
 			return "", false, messages
 		}
 		if len(bin) == 16 && ((bin[0] == 0x20 && bin[1] == 0x01 && bin[2] == 0x0d && bin[3] == 0xb8) || bin[0] == 0xff ||

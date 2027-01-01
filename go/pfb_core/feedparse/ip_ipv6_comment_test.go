@@ -76,7 +76,7 @@ func TestParseIPLineIPv6Hyphen(t *testing.T) {
 		{"2606:4700::8-2606:4700::-0", []string{"2606:4700::8", "2606:4700::"}, []string{"2606:4700::8", "2606:4700::"}},
 		// ipRangeToSubnets misreads an end with a zone or an IPv4 tail.
 		{"1:2:3:4:5:6:7:8-2606:4700::1%eth0 ; foo-bar", []string{"1:2:3:4:5:6:7:8"}, []string{"1:2:3:4:5:6:7:8"}},
-		{"2606:4700::102:304-2606:4700::1.2.3.9", []string{"2606:4700::102:304"}, []string{"2606:4700::102:304"}}, // the second is IPv4-mapped to filter_var
+		{"2606:4700::102:304-2606:4700::1.2.3.9", []string{"2606:4700::102:304", "2606:4700::102:309"}, []string{"2606:4700::102:304", "2606:4700::102:309"}},
 		// A range that gives a network the list cannot take, and a line with a NUL, are parsed on.
 		{"+1::1-+1::1", []string{"1::1"}, []string{"1::1"}},
 		{"2606:4700::1-2606:4700::3\x00", []string{"2606:4700::1", "2606:4700::3"}, []string{"2606:4700::1", "2606:4700::3"}},
