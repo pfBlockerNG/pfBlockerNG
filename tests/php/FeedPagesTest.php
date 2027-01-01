@@ -941,7 +941,7 @@ final class FeedPagesTest extends TestCase
 
 		$edit = self::page('category_edit', ['type' => $gtype, 'rowid' => '0']);
 		$this->assertSame('Exempt', self::select($edit, 'action')['chosen']);
-		$this->assertStringContainsString('Takes the addresses of this group out of the block lists of all IP groups. It creates no rule and no alias.', self::text($edit));
+		$this->assertStringContainsString('Takes the addresses of this group out of the block lists of all IP groups, countries in these groups included. It creates no rule and no alias.', self::text($edit));
 		$this->assertSame('Exempt', self::select(self::page('category', ['type' => $gtype]), 'action-0')['chosen']);
 		$this->assertArrayNotHasKey('Exempt', pfb_group_choices('dnsbl', [])['action']);
 	}
