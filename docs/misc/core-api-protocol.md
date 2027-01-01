@@ -2195,8 +2195,8 @@ query sees it; `false` when it is held until pfB-DNS starts, and is then in effe
 The change lasts through a restart of pfB-DNS inside Core, an Update and a settings change, until:
 
 - a later command replaces it, or its `seconds` run out. They count from the call: a late start or a restart does not extend them,
-  and a command whose time ran out before pfB-DNS served never takes effect. A timed `AddBypass` that ends leaves the client to
-  the settings' Group Policy list as it is then, not to an earlier command. A `DNSBLDisable` or `AddBypass` without `seconds`
+  and a command whose time ran out before pfB-DNS served never takes effect. When a timed `AddBypass` ends, a bypass from the
+  settings' Group Policy list or an earlier untimed `AddBypass` still applies. A `DNSBLDisable` or `AddBypass` without `seconds`
   cancels the time of the one it replaces: it lasts;
 - DNSBL Control is turned off in the settings, which clears everything held, the running times included;
 - for `AddBypass` and `RemoveBypass`, a settings change takes exactly that address into the settings' Group Policy list, or drops it
