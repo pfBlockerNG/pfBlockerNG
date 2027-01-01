@@ -22,7 +22,7 @@ pytestmark = [pytest.mark.smoke, pytest.mark.timeout(7200)]
 ROOT = Path(__file__).resolve().parents[2]
 PROBE = Path(__file__).parent / "probe6819"
 RSS = "/root/p6819.rss"
-ORDERS = ("ABC", "BCA", "CAB", "ACB", "CBA")
+ORDERS = ("BCD", "CDB", "DBC", "DCB", "BDC")
 
 
 def say(what: str, /, **kw: Any) -> None:
@@ -125,7 +125,7 @@ def test_probe_6819(
     version = sh(vm, "pkg query -x '%v' pfBlockerNG").split()[0]
     tree = tmp_path / "go"
     shutil.copytree(ROOT / "go", tree, ignore=shutil.ignore_patterns("vendor"))
-    for v in "ABC":
+    for v in "BCD":
         for f in ("name_hashes.go", "snapshot_file.go"):
             shutil.copy(PROBE / v / f"{f}.txt", tree / "pfb_core/dns/decider" / f)
         build(tree, "./pfb_core", tmp_path / v, f"-s -w -X main.packageVersion={version}")
@@ -171,7 +171,7 @@ def test_probe_6819(
             [(h.DnsblCase(aliasname=f"p6819{k}", feed_url=p, header=f"p6819{k}feed"), "Deny") for k, p in big.items()],
         )
         h.use_system_dns_upstream(vm)
-        swap("A")
+        swap("B")
         h.reload(vm, "update", data_path=True, timeout=1500)
         st = serving(vm)
         say("first_update", entries=(st["dnsbl"] or {}).get("entries"))
