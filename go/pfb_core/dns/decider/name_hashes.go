@@ -1,41 +1,59 @@
 package decider
 
 import (
+	"crypto/rand"
+	"encoding/binary"
 	"errors"
-	"hash/maphash"
 	"strings"
+
+	"github.com/dchest/siphash"
 )
 
-// nameHashes are the tables of a loaded snapshot that the lists fill, each name as its 64-bit hash under a random seed (issue #6776). Two
+// nameHash is the 128-bit SipHash-2-4 of a name, hashKey its random key.
+type nameHash [2]uint64
+type hashKey [2]uint64
+
+// nameHashes are the tables of a loaded snapshot that the lists fill, each name as its 128-bit hash under a random key (issues #6776, #6819). Two
 // names of one table with one hash are an error of add, except in the TOP1M set, which gives no value; names of different tables are not
 // compared. The chances are in docs/misc/architecture-notes.md.
 type nameHashes struct {
-	seed maphash.Seed
+	key hashKey
 	// data, zone and spared give an index in blocks: dataDB, zoneDB and top1mSpared. An index, unlike a pointer, is nothing for the
 	// garbage collector to follow.
-	data, zone, spared map[uint64]uint32
+	data, zone, spared map[nameHash]uint32
 	blocks             []*blockEntry
-	white              map[uint64]uint32 // gives an index in allows
+	white              map[nameHash]uint32 // gives an index in allows
 	allows             []whiteEntry
-	top1m              map[uint64]struct{}
+	top1m              map[nameHash]struct{}
 }
 
 // hashAttempts is how many seeds a file is read with before it is refused.
 const hashAttempts = 3
 
-// newHashSeed is the seed of a load; a test's seam.
-var newHashSeed = maphash.MakeSeed
+// newHashSeed is the key of a load; a test's seam.
+var newHashSeed = func() (key hashKey) {
+	var b [16]byte
+	rand.Read(b[:]) // never fails
+	return hashKey{binary.LittleEndian.Uint64(b[:8]), binary.LittleEndian.Uint64(b[8:])}
+}
 
 var errSameHash = errors.New("two names of a table share a hash")
 
-func newNameHashes(seed maphash.Seed) *nameHashes {
-	return &nameHashes{seed: seed, data: map[uint64]uint32{}, zone: map[uint64]uint32{}, spared: map[uint64]uint32{},
-		white: map[uint64]uint32{}, top1m: map[uint64]struct{}{}}
+func newNameHashes(key hashKey) *nameHashes {
+	return &nameHashes{key: key, data: map[nameHash]uint32{}, zone: map[nameHash]uint32{}, spared: map[nameHash]uint32{},
+		white: map[nameHash]uint32{}, top1m: map[nameHash]struct{}{}}
+}
+
+// hash copies name to the stack, as the library takes bytes only: no allocation up to the longest DNS name.
+func (h *nameHashes) hash(name string) nameHash {
+	var b [256]byte
+	hi, lo := siphash.Hash128(h.key[0], h.key[1], append(b[:0], name...))
+	return nameHash{hi, lo}
 }
 
 // add puts name in table, one of h's, with the index of its value.
-func (h *nameHashes) add(table map[uint64]uint32, name string, index int) error {
-	hash := maphash.String(h.seed, name)
+func (h *nameHashes) add(table map[nameHash]uint32, name string, index int) error {
+	hash := h.hash(name)
 	if _, held := table[hash]; held {
 		return errSameHash
 	}
@@ -44,11 +62,11 @@ func (h *nameHashes) add(table map[uint64]uint32, name string, index int) error 
 }
 
 // block is the payload of name in table, one of h's; nil for none.
-func (h *nameHashes) block(table map[uint64]uint32, name string) *blockEntry {
+func (h *nameHashes) block(table map[nameHash]uint32, name string) *blockEntry {
 	if len(table) == 0 {
 		return nil
 	}
-	if i, ok := table[maphash.String(h.seed, name)]; ok {
+	if i, ok := table[h.hash(name)]; ok {
 		return h.blocks[i]
 	}
 	return nil
@@ -81,7 +99,7 @@ func (h *nameHashes) allow(name string) (whiteEntry, bool) {
 	if h == nil || len(h.white) == 0 {
 		return whiteEntry{}, false
 	}
-	i, ok := h.white[maphash.String(h.seed, name)]
+	i, ok := h.white[h.hash(name)]
 	if !ok {
 		return whiteEntry{}, false
 	}
@@ -93,14 +111,14 @@ func (h *nameHashes) top1mLists(name string) bool {
 	if h == nil || len(h.top1m) == 0 {
 		return false
 	}
-	if _, ok := h.top1m[maphash.String(h.seed, name)]; ok {
+	if _, ok := h.top1m[h.hash(name)]; ok {
 		return true
 	}
 	rest, found := strings.CutPrefix(name, "www.")
 	if !found {
 		return false
 	}
-	_, ok := h.top1m[maphash.String(h.seed, rest)]
+	_, ok := h.top1m[h.hash(rest)]
 	return ok
 }
 
@@ -119,7 +137,7 @@ func (h *nameHashes) served() []*blockEntry {
 	}
 	var served []*blockEntry
 	seen := make([]bool, len(h.blocks))
-	for _, table := range []map[uint64]uint32{h.data, h.zone} {
+	for _, table := range []map[nameHash]uint32{h.data, h.zone} {
 		for _, i := range table {
 			if !seen[i] {
 				seen[i] = true

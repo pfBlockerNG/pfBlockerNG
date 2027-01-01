@@ -23,7 +23,6 @@ import (
 	"encoding/gob"
 	"errors"
 	"fmt"
-	"hash/maphash"
 	"io"
 	"iter"
 	"maps"
@@ -696,7 +695,7 @@ func decodeSnapshot(path string) (*snapshot, error) {
 
 // decodeTables reads what encodeTables wrote: the tables of one snapshot, and its header, whose own rows takeHeader adds once the
 // digest is verified.
-func decodeTables(dec *gob.Decoder, streamLen int64, seed maphash.Seed) (*snapshot, snapshotHeader, error) {
+func decodeTables(dec *gob.Decoder, streamLen int64, seed hashKey) (*snapshot, snapshotHeader, error) {
 	var hdr snapshotHeader
 	if err := dec.Decode(&hdr); err != nil {
 		return nil, hdr, err
@@ -749,7 +748,7 @@ func decodeTables(dec *gob.Decoder, streamLen int64, seed maphash.Seed) (*snapsh
 		return nil, hdr, err
 	}
 	hashes.blocks = blocks
-	keyed := func(n int, table map[uint64]uint32) error {
+	keyed := func(n int, table map[nameHash]uint32) error {
 		return records(dec, n, func(fk []fileKeyed) error {
 			for _, k := range fk {
 				if k.Block < 0 || k.Block >= len(blocks) {
@@ -788,7 +787,7 @@ func decodeTables(dec *gob.Decoder, streamLen int64, seed maphash.Seed) (*snapsh
 	}
 	if err := records(dec, hdr.Top1m, func(names []string) error {
 		for _, name := range names {
-			hashes.top1m[maphash.String(seed, name)] = struct{}{}
+			hashes.top1m[hashes.hash(name)] = struct{}{}
 		}
 		return nil
 	}); err != nil {

@@ -3,6 +3,7 @@ module github.com/pfBlockerNG/pfBlockerNG/go
 go 1.27.5
 
 require (
+	github.com/dchest/siphash v1.2.3
 	github.com/gaissmai/bart v0.32.2
 	github.com/google/nftables v0.3.1-0.20261118114458-97a5c85e1ae2
 	github.com/maypok86/otter/v2 v2.4.0

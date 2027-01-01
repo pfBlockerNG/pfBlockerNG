@@ -1,9 +1,6 @@
 package decider
 
-import (
-	"fmt"
-	"hash/maphash"
-)
+import "fmt"
 
 // findZoneMatch and whitelistLookupRule are the lookups in tables by name alone, which most tests build.
 func findZoneMatch(qName string, zoneDB map[string]*blockEntry, top1mOff bool) (string, *blockEntry) {
@@ -24,7 +21,7 @@ func named(s, like *snapshot) *snapshot {
 	out.hashes = nil
 	top1m := map[string]struct{}{}
 	for name := range like.top1m {
-		if _, ok := s.hashes.top1m[maphash.String(s.hashes.seed, name)]; ok { // top1mLists also asks without "www."
+		if _, ok := s.hashes.top1m[s.hashes.hash(name)]; ok { // top1mLists also asks without "www."
 			top1m[name] = struct{}{}
 		}
 	}
@@ -49,7 +46,7 @@ func named(s, like *snapshot) *snapshot {
 		}
 		return plain[e]
 	}
-	table := func(like map[string]*blockEntry, hashed map[uint64]uint32) map[string]*blockEntry {
+	table := func(like map[string]*blockEntry, hashed map[nameHash]uint32) map[string]*blockEntry {
 		db := map[string]*blockEntry{}
 		for name := range like {
 			if e := s.hashes.block(hashed, name); e != nil {
