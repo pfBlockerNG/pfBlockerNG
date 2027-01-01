@@ -24,7 +24,7 @@ export function fromTextarea(textarea, opts) {
 
 // issue #6760: the text of a Custom List of addresses, domains or TLDs, whose wrong lines the save's own check tells. A list of more than 256 KiB,
 // some 10,000 lines, is checked by the save alone.
-export const MAX_CHECKED_LENGTH = 256 * 1024;
+const MAX_CHECKED_LENGTH = 256 * 1024;
 
 export function fromTextareaCustomList(textarea, { domains, lintUrl, lintExtraParams }) {
   return mountTextarea(textarea, domains ? pfbDomainListLanguage : pfbPlainList(), serverLint(lintUrl, "list", lintExtraParams, MAX_CHECKED_LENGTH));

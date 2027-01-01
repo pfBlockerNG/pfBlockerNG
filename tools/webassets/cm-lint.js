@@ -48,15 +48,11 @@ export function diagnosticsToCm(doc, diagnostics) {
 export function serverLintSource(url, lang, extraParams, maxLength = Infinity) {
   return (view) =>
     new Promise((resolve) => {
-      if (view.state.doc.length > maxLength) {
+      if (view.state.doc.length === 0 || view.state.doc.length > maxLength) {
         resolve([]);
         return;
       }
       const content = view.state.doc.toString();
-      if (content === "") {
-        resolve([]);
-        return;
-      }
       try {
         const xhr = new XMLHttpRequest();
         xhr.open("POST", url, true);

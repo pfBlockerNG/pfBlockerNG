@@ -27,6 +27,7 @@ for (const [line, want] of [
   ["||example.org^", [["||", "mark"], ["example.org", "name"], ["^", "mark"]]],
   ["  @@||ok.example.org^$important", [["@@||", "mark"], ["ok.example.org", "name"], ["^", "mark"], ["$important", "options"]]],
   ["||*.ads.example^ # note", [["||*.", "mark"], ["ads.example", "name"], ["^", "mark"], ["# note", "comment"]]],
+  ["@@||*.ads.example^", [["@@||*.", "mark"], ["ads.example", "name"], ["^", "mark"]]],
   ["/^ads[0-9]+\\./", [["/^ads[0-9]+\\./", "regex"]]],
   ["/^a b#c$/", [["/^a b#c$/", "regex"]]],
   ["@@/^ok[0-9]/$important", [["@@", "mark"], ["/^ok[0-9]/", "regex"], ["$important", "options"]]],

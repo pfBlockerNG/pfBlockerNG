@@ -65,6 +65,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from .conftest import mask_page_identity, wait_for_document_ready
+from .test_category_edit import CFG_IPV4, _del_rowid, _free_rowid, _ipv4_payload, _post_form
 from .test_traffic_simulator import CONTRAST, DARK_THEME
 
 sync_api = pytest.importorskip("playwright.sync_api", reason="playwright not installed (Tier-B browser dep)")
@@ -75,6 +76,7 @@ if TYPE_CHECKING:
 
     from playwright.sync_api import Locator, Page
 
+    from .. import helpers
     from .webui import WebUI
 
 pytestmark = pytest.mark.ui_browser
@@ -228,6 +230,26 @@ def test_the_check_follows_the_content_that_is_selected(browser_page: Page, webu
         expect(page.locator(".cm-editor")).to_have_count(1)
         expect(content).to_have_text("^ads[0-9]")
         expect(_lint_markers(content)).to_have_count(wrong, timeout=LINT_TIMEOUT_MS)
+
+
+def test_the_check_follows_the_groups_that_are_selected(
+    browser_page: Page, webui: WebUI, smoke_vm: helpers.SmokeVM
+) -> None:
+    """Issue #6760: a network too large for an Exempt group is marked once one is selected, and no more once none is."""
+    page, rowid = browser_page, _free_rowid(smoke_vm, CFG_IPV4)
+    _post_form(webui, _ipv4_payload(rowid, "smklint", action="Exempt"))
+    try:
+        _open(page, webui, "/pfblockerng/pfblockerng_feed_edit.php?type=ipv4&new=typed")
+        content = page.locator(".cm-content")
+        with page.expect_response("**/pfblockerng_lint.php", timeout=LINT_TIMEOUT_MS) as answer:
+            _clear_and_type(content, "10.0.0.0/7")
+        assert answer.value.json() == {"diagnostics": []}
+        for groups, wrong in (["smklint"], 1), ([], 0):
+            page.select_option("[name='groups[]']", groups)
+            expect(content).to_have_text("10.0.0.0/7")
+            expect(_lint_markers(content)).to_have_count(wrong, timeout=LINT_TIMEOUT_MS)
+    finally:
+        _del_rowid(smoke_vm, CFG_IPV4, rowid)
 
 
 MIXED = [

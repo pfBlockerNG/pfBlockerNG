@@ -291,3 +291,23 @@ test("serverLintSource resolves [] (not a rejected promise) when the doc has a l
     restore();
   }
 });
+
+// issue #6760: a Custom List over the limit is checked by the save alone.
+test("serverLintSource asks nothing about a text over maxLength", async () => {
+  let asked = 0;
+  const restore = installFakeXHR((xhr) => {
+    asked++;
+    xhr.status = 200;
+    xhr.responseText = '{"diagnostics": []}';
+    xhr.onload();
+  });
+  try {
+    const source = serverLintSource("/x", "list", null, 10);
+    for (const [length, want] of [[10, 1], [11, 1]]) {
+      assert.deepEqual(await source({ state: EditorState.create({ doc: "x".repeat(length) }) }), []);
+      assert.equal(asked, want, `after a text of ${length}`);
+    }
+  } finally {
+    restore();
+  }
+});

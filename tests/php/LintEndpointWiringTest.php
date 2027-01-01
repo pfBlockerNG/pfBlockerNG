@@ -41,12 +41,15 @@ final class LintEndpointWiringTest extends TestCase
 		$this->assertSame('insufficient privilege', $python['body']['error']);
 	}
 
-	/** Issue #6760: the check of the other Custom Lists has the privilege of their page. */
+	/** Issue #6760: the other Custom Lists are checked as their save does, with the privilege of their page. */
 	public function testRealPageDispatchesAListToTheCheckOfItsSave(): void
 	{
-		$list = ['lang' => 'list', 'content' => 'a b', 'type' => ['dnsbl'], 'new' => 'typed'];
+		$list = ['lang' => 'list', 'content' => 'a b', 'type' => 'dnsbl', 'new' => 'typed'];
 		$page = 'pfblockerng/pfblockerng_feed_edit.php';
-		$this->assertSame(['diagnostics' => []], $this->request($list, ['REQUEST_METHOD' => 'POST'], [$page => TRUE])['body']);
+		$fault = ['field' => 'changes.feeds/dnsbl.feeds[0].text', 'message' => 'm', 'code' => 'typed_line', 'params' => ['line' => 1, 'value' => 'a b']];
+		$core = ['status' => 400, 'body' => ['error' => ['code' => 'invalid_argument', 'message' => 'x', 'fieldErrors' => [$fault]]], 'error' => NULL];
+		$told = $this->request($list, ['REQUEST_METHOD' => 'POST'], [$page => TRUE], core: $core)['body'];
+		$this->assertSame([['line' => 1, 'message' => 'line 1: a b is no domain name and no rule that DNSBL can use.', 'severity' => 'error']], $told['diagnostics'] ?? $told);
 		$this->assertSame('insufficient privilege', $this->request($list, ['REQUEST_METHOD' => 'POST'], [$page => FALSE])['body']['error']);
 	}
 
@@ -104,10 +107,10 @@ final class LintEndpointWiringTest extends TestCase
 		$this->assertSame([], array_diff($this->shimResidue($result['pid']), $this->planted));
 	}
 
-	/** @param array<string,mixed> $post @param array<string,string> $server @param array<string,bool> $allowed @return array{body:array<string,mixed>,pid:int} */
-	private function request(array $post, array $server, array $allowed = [], bool $plantStaleShim = FALSE): array
+	/** @param array<string,mixed> $post @param array<string,string> $server @param array<string,bool> $allowed @param ?array<string,mixed> $core what Core answers @return array{body:array<string,mixed>,pid:int} */
+	private function request(array $post, array $server, array $allowed = [], bool $plantStaleShim = FALSE, ?array $core = NULL): array
 	{
-		$payload = json_encode(compact('post', 'server', 'allowed'), JSON_THROW_ON_ERROR);
+		$payload = json_encode(compact('post', 'server', 'allowed', 'core'), JSON_THROW_ON_ERROR);
 		$root = var_export(self::ROOT, TRUE);
 		$page = var_export(self::PAGE, TRUE);
 		$preamble = $this->pidShimPreamble('lint include shim creation failed');
@@ -118,6 +121,10 @@ final class LintEndpointWiringTest extends TestCase
 \$_POST = \$request['post'];
 {$preamble}
 require {$root} . '/tests/php/bootstrap.php';
+if (\$request['core'] !== NULL) {
+	\$GLOBALS['config'] = [];
+	\$GLOBALS['pfb_test_core_call'] = static fn(): array => \$request['core'];
+}
 require {$page};
 PHP;
 		$descriptors = [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];

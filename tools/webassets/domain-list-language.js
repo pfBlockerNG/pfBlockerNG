@@ -22,7 +22,7 @@ export const pfbDomainListLanguage = StreamLanguage.define({
     if (start && stream.match("@@")) return MARK;
     if (/^\s*(@@)?$/.test(before) && stream.match(/^\/.+?\/(?=(\$\S*)?(\s+#.*|\s*)$)/)) return REGEX;
     if (stream.match(/^\$\S*/)) return OPTIONS;
-    if (stream.match(start ? /^[|^*.]+/ : /^[|^*]+/)) return MARK;
+    if (stream.match(/^\s*(@@)?$/.test(before) ? /^[|^*.]+/ : /^[|^*]+/)) return MARK;
     stream.match(/^[^\s|^*$]+/); // what is left
     return NAME;
   },
