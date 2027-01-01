@@ -52,6 +52,8 @@ php -r '
 require_once "config.inc";
 $v = config_get_path("installedpackages/pfblockerngipsettings/config/0/suppression", "__ABSENT__");
 echo "SUPPRESSION=" . (is_scalar($v) ? (string)$v : "__NONSCALAR__") . "\n";
+require_once "/usr/local/pkg/pfblockerng/pfblockerng.inc";
+echo "WIZARD_AFTER_INSTALL=" . (pfb_wizard_settings_stored() ? "configured" : "fresh") . "\n";
 '
 # issue #4064: what a pfSense upgrade leaves when it skips our install step is the previous version's registration and
 # service scripts. The resync pfSense runs at boot must bring both up to the installed version.
@@ -164,5 +166,6 @@ def test_install_hook_succeeds(smoke_vm: SmokeVM) -> None:
     assert supp != "", (
         f"fresh install planted ip/suppression as empty (General->IP copy fired on schedule-seeded General):\n{out}"
     )
+    assert "WIZARD_AFTER_INSTALL=fresh" in out, f"the wizard treats installer defaults as existing settings:\n{out}"
     assert "RERUN_VERSION=installed" in out, f"the resync did not run a skipped install step:\n{out}"
     assert "RERUN_RC=installed" in out, f"a skipped install step left the previous service script:\n{out}"

@@ -42,7 +42,7 @@ $wizard_action = pfb_wizard_get_action($_GET ?: array());
 // or once the package has been configured.
 if (pfb_wizard_suppress_autolaunch($wizard_action,
     config_get_path('installedpackages/pfblockerng/pfb_wizard_skip'),	// foreign key — out of ADR-29 gateway scope
-    config_get_path('installedpackages/pfblockerng/config/0'))) {	// section existence check — not a scalar read
+    pfb_wizard_settings_stored())) {
 	$pfb_wizard = FALSE;
 }
 

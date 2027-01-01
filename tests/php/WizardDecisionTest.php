@@ -67,33 +67,30 @@ final class WizardDecisionTest extends TestCase
 
 	public function testFreshUnconfiguredInstallAutoLaunches(): void
 	{
-		// THE case the general.php comment guards: no skip, no persisted flag, and
-		// config/0 unset (null) or empty -> the wizard MUST auto-launch (not suppressed).
-		$this->assertFalse(pfb_wizard_suppress_autolaunch(null, null, null));
-		$this->assertFalse(pfb_wizard_suppress_autolaunch(null, '', []));
+		$this->assertFalse(pfb_wizard_suppress_autolaunch(null, null, FALSE));
+		$this->assertFalse(pfb_wizard_suppress_autolaunch(null, '', FALSE));
 	}
 
 	public function testExplicitSkipSuppresses(): void
 	{
-		$this->assertTrue(pfb_wizard_suppress_autolaunch('skip', null, null));
+		$this->assertTrue(pfb_wizard_suppress_autolaunch('skip', null, FALSE));
 	}
 
 	public function testPersistedDisableFlagSuppresses(): void
 	{
-		$this->assertTrue(pfb_wizard_suppress_autolaunch(null, 'on', null));
+		$this->assertTrue(pfb_wizard_suppress_autolaunch(null, 'on', FALSE));
 	}
 
 	public function testAlreadyConfiguredSuppresses(): void
 	{
-		// config/0 non-empty means the package is configured -> no auto-launch.
-		$this->assertTrue(pfb_wizard_suppress_autolaunch(null, null, ['enable_cb' => 'on']));
+		$this->assertTrue(pfb_wizard_suppress_autolaunch(null, null, TRUE));
 	}
 
 	public function testDisableActionAloneDoesNotSuppressThisRequest(): void
 	{
 		// ?wizard=disable is NOT a per-request suppressor by itself (only 'skip' is);
 		// it suppresses via the flag it persists, which general.php reads back as 'on'.
-		$this->assertFalse(pfb_wizard_suppress_autolaunch('disable', null, null));
-		$this->assertTrue(pfb_wizard_suppress_autolaunch('disable', 'on', null));
+		$this->assertFalse(pfb_wizard_suppress_autolaunch('disable', null, FALSE));
+		$this->assertTrue(pfb_wizard_suppress_autolaunch('disable', 'on', FALSE));
 	}
 }

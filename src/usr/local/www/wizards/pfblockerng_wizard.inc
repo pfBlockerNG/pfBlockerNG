@@ -115,22 +115,6 @@ const PFB_WIZARD_FEEDS = array(
 	'referral'	=> array('dnsbl' => 'ef6f4f4f-9fa4-40ce-84b0-a3cc9895f80f'),	// allows, and blocks nothing
 );
 
-/**
- * What the installer stores on a new installation where it is not the default. Finish stores it again, and a different value is a setting to lose.
- *
- * @return array<string, string>
- */
-function pfb_wizard_new_installation(): array {
-	return array(
-		PFB_SECTIONS['gen'] . '/pfb_require_converter_scripts'	=> 'on',
-		PFB_SECTIONS['ip'] . '/suppression_cidr'		=> '8',
-		PFB_SECTIONS['ip'] . '/suppression_cidr_v6'		=> '32',
-		PFB_SECTIONS['dnsbl'] . '/pfb_psl_feed_private_policy'	=> 'apex',
-		PFB_SECTIONS['dnsbl'] . '/pfb_psl_feed_icann_policy'	=> 'apex',
-		PFB_SECTIONS['dns'] . '/pfb_dns_dnsbl_migrated'		=> 'on',
-	);
-}
-
 /** The names of the choices of the Feeds step, as plain text. @return array<string, string> */
 function pfb_wizard_feed_names(): array {
 	return array('spamhaus' => pfb_text('wizard.feeds.spamhaus.label'), 'oisd' => pfb_text('wizard.feeds.oisd.label'),
@@ -149,35 +133,6 @@ function pfb_wizard_chosen(): array {
 /** Whether the answers are stored that Finish needs. Finish deletes them, so it resets nothing when it is posted again (issue #3576). */
 function pfb_wizard_answered(): bool {
 	return !empty(config_get_path('pfblockerng_wizard/step2/outbound_interface')) && config_get_path('pfblockerng_wizard/step3/feeds') !== NULL;
-}
-
-/** Whether more settings are stored than the installer writes on a new installation. In doubt they are: the wizard then warns that it deletes them. */
-function pfb_wizard_settings_stored(): bool {
-	$leaves = static function (mixed $value, string $path) use (&$leaves): array {
-		if (!is_array($value)) {
-			return array($path => (string) $value);
-		}
-		$found = array();
-		foreach ($value as $key => $one) {
-			$found += $leaves($one, "{$path}/{$key}");
-		}
-		return $found;
-	};
-	$default = array();
-	foreach (pfb_registry_pass(array()) as $section => $values) {
-		$default += $leaves($values, $section);
-	}
-	$stored = $leaves(pfb_settings_family_owned_sections(), 'installedpackages');
-	unset($stored[PFB_SECTIONS['gen'] . '/settings_family'], $stored['installedpackages/pfblockerng/pfb_wizard_skip']);
-	// the installer draws the time of the updates (issue #6620), and Finish keeps it
-	unset($stored[PFB_SECTIONS['gen'] . '/pfb_schedule_hour'], $stored[PFB_SECTIONS['gen'] . '/pfb_schedule_minute']);
-	$new = pfb_wizard_new_installation();
-	foreach ($stored as $path => $value) {
-		if ($value !== ($new[$path] ?? $default[$path] ?? '')) {
-			return TRUE;
-		}
-	}
-	return FALSE;
 }
 
 // Persist the 'Do Not Show This Again' choice ('disable' only; 'skip' is

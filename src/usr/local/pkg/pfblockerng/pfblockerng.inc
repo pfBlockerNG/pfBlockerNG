@@ -10125,13 +10125,12 @@ function pfb_wizard_get_action(array $get): ?string {
 /*
  * TRUE if the setup wizard must NOT auto-launch: an explicit ?wizard=skip this
  * request, the persisted disable flag ($wizard_skip_flag === 'on'), or the package
- * already configured ($config_zero non-empty). A fresh, unconfigured install with no
- * skip/disable returns FALSE (the wizard does auto-launch).
+ * already configured beyond the installer defaults.
  */
-function pfb_wizard_suppress_autolaunch(?string $get_action, $wizard_skip_flag, $config_zero): bool {
+function pfb_wizard_suppress_autolaunch(?string $get_action, $wizard_skip_flag, bool $configured): bool {
 	return $get_action === 'skip'
 		|| $wizard_skip_flag === 'on'
-		|| !empty($config_zero);
+		|| $configured;
 }
 
 /*
