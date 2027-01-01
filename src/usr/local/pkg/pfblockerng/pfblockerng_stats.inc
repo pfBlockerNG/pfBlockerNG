@@ -277,7 +277,7 @@ function pfb_stats_pie(array $summary, int $topcount, string $stat_type): ?array
 	$keys = array_keys($summary);
 	$content = [];
 	for ($i = 0; $i < 9; $i++) {
-		if ($keys[$i] ?? NULL) {
+		if (($keys[$i] ?? '') !== '') {
 			$content[] = ['label' => (string) $keys[$i], 'value' => $summary[$keys[$i]] == 0 ? 0.1 : (float) $summary[$keys[$i]], 'color' => $colors[$i]];
 		}
 	}
@@ -356,7 +356,7 @@ function pfb_stats_panel(string $stat_type, array $stype, array $summary, $pfbma
 							    $stat_type == 'replytld2'|| $stat_type == 'replytld3' ) {
 								$filter_value = "\.{$data}$";
 							}
-							elseif ($stat_type == 'ipsrcport' || $stat_type == 'ipdstport' ||
+							elseif ($stat_type == 'ipsrcport' || $stat_type == 'ipdstport' || $stat_type == 'ipasn' ||
 								$stat_type == 'replyorec' || $stat_type == 'replyrec') {
 								$filter_value = "^{$data}$";
 							}
@@ -365,19 +365,6 @@ function pfb_stats_panel(string $stat_type, array $stype, array $summary, $pfbma
 									$filter_value = "^15\d{6,10}";
 								} else {
 									$filter_value = "^{$data}$";
-								}
-							}
-							elseif ($stat_type == 'ipasn') {
-								if ($data != 'Unknown' && !ctype_digit($data)) { 
-									if (strpos($data, '| ') !== FALSE) {
-										$ex		= explode('| ', $data, 3);
-										$filter_value	= $ex[1];
-										$data		= "{$ex[1]} | {$ex[2]}";
-									} else {
-										$ex		= explode(' ', $data, 2);
-										$filter_value	= $ex[0];
-										$data		= "{$ex[0]} | {$ex[1]}";
-									}
 								}
 							}
 							elseif ($stat_type == 'dnsbldomain') {

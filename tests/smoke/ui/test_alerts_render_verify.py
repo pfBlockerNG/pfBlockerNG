@@ -1318,11 +1318,9 @@ def test_filterdnsbl_narrows_to_group(render_diff_state: dict[str, dict[str, Cap
 
 
 def test_unified_filterip_narrows_ip_rows(render_diff_state: dict[str, dict[str, Capture]]) -> None:
-    """?view=unified&filterip=<alias> narrows the Unified table's IP-type rows to that alias.
+    """?view=unified&filterip=<alias> lists the IP events of that alias alone.
 
-    DNSBL/DNS-reply rows in the SAME unified table are UNAFFECTED by filterip
-    (convert_dnsbl_log()'s own filter array is untouched by the ip-only param),
-    so only the IP-row narrowing is asserted here.
+    A filter of one kind of event shows the view of that kind, without the DNSBL and DNS Reply events.
     """
     body = render_diff_state["captures"]["unified_filterip"].body
     assert S1_ALIAS in body, f"unified filtered view missing the filtered-for alias {S1_ALIAS!r}"

@@ -154,6 +154,32 @@ final class AlertsDnsblLimitGateTest extends TestCase
         );
     }
 
+    /** Issue #6515: the cells of the row are HTML, and the filter is compared with their text. */
+    public function test_a_filter_with_a_special_character_finds_its_row(): void
+    {
+        foreach (['^a&b$' => true, 'a&amp;b' => false] as $filter => $matches) {
+            $GLOBALS['dnsblfilterlimit'] = false;
+            $GLOBALS['filterfieldsarray'] = [1 => [13 => $filter]];
+            $this->assertSame($matches, convert_dnsbl_log('non_unified', $this->dnsblFields('a&b')), $filter);
+        }
+    }
+
+    /** The row shortens long names and marks some up; the filter is compared with the whole name alone (#6515). */
+    public function test_a_filter_is_compared_with_the_logged_names_and_not_with_the_cells(): void
+    {
+        $domain = str_repeat('a', 50) . '.' . str_repeat('b', 20) . '.example';
+        $GLOBALS['local_hosts'] = ['10.0.0.5' => 'laptop'];
+        $row = [2 => $domain, 4 => str_repeat('t', 30) . 'end'] + $this->dnsblFields('G');
+        $cname = [2 => 'www.example', 5 => 'DNSBL_CNAME', 7 => 'tracker.example'] + $row;
+        foreach ([[$row, 8, "^{$domain}$", true], [$row, 17, '^laptop$', true], [$row, 17, 'span', false], [$row, 19, 'tend \\| A$', true],
+            [$row, 19, 'span', false], [$cname, 8, 'www.example', true], [$cname, 8, 'tracker.example', true], [$cname, 8, '<br', false]] as [$fields, $key, $filter, $matches]) {
+            $GLOBALS['dnsblfilterlimit'] = false;
+            $GLOBALS['filterfieldsarray'] = [1 => [$key => $filter]];
+            ksort($fields);
+            $this->assertSame($matches, convert_dnsbl_log('non_unified', $fields), $filter);
+        }
+    }
+
     public function test_matching_row_past_filter_limit_does_trip_limit_flag(): void
     {
         // Given a filter on the Group field (index 13) that this row's group

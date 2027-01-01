@@ -2594,6 +2594,7 @@
 	"reports.filter.help.link": "regular expression help",
 	"reports.filter.help.port": "Matches port 80.",
 	"reports.filter.help.ports": "Matches port 80 or 8080.",
+	"reports.filter.invalid": "{field}: [ {value} ] is not a valid regular expression, so this filter is not applied.",
 	"reports.filter.ip": "IP",
 	"reports.filter.ip.alias": "IP - Alias",
 	"reports.filter.ip.asn": "IP - ASN",

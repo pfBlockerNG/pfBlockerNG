@@ -2594,6 +2594,7 @@
 	"reports.filter.help.link": "ajuda sobre expressões regulares",
 	"reports.filter.help.port": "Corresponde à porta 80.",
 	"reports.filter.help.ports": "Corresponde à porta 80 ou 8080.",
+	"reports.filter.invalid": "{field}: [ {value} ] não é uma expressão regular válida, portanto este filtro não é aplicado.",
 	"reports.filter.ip": "IP",
 	"reports.filter.ip.alias": "IP - Alias",
 	"reports.filter.ip.asn": "IP - ASN",
