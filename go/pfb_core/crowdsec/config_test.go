@@ -51,6 +51,17 @@ func TestParseConfigDefaultsTheOptionalValues(t *testing.T) {
 	}
 }
 
+// #6839: an address that is never reached does not keep the bouncer off, which would empty its tables. Only where it is typed is it refused.
+func TestParseConfigTakesAnAddressThatIsNeverReached(t *testing.T) {
+	for _, key := range []string{"api_url", "appsec_url"} {
+		m := validConfigMap()
+		m[key] = "http://192.0.2.1:80800/"
+		if _, err := parseConfig(configJSON(t, m)); err != nil {
+			t.Errorf("%s: %v", key, err)
+		}
+	}
+}
+
 // Every rejected value is an error, and no error message repeats the key.
 func TestParseConfigRejectsHostileValues(t *testing.T) {
 	cases := []struct {

@@ -64,7 +64,7 @@ Open **Firewall > pfBlockerNG > IP > CrowdSec > Settings**.
 | Setting | Default | Description |
 | --- | --- | --- |
 | **CrowdSec** (Enable) | off | Turns the bouncer on. |
-| **Remote LAPI URL** | empty | The LAPI's address, for example `http://192.0.2.10:8080`. It must start with `http://` or `https://`, name a host, and carry no user name, password, query or fragment. Required when the bouncer is enabled. |
+| **Remote LAPI URL** | empty | The LAPI's address, for example `http://192.0.2.10:8080`. It must start with `http://` or `https://`, name a host, and carry no user name, password, query or fragment. A port is a number from 1 to 65535. Required when the bouncer is enabled. |
 | **Bouncer API Key** | empty | The key from `cscli bouncers add`. Required when the bouncer is enabled. Up to 256 printable ASCII characters, without spaces. |
 | **Log Level** | `info` | The lowest level the bouncer logs: `debug`, `info`, `warning` or `error`. See [Logs](#logs). |
 
