@@ -232,11 +232,15 @@ func TestApplyControlCommandMatchesPythonOnTheOracleScenarios(t *testing.T) {
 				applied, msg := m.pfbApplyControlCommand(command)
 				ctlWantResult(t, fmt.Sprintf("command %d %q", i, command), applied, msg, row.Results[i][0].(bool), row.Results[i][1].(string))
 			}
-			if got := ctlBlacklist(m); got != row.Post.Blacklist {
-				t.Errorf("python_blacklist = %v, want %v", got, row.Post.Blacklist)
+			blacklist, gate := row.Post.Blacklist, row.Post.Gate
+			if !row.Results[0][0].(bool) { // a refused command changes nothing (issue #5677), where Python kept what it had changed by then
+				blacklist, gate = row.Pre.Blacklist, row.Pre.Gate
 			}
-			if got := ctlGate(m); got != row.Post.Gate {
-				t.Errorf("gpListDB gate = %v, want %v", got, row.Post.Gate)
+			if got := ctlBlacklist(m); got != blacklist {
+				t.Errorf("python_blacklist = %v, want %v", got, blacklist)
+			}
+			if got := ctlGate(m); got != gate {
+				t.Errorf("gpListDB gate = %v, want %v", got, gate)
 			}
 			wantEntries := row.Post.Entries
 			if goEntries, ok := ctlGoEntries[row.ID]; ok {
@@ -737,6 +741,9 @@ func TestTxtControlReplyTextSuccessAndFailure(t *testing.T) {
 		q := ctlTxt(t, m, MODULE_EVENT_NEW, tc.name, RR_TYPE_TXT, "127.0.0.1")
 		opWantState(t, tc.name, q.extState[MODULE_ID], MODULE_FINISHED)
 		opSections(t, tc.name, q, []string{tc.answer}, nil)
+		if !ctlBlacklist(m) {
+			t.Errorf("%s: DNSBL blocking is off, want it to remain on", tc.name)
+		}
 	}
 }
 

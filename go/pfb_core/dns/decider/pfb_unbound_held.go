@@ -18,8 +18,9 @@ type Held struct {
 }
 
 // heldBypass is the last bypass command for one IP: on the Group Policy bypass list or off it, and whether the settings' list
-// held the IP then. The list wins over the command once that changes.
-type heldBypass struct{ on, configured bool }
+// held the IP then. The list wins over the command once that changes. stays is that a command with no time had put the IP on before a timed
+// one, whose end leaves it there (issue #5678).
+type heldBypass struct{ on, configured, stays bool }
 
 // The names of the control timers: one for a timed disable, and one per IP for a timed bypass.
 const (
@@ -33,10 +34,11 @@ func (h *Held) disable(disabled bool) {
 	h.disabled = disabled
 }
 
-// setBypass holds b for ip in place of any earlier command for it, whose timer ends nothing any more.
-func (h *Held) setBypass(ip string, b heldBypass) {
+// setBypass holds b, of a command with a time or not, for ip in place of any earlier command for it, whose timer ends nothing any more.
+func (h *Held) setBypass(ip string, b heldBypass, timed bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	b.stays = timed && h.bypass[ip].on
 	h.clear(bypassTimer + ip)
 	if h.bypass == nil {
 		h.bypass = map[string]heldBypass{}
@@ -54,11 +56,23 @@ func (h *Held) cancel(name string) {
 // clear ends what the timer name is for, and that timer; the caller holds mu.
 func (h *Held) clear(name string) {
 	if ip, bypass := strings.CutPrefix(name, bypassTimer); bypass {
-		delete(h.bypass, ip)
+		if b := h.bypass[ip]; b.stays {
+			b.stays = false
+			h.bypass[ip] = b
+		} else {
+			delete(h.bypass, ip)
+		}
 	} else {
 		h.disabled = false
 	}
 	delete(h.ends, name)
+}
+
+// bypassed is whether a command keeps ip on the Group Policy bypass list.
+func (h *Held) bypassed(ip string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.bypass[ip].on
 }
 
 // end is clear for the timer name that ends at end; false when that timer no longer runs.
@@ -100,7 +114,8 @@ func (h *Held) putOn(next *snapshot, set *pfbSettings) {
 	for ip, b := range h.bypass {
 		switch _, configured := next.gpConfigured[ip]; {
 		case configured != b.configured:
-			h.clear(bypassTimer + ip)
+			delete(h.bypass, ip)
+			delete(h.ends, bypassTimer+ip)
 		case b.on:
 			next.gpListDB[ip] = 0
 		default:
