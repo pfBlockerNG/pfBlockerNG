@@ -313,9 +313,6 @@ func dnsblTop1mNames(lines iter.Seq2[string, error]) (map[string]struct{}, error
 	return names, nil
 }
 
-// abpBatch is how many Adblock rules the build holds parsed at a time.
-const abpBatch = 4096
-
 // build is the pure, reentrant DNSBL build: raw feeds + config -> matcher structure-set. It returns a fresh
 // buildResult and mutates no global; it performs no dedup, no subdomain collapse and no build-time whitelist removal.
 // The error is what a Python line_reader or top1m_lines raises.
@@ -503,10 +500,10 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 
 	// ADR-07: an ABP-shaped line is routed by the per-line capture guard to the typed Rule stream (Stage A, parse_abp)
 	// and reconciled (Stage B); every other line keeps the ADR-06 lite parse() -> block-only path. The rules are read after all other
-	// lines, in batches, so that no list of them all is held (issue #6776): this pass keeps the rows that have some, and the feed rules
-	// with $badfilter, which each batch needs.
+	// lines, one at a time, so that no list of them all is held (issue #6776): this pass keeps the rows that have some, and what the feeds'
+	// $badfilter rules take out, as pruneBadfilter does.
 	var abpRows []manifestFeed
-	var badfilters []rule
+	badfilters := map[kindSignature]struct{}{}
 
 	// allowAtSuffix applies the feed-at-suffix policy to a feed's allow of domain (issue #6003): 'ignore' drops it (keep is false), 'apex' narrows
 	// it to the exact name; both are tallied. It returns whether the allow still covers the names below domain.
@@ -653,7 +650,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 				hasRules = true
 				if provenance == RULE_PROV_FEED && strings.Contains(stripped, "badfilter") {
 					if r := parseAbp(stripped, provenance, feed, group, logFlag, nil); r != nil && r.badfilter {
-						badfilters = append(badfilters, *r)
+						badfilters[kindSignature{r.kind, r.signature}] = struct{}{}
 					}
 				}
 				continue
@@ -717,8 +714,8 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 	userAllowRegexDB := &regexDB{}
 	regexCount := 0
 	var feedBlock, userBlock, feedAllow, userAllow []regexRule
-	emit := func(rules []rule) {
-		result := reconcile(rules, nil, exclusion, rejects)
+	emit := func(r rule) {
+		result := reconcile([]rule{r}, nil, exclusion, rejects)
 		importantRules = importantRules || result.importantRules
 
 		// Domain blocks -> dataDB/zoneDB (carry band + $important). issue #2371: a FEED rule AT a suffix boundary is
@@ -783,9 +780,6 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 			}
 		}
 	}
-	// A batch is no smaller than the $badfilter rules that go before each, so their number costs no more than the rules do.
-	batchEnd := len(badfilters) + max(abpBatch, len(badfilters))
-	batch := slices.Grow(slices.Clone(badfilters), batchEnd-len(badfilters))
 	for _, feedRow := range abpRows {
 		provenance := RULE_PROV_FEED
 		if feedRow.provenance == "user" {
@@ -800,16 +794,15 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 				continue
 			}
 			// parse_abp() returns None for anything it itself skips.
-			if r := parseAbp(stripped, provenance, feedRow.feed, feedRow.group, feedRow.logFlag, rejects); r != nil && !r.badfilter {
-				batch = append(batch, *r)
+			r := parseAbp(stripped, provenance, feedRow.feed, feedRow.group, feedRow.logFlag, rejects)
+			if r == nil || r.badfilter {
+				continue
 			}
-			if len(batch) == batchEnd {
-				emit(batch)
-				batch = batch[:len(badfilters)]
+			if _, bad := badfilters[kindSignature{r.kind, r.signature}]; provenance == RULE_PROV_USER || !bad {
+				emit(*r)
 			}
 		}
 	}
-	emit(batch)
 	if len(abpRows) > 0 {
 		// Irreducible regex -> regexDB (feed block) / allowRegexDB (feed allow) and, for a user Custom_List row,
 		// userRegexDB / userAllowRegexDB. Compile here; a broken pattern is logged + skipped.

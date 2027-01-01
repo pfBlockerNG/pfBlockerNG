@@ -1,4 +1,4 @@
-// The build works through Adblock rules in batches, so it holds no list of them all beside its tables (issue #6776).
+// The build reads Adblock rules one at a time, so it holds no list of them all beside its tables (issue #6776).
 package decider
 
 import (
@@ -49,11 +49,11 @@ func TestTheBuildHoldsNoListOfAllAdblockRules(t *testing.T) {
 	}
 }
 
-// A $badfilter rule takes out the feed rule it names wherever the two stand, also in another batch and another feed; a rule of each
-// batch counts, the last one's too, and a line that is no rule is tallied once although the rows are read twice.
-func TestEveryBatchOfAdblockRulesCounts(t *testing.T) {
-	const n = 2*abpBatch + 10
-	first, second := make([]string, 0, n), []string{"||gone0.example^$badfilter", "||gone1.example^$badfilter", "||bad_ü.example^"}
+// A $badfilter rule takes out the feed rule it names wherever the two stand, also in another feed; every other rule counts, and a
+// line that is no rule is tallied once although the rows are read twice.
+func TestEveryAdblockRuleCountsOnce(t *testing.T) {
+	const n = 100
+	first, second := make([]string, 0, n), []string{"||gone0.example^$badfilter", "||gone1.example^$badfilter", "||bad_ü.example^$badfilter"}
 	first = append(first, "||gone0.example^")
 	for i := range n {
 		first = append(first, fmt.Sprintf("||kept%d.example^", i))
