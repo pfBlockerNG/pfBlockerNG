@@ -24,7 +24,7 @@ import (
 
 // ADR-07: the precedence scale. Highest wins; a block wins iff block_prio > allow_prio (no ties: a block is odd, an allow even).
 // The user's rules outrank every feed's, and the blocks of the settings (TLD Allow, IDN Blocking) come between the two
-// (issue #5943). A snapshot file written before that has the user's rules at 5 and 6: its allows still outrank the settings, and its blocks tie.
+// (issue #5943).
 const (
 	PRIO_FEED_BLOCK           = 1
 	PRIO_FEED_ALLOW           = 2
@@ -256,9 +256,9 @@ type snapshot struct {
 	// listed has the block, allow and TOP1M names of a snapshot file, whose tables by name then hold only the temporary unlocks; nil in a
 	// snapshot that was built, not loaded.
 	listed *nameTables
-	// tldAllowBuilt and idnCnameBuilt are the settings the snapshot file was built with, which compose serves; nil: the file does not say.
-	tldAllowBuilt *fileTLDAllow
-	idnCnameBuilt *fileIDNCname
+	// tldAllowBuilt and idnCnameBuilt are the settings the snapshot was built with, which compose serves.
+	tldAllowBuilt fileTLDAllow
+	idnCnameBuilt fileIDNCname
 	// Python None marks hand-built legacy fixtures; runtime swaps always capture a tuple (empty included).
 	tldAllowRoots     []string
 	hasTldAllowRoots  bool

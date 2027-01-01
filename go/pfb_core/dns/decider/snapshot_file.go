@@ -29,6 +29,7 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"syscall"
 
 	"github.com/zeebo/xxh3"
 
@@ -59,8 +60,8 @@ type snapshotHeader struct {
 	Regex          [4][]fileRegex // block, allow, user block, user allow
 	Rejects        []fileReject
 	PSL            [6][]string // icann exact, wildcard, exception; private exact, wildcard, exception
-	TLDAllow       *fileTLDAllow
-	IDNCname       *fileIDNCname
+	TLDAllow       fileTLDAllow
+	IDNCname       fileIDNCname
 	Clients        []byte      // Policies.Clients; nil in a layer's own header
 	Layers         []fileLayer // none in a layer's own header
 	NoAAAA         []string    // the names of the sources on No AAAA, with a leading dot for all below one too
@@ -80,15 +81,11 @@ type fileIDNCname struct {
 	Cname                              bool
 }
 
-// recordSettings has s carry, as the settings it was built with, those of set that it does not carry yet.
+// recordSettings has s carry set as the settings it was built with.
 func (s *snapshot) recordSettings(set *pfbSettings) {
-	if s.tldAllowBuilt == nil {
-		s.tldAllowBuilt = &fileTLDAllow{On: set.tldAllow, TLDs: set.tldAllowList, AllowPrivate: set.pslAllowPrivate}
-	}
-	if s.idnCnameBuilt == nil {
-		s.idnCnameBuilt = &fileIDNCname{IDN: set.idnMode, BlockMalicious: set.pythonIdnBlockMalicious,
-			EscalateSuspicious: set.pythonIdnEscalateSuspicious, Cname: set.pythonCname}
-	}
+	s.tldAllowBuilt = fileTLDAllow{On: set.tldAllow, TLDs: set.tldAllowList, AllowPrivate: set.pslAllowPrivate}
+	s.idnCnameBuilt = fileIDNCname{IDN: set.idnMode, BlockMalicious: set.pythonIdnBlockMalicious,
+		EscalateSuspicious: set.pythonIdnEscalateSuspicious, Cname: set.pythonCname}
 }
 
 // fileBlock is a blockEntry; Fallback and Apex are 1 + the index of an earlier fileBlock, 0 for none.
@@ -566,6 +563,32 @@ func encodeTables(enc *gob.Encoder, s *snapshot) (built [][]byte, err error) {
 	return built, enc.Encode(hdr)
 }
 
+// OlderSnapshot reports whether path has the header of a snapshot from before this version. No old tables are read.
+func OlderSnapshot(path string) bool {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() < snapshotHead+16 {
+		return false
+	}
+	var head [snapshotHead]byte
+	version, err := readSnapshotVersion(f, head[:])
+	return err == nil && version > 0 && version < snapshotVersion
+}
+
+func readSnapshotVersion(in io.Reader, head []byte) (uint32, error) {
+	if _, err := io.ReadFull(in, head); err != nil {
+		return 0, err
+	}
+	if string(head[:len(snapshotMagic)]) != snapshotMagic {
+		return 0, errors.New("not a DNSBL snapshot")
+	}
+	return binary.BigEndian.Uint32(head[len(snapshotMagic):]), nil
+}
+
 // verify checks the magic, the version and the digest of the snapshot at path, and reads all of it into whole unless that is nil.
 func verify(path string, whole *bytes.Buffer) error {
 	f, err := os.Open(path)
@@ -581,13 +604,11 @@ func verify(path string, whole *bytes.Buffer) error {
 	if info.Size() < snapshotHead+16 {
 		return errors.New("truncated")
 	}
-	if _, err := io.ReadFull(f, head); err != nil {
+	v, err := readSnapshotVersion(f, head)
+	if err != nil {
 		return err
 	}
-	if string(head[:len(snapshotMagic)]) != snapshotMagic {
-		return errors.New("not a DNSBL snapshot")
-	}
-	if v := binary.BigEndian.Uint32(head[len(snapshotMagic):]); v != snapshotVersion {
+	if v != snapshotVersion {
 		return fmt.Errorf("version %d, want %d", v, snapshotVersion)
 	}
 	h := xxh3.New128()
