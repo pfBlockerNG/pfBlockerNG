@@ -58,7 +58,7 @@ func CheckServers(ctx context.Context, servers []Server, bootstrap []netip.AddrP
 
 func (u *upstream) check(ctx context.Context) ServerCheck {
 	c := ServerCheck{Server: u.s.String(), Host: u.s.Host, Addresses: []AddressCheck{}}
-	addrs := u.addresses(ctx)
+	addrs := u.endpoints(ctx)
 	if len(addrs) == 0 {
 		why := bootstrapUnresolved
 		if dl, ok := ctx.Deadline(); ctx.Err() != nil || ok && !time.Now().Before(dl) { // a read deadline at ctx's runs out first
@@ -86,7 +86,11 @@ func (u *upstream) check(ctx context.Context) ServerCheck {
 	}
 	wg.Wait()
 	for ai, a := range addrs {
-		ac := AddressCheck{Address: a.String(), Transport: u.s.Transport}
+		address := a.String()
+		if u.s.Transport == ODoH {
+			address = u.s.Host
+		}
+		ac := AddressCheck{Address: address, Transport: u.s.Transport}
 		var why []string
 		for ti, got := range answers[ai] {
 			if got.err == nil {

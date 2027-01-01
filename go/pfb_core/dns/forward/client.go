@@ -36,11 +36,12 @@ const (
 	DoH  Transport = "doh"  // Encrypted (DoH): DoH3, then DoH2 (#4410)
 	Auto Transport = "auto" // Encrypted (Auto): DoQ, then DoH3, then DoH2, then DoT (#4410)
 	DoQ  Transport = "doq"
+	ODoH Transport = "odoh"
 )
 
 // Encrypted is whether t never carries a query in plaintext.
 func (t Transport) Encrypted() bool {
-	return slices.Contains([]Transport{DoT, DoH3, DoH2, DoH, Auto, DoQ}, t)
+	return slices.Contains([]Transport{DoT, DoH3, DoH2, DoH, Auto, DoQ, ODoH}, t)
 }
 
 // order is the transports a server of t is asked over, in turn: a server keeps the first that answers until it fails (#4410).
@@ -59,7 +60,7 @@ func (t Transport) defaultPort() uint16 {
 	switch t {
 	case DoT, DoQ:
 		return 853
-	case DoH, DoH3, DoH2:
+	case DoH, DoH3, DoH2, ODoH:
 		return 443
 	case Auto:
 		return 0 // each transport's own
@@ -73,6 +74,7 @@ type Server struct {
 	Addr      netip.AddrPort // a port of 0 is the transport's own
 	Host      string         // the TLS name (SNI, verification); "" verifies the address itself
 	DoHPort   uint16         // DoH's port when it is not the others' (a custom row's host:port); 0: Addr's
+	RelayURL  string         // ODoH relay, an HTTPS endpoint
 }
 
 // String names s in a log line or a notice.
@@ -526,6 +528,8 @@ func newClient(s Server, a netip.Addr, timeout time.Duration, conf *tls.Config) 
 		conf.ServerName = s.tlsName(a)
 	}
 	switch s.Transport {
+	case ODoH:
+		return nil // the ODoH pair is made by the upstream, with its bootstrap resolver
 	case TCP:
 		return newStream(at, nil, timeout)
 	case DoT:

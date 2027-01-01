@@ -470,7 +470,7 @@ func (u *upstream) exchange(ctx context.Context, wire []byte) []byte {
 		try = append([]Transport{kept}, slices.DeleteFunc(slices.Clone(order), func(t Transport) bool { return t == kept })...)
 	}
 	u.mu.Unlock()
-	addrs := u.addresses(ctx)
+	addrs := u.endpoints(ctx)
 	for _, t := range try {
 		if ctx.Err() != nil { // the deadline ran out before t was tried
 			return nil
@@ -572,9 +572,13 @@ func (u *upstream) client(a netip.Addr, t Transport) client {
 		if u.r.closed.Load() {
 			return nil
 		}
-		s := u.s
-		s.Transport = t
-		c = u.r.dial(s, a, u.r.cfg.Timeout, u.r.tls)
+		if t == ODoH {
+			c = newODoH(u)
+		} else {
+			s := u.s
+			s.Transport = t
+			c = u.r.dial(s, a, u.r.cfg.Timeout, u.r.tls)
+		}
 		u.clients[k] = c
 	}
 	return c
@@ -587,6 +591,14 @@ func (u *upstream) close() {
 		c.close()
 	}
 	u.clients = map[endpointKey]client{}
+}
+
+// endpoints gives ODoH one client for the pair. That client resolves the two HTTPS endpoints when dialing.
+func (u *upstream) endpoints(ctx context.Context) []netip.Addr {
+	if u.s.Transport == ODoH {
+		return []netip.Addr{{}}
+	}
+	return u.addresses(ctx)
 }
 
 // addresses is the server's address, or its host's addresses from the bootstrap (kept for their TTL, between a minute and an hour, and a
