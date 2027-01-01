@@ -5618,12 +5618,17 @@ events.push(function() {
 	}
 
 	// window.stop() also ends the request for the statistics, so it waits until they are loaded.
+	// It would also cancel a click that leaves the page, so the wait ends there.
+	var reload_timer;
+	$(window).on('beforeunload', function() {
+		clearTimeout(reload_timer);
+	});
 	function cancel_reload() {
 		if ($('meta[id=AlertRefresh]').attr('http-equiv') == 'refresh') {
 			return;	// resumed while it waited
 		}
 		if ($('#Alert_Stats_Loading[aria-busy=true]').length) {
-			setTimeout(cancel_reload, 200);
+			reload_timer = setTimeout(cancel_reload, 200);
 		} else {
 			window.stop();
 		}
