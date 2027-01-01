@@ -6548,8 +6548,12 @@ def pin_client_route6(client_vm: SmokeVM, dst: str, via: str, *, timeout: float 
     carry an IPv6 default route too, so such a probe may otherwise leave through QEMU user
     networking instead of pfSense. The route's ``src`` fixes which LAN address pfSense sees. Undo
     with :func:`unpin_client_route6`.
+
+    A failed neighbor entry for ``via`` is deleted first: a module that gave LAN another address leaves one, and
+    Linux skips a route whose gateway has failed, so the probe would leave by the MGMT NIC (#5349).
     """
     nic, src = _client_lan_nic_ipv6(client_vm, via, timeout=timeout)
+    client_vm.ssh("ip", "-6", "neigh", "del", via, "dev", nic, timeout=timeout)  # fails when there is no entry
     res = client_vm.ssh(
         "ip", "-6", "route", "replace", f"{dst}/128", "via", via, "dev", nic, "src", src, timeout=timeout
     )
