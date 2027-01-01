@@ -42,7 +42,7 @@ global $pfb;
 pfb_global();
 
 // Get log files from directory
-function getlogs($logdir, $log_extentions = array('log')) {
+function getlogs($logdir, $log_extentions = array('log'), $prefix = '*') {
 	if (!is_array($log_extentions)) {
 		$log_extentions = array($log_extentions);
 	}
@@ -51,7 +51,7 @@ function getlogs($logdir, $log_extentions = array('log')) {
 	$log_filenames = array();
 	foreach ($log_extentions as $extention) {
 		if ($extention != '*') {
-			$log_filenames = array_merge($log_filenames, glob($logdir . '*' . $extention));
+			$log_filenames = array_merge($log_filenames, glob($logdir . $prefix . $extention));
 		} else {
 			$log_filenames = array_merge($log_filenames, glob($logdir . '*'));
 		}
@@ -67,6 +67,7 @@ function getlogs($logdir, $log_extentions = array('log')) {
 /*	Define logtypes:
 		name	=>	Displayname of the type
 		ext	=>	Log extentions (array for multiple extentions)
+		prefix	=>	Optional glob prefix for ext (defaults to '*')
 		logdir	=>	Log directory
 		clear	=>	Add clear button (TRUE/FALSE)
 		download=>	Add download button (TRUE/FALSE)	*/
@@ -157,7 +158,8 @@ $pfb_logtypes = array(	'defaultlogs'	=> array('name'		=> pfb_text('logs.type.pac
 						'clear'		=> TRUE
 						),
 			'aliaslogs'	=> array('name'		=> pfb_text('logs.type.alias'),
-						'ext'		=> 'txt',
+						'ext'		=> '.txt',
+						'prefix'	=> function_exists('isAllowedPage') && isAllowedPage('diag_tables.php') ? '*' : PFB_MANAGED_FILTER_PFX . '*',
 						'logdir'	=> "{$pfb['aliasdir']}/",
 						'download'	=> TRUE,
 						'clear'		=> FALSE
@@ -226,8 +228,7 @@ if ($pfb['blconfig'] &&
 	issue #1649: authorize against each logtype's OWN tuple -- its logdir, the capability
 	flag for the requested action, and its filename whitelist -- never the union of every
 	logtype's logdir. The whitelist is the logtype's enumerated 'logs' basenames (exact
-	match, as the page's own dropdown offers) or its 'ext' patterns (glob "*<ext>",
-	mirroring getlogs()). A logtype must carry one or the other; a bare logdir match never
+	match, as the page's own dropdown offers) or its 'ext' patterns (using the optional glob prefix, as getlogs() does). A logtype must carry one or the other; a bare logdir match never
 	authorizes, so a sibling logtype sharing a directory (e.g. masterfiles + top1m both
 	under /var/db/pfblockerng/core/) cannot lend blanket access to unlisted files there.	*/
 function pfb_validate_filepath($validate, $pfb_logtypes, $action) {
@@ -259,7 +260,7 @@ function pfb_validate_filepath($validate, $pfb_logtypes, $action) {
 		}
 		if (isset($type['ext'])) {
 			foreach ((array)$type['ext'] as $extention) {
-				if ($extention == '*' || fnmatch("*{$extention}", $file)) {
+				if ($extention == '*' || fnmatch(($type['prefix'] ?? '*') . $extention, $file)) {
 					return TRUE;
 				}
 			}
@@ -556,7 +557,7 @@ if (isset($pfb_sel['logs'])) {
 		print_info_box(pfb_text_html('logs.error.list'), 'danger');
 	}
 } else {
-	$logs = getlogs($pfb_sel['logdir'], $pfb_sel['ext']);
+	$logs = getlogs($pfb_sel['logdir'], $pfb_sel['ext'], $pfb_sel['prefix'] ?? '*');
 }
 
 $logdir		= $pfb_sel['logdir'] ?: '/var/db/pfblockerng';
@@ -674,9 +675,14 @@ function loadComplete(req) {
 
 	if (values.shift() == "0") {
 		var fileinfo = values.shift();
-		var fileContent = window.atob(values[0]);
+		var binary = window.atob(values[0]);
+		var bytes = new Uint8Array(binary.length);
+		for (var i = 0; i < bytes.length; i++) {
+			bytes[i] = binary.charCodeAt(i);
+		}
+		var fileContent = new TextDecoder().decode(bytes);
 		$("#fileStatus").html(fileinfo);
-		$("#fbTarget").html($("#logFile").val());
+		$("#fbTarget").text($("#logFile").val());
 		$("#fileRefreshBtn").show();
 		$("#fileContent").prop("disabled", false);
 		$("#fileContent").val(fileContent);

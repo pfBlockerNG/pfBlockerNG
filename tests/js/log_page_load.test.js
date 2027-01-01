@@ -28,6 +28,7 @@ function loadPage() {
 		const element = page[selector] = page[selector] || {};
 		const chain = {
 			html: function(value) { element.html = value; return chain; },
+			text: function(value) { element.html = value.replace(/&/g, '&amp;').replace(/</g, '&lt;'); return chain; },
 			val: function(value) {
 				if (value === undefined) { return element.val; }
 				element.val = value;
@@ -52,7 +53,9 @@ function loadPage() {
 	const context = vm.createContext({
 		$: $,
 		events: [],
-		window: { atob: function(data) { return Buffer.from(data, 'base64').toString(); } },
+		window: { atob: atob },
+		Uint8Array: Uint8Array,
+		TextDecoder: TextDecoder,
 		document: { getElementById: function() { return { scrollIntoView: function() {} }; } },
 	});
 	vm.runInContext(PAGE_SCRIPT.replace(LOADING, '"Loading"'), context);
@@ -72,6 +75,24 @@ test('one file: its text is shown under its name', () => {
 	page.select('/var/log/pfblockerng/a.log');
 	page.answer(0, 'text of a');
 	assert.deepEqual(page.shown(), { name: '/var/log/pfblockerng/a.log', text: 'text of a' });
+});
+
+test('text that is not ASCII is shown as it was logged, and bytes that are no UTF-8 end nothing', () => {
+	const page = loadPage();
+	page.select('/var/log/pfblockerng/error.log');
+	page.answer(0, 'https://h/…/l.txt é');
+	assert.equal(page.shown().text, 'https://h/…/l.txt é');
+
+	page.select('/var/log/pfblockerng/error.log');
+	page.answer(1, Buffer.from([0x61, 0xff, 0x62]));
+	assert.equal(page.shown().text, 'a\uFFFDb');
+});
+
+test('the name of a file is text, also one from the archive of a category', () => {
+	const page = loadPage();
+	page.select('/var/db/pfblockerng/core/ut1/ut1_<img src=x onerror=alert(1)>');
+	page.answer(0, 'x');
+	assert.equal(page.shown().name, '/var/db/pfblockerng/core/ut1/ut1_&lt;img src=x onerror=alert(1)>');
 });
 
 test('the answer for an earlier selection comes first: it is not shown under the name of the later one', () => {

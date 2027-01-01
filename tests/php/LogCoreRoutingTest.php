@@ -63,6 +63,28 @@ final class LogCoreRoutingTest extends TestCase
 		return ['status' => $status, 'body' => ['error' => ['code' => $code, 'message' => 'no']], 'error' => NULL];
 	}
 
+	/** Issue #5276: Diagnostics: Tables controls access to other packages' URL Table aliases. */
+	public function testAliasFilesRespectDiagnosticsTablesPrivilege(): void
+	{
+		$allowed = $GLOBALS['pfb_test_allowed_pages'] ?? NULL;
+		try {
+			foreach ([FALSE, TRUE] as $mayOpenTables) {
+				$GLOBALS['pfb_test_allowed_pages'] = ['diag_tables.php' => $mayOpenTables];
+				$types = pfb_log_test_types(self::PFB);
+				$this->assertSame('/var/db/aliastables/', $types['aliaslogs']['logdir']);
+				$files = ['pfB_Mine_v4.txt' => TRUE, 'Office_pfB_hosts.txt' => $mayOpenTables,
+					'PFB_other.txt' => $mayOpenTables, 'pfB_Mine_v4.orig' => FALSE];
+				foreach ($files as $file => $offered) {
+					foreach (['load', 'download'] as $action) {
+						$this->assertSame($offered, pfb_validate_filepath("/var/db/aliastables/{$file}", $types, $action), "{$action} {$file}");
+					}
+				}
+			}
+		} finally {
+			$GLOBALS['pfb_test_allowed_pages'] = $allowed;
+		}
+	}
+
 	public static function coreFiles(): array
 	{
 		return [
