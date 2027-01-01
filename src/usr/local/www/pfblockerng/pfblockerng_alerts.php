@@ -276,11 +276,11 @@ if (!$stats_data && isset($_REQUEST)) {
 	if (isset($_REQUEST['filterip']) || isset($_REQUEST['filterdnsbl'])) {
 
 		if (isset($_REQUEST['filterip'])) {
-			$filterfieldsarray[0][13]	= pfb_filter($_REQUEST['filterip'], PFB_FILTER_HTML, 'alerts filter');
+			$filterfieldsarray[0][13]	= pfb_alerts_filter_value($_REQUEST['filterip']);
 			$pfbdnscnt			= 0;
 		}
 		else {
-			$filterfieldsarray[1][13]	= pfb_filter($_REQUEST['filterdnsbl'], PFB_FILTER_HTML, 'alerts filter');
+			$filterfieldsarray[1][13]	= pfb_alerts_filter_value($_REQUEST['filterdnsbl']);
 			$pfbdenycnt			= $pfbpermitcnt = $pfbmatchcnt = 0;
 		}
 		$pfb['filterlogentries']		= TRUE;
@@ -291,17 +291,22 @@ if (!$stats_data && isset($_REQUEST)) {
 
 	// Re-enable any Alert 'filter settings' on page refresh
 	if (isset($_REQUEST['refresh'])) {
-		$refresharr = json_decode(urldecode($_REQUEST['refresh']), TRUE);
+		$refresharr = json_decode($_REQUEST['refresh'], TRUE);
 		if (isset($refresharr)) {
 			foreach ($refresharr as $id => $row) {
 				foreach ($row as $key => $type) {
-					if (is_int($key)) {
-						$filterfieldsarray[$id][$key] = $type === '0' ? '0' : pfb_filter($type, PFB_FILTER_HTML, 'alerts filter');
+					if (isset($filterfieldsarray[$id][$key])) {
+						$filterfieldsarray[$id][$key] = pfb_alerts_filter_value($type);
 					}
 				}
 			}
 		}
 		$pfb['filterlogentries']	= TRUE;
+	}
+
+	if ($pfb['filterlogentries']) {
+		$filterfieldsarray		= pfb_alerts_filters($filterfieldsarray);
+		$pfb['filterlogentries']	= $filterfieldsarray !== array();
 	}
 }
 
@@ -626,22 +631,21 @@ if (isset($_POST) && !empty($_POST)) {
 						$filter_pair = $_POST['filterlogentries_submit_' . $submit_type];
 						$split = strrpos($filter_pair, ',');
 						$data = [substr($filter_pair, 0, $split), substr($filter_pair, $split + 1)];
-						$_POST['filterlogentries_' . $final_type]	= pfb_filter($data[0], PFB_FILTER_HTML, 'alerts filter');
-						$_POST['filterlogentries_replysrcip']		= pfb_filter($data[1], PFB_FILTER_HTML, 'alerts filter');
+						$_POST['filterlogentries_' . $final_type]	= $data[0];
+						$_POST['filterlogentries_replysrcip']		= $data[1] ?? '';
 					}
 					elseif ($submit_type == 'replydstipd') {
 						$data = explode(',', $_POST['filterlogentries_submit_' . $submit_type]);
-						$_POST['filterlogentries_' . $final_type]	= pfb_filter($data[0], PFB_FILTER_HTML, 'alerts filter');
-						$_POST['filterlogentries_replydstip']		= pfb_filter($data[1], PFB_FILTER_HTML, 'alerts filter');
+						$_POST['filterlogentries_' . $final_type]	= $data[0];
+						$_POST['filterlogentries_replydstip']		= $data[1] ?? '';
 					}
 					elseif (strpos($submit_type, 'ipsrcip') !== FALSE || strpos($submit_type, 'ipdstip') !== FALSE) {
 						$data = explode(',', $_POST['filterlogentries_submit_' . $submit_type]);
-						$_POST['filterlogentries_' . $final_type]	= pfb_filter($data[0], PFB_FILTER_HTML, 'alerts filter');
-						$_POST['filterlogentries_ipgeoip']		= pfb_filter($data[1], PFB_FILTER_HTML, 'alerts filter');
+						$_POST['filterlogentries_' . $final_type]	= $data[0];
+						$_POST['filterlogentries_ipgeoip']		= $data[1] ?? '';
 					}
 					else {
-						$row_value = $_POST['filterlogentries_submit_' . $submit_type];
-						$_POST['filterlogentries_' . $final_type] = $row_value === '0' ? '0' : pfb_filter($row_value, PFB_FILTER_HTML, 'alerts filter');
+						$_POST['filterlogentries_' . $final_type] = $_POST['filterlogentries_submit_' . $submit_type];
 					}
 
 					// Apply POST setting
@@ -708,32 +712,28 @@ if (isset($_POST) && !empty($_POST)) {
 			}
 
 			foreach ($f_arr as $key => $atype) {
-				$atype = $_POST['filterlogentries_' . "{$atype}"];
-				$atype = $atype === '0' ? '0' : pfb_filter($atype, PFB_FILTER_HTML, 'alerts filter');	// pfb_filter() takes 0 for no value
+				$atype = pfb_alerts_filter_value($_POST['filterlogentries_' . "{$atype}"]);
 				if ($key == 6) {
 					$atype = strtolower("{$atype}");
 				}
 
 				switch ($ftype) {
 					case 'ip':
-						$filterfieldsarray[0][$key] = pfb_is_empty($atype) ? NULL : $atype;
+						$filterfieldsarray[0][$key] = $atype;
 						break;
 					case 'dn':
 					case 'py':
-						$filterfieldsarray[1][$key] = pfb_is_empty($atype) ? NULL : $atype;
+						$filterfieldsarray[1][$key] = $atype;
 						break;
 					case 're':
-						$filterfieldsarray[2][$key] = pfb_is_empty($atype) ? NULL : $atype;
+						$filterfieldsarray[2][$key] = $atype;
 						break;
 				}
 			}
 		}
 
 		// Remove blank entries in Filter Fields Array
-		foreach (array(0, 1, 2) as $f_list) {
-			$filterfieldsarray[$f_list] = array_filter($filterfieldsarray[$f_list], static fn($f_field): bool => !pfb_is_empty($f_field));
-		}
-		$filterfieldsarray	= array_filter($filterfieldsarray);
+		$filterfieldsarray = pfb_alerts_filters($filterfieldsarray);
 	}
 
 	// Clear Filter Alerts
@@ -1922,42 +1922,102 @@ function pfb_stat_hostname_cell($resolved) {
 	return "<br /><span {$title}><small>{$cell}</small></span>";
 }
 
-// Function to Filter Alerts report on user defined input
+// The text of a filter field as it was typed, without the white space around it; '' when it holds a control character.
+// Not HTML: pfSense's form escapes what it shows.
+function pfb_alerts_filter_value($value): string {
+	return $value === '0' ? '0' : htmlspecialchars_decode((string) pfb_filter($value, PFB_FILTER_HTML, 'alerts filter'));	// pfb_filter() takes 0 for no value
+}
+
+// The lists of filter fields without the empty fields, and without a list that has none left: which lists there are decides the view.
+function pfb_alerts_filters(array $lists): array {
+	return array_filter(array_map(static fn(array $fields): array => array_filter($fields, static fn($field): bool => !pfb_is_empty($field)), $lists));
+}
+
+// The regular expression of a filter field, without the '!' in front that inverts it.
+function pfb_alerts_filter_regex(int $key, string $field): string {
+	$field_regex = str_replace('/', '\/', str_replace('\/', '/', str_starts_with($field, '!') ? substr($field, 1) : $field));
+	if (strpos($field_regex, '(') !== FALSE) {
+		$field_regex = str_replace('(', '\(', str_replace('\(', '(', $field_regex));
+		$field_regex = str_replace(')', '\)', str_replace('\)', ')', $field_regex));
+	}
+	if (strpos($field_regex, '[') !== FALSE) {
+		$field_regex = str_replace(']', '\]', str_replace('\]', ']', $field_regex));
+		$field_regex = str_replace('[', '\[', str_replace('\[', '[', $field_regex));
+	}
+
+	// Remove 'AS' characters from ASN queries
+	if ($key == 18) {
+		$field_regex = str_ireplace('AS', '', $field_regex);
+	}
+	return "/{$field_regex}/i";
+}
+
+// The name of a filter field, as the page shows it.
+function pfb_alerts_filter_label(int $list, int $key): string {
+	return match ("{$list}.{$key}") {
+		'0.0'	=> pfb_text('reports.filter.ip.rule_number_only'),
+		'0.2'	=> pfb_text('reports.filter.ip.interface'),
+		'0.6'	=> pfb_text('reports.filter.ip.protocol'),
+		'0.7'	=> pfb_text('reports.filter.ip.source_address'),
+		'0.8'	=> pfb_text('reports.filter.ip.destination_address'),
+		'0.9'	=> pfb_text('reports.filter.ip.source_port'),
+		'0.10'	=> pfb_text('reports.filter.ip.destination_port'),
+		'0.12'	=> pfb_text('reports.filter.ip.geoip'),
+		'0.13'	=> pfb_text('reports.filter.ip.alias'),
+		'0.15'	=> pfb_text('reports.filter.ip.feed'),
+		'0.16'	=> pfb_text('reports.filter.ip.destination_hostname'),
+		'0.17'	=> pfb_text('reports.filter.ip.source_hostname'),
+		'0.18'	=> pfb_text('reports.filter.ip.asn'),
+		'0.99'	=> pfb_text('reports.filter.ip.date'),
+		'1.2'	=> pfb_text('reports.filter.dnsbl.interface'),
+		'1.7'	=> pfb_text('reports.filter.dnsbl.source_address'),
+		'1.8'	=> pfb_text('reports.filter.dnsbl.domain'),
+		'1.13'	=> pfb_text('reports.filter.dnsbl.group'),
+		'1.15'	=> pfb_text('reports.filter.dnsbl.feed'),
+		'1.17'	=> pfb_text('reports.filter.dnsbl.source_hostname'),
+		'1.19'	=> pfb_text('reports.filter.dnsbl.blocking_type'),
+		'1.20'	=> pfb_text('reports.filter.dnsbl.blocking_mode'),
+		'1.21'	=> pfb_text('reports.filter.dnsbl.transport'),
+		'1.22'	=> pfb_text('reports.filter.dnsbl.receiving_ip'),
+		'1.23'	=> pfb_text('reports.filter.dnsbl.receiving_interface'),
+		'1.99'	=> pfb_text('reports.filter.dnsbl.date'),
+		'2.81'	=> pfb_text('reports.filter.reply.type'),
+		'2.82'	=> pfb_text('reports.filter.reply.original_record'),
+		'2.83'	=> pfb_text('reports.filter.reply.dns_record'),
+		'2.84'	=> pfb_text('reports.filter.reply.ttl'),
+		'2.85'	=> pfb_text('reports.filter.reply.domain'),
+		'2.86'	=> pfb_text('reports.filter.reply.source_ip'),
+		'2.87'	=> pfb_text('reports.filter.reply.resolved_ip'),
+		'2.88'	=> pfb_text('reports.filter.reply.geoip'),
+		'2.89'	=> pfb_text('reports.filter.reply.date'),
+		'2.90'	=> pfb_text('reports.filter.reply.transport'),
+		'2.91'	=> pfb_text('reports.filter.reply.receiving_ip'),
+		'2.92'	=> pfb_text('reports.filter.reply.receiving_interface'),
+		default	=> '',
+	};
+}
+
+// What the page says about each filter that is not a valid regular expression, as HTML.
+function pfb_alerts_filter_errors(array $lists): array {
+	$errors = array();
+	foreach ($lists as $list => $fields) {
+		foreach ($fields as $key => $field) {
+			if (@preg_match(pfb_alerts_filter_regex($key, $field), '') === FALSE) {
+				$errors[] = pfb_text_html('reports.filter.invalid', ['field' => pfb_alerts_filter_label($list, $key), 'value' => $field]);
+			}
+		}
+	}
+	return $errors;
+}
+
+// Function to Filter Alerts report on user defined input. An expression that is not valid is not applied: pfb_alerts_filter_errors() names it.
 function pfb_match_filter_field($flent, $fields) {
 
-	if (isset($fields)) {
-		foreach ($fields as $key => $field) {
-
-			$not_filter = FALSE;
-			if (str_starts_with($field, '!')) {
-				$not_filter = TRUE;
-				$field = substr($field, 1);
-			}
-
-			$field_regex = str_replace('/', '\/', str_replace('\/', '/', $field));
-			if (strpos($field_regex, '(') !== FALSE) {
-				$field_regex = str_replace('(', '\(', str_replace('\(', '(', $field_regex));
-				$field_regex = str_replace(')', '\)', str_replace('\)', ')', $field_regex));
-			}
-			if (strpos($field_regex, '[') !== FALSE) {
-				$field_regex = str_replace(']', '\]', str_replace('\]', ']', $field_regex));
-				$field_regex = str_replace('[', '\[', str_replace('\[', '[', $field_regex));
-			}
-
-			// Remove 'AS' characters from ASN queries
-			if ($key == 18) {
-				$field_regex = str_replace('AS', '', $field_regex);
-			}
-
-			if ($not_filter) {
-				if (@preg_match("/{$field_regex}/i", $flent[$key])) {
-					return FALSE;
-				}
-			} else {
-				if (!@preg_match("/{$field_regex}/i", $flent[$key])) {
-					return FALSE;
-				}
-			}
+	foreach ($fields ?? array() as $key => $field) {
+		$value = $key == 18 ? str_ireplace('AS', '', (string) $flent[$key]) : $flent[$key];
+		$found = @preg_match(pfb_alerts_filter_regex($key, $field), $value);
+		if ($found !== FALSE && (bool) $found === str_starts_with($field, '!')) {
+			return FALSE;
 		}
 	}
 	return TRUE;
@@ -2403,7 +2463,8 @@ function convert_dnsbl_log($mode, $fields) {
 		if (empty($filterfieldsarray[1])) {
 			return TRUE;
 		}
-		if (!pfb_match_filter_field($pfbalertdnsbl, $filterfieldsarray[1])) {
+		$dnsbl_match = pfb_match_filter_field(array_map('htmlspecialchars_decode', $pfbalertdnsbl), $filterfieldsarray[1]);	// its cells are HTML
+		if (!$dnsbl_match) {
 			return FALSE;
 		}
 		if ($dnsblfilterlimitentries != 0 && $counter[$mode == 'Unified' && !$pfb['filterlogentries'] ? 'Unified' : 'DNSBL'] >= $dnsblfilterlimitentries) {
@@ -3354,6 +3415,10 @@ if (isset($_REQUEST['savemsg'])) {
 
 if ($log_error !== NULL) {
 	print_info_box(pfb_hsc($log_error), 'danger');
+}
+
+if (!empty($pfb['filterlogentries']) && ($filter_errors = pfb_alerts_filter_errors($filterfieldsarray))) {
+	print_info_box(implode('<br />', $filter_errors), 'danger');
 }
 
 
@@ -5071,6 +5136,13 @@ events.push(function() {
 	document.querySelectorAll('input[id^="filterlogentries_"], select[id^="filterlogentries_"]').forEach(function(field) {
 		field.setAttribute('autocomplete', 'off');
 		pfb_chg_filerfields_bkgd(field);
+	});
+	// Enter would press the first button of the form, which saves the settings.
+	document.addEventListener('keydown', function(event) {
+		if (event.key === 'Enter' && !event.isComposing && event.target.matches('input[id^="filterlogentries_"]')) {
+			event.preventDefault();
+			document.getElementById('filterlogentries_submit').click();
+		}
 	});
 	['input', 'change'].forEach(function(type) {
 		document.addEventListener(type, function(event) {

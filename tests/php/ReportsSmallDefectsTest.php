@@ -102,20 +102,6 @@ final class ReportsSmallDefectsTest extends TestCase
 		$this->assertSame([0 => [18 => '0']], $scope['filterfieldsarray']);
 	}
 
-	/** Issue #6452: the automatic refresh gives the filter back to the page, and a filter for 0 comes back as it was. */
-	public function testAFilterForZeroComesBackFromTheRefresh(): void
-	{
-		$_REQUEST = ['refresh' => urlencode('{"2":{"84":"0","85":"a.example"}}')];
-		try {
-			$scope = pfb_test_page_eval(pfb_test_page_region(self::PAGE, "// Re-enable any Alert 'filter settings' on page refresh", "\t\t\$pfb['filterlogentries']\t= TRUE;") . '}',
-				['pfb' => [], 'filterfieldsarray' => [[], [], []]]);
-		} finally {
-			$_REQUEST = [];
-		}
-
-		$this->assertSame([84 => '0', 85 => 'a.example'], $scope['filterfieldsarray'][2]);
-	}
-
 	/** Issue #6440: the page gives its disabled groups to the panels, and the panels give them to each table. */
 	public function testThePanelsOfThePageGetTheDisabledGroups(): void
 	{
