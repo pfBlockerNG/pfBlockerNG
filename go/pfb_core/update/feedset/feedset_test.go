@@ -190,7 +190,7 @@ func TestReadNamesTheFilesOfEachFamily(t *testing.T) {
 	}
 }
 
-// The caps on regex rules hold for a list that any group uses to deny.
+// The caps on regex rules hold for a download that any group uses to deny.
 func TestReadDenies(t *testing.T) {
 	groups := func(first, second string) string {
 		return fmt.Sprintf(`{"feeds/dnsbl": {"feeds": [%s], "groups": [{"name": "One", "action": "unbound", "entries": [{"ref": %q, "action": %q}]}, {"name": "Two", "action": "unbound", "entries": [{"ref": %q, "action": %q}]}]}}`,

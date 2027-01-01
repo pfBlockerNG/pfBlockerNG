@@ -17,7 +17,7 @@ func regexRules(n int) string {
 	return b.String()
 }
 
-// A permit feed's rows are allows, and the decider compiles none of its regex rules: they do not count toward the cap, so a
+// A downloaded permit feed's rows are allows, and the decider compiles none of its regex rules: they do not count toward the cap, so a
 // permit feed of 10,001 is parsed, while a deny feed of the same download is refused.
 func TestAPermitFeedIsNotHeldToTheRegexCap(t *testing.T) {
 	for _, permit := range []bool{true, false} {

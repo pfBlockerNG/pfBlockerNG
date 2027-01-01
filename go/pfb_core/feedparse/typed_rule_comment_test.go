@@ -147,3 +147,19 @@ func TestExactExceptionWithAUnicodeName(t *testing.T) {
 		}
 	}
 }
+
+// issue #6787: a comment behind an expression between slashes goes too, and a # of the expression stays.
+func TestATypedExpressionLosesItsComment(t *testing.T) {
+	for line, want := range map[string]string{
+		"/^ads[0-9]/ # Bob":                   "/^ads[0-9]/",
+		"/^ads[0-9]/\t# see /b/ # and Eve":    "/^ads[0-9]/",
+		"@@/^ok#?[0-9]/$important # Bob":      "@@/^ok#?[0-9]/$important",
+		"/^ads #[0-9]+/$important # of / Bob": "/^ads #[0-9]+/$important",
+	} {
+		for _, header := range []bool{true, false} {
+			if got := rowsOf(line, feedparse.DNSBLConfig{Custom: true, ABPFeed: header, ParseMode: feedparse.ParseStrict}); !reflect.DeepEqual(got, []string{want}) {
+				t.Errorf("%q, Adblock header %t: rows %q, want %q", line, header, got, want)
+			}
+		}
+	}
+}

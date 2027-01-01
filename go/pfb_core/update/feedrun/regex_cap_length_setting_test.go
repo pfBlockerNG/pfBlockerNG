@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/regexrules"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedset"
 )
 
 // longRules is an Adblock list of one short regex rule and of regex rules over the opt-in 200-character cap ("Limit Regex
@@ -64,5 +65,24 @@ func TestAChangeOfTheLengthCapParsesTheDownloadAgain(t *testing.T) {
 	stage.RegexCap = false
 	if got := runs(stage, feed, "none"); got.Reason != "regex_cap_exceeded" {
 		t.Errorf("Run(the same download, the length cap off again) = %+v; want it refused, not kept as unchanged", got)
+	}
+}
+
+// A Custom List's expressions are served on Permit too (issue #6787), so there a change of the length cap is a changed setting of it; for a
+// download that only permits it is none.
+func TestAChangeOfTheLengthCapIsASettingOfAPermitCustomList(t *testing.T) {
+	for _, origin := range []feedset.Origin{feedset.Typed, feedset.Download} {
+		stage, _, source := localStage(t)
+		stage.ICANN = icannOf(t, "com")
+		feed := testFeed("dnsbl", "enabled", "auto", "file://"+source)
+		feed.Origin, feed.Text, feed.Denies = origin, "/^ads[0-9]/\n", false
+		writeFile(t, source, "/^ads[0-9]/\n")
+		if got := runs(stage, feed, "none"); got.Outcome != "changed" {
+			t.Fatalf("%v: %+v", origin, got)
+		}
+		stage.RegexCap = true
+		if got := stage.SettingsChanged(&feed); got != (origin == feedset.Typed) {
+			t.Errorf("%v: changed %t", origin, got)
+		}
 	}
 }

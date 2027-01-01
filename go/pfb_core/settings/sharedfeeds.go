@@ -16,6 +16,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/regexrules"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedparse"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/reason"
 )
 
@@ -323,7 +324,7 @@ func regexPattern(line, content string) (pattern string, ok bool) {
 		pattern, _ = regexrules.SplitRegexLine(line)
 		return strings.TrimSpace(pattern), true
 	case "dnsbl":
-		return decider.RegexRulePattern(line)
+		return decider.RegexRulePattern(feedparse.RuleWithoutComment(line))
 	}
 	return "", false
 }

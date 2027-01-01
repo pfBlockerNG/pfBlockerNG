@@ -42,7 +42,7 @@ func TestCheckRAMRefusesWhatWriteSnapshotRefuses(t *testing.T) {
 	}
 }
 
-// ChargedBytes charges a feed's regex rules where it blocks, and none where it permits: a permit feed serves none of them.
+// ChargedBytes charges a feed's regex rules where it blocks, and none where a downloaded one permits, which serves none of them.
 func TestChargedBytesIsWhatTheGateChargesForAFeed(t *testing.T) {
 	const pattern = `\pL\pL`
 	feed := dnsbl.Feed{Name: "Ads", Group: "DNSBL_A", LogFlag: "1", Rows: []string{"/" + pattern + "/", "ads.example"}}

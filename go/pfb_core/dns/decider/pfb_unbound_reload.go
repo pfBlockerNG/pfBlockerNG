@@ -33,7 +33,7 @@ func reloadRAMGateBytesOK(retained uint64, totalRAM func() (uint64, bool)) bool 
 	return ok && total >= RELOAD_RAM_HEADROOM_BYTES && retained <= reloadRAMBudget(total)
 }
 
-// reloadRowRegex is the ABP regex rule build() parses from a deny feed's row of provenance in feed, if any: one parse_abp
+// reloadRowRegex is the ABP regex rule build() parses from a row of provenance of a compilesRegex feed, if any: one parse_abp
 // keeps (not cosmetic, its options supported), its $badfilter rows included, for pruneBadfilter. Whether build() compiles
 // it is reloadRuleCompiled.
 func reloadRowRegex(row, provenance, feed string) *rule {
@@ -61,7 +61,7 @@ func reloadRuleCompiled(r rule) bool {
 // compilesRegex is whether build() compiles the regex rules of f: one that denies, and a Custom List also on Permit, where its rules are allows.
 func compilesRegex(f dnsbl.Feed) bool { return f.Mode != "permit" || f.Provenance == "user" }
 
-// IsRegexRule reports whether a feed's staged row is a regex rule build() compiles when a deny feed lists it: an ABP regex
+// IsRegexRule reports whether a feed's staged row is a regex rule build() compiles for a compilesRegex feed: an ABP regex
 // rule, block or allow, that is no $badfilter and that no domain can stand for. The per-feed stage counts a download's
 // regex rules with it against regexrules.REGEX_FEED_MAX_RULES.
 func IsRegexRule(row string) bool {

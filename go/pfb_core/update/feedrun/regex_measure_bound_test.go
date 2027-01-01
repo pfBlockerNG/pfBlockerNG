@@ -58,8 +58,10 @@ func TestACustomListOverTheInstructionCeilingIsRefusedAsTheList(t *testing.T) {
 	stage, _, source := localStage(t)
 	feed := testFeed("dnsbl", "enabled", "auto", "file://"+source)
 	feed.Origin, feed.Text, feed.Source = feedset.Typed, b.String(), ""
-	got := runs(stage, feed, "none")
-	if got.Reason != "regex_cap_exceeded" || !strings.Contains(got.Detail, "the Custom List holds regex rules of 50949 instructions") {
-		t.Errorf("Run(a custom list over the instruction ceiling) = %+v; want it refused, the reason naming the custom list", got)
+	for _, feed.Denies = range []bool{true, false} { // its rules work on Permit too (issue #6787)
+		got := runs(stage, feed, "none")
+		if got.Reason != "regex_cap_exceeded" || !strings.Contains(got.Detail, "the Custom List holds regex rules of 50949 instructions") {
+			t.Errorf("Run(a custom list over the instruction ceiling), Denies %t = %+v; want it refused, the reason naming the custom list", feed.Denies, got)
+		}
 	}
 }

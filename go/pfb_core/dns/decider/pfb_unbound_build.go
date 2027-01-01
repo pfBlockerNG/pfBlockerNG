@@ -587,15 +587,12 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 					if r == nil || r.badfilter {
 						continue
 					}
-					domain, wildcard = r.keyOrPattern, r.wildcard
 					if r.target == RULE_TARGET_REGEX {
-						var reduced bool
-						if wildcard, domain, reduced = dnsblReduceRegex(r.keyOrPattern); !reduced {
-							r.kind = DNSBL_KIND_ALLOW
-							abpRules = append(abpRules, *r)
-							continue
-						}
+						r.kind = DNSBL_KIND_ALLOW
+						abpRules = append(abpRules, *r)
+						continue
 					}
+					domain, wildcard = r.keyOrPattern, r.wildcard
 				} else if entry := parseEntry(stripped); entry == nil {
 					continue
 				} else if user {

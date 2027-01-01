@@ -56,7 +56,7 @@ case-insensitively (`regexrules.Compile`, #4322): RE2 matches without backtracki
 the name (a rule's cost still grows with its compiled size, and an unanchored rule costs more than one
 behind `^`; the per-match timer below logs a slow one), and it refuses what it does not support (lookarounds,
 backreferences, atomic groups, conditionals, repeats over 1000). A save of a Custom List of
-regular expressions is checked the same way by Core's `ValidateSettings`, which skips the patterns that the source already had;
+regular expressions, or of domains with expressions between slashes, is checked the same way by Core's `ValidateSettings`, which skips the patterns that the source already had;
 `pfb-core --check-regex` is the live check of its editor. (The Python-era admission gate,
 a construct allowlist and a static bound on backtracking steps, is retired: it guarded Python's
 backtracking `re`.) A rule over a cap on its own compiled program is not served, and a feed download of too many regex rules, or of too many instructions in them, is refused (see the amendments of 2026-12-13, 2026-12-18 and 2026-12-19 below); each list (a Custom List of regular expressions included) writes at most 20 per-rule

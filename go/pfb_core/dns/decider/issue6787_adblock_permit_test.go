@@ -19,7 +19,7 @@ func TestAnAdblockExpressionOfACustomListPermits(t *testing.T) {
 		{`/^ads[0-9]+\./`, []string{"ads1.example", "ads2.example", "ads3.example"}, []string{"a.ads1.example", "exact.example"}},
 		{`@@/^ads[0-9]+\./`, []string{"ads1.example", "ads2.example"}, []string{"exact.example"}},
 		{`/^ads[0-9]+\./$important`, []string{"ads1.example", "ads2.example"}, []string{"exact.example"}},
-		{`/^exact\.example$/`, []string{"exact.example"}, []string{"a.exact.example", "ads1.example"}}, // a name can stand for it
+		{`/^exact\.example$/`, []string{"exact.example", "www.exact.example"}, []string{"a.exact.example", "ads1.example"}}, // a name can stand for it: as @@/re/ on Deny, with its www.
 		{`/(^|\.)wide\.example$/`, []string{"wide.example", "a.wide.example"}, []string{"ads1.example"}},
 		{`/^ads[0-9]+\./$badfilter`, nil, []string{"ads1.example"}},
 		{`/^exact\.example$/$badfilter`, nil, []string{"exact.example"}},

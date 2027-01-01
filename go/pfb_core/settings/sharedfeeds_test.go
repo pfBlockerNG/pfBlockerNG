@@ -345,6 +345,7 @@ func TestSharedFeedsContent(t *testing.T) {
 		{"feeds/dnsbl", `, "typed": true, "text": "/^bad(?=x)/\nexample.com\n@@/a(/\n/b(/$important"`, "", []string{"feeds[0].text typed_regex", "feeds[0].text typed_regex", "feeds[0].text typed_regex"}},
 		{"feeds/dnsbl", `, "typed": true, "text": "/` + long + `/"`, `"dns": {"regexCap": true}, `, []string{"feeds[0].text typed_regex_too_long"}},
 		{"feeds/dnsbl", `, "typed": true, "text": "/` + long + `/"`, "", nil},
+		{"feeds/dnsbl", `, "typed": true, "text": "/^ads[0-9]/ # why\n@@/^ok[0-9]/$important\t# why\n/^bad(?=x)/ # why\n/a(/$important # why"`, "", []string{"feeds[0].text typed_regex", "feeds[0].text typed_regex"}},
 		{"feeds/dnsbl", `, "typed": true, "content": "asn", "text": "x"`, "", []string{"feeds[0].content not_allowed"}},
 		{"feeds/dnsbl", `, "content": "tlds"` + aURL, "", []string{"feeds[0].content not_of_a_download"}},
 		{"feeds/ipv4", `, "typed": true, "content": "tlds", "text": "192.0.2.1"`, "", []string{"feeds[0].content unknown_field"}},
