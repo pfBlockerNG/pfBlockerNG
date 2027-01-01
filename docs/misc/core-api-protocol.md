@@ -3282,7 +3282,9 @@ and the local settings and data. This requires no feed downloads. The manifest, 
 existing formats. The binary snapshot is private to Core and version 2 requires a Core that supports version 2, including
 for `dnsbl.snapshot.previous`.
 
-While the rebuild runs, Core has yet to start its DNS listeners. If the rebuild fails and Core has no usable snapshot,
+Core starts its DNS listeners after the rebuild. On a two-vCPU pfSense 26.10-RC guest, the one-time migration took 7.54 s
+with 1 million names and 35.17 s with 6 million, measured from the stop command to the first blocked DNS answer.
+If the rebuild fails, Core keeps the old file and tries a compatible previous snapshot. With neither file usable,
 clients receive SERVFAIL once the listeners start. A subsequent Update can rebuild and activate the snapshot. After a
 downgrade, run an Update with the older Core to regenerate a snapshot it can serve.
 

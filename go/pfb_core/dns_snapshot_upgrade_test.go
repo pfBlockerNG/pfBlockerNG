@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/binary"
 	"os"
 	"path/filepath"
@@ -35,8 +36,9 @@ func TestCoreRebuildsTheDNSBLSnapshotOnUpgrade(t *testing.T) {
 			binary.BigEndian.PutUint32(old[len("pfbDNSBL"):], 1)
 			data := old[:len(old)-16]
 			digest := xxh3.Hash128(data).Bytes()
+			old = append(data, digest[:]...)
 			for _, file := range []string{path, path + ".previous"} {
-				if err := os.WriteFile(file, append(data, digest[:]...), 0o600); err != nil {
+				if err := os.WriteFile(file, old, 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -58,8 +60,8 @@ func TestCoreRebuildsTheDNSBLSnapshotOnUpgrade(t *testing.T) {
 				if got.status != 200 || !strings.Contains(string(got.body), `"rcode":"SERVFAIL"`) {
 					t.Errorf("client got %d %s, want SERVFAIL while the old snapshot cannot be rebuilt", got.status, got.body)
 				}
-				if err := decider.CheckSnapshot(path); err == nil {
-					t.Error("Core replaced the old snapshot without all the manifest's lists")
+				if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, old) {
+					t.Errorf("legacy snapshot after failed rebuild: %d bytes, error %v, want the original %d bytes", len(after), err, len(old))
 				}
 				return
 			}

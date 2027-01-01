@@ -2,6 +2,7 @@ package update
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 
@@ -40,7 +41,12 @@ func RebuildDNSBLSnapshot(ctx context.Context, stateDir, dbDir, share, path stri
 	set.TLDWildcard = settingBool(dns, "tldWildcard")
 	s := DNSBLSet{ListDir: dbDir, SafeSearchDir: share}
 	set.SafeSearch, _ = s.safeSearch(settingBool(policy, "safeSearch"), settingBool(policy, "safeSearchDoh"), policy)
-	base, policies, _ := s.policyLayers(snap, set)
+	base, policies, issues := s.policyLayers(snap, set)
+	for _, issue := range issues {
+		if issue.Code == policyTop1mMissing {
+			return errors.New(issue.Message)
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
