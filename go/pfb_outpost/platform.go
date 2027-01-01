@@ -197,7 +197,7 @@ func (p *platformSource) readFacts(aclSettling bool) (changed, moved bool) {
 	}
 	previousResolver := p.doc.DNS.Resolver
 	p.doc.DNS.SetFacts(f, err)
-	// An enablement takes effect with the newly settled ACL, even when facts arrive before the ACL tick.
+	// An enablement takes effect with the newly settled ACL, even when facts arrive before the ACL settles.
 	if aclSettling && previousResolver.State == platform.Loaded && !previousResolver.Enabled && p.doc.DNS.Resolver.Enabled {
 		p.doc.DNS.Resolver = previousResolver
 	}
