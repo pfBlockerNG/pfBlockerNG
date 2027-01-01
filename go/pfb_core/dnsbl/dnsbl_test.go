@@ -80,6 +80,10 @@ func TestReadPublishedKeepsFeedOrderAndBuildInputs(t *testing.T) {
 	input := sampleSet()
 	input.Feeds[1].Mode, input.Feeds[1].Content = dnsbl.NoAAAA, "tlds"
 	input.Feeds = append(input.Feeds, dnsbl.Feed{Name: "Ads_2", Group: "Other", LogFlag: "2", Rows: []string{"extra.example"}})
+	// Positions 2 and 10 sort differently as text, so restoring the feed order needs a numeric sort.
+	for i := range 6 {
+		input.Feeds = append(input.Feeds, dnsbl.Feed{Name: fmt.Sprintf("Extra_%d", i), Group: "Other", LogFlag: "1", Rows: []string{"other.example"}})
+	}
 	published, err := dnsbl.Publish(store, input)
 	if err != nil {
 		t.Fatal(err)

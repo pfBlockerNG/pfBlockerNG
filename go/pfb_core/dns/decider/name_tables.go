@@ -57,7 +57,7 @@ func (t *nameTable) open(data []byte) (err error) {
 }
 
 // find is the number of name.
-func (t *nameTable) find(name string) (int, bool) {
+func (t *nameTable) find(name string) (uint64, bool) {
 	if t.fst == nil {
 		return 0, false
 	}
@@ -65,7 +65,7 @@ func (t *nameTable) find(name string) (int, bool) {
 	r.name = append(r.name[:0], name...)
 	number, ok, _ := r.Get(r.name) // an error is of a damaged fst
 	t.readers.Put(r)
-	return int(number), ok
+	return number, ok
 }
 
 // nameTables are the tables of a loaded snapshot that the lists fill.
@@ -85,7 +85,7 @@ func (l *nameTables) fileMaps() [5]*nameTable {
 
 // block is the payload of name in table, one of l's; nil for none.
 func (l *nameTables) block(table *nameTable, name string) *blockEntry {
-	if i, ok := table.find(name); ok && i < len(l.blocks) {
+	if i, ok := table.find(name); ok && i < uint64(len(l.blocks)) {
 		return l.blocks[i]
 	}
 	return nil
@@ -119,7 +119,7 @@ func (l *nameTables) allow(name string) (whiteEntry, bool) {
 		return whiteEntry{}, false
 	}
 	i, ok := l.white.find(name)
-	if !ok || i >= len(l.allows) {
+	if !ok || i >= uint64(len(l.allows)) {
 		return whiteEntry{}, false
 	}
 	return l.allows[i], true

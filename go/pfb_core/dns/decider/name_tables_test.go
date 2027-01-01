@@ -58,7 +58,7 @@ func TestANameTableAnswersAsAMapDoes(t *testing.T) {
 		}
 		ask := func(name string) {
 			number, held := want[name]
-			if got, ok := table.find(name); ok != held || got != int(number) {
+			if got, ok := table.find(name); ok != held || got != uint64(number) {
 				t.Fatalf("seed %d, size %d: %q is %d, %t; want %d, %t", seed, size, name, got, ok, number, held)
 			}
 		}
@@ -78,7 +78,7 @@ func TestANameTableAnswersAsAMapDoes(t *testing.T) {
 		for range 4 {
 			wg.Go(func() {
 				for name, number := range want {
-					if got, ok := table.find(name); !ok || got != int(number) {
+					if got, ok := table.find(name); !ok || got != uint64(number) {
 						t.Errorf("seed %d, size %d: %q is %d, %t beside other look-ups; want %d", seed, size, name, got, ok, number)
 						return
 					}
