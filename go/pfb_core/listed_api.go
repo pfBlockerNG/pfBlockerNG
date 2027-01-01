@@ -53,6 +53,7 @@ type listedAddress struct {
 	Sets    []listedSet `json:"sets"`
 	Country string      `json:"country"`
 	ASN     string      `json:"asn"`
+	AS      *geoip.AS   `json:"as,omitempty"` // the fields of ASN
 	Unknown []string    `json:"unknown"`
 }
 
@@ -252,7 +253,9 @@ func (l *lister) addresses(ctx context.Context, addrs []netip.Addr) ([]listedAdd
 			r.Unknown = append(r.Unknown, "country")
 		}
 		if l.geoipDir != "" {
-			r.ASN, err = asn.ASN(r.Address)
+			if r.ASN, err = asn.ASN(r.Address); err == nil {
+				r.AS, err = asn.AS(r.Address)
+			}
 		}
 		if err != nil {
 			r.Unknown = append(r.Unknown, "asn")
