@@ -14,6 +14,7 @@
 package decider
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -245,9 +246,9 @@ func severityOf(text string) string {
 		return SEV_MALICIOUS
 	}
 	if len(scripts) == 0 {
-		// A digits/hyphen-only label is the ADR-08 Section 2 Common-only carve-out -- legit, not flagged. Every OTHER scriptless
-		// label (empty, control-char, emoji, combining-marks-alone) stays flagged.
-		if text != "" && strings.IndexFunc(text, func(r rune) bool { return !strings.ContainsRune(DIGIT_HYPHEN_CHARS, r) }) < 0 {
+		// A digits/hyphen-only label is the ADR-08 Section 2 Common-only carve-out -- legit, not flagged -- and so is a service label such
+		// as _443 (issue #5764). Every OTHER scriptless label (empty, control-char, emoji, combining-marks-alone) stays flagged.
+		if text = strings.TrimPrefix(text, "_"); text != "" && strings.IndexFunc(text, func(r rune) bool { return !strings.ContainsRune(DIGIT_HYPHEN_CHARS, r) }) < 0 {
 			return SEV_LEGIT
 		}
 		return SEV_FLAGGED
@@ -268,7 +269,7 @@ type labelVerdict struct {
 	decodeError string // type(exc).__name__ of a caught decode error, "" = Python None
 }
 
-// nameVerdict is the per-label analysis of a whole name; the most severe label wins.
+// nameVerdict is the per-label analysis of a whole name; the most severe label wins, or the one that idnConfusableAction blocks the name by.
 type nameVerdict struct {
 	aName     string
 	labels    []labelVerdict
@@ -303,13 +304,13 @@ func classifyIdn(qName string) nameVerdict {
 	for i, part := range parts {
 		verdicts[i] = classifyLabel(part)
 	}
-	worst := verdicts[0]
-	for _, v := range verdicts[1:] {
-		if SEV_ORDER[v.severity] > SEV_ORDER[worst.severity] {
-			worst = v
-		}
-	}
+	worst := mostSevere(verdicts)
 	return nameVerdict{aName: qName, labels: verdicts, severity: worst.severity, offending: worst.offending}
+}
+
+// mostSevere is the most severe of labels, the first of equals.
+func mostSevere(labels []labelVerdict) labelVerdict {
+	return slices.MaxFunc(labels, func(a, b labelVerdict) int { return cmp.Compare(SEV_ORDER[a.severity], SEV_ORDER[b.severity]) })
 }
 
 // The Confusable tier: distinct feed/group labels so a homoglyph block is attributed apart from the blunt All-IDN feed
@@ -360,6 +361,15 @@ func idnConfusableAction(qName string, blockMalicious, escalateSuspicious bool) 
 	if sev == SEV_MALICIOUS {
 		if blockMalicious {
 			return IDN_ACT_BLOCK, &verdict
+		}
+		if escalateSuspicious { // each box decides about its own labels, and the name takes the strongest action (issue #5320)
+			others := slices.DeleteFunc(slices.Clone(verdict.labels), func(l labelVerdict) bool { return l.severity == SEV_MALICIOUS })
+			if len(others) > 0 {
+				if worst := mostSevere(others); worst.severity != SEV_LEGIT {
+					verdict.severity, verdict.offending = worst.severity, worst.offending
+					return IDN_ACT_BLOCK, &verdict
+				}
+			}
 		}
 		return IDN_ACT_ALERT, &verdict
 	}
