@@ -435,12 +435,13 @@ foreach ($pfb_dns_rows as $pfb_dns_i => $pfb_dns_row) {
 	    ->setAttribute('aria-label', pfb_text('dns.server.transport.aria', array('number' => $pfb_dns_n)));
 	$pfb_dns_host = new Form_Input("pfb_dns_server_host-{$pfb_dns_i}", NULL, 'text', $pfb_dns_row['host'], ['placeholder' => in_array($pfb_dns_row['transport'],
 	    ['auto', 'doh'], TRUE) ? pfb_text('dns.server.host.placeholder') : ($pfb_dns_odoh ? 'odoh.cloudflare-dns.com' : 'dns.quad9.net'),
-	    'aria-label' => pfb_text($pfb_dns_odoh ? 'dns.server.odoh.hostname.aria' : 'dns.server.host.aria', array('number' => $pfb_dns_n))]);
+	    'aria-label' => $pfb_dns_odoh ? pfb_text('dns.server.odoh.hostname.aria', array('number' => $pfb_dns_n))
+	        : pfb_text('dns.server.host.aria', array('number' => $pfb_dns_n))]);
 	if ($pfb_dns_row['transport'] === 'normal') {
 		$pfb_dns_host->addClass('hidden');	// a Normal server is its IP Address alone; the script shows a dash in its place
 	}
-	$group->add($pfb_dns_host)->setHelp(($pfb_dns_i === $pfb_dns_last ? '<span class="pfb-dns-host-help' . ($pfb_dns_odoh ? ' hidden' : '') . '">'
-	    . pfb_text_html('dns.server.host') . '</span>' : '') . '<span class="pfb-dns-odoh-host-help' . ($pfb_dns_odoh ? '' : ' hidden') . '"><strong>'
+	$group->add($pfb_dns_host)->setHelp(($pfb_dns_i === $pfb_dns_last ? ($pfb_dns_odoh ? '<span class="pfb-dns-host-help hidden">' : '<span class="pfb-dns-host-help">')
+	    . pfb_text_html('dns.server.host') . '</span>' : '') . ($pfb_dns_odoh ? '<span class="pfb-dns-odoh-host-help">' : '<span class="pfb-dns-odoh-host-help hidden">') . '<strong>'
 	    . pfb_text_html('dns.server.odoh.hostname') . '</strong><br>' . pfb_text_html('dns.server.odoh.hostname.help') . '</span>')->setWidth(3);
 	$pfb_dns_address = $group->add(new Form_Input("pfb_dns_server_address-{$pfb_dns_i}", NULL, 'text', $pfb_dns_row['address'], ['placeholder' => $pfb_dns_row['transport'] === 'normal'
 	    ? '9.9.9.9' : pfb_text('dns.server.address.placeholder'), 'aria-label' => pfb_text('dns.server.address.aria', array('number' => $pfb_dns_n))]))
@@ -466,16 +467,16 @@ $pfb_dns_add = new Form_Button('addrow', pfb_text('dns.server.add'), NULL, 'fa-s
 $pfb_dns_add->removeClass('btn-primary')->addClass('btn-success btn-xs')->setAttribute('type', 'button');
 $group = new Form_Group(NULL);
 $group->add(new Form_StaticText(NULL, $pfb_dns_add))->setHelp(pfb_text_html('dns.server.help')
-		. '<div id="pfb-dns-odoh-help" class="hidden"><p>' . pfb_text_html('dns.server.odoh.privacy') . '</p>'
-		. '<p>' . pfb_text_html('dns.server.odoh.key') . '</p>'
-		. '<p>' . pfb_text_html('dns.server.odoh.fallback') . '</p></div>'
+		. '<div id="pfb-dns-odoh-help" class="hidden"><p>' . pfb_text_html('dns.server.odoh.key') . '</p></div>'
 		. '<div class="infoblock"><ul>'
 		. '<li>' . pfb_text_html('dns.server.help.transport') . '</li>'
 		. '<li>' . pfb_text_html('dns.server.help.host') . '</li>'
 		. '<li>' . pfb_text_html('dns.server.help.address') . '</li>'
 		. '</ul>'
 		. '<p>' . pfb_text_html('dns.server.help.ports') . '</p>'
-		. '<p>' . pfb_text_html('dns.server.help.example') . '</p></div>');
+		. '<p>' . pfb_text_html('dns.server.help.example') . '</p>'
+		. '<p>' . pfb_text_html('dns.server.odoh.privacy') . '</p>'
+		. '<p>' . pfb_text_html('dns.server.odoh.fallback') . '</p></div>');
 $section->add($group);
 $section->addInput(new Form_Input(
 	'pfb_dns_cache_max',

@@ -19,8 +19,10 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -48,6 +50,7 @@ const (
 )
 
 var errODoHKeyMismatch = errors.New("ODoH response could not be decrypted with the current configuration")
+var proxyStatusString = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
 
 type odohKey struct {
 	public hpke.PublicKey
@@ -277,11 +280,12 @@ func (c *odohClient) send(ctx context.Context, key *odohKey, wire []byte) ([]byt
 		return nil, fmt.Errorf("ODoH relay: %w", err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusUnauthorized {
-		return nil, fmt.Errorf("ODoH relay returned HTTP 401: %w", errODoHKeyMismatch)
-	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, odohRelayError(resp)
+		why := odohRelayError(resp)
+		if resp.StatusCode == http.StatusUnauthorized {
+			why = fmt.Errorf("%w: %w", why, errODoHKeyMismatch)
+		}
+		return nil, why
 	}
 	media, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if media != odohMediaType {
@@ -296,11 +300,24 @@ func (c *odohClient) send(ctx context.Context, key *odohKey, wire []byte) ([]byt
 
 // odohRelayError preserves target diagnostics when the relay sends them (RFC 9230, sections 4.1 and 4.3).
 func odohRelayError(resp *http.Response) error {
-	_, status, _ := mime.ParseMediaType(resp.Header.Get("Proxy-Status"))
-	if status["received-status"] == strconv.Itoa(resp.StatusCode) {
+	// Intermediaries append their own member. Neither error nor received-status is a quoted value.
+	status := proxyStatusString.ReplaceAllString(strings.Join(resp.Header.Values("Proxy-Status"), ","), `""`)
+	status = status[strings.LastIndexByte(status, ',')+1:]
+	_, status, _ = strings.Cut(status, ";")
+	var received, why string
+	for param := range strings.SplitSeq(status, ";") {
+		name, value, _ := strings.Cut(strings.TrimSpace(param), "=")
+		switch name {
+		case "received-status":
+			received = value
+		case "error":
+			why = value
+		}
+	}
+	if received == strconv.Itoa(resp.StatusCode) {
 		return fmt.Errorf("ODoH relay reported DNS server: HTTP status %d", resp.StatusCode)
 	}
-	switch why := status["error"]; why {
+	switch why {
 	case "dns_error", "dns_timeout", "destination_not_found", "destination_unavailable", "connection_refused", "connection_timeout",
 		"tls_protocol_error", "tls_certificate_error", "tls_alert_received":
 		return fmt.Errorf("ODoH relay reported DNS server connection: %s (HTTP status %d)", why, resp.StatusCode)

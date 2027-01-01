@@ -106,7 +106,8 @@ func odohTestReply(request []byte, private hpke.PrivateKey, config []byte) ([]by
 func TestODoHQueriesUseTheRelayAndReuseTheAuthenticatedKey(t *testing.T) {
 	const media = "application/oblivious-dns-message"
 	for _, mode := range []string{"cache and expire", "refresh after bad ciphertext", "refresh after HTTP 401", "stop retrying a broken reply", "never follow redirects",
-		"reject a mismatched target certificate", "HTTP 201", "relay reports target connection error", "relay forwards target status"} {
+		"reject a mismatched target certificate", "HTTP 201", "relay reports target connection error", "relay forwards target status",
+		"relay forwards repeated unauthorized"} {
 		t.Run(mode, func(t *testing.T) {
 			var keyFetches, relayQueries atomic.Int32
 			private, err := hpke.DHKEM(ecdh.X25519()).GenerateKey()
@@ -157,8 +158,13 @@ func TestODoHQueriesUseTheRelayAndReuseTheAuthenticatedKey(t *testing.T) {
 					return
 				}
 				if mode == "relay forwards target status" {
-					w.Header().Set("Proxy-Status", "relay.example; received-status=503")
+					w.Header().Set("Proxy-Status", `"edge relay"; next-hop=target.example:443; details="relay, edge"; received-status=503`)
 					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+				if mode == "relay forwards repeated unauthorized" {
+					w.Header().Set("Proxy-Status", "relay.example; received-status=401")
+					w.WriteHeader(http.StatusUnauthorized)
 					return
 				}
 				request, err := io.ReadAll(req.Body)
@@ -198,7 +204,7 @@ func TestODoHQueriesUseTheRelayAndReuseTheAuthenticatedKey(t *testing.T) {
 			servers := []Server{{Transport: ODoH, Addr: targetAddr, Host: host, RelayURL: relay.URL + "/relay"}}
 			tlsConfig := &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
 			switch mode {
-			case "HTTP 201", "relay reports target connection error", "relay forwards target status":
+			case "HTTP 201", "relay reports target connection error", "relay forwards target status", "relay forwards repeated unauthorized":
 				ctx, cancel := context.WithTimeout(t.Context(), watchdog)
 				defer cancel()
 				got := CheckServers(ctx, servers, nil, tlsConfig, watchdog)
@@ -221,6 +227,13 @@ func TestODoHQueriesUseTheRelayAndReuseTheAuthenticatedKey(t *testing.T) {
 				case "relay forwards target status":
 					if check.Works || !strings.Contains(check.Reason, "DNS server: HTTP status 503") {
 						t.Errorf("check did not identify the DNS server's HTTP status: %+v", check)
+					}
+				case "relay forwards repeated unauthorized":
+					if check.Works || !strings.Contains(check.Reason, "DNS server: HTTP status 401") {
+						t.Errorf("check did not identify the DNS server's HTTP 401: %+v", check)
+					}
+					if keyFetches.Load() != 2 || relayQueries.Load() != 2 {
+						t.Errorf("expected only one refresh and retry: fetches %d, relay queries %d", keyFetches.Load(), relayQueries.Load())
 					}
 				}
 				return
