@@ -315,6 +315,17 @@ final class FeedCredentialSetsTest extends TestCase
 		}
 	}
 
+	/** Issue #6809: a no-break space in the line of headers is a space, so that the line shown again reads as the same headers. */
+	public function testHeadersWithNoBreakSpacesReadTheSameWhenSavedAgain(): void
+	{
+		foreach (["X-Edge:\u{A0}| X-Mode: c", "X-A: a\u{A0}|\u{A0}X-B:\u{A0}b", "X-A: a |\u{A0}X-B: b | c"] as $line) {
+			$headers = pfb_feed_headers_parse($line);
+			$this->assertNotNull($headers, $line);
+			$this->assertCount(2, $headers, $line);
+			$this->assertSame($headers, pfb_feed_headers_parse(pfb_feed_headers_text(['item' => $headers])), $line);
+		}
+	}
+
 	/** @return array<string, array{0: array<string, string>, 1: string}> posted authentication cells that are refused, the words of the reason */
 	public static function refusedAuthentications(): array
 	{

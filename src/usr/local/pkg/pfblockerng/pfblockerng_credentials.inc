@@ -523,11 +523,12 @@ function pfb_credential_set_delete(string $id): ?string {
  */
 function pfb_feed_headers_parse(string $line): ?array {
 	$headers = [];
+	$line = preg_replace('/\p{Zs}/u', ' ', $line) ?? $line;	// a pasted no-break space (issue #6809)
 	foreach (trim($line) === '' ? [] : preg_split('/\s+\|\s+(?=[^\s:]+:)/', trim($line)) as $part) {
 		if (preg_match('/^([^\s:]+):\s*(.*)$/Ds', $part, $m) !== 1) {
 			return NULL;
 		}
-		$headers[] = ['name' => $m[1], 'value' => pfb_sync_filter_password($m[2])];
+		$headers[] = ['name' => $m[1], 'value' => rtrim($m[2])];
 	}
 	return $headers;
 }
