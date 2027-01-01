@@ -102,7 +102,7 @@ func newRegexScan(rt *regexRuntime, group string, user bool) regexScan {
 }
 
 func (s *regexScan) search(name string, rule *regexEntry, qName string) bool {
-	if rule.mask != nil { // never slow: no need to time it
+	if rule.mask != nil { // too cheap to time
 		return rule.mask.match(qName)
 	}
 	matched, elapsedMs := s.rt.timedSearch(rule.re, qName)

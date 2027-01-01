@@ -826,9 +826,10 @@ func (s *snapshot) takeHeader(hdr snapshotHeader) error {
 	}
 	for i, dst := range []*regexDB{s.regexDB, s.allowRegexDB, s.userRegexDB, s.userAllowRegexDB} {
 		for _, row := range hdr.Regex[i] {
+			entry := &regexEntry{important: row.Important, band: row.Band, groupOwner: row.GroupOwner, groupOrigin: row.GroupOrigin, log: row.Log}
 			if strings.HasPrefix(row.Pattern, "|") {
-				dst.set(row.Name, &regexEntry{mask: newNameMask(row.Pattern), important: row.Important, band: row.Band, groupOwner: row.GroupOwner,
-					groupOrigin: row.GroupOrigin, log: row.Log})
+				entry.mask = newNameMask(row.Pattern)
+				dst.set(row.Name, entry)
 				continue
 			}
 			// A rule is stored with REGEX_SERVED_FLAGS; a file written before every served rule crossed newlines stores (?i),
@@ -851,8 +852,8 @@ func (s *snapshot) takeHeader(hdr snapshotHeader) error {
 			case err != nil:
 				return fmt.Errorf("regex %s: %w", row.Name, err)
 			}
-			dst.set(row.Name, &regexEntry{re: re, important: row.Important, band: row.Band, groupOwner: row.GroupOwner,
-				groupOrigin: row.GroupOrigin, log: row.Log})
+			entry.re = re
+			dst.set(row.Name, entry)
 		}
 	}
 	for _, r := range hdr.Rejects {

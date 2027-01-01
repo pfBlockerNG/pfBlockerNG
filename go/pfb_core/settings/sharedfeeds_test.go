@@ -426,7 +426,7 @@ func TestACustomListTakesNoRuleThatIsIgnored(t *testing.T) {
 			t.Errorf("%s: %v, want %v", line, got, refused)
 		}
 	}
-	used := []string{"||ads*.example.com^", "@@||email.microsoft*.com^ # mine", "||*.loan^", "||ads*.müller.de^", "||müller.de^", "||ads*.example.com^$important",
+	used := []string{"||ads*.example.com^", "@@||email.microsoft*.com^ # mine", "||*.loan^", "||ads*.müller.de^", "||*.stats.", "||müller.de^", "||ads*.example.com^$important",
 		`/^ads[0-9]+\./$important`, "||192.0.2.1^", ".example.net^", "@@|example.org^|", "! note", "# note", "plain.example"}
 	if got := save(used...); got != nil {
 		t.Errorf("rules that DNSBL uses: %v, want none refused", got)
@@ -436,9 +436,9 @@ func TestACustomListTakesNoRuleThatIsIgnored(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	values["feeds"].([]any)[0].(map[string]any)["text"] = "example.com##.ad"
+	values["feeds"].([]any)[0].(map[string]any)["text"] = "example.com##.ad\n||a.example^$script"
 	stores(t, st, map[string]map[string]any{"feeds/dnsbl": values})
-	if got := save("example.com##.ad", "new.example"); got != nil {
+	if got := save("||a.example^$script # why", "example.com##.ad", "new.example"); got != nil {
 		t.Errorf("beside a line of before: %v, want none refused", got)
 	}
 	if got := save("example.com##.ad", "example.com##.new"); !reflect.DeepEqual(got, refused) {

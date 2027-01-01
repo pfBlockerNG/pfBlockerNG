@@ -1,6 +1,10 @@
 package decider
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/pysem"
+)
 
 // nameMask is the name of an Adblock rule with an asterisk, which stands for any text, none and dots too (issue #6796). It is no regular
 // expression: a query tries every rule of a list, and a search for the pieces costs a small part of one.
@@ -13,6 +17,14 @@ type nameMask struct {
 func newNameMask(text string) *nameMask {
 	name, below := strings.CutPrefix(text, "||")
 	return &nameMask{text: text, pieces: strings.Split(strings.TrimPrefix(name, "|"), "*"), exact: !below}
+}
+
+// allBelow is the name of a mask that says no more than all the names below one.
+func (m *nameMask) allBelow() (string, bool) {
+	if len(m.pieces) != 2 || m.pieces[0] != "" || m.exact {
+		return "", false
+	}
+	return strings.CutPrefix(m.pieces[1], ".")
 }
 
 // match reports whether the mask takes in name, in lower case, or for one that is not exact a name above it.
@@ -47,7 +59,10 @@ func holdsInOrder(text string, pieces []string) bool {
 
 // maskVerdict is normaliseVerdict of a name with an asterisk: the text of its mask. One that no name can match, or that every name does, is refused.
 func maskVerdict(host string, exact bool) (text, bucket string) {
-	host = strings.Trim(host, ".")
+	host = pysem.Lower(strings.Trim(strings.TrimFunc(host, pysem.IsSpace), "."))
+	for strings.Contains(host, "**") {
+		host = strings.ReplaceAll(host, "**", "*")
+	}
 	if strings.Trim(host, "*.-_") == "" || strings.Contains(host, ".") && strings.Trim(host, "0123456789.*") == "" {
 		return "", "shape"
 	}
@@ -55,7 +70,7 @@ func maskVerdict(host string, exact bool) (text, bucket string) {
 		return "", bucket
 	}
 	if exact {
-		return "|" + strings.ToLower(host), ""
+		return "|" + host, ""
 	}
-	return "||" + strings.ToLower(host), ""
+	return "||" + host, ""
 }

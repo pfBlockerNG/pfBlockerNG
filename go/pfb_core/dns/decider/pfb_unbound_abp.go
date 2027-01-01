@@ -318,16 +318,14 @@ func parseAbp(line, provenance, feed, group, log string, tally rejectTally) *rul
 		target := RULE_TARGET_DOMAIN
 		var dom, bucket string
 		if strings.Contains(host, "*") {
-			below, isBelow := strings.CutPrefix(host, "*.")
-			if isBelow && isBlock && !strings.Contains(below, "*") && (provenance == RULE_PROV_FEED || strings.Contains(below, ".")) {
-				isSubdomains = true // '||*.domain^' is '.domain^', which a feed cannot widen to a public suffix
+			if strings.HasSuffix(anchor, ".") && !ended {
+				host += "*" // no '^' ends the name there: more labels follow
+			}
+			target = RULE_TARGET_MASK
+			dom, bucket = maskVerdict(host, isExact)
+			if below, ok := newNameMask(dom).allBelow(); ok && isBlock && provenance == RULE_PROV_FEED {
+				target, isSubdomains = RULE_TARGET_DOMAIN, true // '||*.domain^' is '.domain^', which has the checks of a feed's wildcard
 				dom, bucket = normaliseVerdict(below, false)
-			} else {
-				target = RULE_TARGET_MASK
-				if strings.HasSuffix(anchor, ".") && !ended {
-					host += "*" // no '^' ends the name there: more labels follow
-				}
-				dom, bucket = maskVerdict(host, isExact)
 			}
 		} else if dnsblIsNumericHost(host) {
 			return nil

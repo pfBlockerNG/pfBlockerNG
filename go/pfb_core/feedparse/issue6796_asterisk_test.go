@@ -8,6 +8,7 @@ func TestAUnicodeNameWithAnAsteriskIsPunycode(t *testing.T) {
 	for line, want := range map[string]string{
 		"||ads*.müller.de^":             "||ads*.xn--mller-kva.de^",
 		"@@||*.müller.*^$important":     "@@||*.xn--mller-kva.*^$important",
+		"||ads*.müller.de|":             "||ads*.xn--mller-kva.de|",
 		"||müll*.de^":                   "||müll*.de^",
 		"||ads*.example.com^$important": "||ads*.example.com^$important",
 	} {

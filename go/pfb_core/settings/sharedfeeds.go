@@ -271,13 +271,15 @@ func checkTypedText(before, after map[string]map[string]any) []FieldError {
 			if f["text"] == "" || unchanged && (wasStrict[f["id"]] || !strict[f["id"]]) {
 				continue
 			}
-			held := map[string]bool{} // the lines and patterns of before: one stands in no save's way, also with another description
+			held := map[string]bool{} // the patterns and Adblock rules of before: one stands in no save's way, also with another description
 			if old, _ := was["text"].(string); same {
 				for _, l := range customsource.Read(old, content) {
 					if pattern, ok := regexPattern(l.Value, content); ok {
 						held[pattern] = true
 					}
-					held[l.Value] = true
+					if content == "dnsbl" {
+						held[l.AdblockRule()] = true
+					}
 				}
 			}
 			refused := 0
@@ -290,7 +292,9 @@ func checkTypedText(before, after map[string]map[string]any) []FieldError {
 					why = typedASNumber.With(l.Number, l.Value)
 				case customsource.Invalid:
 				default:
-					if content != "dnsbl" || held[l.Value] || !decider.IgnoredRule(l.AdblockRule()) {
+					if content != "dnsbl" {
+						why = nil
+					} else if rule := l.AdblockRule(); held[rule] || !decider.IgnoredRule(rule) {
 						why = nil
 					}
 					if pattern, ok := regexPattern(l.Value, content); ok && !held[pattern] {

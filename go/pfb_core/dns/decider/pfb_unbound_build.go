@@ -793,6 +793,14 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 			if r.provenance == RULE_PROV_USER {
 				userAllow = append(userAllow, r)
 			} else {
+				if r.mask != nil && pslFeedPolicyActive { // issue #6003: the setting for a feed's entries at a public suffix
+					if name, ok := r.mask.allBelow(); ok {
+						if policy := suffixPolicy(name); policy == "ignore" || policy == "apex" {
+							tallyReject(rejects, orDefault(r.feed, "DNSBL"), orDefault(r.group, "DNSBL"), "suffix_drop")
+							continue
+						}
+					}
+				}
 				feedAllow = append(feedAllow, r)
 			}
 		}

@@ -38,6 +38,9 @@ func TestAnAsteriskStandsForAnyTextOfAName(t *testing.T) {
 		{"||*.example.com^", []string{"a.example.com", "b.a.example.com"}, []string{"example.com", "aexample.com"}},
 		{"||a*.b*.example.com^", []string{"a1.b2.example.com", "a.x.b.example.com"}, []string{"b1.a2.example.com", "a1.example.com"}},
 		{"||ab*ba.example.com^", []string{"abba.example.com", "abxba.example.com"}, []string{"aba.example.com"}}, // the pieces never share a letter
+		{"||**.example.com^", []string{"a.example.com"}, []string{"example.com"}},
+		{"||*.stats.", []string{"a.stats.com"}, []string{"stats.com", "a.stats"}},
+		{"|| ads*.example.com ^", []string{"ads1.example.com"}, []string{"example.com"}}, // as a name without an asterisk is read
 		{"||Track*.Example.com^|$important", []string{"track1.example.com"}, []string{"example.com"}},
 	} {
 		for _, provenance := range []string{"", "user"} {
@@ -70,15 +73,27 @@ func TestAnExceptionWithAnAsteriskOpensTheNames(t *testing.T) {
 		"track1.example.org": "block", "track91.example.org": real,
 	})
 
-	b = baseline("||ads1.example^$important", "||ads2.example^")
-	b.set.Feeds = append(b.set.Feeds, contentOf("", "permit", "1", "||ads1*.example^", "@@||ads2*.example^"))
-	expectAsked(t, "a Custom List on Permit", b.open(t), map[string]string{"ads1.example": real, "x.ads1.example": real, "ads2.example": real})
+	b = baseline("||ads1.example^$important", "||ads2.example^", "||below.example^")
+	b.set.Feeds = append(b.set.Feeds, contentOf("", "permit", "1", "||ads1*.example^", "@@||ads2*.example^", "||*.below.example^"))
+	expectAsked(t, "a Custom List on Permit", b.open(t), map[string]string{"ads1.example": real, "x.ads1.example": real, "ads2.example": real,
+		"a.below.example": real, "below.example": "block"})
+
+	b = baseline("||other.example^")
+	b.with(kid, layer("p.kid", nil, func(l *Layer) {
+		l.Set.Feeds = append(l.Set.Feeds, contentOf("", "permit", "1", "||other*.example^"))
+	}))
+	f := b.open(t)
+	for client, want := range map[string]string{kid: real, other: "block"} {
+		if got := asks(t, f, client, "other.example", RR_TYPE_A); got != want {
+			t.Errorf("in a policy: %s asks other.example = %s, want %s", client, got, want)
+		}
+	}
 }
 
 // GIVEN rules with an asterisk WHEN a feed has the same rule with $badfilter THEN it takes out that rule alone; $important wins over an exception.
 func TestTheOptionsOfARuleWithAnAsterisk(t *testing.T) {
 	b := baseline("||gone*.example^", "||kept*.example^", "@@||open*.example^", "||open1.example^", "||strong*.example^$important", "@@||strong1.example^",
-		"||below.example^", "||*.sub.example^")
+		"||*.sub.example^")
 	b.set.Feeds = append(b.set.Feeds, feedOf("Other", "||gone*.example^$badfilter", "@@||kept*.example^$badfilter", "@@||open*.example^$badfilter",
 		"||*.sub.example^$badfilter"))
 	expectAsked(t, "options", b.open(t), map[string]string{
@@ -118,7 +133,7 @@ func TestRulesWithAnAsteriskUseNoneOfTheLimitsOfExpressions(t *testing.T) {
 
 // GIVEN rules with an asterisk that no name can match, or that would match every name, WHEN they are built THEN each is counted for the log.
 func TestARuleWithAnAsteriskThatCannotBeUsedIsCounted(t *testing.T) {
-	rows := []string{"||*^", "||*.*^", "||ads*.exa mple.com^", "||ads*..example.com^", "||ads*.müller*.de^", "||10.0.*^", "@@||*^", "||*.loan^",
+	rows := []string{"||*^", "||*.*^", "|| .*. ^", "||**.loan^", "||ads*.exa mple.com^", "||ads*..example.com^", "||ads*.müller*.de^", "||10.0.*^", "@@||*^", "||*.loan^",
 		"||" + strings.Repeat("a", 64) + "*.example^"}
 	s := builtSnapshot(t, dnsbl.Set{BuiltinLogFlag: "1", Feeds: []dnsbl.Feed{feedOf("Base", rows...)}})
 	n := 0
@@ -130,9 +145,33 @@ func TestARuleWithAnAsteriskThatCannotBeUsedIsCounted(t *testing.T) {
 	}
 }
 
-// GIVEN an exception for one name and the same one for the names below too WHEN a feed has both THEN both hold, whichever comes first.
+// GIVEN an exception for one name and the same one for the names below too WHEN a feed has both THEN both hold, also under the name of one rule in the log.
 func TestAnExactExceptionWithAnAsteriskHidesNoWiderOne(t *testing.T) {
-	expectAsked(t, "both", baseline("||example^", "@@|ok*.example^|", "@@||ok*.example^").open(t), map[string]string{"ok1.example": real, "a.ok1.example": real})
+	expectAsked(t, "both", baseline("||test.example^", "@@|ok*.test.example^|", "@@||ok*.test.example^").open(t), map[string]string{
+		"ok1.test.example": real, "a.ok1.test.example": real, "no.test.example": "block"})
+}
+
+// GIVEN the setting for feed entries at public suffixes WHEN a feed has a rule for all below one THEN the setting holds for it, a block or an exception,
+// and not for a Custom List.
+func TestARuleForAllBelowAPublicSuffixFollowsTheSetting(t *testing.T) {
+	for _, c := range []struct{ policy, rule, provenance, want string }{
+		{"honor", "||*.co.uk^", "", "block"}, {"ignore", "||*.co.uk^", "", real}, {"apex", "||*.co.uk^", "", real}, {"ignore", "||**.co.uk^", "", real},
+		{"honor", "@@||*.co.uk^", "", real}, {"ignore", "@@||*.co.uk^", "", "block"}, {"apex", "@@||**.co.uk^", "", "block"},
+		{"ignore", "||*.co.uk^", "user", "block"}, {"ignore", "@@||*.co.uk^", "user", real},
+		{"ignore", "@@||*.a.co.uk^", "", real},
+	} {
+		rows := []string{"unrelated.example"}
+		if strings.HasPrefix(c.rule, "@@") {
+			rows = append(rows, "||x.a.co.uk^")
+		}
+		b := baseline(rows...)
+		b.set.PSL = []byte(bldAuthority([]string{"com", "example", "uk", "co.uk"}))
+		b.dns["pslFeedPrivatePolicy"], b.dns["pslFeedIcannPolicy"] = c.policy, c.policy
+		feed := contentOf("", "", "1", c.rule)
+		feed.Provenance = c.provenance
+		b.set.Feeds = append(b.set.Feeds, feed)
+		expectAsked(t, strings.Join([]string{c.policy, c.rule, c.provenance}, " "), b.open(t), map[string]string{"x.a.co.uk": c.want})
+	}
 }
 
 // GIVEN two of the same rule in one feed WHEN the stronger comes second THEN the name has the stronger one.
