@@ -528,7 +528,11 @@
 				{"line": "2001:4860:4860::8888\n", "expect": {"entries":["2001:4860:4860::8888"],"line":"2001:4860:4860::8888","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2001:4860:4860::-2001:4860:4860::ff\n", "expect": {"entries":["2001:4860:4860::/120"],"line":"2001:4860:4860::-2001:4860:4860::ff","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::1-2606:4700::3\n", "expect": {"entries":["2606:4700::1/128","2606:4700::2/127"],"line":"2606:4700::1-2606:4700::3","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
-				{"line": "2606:4700::1.2.3.4\n", "expect": {"entries":[],"line":"2606:4700::1.2.3.4","suppressed":true,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}}
+				{"line": "2606:4700::1.2.3.4\n", "expect": {"entries":["2606:4700::102:304"],"line":"2606:4700::1.2.3.4","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
+				{"line": "2606:4700::102:304\n", "expect": {"entries":["2606:4700::102:304"],"line":"2606:4700::102:304","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
+				{"line": "::1.2.3.4\n", "expect": {"entries":["::1.2.3.4"],"line":"::1.2.3.4","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
+				{"line": "::102:304\n", "expect": {"entries":["::1.2.3.4"],"line":"::102:304","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
+				{"line": "::ffff:102:304\n", "expect": {"entries":[],"line":"::ffff:102:304","suppressed":true,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}}
 			]
 		},
 		{
@@ -740,7 +744,11 @@
 				{"line": "2001:4860:4860::8888\n", "expect": {"entries":["2001:4860:4860::8888"],"line":"2001:4860:4860::8888","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2001:4860:4860::-2001:4860:4860::ff\n", "expect": {"entries":["2001:4860:4860::/120"],"line":"2001:4860:4860::-2001:4860:4860::ff","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::1-2606:4700::3\n", "expect": {"entries":["2606:4700::1/128","2606:4700::2/127"],"line":"2606:4700::1-2606:4700::3","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
-				{"line": "2606:4700::1.2.3.4\n", "expect": {"entries":[],"line":"2606:4700::1.2.3.4","suppressed":true,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}}
+				{"line": "2606:4700::1.2.3.4\n", "expect": {"entries":["2606:4700::102:304"],"line":"2606:4700::1.2.3.4","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
+				{"line": "2606:4700::102:304\n", "expect": {"entries":["2606:4700::102:304"],"line":"2606:4700::102:304","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
+				{"line": "::1.2.3.4\n", "expect": {"entries":["::1.2.3.4"],"line":"::1.2.3.4","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
+				{"line": "::102:304\n", "expect": {"entries":["::1.2.3.4"],"line":"::102:304","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
+				{"line": "::ffff:102:304\n", "expect": {"entries":[],"line":"::ffff:102:304","suppressed":true,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}}
 			]
 		},
 		{
