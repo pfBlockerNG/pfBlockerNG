@@ -1,7 +1,6 @@
 package decider
 
 import (
-	"bytes"
 	"errors"
 	"strings"
 	"sync"
@@ -22,10 +21,36 @@ type nameReader struct {
 	name []byte
 }
 
+// pieces is what was written to it, in pieces of 1 MiB. A buffer that grows copies all it has at once, tens of MiB, and the garbage
+// collector stops every query until such a copy ends.
+type pieces [][]byte
+
+func (p *pieces) Write(b []byte) (int, error) {
+	if n := len(*p); n == 0 || len((*p)[n-1])+len(b) > 1<<20 {
+		*p = append(*p, make([]byte, 0, max(len(b), 1<<20)))
+	}
+	end := &(*p)[len(*p)-1]
+	*end = append(*end, b...)
+	return len(b), nil
+}
+
+// whole is all of it in one slice of exactly its size.
+func (p pieces) whole() []byte {
+	size := 0
+	for _, piece := range p {
+		size += len(piece)
+	}
+	all := make([]byte, 0, size)
+	for _, piece := range p {
+		all = append(all, piece...)
+	}
+	return all
+}
+
 // newNameTable is the table of the names that fill adds. They come in order: a name that is not after the last one, so also a second
 // equal one, is an error.
 func newNameTable(fill func(add func(name string, number int) error) error) (*nameTable, error) {
-	t, out, last, key := &nameTable{}, bytes.Buffer{}, "", []byte(nil)
+	t, out, last, key := &nameTable{}, pieces{}, "", []byte(nil)
 	builder, err := vellum.New(&out, nil)
 	if err != nil {
 		return nil, err
@@ -42,7 +67,7 @@ func newNameTable(fill func(add func(name string, number int) error) error) (*na
 	if err := builder.Close(); err != nil {
 		return nil, err
 	}
-	if t.fst, err = vellum.Load(bytes.Clone(out.Bytes())); err != nil { // without the room the buffer grew by
+	if t.fst, err = vellum.Load(out.whole()); err != nil {
 		return nil, err
 	}
 	t.readers.New = func() any {
