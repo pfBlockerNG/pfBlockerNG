@@ -522,8 +522,11 @@ func (u *upstream) exchange(ctx context.Context, wire []byte) []byte {
 			u.mark(search, t, nil, 0)
 			return reply
 		}
-		if errors.Is(err, errClosed) || errors.Is(ctx.Err(), context.Canceled) {
+		if errors.Is(err, errClosed) || errors.Is(context.Cause(ctx), context.Canceled) {
 			return nil
+		}
+		if errors.Is(err, context.Canceled) && ctx.Err() != nil {
+			err = context.Cause(ctx)
 		}
 		search = u.mark(search, t, fmt.Errorf("%s: %w", t, err), slices.Index(order, t)+1)
 	}

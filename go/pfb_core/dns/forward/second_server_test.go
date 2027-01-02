@@ -551,3 +551,60 @@ func TestAnAutoFirstServerReachesItsNextTransport(t *testing.T) {
 		})
 	}
 }
+
+// Issue #6843: a silent first server with multiple addresses or transports is still marked down when hedged.
+func TestASilentMultiAddressFirstServerIsMarkedDown(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		tr    Transport
+		addrs []string
+		delay time.Duration
+	}{
+		{"auto/0", Auto, []string{"192.0.2.1"}, 0},
+		{"auto/100", Auto, []string{"192.0.2.1"}, 100 * time.Millisecond},
+		{"dot2/0", DoT, []string{"192.0.2.1", "192.0.2.3"}, 0},
+		{"dot2/100", DoT, []string{"192.0.2.1", "192.0.2.3"}, 100 * time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				second := netip.MustParseAddr("192.0.2.2")
+				r := newRouter(t, Config{SecondServerDelay: tc.delay, Timeout: 5 * time.Second, Servers: []Server{
+					{Transport: tc.tr, Host: "first.example"},
+					{Transport: DoT, Addr: netip.AddrPortFrom(second, 853), Host: "second.example"},
+				}}, newClock(), Seams{})
+				u := r.def.upstreams[0]
+				var as []netip.Addr
+				for _, a := range tc.addrs {
+					as = append(as, netip.MustParseAddr(a))
+				}
+				u.mu.Lock()
+				u.addrs, u.addrsUntil = as, time.Now().Add(240*time.Hour)
+				u.mu.Unlock()
+				r.dial = func(_ Server, a netip.Addr, timeout time.Duration, _ *tls.Config) client {
+					if a == second {
+						return scheduledReply{5 * time.Millisecond, aRecord("192.0.2.51", 60)}
+					}
+					return scheduledReply{timeout, nil}
+				}
+				down := -1
+				for i := range 100 {
+					ctx, c := context.WithTimeout(context.Background(), 60*time.Second)
+					r.Exchange(ctx, query(t, "test.example.", dnsmessage.TypeA, false, false), nil)
+					c()
+					time.Sleep(time.Second)
+					if down < 0 && !u.state().Up {
+						down = i + 1
+					}
+				}
+				st := u.state()
+				t.Logf("%s: first marked down after %d lookups; lastError=%q", tc.name, down, st.LastError)
+				if down < 0 {
+					t.Fatalf("silent first server was never marked down (lastError=%q)", st.LastError)
+				}
+				if !strings.Contains(st.LastError, "context deadline exceeded") {
+					t.Errorf("lastError = %q, want context deadline exceeded", st.LastError)
+				}
+			})
+		})
+	}
+}

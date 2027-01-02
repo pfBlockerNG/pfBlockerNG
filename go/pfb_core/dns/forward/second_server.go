@@ -100,7 +100,7 @@ type serverPair struct {
 
 func (rt *route) askFirstTwo(ctx context.Context, wire []byte, servers []*upstream) serverPair {
 	r := servers[0].r
-	ctx0, cancel0 := context.WithCancel(r.ctx)
+	ctx0, cancel0 := context.WithCancelCause(r.ctx)
 	ctx1, cancel1 := context.WithCancel(ctx)
 	defer cancel1()
 	delay := rt.ema.delay(r.cfg.SecondServerDelay, r.cfg.Timeout)
@@ -165,13 +165,13 @@ wait:
 			go func() {
 				defer r.probing.Done()
 				defer servers[0].trailing.Store(false)
-				defer cancel0()
+				defer cancel0(nil)
 				t := time.NewTimer(r.cfg.Timeout)
 				defer t.Stop()
 				select {
 				case <-arrived:
 				case <-t.C:
-					cancel0()
+					cancel0(context.DeadlineExceeded)
 					<-arrived
 				}
 			}()
@@ -180,7 +180,7 @@ wait:
 		}
 	}
 	if !kept {
-		cancel0()
+		cancel0(nil)
 	}
 	for i, result := range group.replies[:group.started] {
 		if r.hop == nil {
