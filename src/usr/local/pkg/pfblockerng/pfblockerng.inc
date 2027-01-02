@@ -3680,26 +3680,14 @@ function pfb_core_prepare_dnsbl_upgrade(): bool {
 		error_log("pfb-core: cannot prepare the DNSBL snapshot: the new executable is unavailable\n", 3, $pfb['core_log']);
 		return FALSE;
 	}
-	// The adapter reads config.xml into its own process. It must leave the installer's pending config changes alone.
-	$adapter = proc_open(['/usr/bin/timeout', '-s', 'TERM', '-k', '5', '20', PFB_CORE_SETTINGS_CMD],
-	    [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['file', $pfb['core_log'], 'a']], $adapterPipes);
-	$document = '';
-	if (is_resource($adapter)) {
-		fwrite($adapterPipes[0], '{"version":1,"op":"read"}');
-		fclose($adapterPipes[0]);
-		$reply = stream_get_contents($adapterPipes[1]);
-		fclose($adapterPipes[1]);
-		$read = proc_close($adapter) === 0 && $reply !== FALSE ? json_decode($reply) : NULL;
-		if (is_object($read->settings ?? NULL) && is_int($read->revision ?? NULL)) {
-			$projections = [];
-			foreach (['dns', 'policy/dnsbl', 'policy/clients', 'feeds/dnsbl', 'extras', 'ingest'] as $id) {
-				if (is_object($read->settings->$id ?? NULL)) {
-					$projections[$id] = ['values' => $read->settings->$id];
-				}
-			}
-			$document = (string) json_encode(['format' => 1, 'revision' => $read->revision, 'projections' => (object) $projections]);
-		}
+	// Use the settings the installer has just written. The adapter's read also checks for a settings revert and can rerun the install.
+	$settings = pfb_core_settings();
+	$projections = [];
+	foreach (['dns', 'policy/dnsbl', 'policy/clients', 'feeds/dnsbl', 'extras', 'ingest'] as $id) {
+		$projections[$id] = ['values' => (object) $settings[$id]];
 	}
+	$document = json_encode(['format' => 1, 'revision' => pfb_core_settings_revision($settings), 'projections' => $projections],
+	    JSON_INVALID_UTF8_SUBSTITUTE);
 	// Core checks the version before reading the pipe, so a reinstall of a compatible snapshot needs no settings handoff.
 	$process = proc_open(['/usr/bin/timeout', '-s', 'TERM', '-k', '5', '600',
 	    '/usr/sbin/chroot', '-u', PFB_CORE_USER, '-g', PFB_CORE_USER, '/', $binary, '--prepare-dnsbl-snapshot',
@@ -3711,13 +3699,13 @@ function pfb_core_prepare_dnsbl_upgrade(): bool {
 		error_log("pfb-core: cannot start DNSBL snapshot preparation\n", 3, $pfb['core_log']);
 		return FALSE;
 	}
-	if ($document !== '') {
+	if ($document !== FALSE) {
 		@fwrite($pipes[0], $document);
 	}
 	fclose($pipes[0]);
 	$pfb['dnsbl_upgrade_prepare_failed'] = proc_close($process) !== 0;
-	if ($pfb['dnsbl_upgrade_prepare_failed'] && $document === '') {
-		error_log("pfb-core: did not receive a settings document from the adapter for DNSBL snapshot preparation\n", 3, $pfb['core_log']);
+	if ($pfb['dnsbl_upgrade_prepare_failed'] && $document === FALSE) {
+		error_log("pfb-core: the installer could not encode the settings for DNSBL snapshot preparation\n", 3, $pfb['core_log']);
 	}
 	return !$pfb['dnsbl_upgrade_prepare_failed'];
 }
