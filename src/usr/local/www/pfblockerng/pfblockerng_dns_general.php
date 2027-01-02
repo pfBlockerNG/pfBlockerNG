@@ -81,6 +81,7 @@ $pconfig['pfb_dns_mode']		= PfbConfig::read('dns/pfb_dns_mode');
 $pconfig['pfb_dns_servers']		= PfbConfig::read('dns/pfb_dns_servers');
 $pconfig['pfb_dns_custom_rows']		= pfb_dns_custom_rows((string) PfbConfig::read('dns/pfb_dns_custom_servers'));	// issue #4410: transport, Hostname, IP Address, description
 $pconfig['pfb_dns_transport']		= PfbConfig::read('dns/pfb_dns_transport');
+$pconfig['pfb_dns_second_server_delay']	= PfbConfig::read('dns/pfb_dns_second_server_delay');
 $pconfig['pfb_dns_cache_max']		= PfbConfig::read('dns/pfb_dns_cache_max');
 $pconfig['pfb_dns_cache_size']		= PfbConfig::read('dns/pfb_dns_cache_size');
 $pconfig = array_merge($pconfig, pfb_dns_limits_read());	// issue #5728
@@ -116,7 +117,8 @@ if ($_POST && isset($_POST['save'])) {
 
 	// issue #4298: the forwarding settings (sanitized at ingestion, then validated); issue #4410: the custom servers are rows
 	$pfb_dns_rows = pfb_dns_custom_rows_post($_POST);
-	$pfb_dns_text_fields = ['pfb_dns_mode', 'pfb_dns_servers', 'pfb_dns_transport', 'pfb_dns_cache_max', 'pfb_dns_cache_size', ...array_keys(pfb_dns_limits())];
+	$_POST['pfb_dns_second_server_delay'] ??= (string) PfbConfig::read('dns/pfb_dns_second_server_delay');
+	$pfb_dns_text_fields = ['pfb_dns_mode', 'pfb_dns_servers', 'pfb_dns_transport', 'pfb_dns_second_server_delay', 'pfb_dns_cache_max', 'pfb_dns_cache_size', ...array_keys(pfb_dns_limits())];
 	foreach ($pfb_dns_text_fields as $pfb_text_field) {
 		$_POST[$pfb_text_field] = pfb_sanitize_text((string) (is_string($_POST[$pfb_text_field] ?? NULL) ? $_POST[$pfb_text_field] : ''));
 	}
@@ -161,6 +163,7 @@ if ($_POST && isset($_POST['save'])) {
 			// only what the form changed, so that a save leaves a setting it did not change as stored
 			$pfb_dns_values = ['dns/pfb_dns_mode' => $_POST['pfb_dns_mode'], 'dns/pfb_dns_servers' => $_POST['pfb_dns_servers'],
 			    'dns/pfb_dns_custom_servers' => pfb_dns_custom_rows_stored($pfb_dns_rows), 'dns/pfb_dns_transport' => $_POST['pfb_dns_transport'],
+			    'dns/pfb_dns_second_server_delay' => (string) (int) $_POST['pfb_dns_second_server_delay'],
 			    'dns/pfb_dns_cache_max' => (string) (int) $_POST['pfb_dns_cache_max'], 'dns/pfb_dns_cache_size' => (string) (int) $_POST['pfb_dns_cache_size'],
 			    'dns/pfb_zta_interfaces' => implode(',', $_POST['pfb_zta_interfaces'] ?? [])];
 			foreach (array_keys(pfb_dns_limits()) as $pfb_dns_field) {
@@ -478,6 +481,14 @@ $group->add(new Form_StaticText(NULL, $pfb_dns_add))->setHelp(pfb_text_html('dns
 		. '<p>' . pfb_text_html('dns.server.odoh.privacy') . '</p>'
 		. '<p>' . pfb_text_html('dns.server.odoh.fallback') . '</p></div>');
 $section->add($group);
+$section->addInput(new Form_Input(
+	'pfb_dns_second_server_delay',
+	pfb_text('dns.second_server_delay.label'),
+	'number',
+	$pconfig['pfb_dns_second_server_delay'],
+	['min' => 0, 'max' => PFB_DNS_SECOND_SERVER_DELAY_MAX, 'step' => 1]
+))->setAttribute('aria-label', pfb_text('dns.second_server_delay.label'))
+  ->setHelp(pfb_text_html('dns.second_server_delay.help'));
 $section->addInput(new Form_Input(
 	'pfb_dns_cache_max',
 	pfb_text('dns.cache_max.label'),

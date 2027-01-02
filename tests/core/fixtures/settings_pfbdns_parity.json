@@ -28,6 +28,7 @@
     "customServers": "",
     "transport": "normal",
     "unboundFallback": true,
+    "secondServerDelayMs": 100,
     "cacheMaxTime": 3600,
     "cacheSize": 10000,
     "udpQueries": 512,
@@ -40,6 +41,18 @@
     "idleTimeout": 30
   },
   "cases": [
+    {
+      "id": "second-server-delay",
+      "description": "A forwarding delay of 50 milliseconds is passed to Core.",
+      "config": {"pfb_dns_second_server_delay": "50"},
+      "pfbdns": {"secondServerDelayMs": 50}
+    },
+    {
+      "id": "second-server-delay-off",
+      "description": "A forwarding delay of 0 disables asking a second server.",
+      "config": {"pfb_dns_second_server_delay": "0"},
+      "pfbdns": {"secondServerDelayMs": 0}
+    },
     {
       "id": "defaults",
       "description": "Nothing stored: Unbound mode, the system's DNS servers over plain DNS, the default cache, every transport but plain DNS off.",
@@ -264,6 +277,18 @@
     }
   ],
   "refused": [
+    {
+      "id": "second-server-delay-negative",
+      "description": "A negative delay is invalid.",
+      "pfbdns": {"secondServerDelayMs": -1},
+      "field": "secondServerDelayMs"
+    },
+    {
+      "id": "second-server-delay-over-limit",
+      "description": "A delay over five seconds is invalid.",
+      "pfbdns": {"secondServerDelayMs": 5001},
+      "field": "secondServerDelayMs"
+    },
     {
       "id": "unknown-mode",
       "description": "A Mode the schema does not hold (the adapter reads one as unbound, so a backend never sends it).",

@@ -343,7 +343,10 @@ func (f *dnsFacts) forwardConfig(s pfbSettings, p *dnslisten.Plan) forward.Confi
 		}
 		return out
 	}
-	c := forward.Config{CacheMax: time.Duration(s.int("cacheMaxTime")) * time.Second, CacheSize: int(s.int("cacheSize"))}
+	c := forward.Config{
+		CacheMax: time.Duration(s.int("cacheMaxTime")) * time.Second, CacheSize: int(s.int("cacheSize")),
+		SecondServerDelay: time.Duration(s.int("secondServerDelayMs")) * time.Millisecond,
+	}
 	if f.System.DomainLocal {
 		c.LocalDomain = strings.ToLower(strings.TrimSuffix(f.System.Domain, "."))
 	}

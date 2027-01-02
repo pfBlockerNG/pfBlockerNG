@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 TRANSPORT = helpers.dns_config_path("pfb_dns_transport")
 ROWS = helpers.dns_config_path("pfb_dns_custom_servers")
 OPTIONS = ["normal", "auto", "doq", "doh", "dot"]
+CUSTOM_OPTIONS = [*OPTIONS, "odoh"]
 
 
 def _select(html: str, name: str) -> tuple[list[str], list[str]]:
@@ -78,7 +79,7 @@ def test_the_system_transport_and_each_custom_row_offer_the_five_transports_and_
         )
         for i, row in enumerate(stored):
             shown = _select(html, f"pfb_dns_server_transport-{i}")
-            assert shown == (OPTIONS, [row["transport"]]), (
+            assert shown == (CUSTOM_OPTIONS, [row["transport"]]), (
                 f"row {i} transport {shown}; want {row['transport']} selected"
             )
 

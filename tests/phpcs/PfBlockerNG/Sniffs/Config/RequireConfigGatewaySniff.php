@@ -281,6 +281,7 @@ class RequireConfigGatewaySniff implements Sniff
 		'installedpackages/pfblockerngdns/config/0/pfb_dns_servers',
 		'installedpackages/pfblockerngdns/config/0/pfb_dns_custom_servers',
 		'installedpackages/pfblockerngdns/config/0/pfb_dns_transport',
+		'installedpackages/pfblockerngdns/config/0/pfb_dns_second_server_delay',
 		'installedpackages/pfblockerngdns/config/0/pfb_dns_cache_max',
 		'installedpackages/pfblockerngdns/config/0/pfb_dns_cache_size',
 		// issue #5728: pfB-DNS's concurrency limits

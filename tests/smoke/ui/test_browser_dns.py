@@ -759,6 +759,28 @@ def test_clicking_save_dns_settings_stores_the_changed_pfb_dns_field_and_the_cha
         )
 
 
+def test_second_server_delay_saves_and_reloads(browser_page: Page, webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """The named control shows the default and saves the chosen delay in the DNS form."""
+    path = helpers.dns_config_path("pfb_dns_second_server_delay")
+    previous = _read_config_paths(smoke_vm, [path])
+    with _both_parts_seeded(smoke_vm):
+        try:
+            _write_config_paths(smoke_vm, {path: None})
+            _open(browser_page, webui, DNS_GENERAL_PAGE)
+            delay = browser_page.get_by_role("spinbutton", name="Second Server Minimum Delay (ms)", exact=True)
+            assert delay.count() == 1, "the second-server delay should be reachable in the DNS form"
+            assert delay.input_value() == "100", "the delay should default to 100 ms"
+            delay.fill("50")
+
+            _save(browser_page)
+
+            assert _stored(smoke_vm, [path]) == {path: "50"}, "the configured delay was not saved"
+            _open(browser_page, webui, DNS_GENERAL_PAGE)
+            assert delay.input_value() == "50", "the saved delay was not shown on reload"
+        finally:
+            _write_config_paths(smoke_vm, previous)
+
+
 def test_an_invalid_pfb_dns_value_beside_a_changed_reply_logging_saves_neither_and_keeps_both_as_posted(
     browser_page: Page, webui: WebUI, smoke_vm: helpers.SmokeVM
 ) -> None:
