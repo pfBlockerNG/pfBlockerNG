@@ -3279,8 +3279,9 @@ is answered `not_found`, as for any method Core does not have.
 Keep the resource store and state directory together when upgrading Core. With DNSBL on, Core detects an older
 `<state>/dnsbl.snapshot` before it starts DNS and rebuilds it from the local `dnsbl/manifest`, the lists it references,
 and the local settings and data. This requires no feed downloads. The manifest, resource IDs, and API responses keep their
-existing formats. The binary snapshot is private to Core and version 2 requires a Core that supports version 2, including
-for `dnsbl.snapshot.previous`.
+existing formats. Core rebuilds version 1 and version 2 snapshots as version 3. The binary snapshot is private to Core,
+and both the active file and `dnsbl.snapshot.previous` must be version 3 to serve. A feed Update can pick up rule forms
+that an older parser omitted before publishing the local lists.
 
 When pfB-DNS is serving on pfSense, the package's installer runs the new binary once as Core's account to prepare
 the replacement before restarting the service. The old file remains in place during preparation. At startup Core

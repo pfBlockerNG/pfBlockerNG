@@ -22,11 +22,12 @@ downloads and parses the feeds and publishes the result as `dnsbl/*` resources (
 builds the decider's snapshot from the set it published and the Update's settings, in memory, behind the reload's RAM gate, and writes it to `dnsbl.snapshot` in Core's
 state folder (removed while DNSBL is off). When the new lists do not pass that gate, the feeds that grew the most since the last
 publication keep their last list, or are left out when they have none, until the rest passes (`DNSBLSet.fitRAM()`, #6032): the choice is
-made before the publication and once for Baseline and all Group Policies, and a Custom List never waits. In version 2, the
+made before the publication and once for Baseline and all Group Policies, and a Custom List never waits. In version 3, the
 snapshot starts with the magic and version, followed by gob metadata for Baseline and each Group Policy. The Update worker
 adds a separate Vellum map keyed by the full name for exact blocks, wildcard blocks, blocks spared by TOP1M, allows, and
 TOP1M membership (#6819). The xxh3-128 trailer covers the header, metadata, and all maps. Core verifies the digest before
-opening the maps in the verified bytes. It compiles each stored regex text again on load.
+opening the maps in the verified bytes. The metadata preserves per-rule AdGuard `$denyallow` exclusions for blocks and
+patterns. Core compiles each stored regex text again on load.
 Its tests run the build oracle and the parity corpus through it. Decision-equivalence is pinned by the Go decider's tests (`TestDnsblBuildFromManifestMatchesPython`,
 `TestBuild*`, the parity corpus, over the `tests/fixtures/adr06_golden/` and `tests/fixtures/dnsbl_corpus/` fixtures); the init/peak-RAM kill-gate is
 `legacy/benchmarks/spike_adr06_build.py` — it exits non-zero on NO-GO (`--report-only` forces exit 0).
