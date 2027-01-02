@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/platform"
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/unboundacl"
 )
 
 // aclsOf is the acls section as the document carries it.
@@ -176,6 +177,39 @@ func TestADisabledResolverHasNoACL(t *testing.T) {
 	}
 	if a := d.DNS.ACLs; a.State != platform.Loaded || len(a.Rows) != 1 {
 		t.Errorf("with the Resolver enabled, the acls section = %s, want its walked row", aclsOf(t, d))
+	}
+}
+
+func TestFactsDeferResolverEnablementUntilItsACLSettles(t *testing.T) {
+	conf := filepath.Join(t.TempDir(), "unbound.conf")
+	replaceConf(t, conf, "access-control: 192.0.2.0/24 deny\n")
+	enabled := false
+	src := newPlatformSource(func() ([]byte, error) {
+		reply := factsReply("")
+		if !enabled {
+			reply = strings.Replace(reply, `"enabled":true`, `"enabled":false`, 1)
+		}
+		return []byte(reply), nil
+	}, func() bool { return true }, t.Logf)
+	src.readFacts(false)
+	walker := unboundacl.New(conf, t.Logf)
+	src.setACLs(walker)
+	replaceConf(t, conf, "access-control: 192.0.2.0/24 refuse\n")
+	if !walker.Refresh() || !walker.Settling() {
+		t.Fatal("expected the new ACL rows to be staged")
+	}
+	enabled = true
+	src.readFacts(walker.Settling())
+	if src.doc.DNS.Resolver.Enabled || src.doc.DNS.ACLs.State != platform.Absent {
+		t.Error("the facts read published Resolver enablement while its ACL was settling")
+	}
+	if !walker.Refresh() || walker.Settling() {
+		t.Fatal("expected the new ACL rows to be loaded")
+	}
+	src.setACLs(walker)
+	src.readFacts(walker.Settling())
+	if a := src.doc.DNS.ACLs; !src.doc.DNS.Resolver.Enabled || len(a.Rows) != 1 || a.Rows[0].Action != platform.Refuse {
+		t.Errorf("the Resolver should be enabled with the settled ACL, got %s", aclsOf(t, src.doc))
 	}
 }
 

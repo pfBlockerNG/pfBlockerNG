@@ -39,3 +39,12 @@ func (x *ACL) Refresh() bool {
 }
 
 func (x *ACL) Lookup(client netip.Addr) ACLAction { return x.a.Lookup(client) }
+
+// settle gives a changed config one stable check and reports whether the first refresh saw a change.
+func settle(x *ACL) bool {
+	if !x.Refresh() {
+		return false
+	}
+	x.Refresh()
+	return true
+}

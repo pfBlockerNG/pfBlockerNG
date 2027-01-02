@@ -93,7 +93,7 @@ func (p *platformSource) ask() {
 // the leases also at once when the facts name other Kea paths. Core is told after every change, and again on the next clock while
 // it could not be told. A Core that gave up waiting for the first pass asks again itself.
 func (p *platformSource) run(ctx context.Context) {
-	p.readFacts()
+	p.readFacts(false)
 	p.readLeases(ctx)
 	var walker *unboundacl.Walker
 	if p.unboundConf != "" {
@@ -114,22 +114,22 @@ func (p *platformSource) run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-facts.C:
-			changed, moved = p.readFacts()
+			changed, moved = p.readFacts(walker != nil && walker.Settling())
 		case <-p.kick:
 			p.mu.Lock()
 			done := p.read
 			p.read = make(chan struct{})
 			p.mu.Unlock()
-			changed, moved = p.readFacts()
+			changed, moved = p.readFacts(walker != nil && walker.Settling())
 			close(done)
 		case <-leases.C:
 			changed = p.readLeases(ctx)
 		case <-acl.C:
-			if walker == nil || !walker.Refresh() {
+			if walker == nil || !walker.Refresh() || walker.Settling() {
 				continue // an untold Core is told again on the facts and lease clocks, not each second
 			}
 			if changed = p.setACLs(walker); !changed && p.resolverOff() {
-				changed, moved = p.readFacts() // pfSense wrote a disabled Resolver's config: the admin may have enabled it (#4672)
+				changed, moved = p.readFacts(false) // pfSense wrote a disabled Resolver's config: the admin may have enabled it (#4672)
 			}
 			if !changed && !moved {
 				continue
@@ -147,7 +147,7 @@ func (p *platformSource) run(ctx context.Context) {
 // readFacts reads the settings job's dns op into the facts' sections, and reports whether the document changed and whether Kea's
 // paths did. Facts that cannot
 // be read fail their sections with a reason that names no path; the Outpost's log has the details.
-func (p *platformSource) readFacts() (changed, moved bool) {
+func (p *platformSource) readFacts(aclSettling bool) (changed, moved bool) {
 	var reply struct {
 		Version int `json:"version"`
 		DNS     *struct {
@@ -195,7 +195,12 @@ func (p *platformSource) readFacts() (changed, moved bool) {
 		}
 		p.kea = paths
 	}
+	previousResolver := p.doc.DNS.Resolver
 	p.doc.DNS.SetFacts(f, err)
+	// An enablement takes effect with the newly settled ACL, even when facts arrive before the ACL settles.
+	if aclSettling && previousResolver.State == platform.Loaded && !previousResolver.Enabled && p.doc.DNS.Resolver.Enabled {
+		p.doc.DNS.Resolver = previousResolver
+	}
 	if p.doc.Firewall = reply.Firewall; err != nil {
 		p.doc.Firewall = platform.Firewall{Section: platform.Fail(err)}
 	} else {
