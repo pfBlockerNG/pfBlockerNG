@@ -317,3 +317,6 @@ authoritative correction.**
    release 4.0 (#5310), `classify_idn` is unchanged and `idn_confusable_action` in `pfb_unbound.py` returns the verdict
    narrowed to that label. The other three settings, All-IDN and Off are unchanged. The Go decider on devel still lets
    the most severe label decide; the port is tracked in #5320.
+
+3. **(2027-01-01, #5320) The Go decider now follows amendment 2.** When homoglyphs alert and suspicious or malformed labels block,
+   the suspicious or malformed label that decides the block also supplies its attribution and evaluated name.
