@@ -5771,7 +5771,7 @@ function pfb_dns_custom_rows_post(array $post): array {
 		if ($transport === 'odoh') {
 			$row['relay'] = $field('relay');
 		}
-		if ($row['host'] !== '' || $row['address'] !== '' || $transport === 'odoh' || ($transport === 'normal' && $row['descr'] !== '')) {
+		if ($row['host'] !== '' || $row['address'] !== '' || ($row['relay'] ?? '') !== '' || ($transport === 'normal' && $row['descr'] !== '')) {
 			$rows[(int) $m[1]] = $row;
 		}
 	}

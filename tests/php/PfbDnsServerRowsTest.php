@@ -146,6 +146,14 @@ final class PfbDnsServerRowsTest extends TestCase
 		$this->assertSame('odoh target.example https://relay.example:8443/proxy', pfb_core_pfbdns_settings()['customServers']);
 	}
 
+	public function testABlankObliviousRowIsOmittedOnSave(): void
+	{
+		$post = ['pfb_dns_server_transport-1' => 'odoh', 'pfb_dns_server_host-1' => ' ',
+		    'pfb_dns_server_relay-1' => ' ', 'pfb_dns_server_address-1' => '', 'pfb_dns_server_descr-1' => ''] + self::POST;
+		$this->assertCount(1, pfb_dns_custom_rows_post($post));
+		$this->assertSame([], pfb_validate_dns_forwarding_post($post));
+	}
+
 	public function testAnIncompleteOrInvalidObliviousPairIsRefusedOnSaveAndLiveCheck(): void
 	{
 		foreach ([
