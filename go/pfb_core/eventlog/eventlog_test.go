@@ -158,7 +158,7 @@ func column(rows []string, n int) []string {
 	return out
 }
 
-// Core writes the logs and the syslog lines that the PHP daemon, gone since #4725, was recorded writing for the same events.
+// Core writes the recorded PHP daemon rows and syslog lines, with each repeat row's own timestamp (#5485).
 func TestTheCorpusMakesTheDaemonsRows(t *testing.T) {
 	raw, err := os.ReadFile("../../../tests/core/fixtures/firewall_events_corpus.json")
 	if err != nil {
@@ -525,13 +525,15 @@ func TestARepeatThatDoesNotFollowItsEventIsARowOfItsOwn(t *testing.T) {
 	r.rows("ip_block.log", 2)
 	again := fast
 	again.Time = fast.Time.Add(time.Second)
-	r.Events([]firewall.Event{again, again})
+	repeat := again
+	repeat.Time = again.Time.Add(time.Minute)
+	r.Events([]firewall.Event{again, repeat})
 	rows := r.rows("ip_block.log", 4)
 	if got := column(rows, 22); !slices.Equal(got, []string{"+", "+", "+", "-"}) || len(r.lines(unifiedLog)) != 3 {
 		t.Errorf("marks %q, unified %q: want the first repeat to be a row of its own", got, r.lines(unifiedLog))
 	}
-	if got := column(rows, 0); got[2] == got[0] || got[3] != got[2] {
-		t.Errorf("times %q: want the row to have its own packet's", got)
+	if got := column(rows, 0)[2:]; !slices.Equal(got, []string{again.Time.Format(time.DateTime), repeat.Time.Format(time.DateTime)}) {
+		t.Errorf("times %q: want each row to have its own packet's time", got)
 	}
 }
 

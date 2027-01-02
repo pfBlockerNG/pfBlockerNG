@@ -248,7 +248,7 @@ func (l *Log) take() {
 	}
 }
 
-// event writes a's row, its host named name. A repeat gets the row of the event it repeats again, marked, and is no event of its own in the
+// event writes a's row, its host named name. A repeat reuses the event's fields with its own time and mark, and has no row in the
 // unified log. A repeat whose event's row is not the last one, as that of an event that waited for its name came between or the log was cleared, is
 // written as an event: whoever reads a log counts a repeat for the row above it.
 func (l *Log) event(a arrival, name string) {
@@ -266,10 +266,12 @@ func (l *Log) event(a arrival, name string) {
 	}
 	if repeat {
 		mark = ",-"
-	} else {
-		l.append(unifiedLog, words[a.event.Action].unified+","+l.last.line+mark)
 	}
-	l.append(words[a.event.Action].log, l.last.line+mark)
+	line := a.event.Time.In(l.Zone()).Format(time.DateTime) + "," + l.last.line + mark
+	if !repeat {
+		l.append(unifiedLog, words[a.event.Action].unified+","+line)
+	}
+	l.append(words[a.event.Action].log, line)
 	if l.security.Enabled(l.ctx, slog.LevelInfo) {
 		l.security.LogAttrs(l.ctx, slog.LevelInfo, "a firewall rule logged a packet", l.last.fields(a.event, repeat)...)
 	}
@@ -313,7 +315,7 @@ func (l *Log) attribute(e *firewall.Event, name string) row {
 	}
 	r.client = client(e, other, known.Clients)
 	if l.Journal == nil {
-		r.render(e, l.Zone())
+		r.render(e)
 	}
 	return r
 }
