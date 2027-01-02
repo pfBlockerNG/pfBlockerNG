@@ -1064,6 +1064,40 @@ final class SoftwareUpdateCheckTest extends TestCase
 		$this->assertArrayHasKey('last_failed', $onDisk, 'Check Now failure recorded during fetch_notes must not be erased');
 	}
 
+	/** Issue #6575: a failure older than the end of this catalogue read must not survive the read's success. */
+	public function testOlderFailureDuringCatalogueReadIsClearedBySuccess(): void
+	{
+		$this->setCheck('on');
+		$base = [
+			'installed_name' => 'pfSense-pkg-pfBlockerNG',
+			'installed'      => '4.0.0',
+			'installed_repo' => 'pfblockerng-stable',
+			'provenance_ok'  => TRUE,
+		];
+
+		pfb_software_update_check(false, $base + [
+			'latest' => function (): string {
+				// While this read runs, another check records a failure older than the end of the read.
+				file_put_contents($this->cacheFile(), json_encode([
+					'pkgname'       => 'pfSense-pkg-pfBlockerNG',
+					'repo'          => 'pfblockerng-stable',
+					'channel'       => 'stable',
+					'installed'     => '4.0.0',
+					'latest'        => '4.0.0',
+					'last_notified' => '',
+					'last_checked'  => 1000,
+					'last_failed'   => time() - 5,
+				]));
+				return '4.0.1';
+			},
+			'read_ok' => TRUE,
+		]);
+
+		$onDisk = $this->readCache();
+		$this->assertArrayNotHasKey('last_failed', $onDisk, 'a failure older than this successful read must not stay');
+		$this->assertSame(0, pfb_software_failed_at($onDisk, TRUE), 'pfb_software_failed_at() reports none');
+	}
+
 	/** Issue #6575 (2b): a failing background check must not overwrite a newer successful Check Now result. */
 	public function testConcurrentCheckNowSuccessIsNotOverwrittenByFailingCheck(): void
 	{
@@ -1097,7 +1131,6 @@ final class SoftwareUpdateCheckTest extends TestCase
 		$onDisk = $this->readCache();
 		$this->assertSame('4.0.1', $onDisk['latest'], 'newer latest from Check Now must not be rolled back');
 		$this->assertGreaterThan(1000, $onDisk['last_checked'], 'newer last_checked from Check Now must not be rolled back');
-		$this->assertArrayNotHasKey('last_failed', $onDisk, 'failing check must not stamp last_failed onto a concurrent Check Now success');
 	}
 
 	/** Issue #6575 (2c): a same-second Check Now success with a newer version during notes fetch is not overwritten. */

@@ -10976,10 +10976,10 @@ function pfb_software_notice_text(string $latest, ?string $channel, ?string $not
  *      outcome, not merely a non-empty return: a version rquery printed off a catalogue
  *      whose refresh failed is a fallback, so promoting it would let the notice in step 4
  *      announce an update nothing verified (issue #2674).
- *   4. Refresh the cache (pkgname/repo/channel/installed/latest; last_checked only on a
- *      successful live read, last_failed only while the last attempt failed) and, when
- *      pfb_should_notify() says so, raise a DE-DUPED file_notice (notes.json-enriched when valid)
- *      and persist last_notified = latest (so repeated ticks at the same latest do not renotify).
+ *   4. Write the cache (pkgname/repo/channel/installed/latest; last_checked only on a
+ *      successful live read, last_failed only while the last attempt failed), with
+ *      last_notified = latest when pfb_should_notify() says so, BEFORE raising a de-duped
+ *      file_notice (notes.json-enriched when valid), so repeated ticks at the same latest do not renotify.
  *
  * $read_ok reports THIS call's read outcome to the caller, with pfb_pkg_latest()'s meanings:
  * TRUE succeeded, FALSE attempted and failed, NULL not attempted (a gate above returned
@@ -11136,8 +11136,8 @@ function pfb_software_update_check(bool $force = FALSE, ?array $io = null, ?bool
 	// last_failed is the record #2674 was missing: WHEN the most recent attempt failed, or
 	// absent when the last thing that happened was not a failure. Scoped exactly like
 	// last_checked, so a failure from a previous install is never shown against this one.
-	// A successful read supersedes an earlier failure; a failure recorded while this check
-	// fetched notes stays put.
+	// A successful read supersedes a failure older than $attempt_at. One that differs from
+	// the value at entry stays only when it is not older than $attempt_at.
 	if ($read_ok === FALSE) {
 		if ($newer_checked) {
 			if ($kept_failed !== null) {
@@ -11149,7 +11149,8 @@ function pfb_software_update_check(bool $force = FALSE, ?array $io = null, ?bool
 			$cache['last_failed'] = is_numeric($kept_failed) ? max($attempt_at, (int) $kept_failed) : $attempt_at;
 		}
 	} elseif ($read_succeeded) {
-		if ($kept_failed !== null && $kept_failed !== $initial_failed) {
+		if ($kept_failed !== null && $kept_failed !== $initial_failed
+			&& (!is_numeric($kept_failed) || (int) $kept_failed >= $attempt_at)) {
 			$cache['last_failed'] = $kept_failed;
 		} else {
 			unset($cache['last_failed']);
