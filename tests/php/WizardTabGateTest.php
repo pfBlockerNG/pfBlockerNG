@@ -112,4 +112,19 @@ final class WizardTabGateTest extends TestCase
 		$this->assertSame(1, preg_match('~if \(\$pfb_wizard && pfb_wizard_allowed\(\)\) \{ header\(\'Location: \' \. PFB_WIZARD_URL\);~', $general),
 			'General redirects to the wizard only when pfb_wizard_allowed()');
 	}
+
+	/**
+	 * The first-run redirect must send its Location header before head.inc writes HTML.
+	 * A redirect after that include is already too late: the response has a body.
+	 */
+	public function testTheFirstRunRedirectPrecedesThePageHead(): void
+	{
+		$general = php_strip_whitespace(self::WWW . '/pfblockerng_general.php');
+		$redirect = strpos($general, "header('Location: ' . PFB_WIZARD_URL);");
+		$head = strpos($general, "include_once('head.inc');");
+
+		$this->assertNotFalse($redirect, 'General redirects to the wizard');
+		$this->assertNotFalse($head, 'General includes the page head');
+		$this->assertLessThan($head, $redirect, 'the redirect comes before head.inc is included');
+	}
 }

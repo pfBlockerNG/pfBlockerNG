@@ -157,6 +157,29 @@ final class WizardFeedChoicesTest extends TestCase
 			'the upgrade does not take the wizard for a version without these settings');
 	}
 
+	public function testTheGeneralPageOpensTheWizardWithOnlyInstallerSettings(): void
+	{
+		$GLOBALS['config'] = [];
+		foreach (pfb_registry_pass([]) as $path => $section) {
+			config_set_path($path, $section);
+		}
+		foreach (pfb_wizard_new_installation() as $path => $value) {
+			config_set_path($path, $value);
+		}
+		config_set_path(PFB_SECTIONS['gen'] . '/settings_family', '5.0');
+		$general = 'src/usr/local/www/pfblockerng/pfblockerng_general.php';
+		$guard = pfb_test_page_region($general, '$pfb_wizard = TRUE;', "\$pfb['gconfig'] =");
+		$old = $_GET;
+		$_GET = [];
+		try {
+			$this->assertTrue(pfb_test_page_eval($guard, [])['pfb_wizard']);
+			config_set_path(PFB_SECTIONS['gen'] . '/enable_cb', 'on');
+			$this->assertFalse(pfb_test_page_eval($guard, [])['pfb_wizard']);
+		} finally {
+			$_GET = $old;
+		}
+	}
+
 	/** Finish sets up a new installation, so it stores what the installer stores there beside the defaults. */
 	public function testFinishStoresTheValuesOfANewInstallation(): void
 	{

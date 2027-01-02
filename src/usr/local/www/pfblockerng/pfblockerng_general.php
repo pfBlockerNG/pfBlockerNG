@@ -42,7 +42,7 @@ $wizard_action = pfb_wizard_get_action($_GET ?: array());
 // or once the package has been configured.
 if (pfb_wizard_suppress_autolaunch($wizard_action,
     config_get_path('installedpackages/pfblockerng/pfb_wizard_skip'),	// foreign key — out of ADR-29 gateway scope
-    config_get_path('installedpackages/pfblockerng/config/0'))) {	// section existence check — not a scalar read
+    pfb_wizard_settings_stored())) {
 	$pfb_wizard = FALSE;
 }
 
@@ -284,6 +284,8 @@ if ($_POST) {
 			$pfb_core_errors = pfb_core_settings_validate(NULL, ['metricsClientIp' => pfb_cfg_toggle_read($pfb['gconfig']['pfb_metrics_client_ip']) === PfbToggle::On]);
 			$privacy_error = $pfb_core_errors ? NULL : pfb_metrics_client_save(pfb_cfg_toggle_read($pfb['gconfig']['pfb_metrics_client_ip']), static function () use (&$pfb, &$pfb_written): bool {
 				PfbConfig::writeSection('installedpackages/pfblockerng/config/0', $pfb['gconfig']);
+				// A General save completes first-run setup, even when it only changes the installer-seeded schedule.
+				pfb_wizard_disable_autolaunch();
 				// issue #4672: the Resolver hook follows the master switch in the same write, before Core is told
 				$pfb['enable'] = PfbConfig::read('gen/enable_cb');
 				pfb_dns_resolver_hook_set();
@@ -291,6 +293,7 @@ if ($_POST) {
 				return $pfb_written !== FALSE && $pfb_written !== -1;
 			});
 			if ($pfb_written !== FALSE && $pfb_written !== -1) {
+				$pfb_wizard = FALSE;
 				pfb_core_settings_changed(NULL, TRUE);	// outside the metrics lock (a slow Core must not hold it); a failure never undoes the save
 			}
 			$input_errors = array_merge($input_errors, $pfb_core_errors);
@@ -322,6 +325,11 @@ if ($_POST) {
 $pgtitle = array(gettext('Firewall'), 'pfBlockerNG');
 $pglinks = array('', '@self');
 $shortcut_section = 'pfblockerng';
+// First-run redirects must send their headers before the page head writes HTML.
+if ($pfb_wizard && pfb_wizard_allowed()) {
+	header('Location: ' . PFB_WIZARD_URL);
+	exit;
+}
 include_once('head.inc');
 
 if ($input_errors) {
@@ -338,15 +346,8 @@ if ($pfb_safe_mode !== NULL) {
 		'danger', 'core_safe_mode_reset', pfb_text_html('general.safe_mode.reset'), 'fa-solid fa-rotate', 'warning');
 }
 
-// Load Wizard on new installations only, and only for a user who may open it (else General renders)
-if ($pfb_wizard && pfb_wizard_allowed()) {
-	header('Location: ' . PFB_WIZARD_URL);
-	exit;
-}
-else {
-	pfb_display_top_tabs('general', TRUE);
-	pfb_print_pending_changes_box();
-}
+pfb_display_top_tabs('general', TRUE);
+pfb_print_pending_changes_box();
 
 $form = new Form(pfb_text('common.save'));
 

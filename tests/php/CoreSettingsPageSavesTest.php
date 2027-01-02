@@ -717,6 +717,20 @@ final class CoreSettingsPageSavesTest extends TestCase
 		$this->assertTrue($requests[0]['body']['changes']['dns']['metricsClientIp'], 'the dry run judges the section as this save leaves it');
 	}
 
+	/**
+	 * A successful General save completes first-run setup, so the wizard does not auto-launch again.
+	 * Scenario: GIVEN no skip flag, WHEN the save is accepted THEN pfb_wizard_skip reads 'on'.
+	 */
+	public function testASuccessfulGeneralSaveSetsTheWizardSkipFlag(): void
+	{
+		$this->core(self::accepting());
+		$this->assertNull(config_get_path('installedpackages/pfblockerng/pfb_wizard_skip'), 'before: the wizard still auto-launches');
+
+		$this->generalSave();
+
+		$this->assertSame('on', config_get_path('installedpackages/pfblockerng/pfb_wizard_skip'), 'a successful General save sets the wizard skip flag');
+	}
+
 	#[DataProvider('failedWriteResults')]
 	public function testAFailedGeneralWriteIsNotNotifiedToCore(bool|int $result): void
 	{
