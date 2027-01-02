@@ -109,6 +109,8 @@ func isABPRuleLine(line string) bool {
 	return false
 }
 
+var idnaLabelSeparators = strings.NewReplacer("。", ".", "．", ".", "｡", ".")
+
 // abpHostRE cuts a '||host', '@@||host', '@@|host^|' or '.host^' rule into its marker, its host and the rest. The host ends at
 // the first '^', '$' or '|', as in the decider's parseAbp().
 var abpHostRE = regexp.MustCompile(`(?s)^((?:@@)?\|\||@@\||\||(?:@@)?\.)([^^$|]+)(.*)$`)
@@ -132,10 +134,11 @@ func abpHostToASCII(line string, out *DNSBLLine) string {
 	if m == nil || ctypePrint(m[2]) {
 		return line
 	}
-	if slices.ContainsFunc(strings.Split(m[2], "."), func(label string) bool { return strings.Contains(label, "*") && !ctypePrint(label) }) {
+	host := idnaLabelSeparators.Replace(m[2])
+	if slices.ContainsFunc(strings.Split(host, "."), func(label string) bool { return strings.Contains(label, "*") && !ctypePrint(label) }) {
 		return line // the punycode of a label is none of a part of it
 	}
-	ascii := idnToASCIIWildcard(m[2])
+	ascii := idnToASCIIWildcard(host)
 	rule := m[1] + ascii + m[3]
 	if !domainOK(strings.ReplaceAll(ascii, "*", "x")) || !isABPRuleLine(rule) {
 		return line

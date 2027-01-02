@@ -51,11 +51,9 @@ const (
 // DNSBL_LABEL_CHARS is the lower-cased label alphabet of the domain-shape gate (#723: underscore is deliberate).
 const DNSBL_LABEL_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789-_"
 
-// ruleSignature is Python's (key_or_pattern, tuple(sorted DNS options)). Go cannot compare a tuple holding a slice, so
-// dnsOpts is the option names joined by ",": only "important" and the "<subdomains>" and "<exact>" and "<exact-www>" markers can occur in
-// it, so the join is injective. A regex key is written "/pattern/", that of a mask alone has an
-// asterisk, and a '.domain^' or '@@|domain^|' rule carries its marker, so none of these shares a signature with another or with an anchor (issues #4284, #4286, #6586); reconcile()
-// also matches on the rule's kind.
+// ruleSignature keeps a rule's anchor and canonical DNS options together for $badfilter matching.
+// The option string can contain "important", the canonical "denyallow=" list, and a shape marker.
+// Slashes distinguish regex keys from hostnames. Shape markers distinguish subdomain-only and exact anchors.
 type ruleSignature struct {
 	keyOrPattern string
 	dnsOpts      string
@@ -363,7 +361,10 @@ func parseAbp(line, provenance, feed, group, log string, tally rejectTally) *rul
 		if strings.Contains(host, "*") {
 			target = RULE_TARGET_MASK
 			dom, bucket = maskVerdict(host, isExact)
-			if below, ok := newNameMask(dom).allBelow(); ok && provenance == RULE_PROV_FEED {
+			if dom != "" && shortAnchor && isExact && !ended {
+				dom = "|=" + strings.TrimPrefix(dom, "|")
+			}
+			if below, ok := newNameMask(dom).allBelow(); ok && provenance == RULE_PROV_FEED && !(shortAnchor && isExact) {
 				name, refused := normaliseVerdict(below, false) // '*.tld' is refused as 'tld' is
 				if isBlock {
 					target, isSubdomains = RULE_TARGET_DOMAIN, true // '||*.domain^' is '.domain^', which has the checks of a feed's wildcard

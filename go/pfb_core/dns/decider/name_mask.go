@@ -50,7 +50,7 @@ func (m *nameMask) match(name string) bool {
 			return true
 		}
 		label, above, found := strings.Cut(name, ".")
-		if !found || m.exact && (label != "www" || below) {
+		if !found || m.strictExact || m.exact && (label != "www" || below) {
 			return false
 		}
 		name, below = above, true

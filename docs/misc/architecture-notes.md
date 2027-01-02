@@ -175,7 +175,8 @@ capture guard of the feed parse, mirrored by the decider's per-line routing in `
 full shape set: `||…`, `@@…`, `/regex/…$options`, and the element-hiding family
 `##`/`#@#`/`#?#`/`#%#`/`#$#`). A matching line is captured verbatim, but for the
 Unicode host of a `||host`, `@@||host`, `@@|host^|` or `.host^` rule (staged as punycode, valid UTF-8 only, issue #4089), and reaches `parse_abp()`
-regardless of which feed it sits in; apart from that host the feed parse never interprets the shapes — it is a capture guard,
+regardless of which feed it sits in. For downloaded `$denyallow` rules, the parser strips inline comments and checks that the rule
+can be used before it selects Adblock for the feed or stages that row. The capture guard leaves rule matching to the decider,
 not a parser, so `parse_abp()` stays the sole ABP authority. `isSkippableControlLine()`
 gives the plain path the same `''`/`!`/`[…]` comment/control skip the old ABP branch had, with a
 bracketed-IPv6 carve-out: `unbracketIP6()` runs FIRST, so `[2604:2dc0::]` unwraps and

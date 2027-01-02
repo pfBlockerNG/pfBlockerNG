@@ -63,6 +63,31 @@ func TestDenyAllowConditionalRules(t *testing.T) {
 		},
 
 		{
+			name:    "pipe only match all",
+			rules:   []string{"|$denyallow=com|net"},
+			blocked: "outside.org",
+			passed:  "example.com example.net",
+		},
+		{
+			name:    "caret wildcard has no www alias",
+			rules:   []string{"|ads*.example.org^$denyallow=skip.example.org"},
+			blocked: "ads01.example.org",
+			passed:  "www.ads01.example.org",
+		},
+		{
+			name:    "single pipe leading wildcard excludes apex",
+			rules:   []string{"||example.org^", "@@|*.example.org^$denyallow=skip.example.org"},
+			blocked: "example.org skip.example.org",
+			passed:  "child.example.org",
+		},
+		{
+			name:    "wildcard with an IDNA separator",
+			rules:   []string{"||ads*。example.org^$denyallow=skip.example.org"},
+			blocked: "ads01.example.org",
+			passed:  "skip.example.org",
+		},
+
+		{
 			name:    "bare anchor is a reference substring",
 			rules:   []string{"example.org$denyallow=skip.example.org"},
 			blocked: "example.org notexample.org example.org.other.net",

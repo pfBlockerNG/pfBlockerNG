@@ -66,7 +66,7 @@ func ShortDenyAllow(line string) bool {
 func MatchAllDenyAllow(line string) (string, bool) {
 	rule := strings.TrimPrefix(line, "@@")
 	anchor, options, found := strings.Cut(rule, "$")
-	return options, found && (anchor == "" || anchor == "*" || anchor == "||*^") && HasDenyAllow(options)
+	return options, found && (anchor == "" || anchor == "*" || anchor == "|" || anchor == "||*^") && HasDenyAllow(options)
 }
 
 func ParseDenyAllow(value string) []string {

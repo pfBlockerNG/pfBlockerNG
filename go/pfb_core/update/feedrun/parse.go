@@ -300,7 +300,7 @@ func (r *run) parseDNSBL(content io.ReadSeeker, post feedparse.PostScript) Resul
 		return r.parseContent(content, post)
 	}
 	if !cfg.Custom {
-		cfg.ValidateConditional = func(row string) bool { return decider.ValidConditionalFeedRule(row, r.RegexCap && l.ServesRegex()) }
+		cfg.ValidateConditional = func(row string) bool { return l.ServesRegex() && decider.ValidConditionalFeedRule(row, r.RegexCap) }
 	}
 	// An Adblock list is parsed as Adblock (issue #4272): its kind is read from the whole list first.
 	var err error

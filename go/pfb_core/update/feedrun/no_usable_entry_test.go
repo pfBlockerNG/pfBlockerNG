@@ -48,6 +48,7 @@ type entryCase struct {
 	star              string // the body of a Starlark pre-script
 	suppression, ips  bool
 	regexCap          bool
+	permitOnly        bool
 	converters        bool // the setting Require Converter Scripts
 	mode              feedparse.ParseMode
 	postFailed        bool   // of a run that fails
@@ -64,6 +65,7 @@ func runEntryCase(t *testing.T, tc entryCase) (result Result, before, after, log
 	stage.ConverterScripts = tc.converters
 	stage.RegexCap = tc.regexCap
 	feed := testFeed(tc.kind, "enabled", "auto", "file://"+source)
+	feed.Denies = !tc.permitOnly
 	if tc.typed {
 		feed.Origin, feed.Source = feedset.Typed, ""
 	}
@@ -286,6 +288,8 @@ func TestAListWithoutAnEntryForAReasonDoesNotFail(t *testing.T) {
 		{name: "one entry among lines no one reads", kind: "ipv4", text: "what is this\n198.51.100.7\nnor this\n", disposition: "changed", list: "198.51.100.7\n"},
 		{name: "one entry below a line no one reads", kind: "dnsbl", text: "what is this\nads.example\n", disposition: "changed", list: "[\"d\",\"ads.example\"]\n"},
 		{name: "capped conditional row does not select Adblock", kind: "dnsbl", regexCap: true, text: "https://ads.example.org/\n" + strings.Repeat(strings.Repeat("a", 49)+".", 3) + strings.Repeat("a", 49) + "^$denyallow=skip.example.org\n", disposition: "changed", list: "[\"d\",\"ads.example.org\"]\n"},
+
+		{name: "unused conditional row does not select Adblock on Permit", kind: "dnsbl", permitOnly: true, text: "https://ads.example.org/\nbackup.example.org\npixel.example.net^$denyallow=skip.example.net\n", disposition: "changed", list: "[\"d\",\"ads.example.org\"]\n[\"d\",\"backup.example.org\"]\n"},
 
 		{name: "one address below a line no one reads", kind: "dnsbl", text: "what is this\n198.51.100.7\n", disposition: "empty"},
 		{name: "one rule's address below a line no one reads", kind: "dnsbl", ips: true, text: "what is this\n||198.51.100.7^\n", disposition: "empty"},
