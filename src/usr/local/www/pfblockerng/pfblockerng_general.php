@@ -325,6 +325,11 @@ if ($_POST) {
 $pgtitle = array(gettext('Firewall'), 'pfBlockerNG');
 $pglinks = array('', '@self');
 $shortcut_section = 'pfblockerng';
+// First-run redirects must send their headers before the page head writes HTML.
+if ($pfb_wizard && pfb_wizard_allowed()) {
+	header('Location: ' . PFB_WIZARD_URL);
+	exit;
+}
 include_once('head.inc');
 
 if ($input_errors) {
@@ -341,15 +346,8 @@ if ($pfb_safe_mode !== NULL) {
 		'danger', 'core_safe_mode_reset', pfb_text_html('general.safe_mode.reset'), 'fa-solid fa-rotate', 'warning');
 }
 
-// Load Wizard on new installations only, and only for a user who may open it (else General renders)
-if ($pfb_wizard && pfb_wizard_allowed()) {
-	header('Location: ' . PFB_WIZARD_URL);
-	exit;
-}
-else {
-	pfb_display_top_tabs('general', TRUE);
-	pfb_print_pending_changes_box();
-}
+pfb_display_top_tabs('general', TRUE);
+pfb_print_pending_changes_box();
 
 $form = new Form(pfb_text('common.save'));
 

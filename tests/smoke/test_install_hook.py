@@ -56,7 +56,15 @@ require_once "config.inc";
 $v = config_get_path("installedpackages/pfblockerngipsettings/config/0/suppression", "__ABSENT__");
 echo "SUPPRESSION=" . (is_scalar($v) ? (string)$v : "__NONSCALAR__") . "\n";
 require_once "/usr/local/pkg/pfblockerng/pfblockerng.inc";
+echo "WIZARD_HAS_OPERATOR_SETTINGS=" . (pfb_wizard_settings_stored() ? "yes" : "no") . "\n";
+$skip = config_get_path("installedpackages/pfblockerng/pfb_wizard_skip");
+echo "WIZARD_SKIP_SET=" . ($skip === "on" ? "yes" : "no") . "\n";
 '
+"""
+
+_RESYNC_SH = r"""
+set -u
+NAME=$(pkg query -F /tmp/pfb-hook-verify.pkg %n 2>/dev/null)
 # issue #4064: what a pfSense upgrade leaves when it skips our install step is the previous version's registration and
 # service scripts. The resync pfSense runs at boot must bring both up to the installed version.
 RC=/usr/local/etc/rc.d/pfb_core.sh
@@ -167,8 +175,6 @@ def test_install_hook_succeeds(smoke_vm: SmokeVM) -> None:
         assert supp != "", (
             f"fresh install planted ip/suppression as empty (General->IP copy fired on schedule-seeded General):\n{out}"
         )
-        assert "RERUN_VERSION=installed" in out, f"the resync did not run a skipped install step:\n{out}"
-        assert "RERUN_RC=installed" in out, f"a skipped install step left the previous service script:\n{out}"
 
         action, credential = admin_password_decision(os.environ)
         if action == "fail":
@@ -185,7 +191,10 @@ def test_install_hook_succeeds(smoke_vm: SmokeVM) -> None:
         client.login()
         general = "/pfblockerng/pfblockerng_general.php"
         response = client.get(general, allow_redirects=False)
-        assert response.status_code in (302, 303)
+        assert response.status_code in (302, 303), (
+            f"fresh General returned HTTP {response.status_code}; installer wizard state "
+            f"{[line for line in out.splitlines() if line.startswith('WIZARD_')]}"
+        )
         assert "/wizard.php?xml=pfblockerng_wizard.xml" in response.headers.get("Location", "")
 
         schedule = "installedpackages/pfblockerng/config/0/pfb_schedule_hour"
@@ -195,6 +204,13 @@ def test_install_hook_succeeds(smoke_vm: SmokeVM) -> None:
         assert response.status_code == 200
         assert helpers.config_get(vm, schedule) == new_hour, "the schedule-only save did not persist"
         assert client.get(general, allow_redirects=False).status_code == 200, "the wizard reopened after Save"
+
+        resync = subprocess.run(
+            vm.ssh_argv("/bin/sh"), input=_RESYNC_SH, capture_output=True, text=True, timeout=220, check=False
+        ).stdout
+        print("\n##### ADR-18 RESYNC VERIFY #####\n" + resync + "\n#####\n")
+        assert "RERUN_VERSION=installed" in resync, f"the resync did not run a skipped install step:\n{resync}"
+        assert "RERUN_RC=installed" in resync, f"a skipped install step left the previous service script:\n{resync}"
     finally:
         name = vm.ssh("pkg", "query", "-F", _REMOTE_PKG, "%n").stdout.strip()
         if name.startswith("pfSense-pkg-pfBlockerNG"):
