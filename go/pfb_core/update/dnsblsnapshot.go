@@ -33,7 +33,9 @@ func PrepareDNSBLSnapshot(ctx context.Context, stateDir, dbDir, share, path stri
 
 func upgradeDNSBLSnapshot(ctx context.Context, stateDir, dbDir, share, path string, store *resources.Store, saved settings.Snapshot, prepare bool) error {
 	snap := dnsblUpgradeSettings(saved)
-	if store == nil || !dnsblActive(snap) || settingBool(snap["ingest"], "packageDisabled") {
+	// pfB-DNS reads the snapshot until an Update applies that DNSBL is off (#6100), so a saved "off" alone does not make it unneeded.
+	on := settingBool(snap["policy/dnsbl"], "enabled") || settingBool(DNSApplied(stateDir)["policy/dnsbl"], "enabled")
+	if store == nil || !on || !settingBool(snap["dns"], "pfbDnsEnabled") || settingBool(snap["ingest"], "packageDisabled") {
 		return nil
 	}
 	staged := path + preparedDNSBLSuffix

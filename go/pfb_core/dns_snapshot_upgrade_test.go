@@ -75,3 +75,40 @@ func TestCoreRebuildsTheDNSBLSnapshotOnUpgrade(t *testing.T) {
 		})
 	}
 }
+
+// Given DNSBL turned off and saved, with no Update since (#6100), When Core starts after an upgrade with a snapshot of an older version, Then
+// it rebuilds the snapshot: pfB-DNS still blocks by it until that Update, and would answer SERVFAIL to every query without one it can read.
+func TestCoreRebuildsTheSnapshotWhileTurningDNSBLOffWaitsForAnUpdate(t *testing.T) {
+	dir := scratchDir(t)
+	state := filepath.Join(dir, "state")
+	path := filepath.Join(state, snapshotFile)
+	legacy, err := os.ReadFile(filepath.Join("testdata", "dnsbl-snapshot.v2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for file, data := range map[string][]byte{path: legacy, path + ".previous": legacy,
+		filepath.Join(state, "dns.applied.json"): []byte(`{"policy/dnsbl":{"enabled":true}}`)} {
+		if err := os.WriteFile(file, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resourceDir := filepath.Join(dir, "resources")
+	if _, err := dnsbl.Publish(resources.Open(resourceDir), blockingSet("blocked.example")); err != nil {
+		t.Fatal(err)
+	}
+
+	h := startDNSCoreSaved(t, dir, map[string]map[string]any{"policy/dnsbl": {"enabled": false}}, "--resource-dir", resourceDir)
+
+	if !h.blocked("blocked.example") {
+		t.Error("blocked.example is not blocked, want DNSBL to go on until the Update that turns it off")
+	}
+	if h.blocked("other.example") {
+		t.Error("other.example is blocked, want it forwarded")
+	}
+	if err := decider.CheckSnapshot(path); err != nil {
+		t.Errorf("snapshot after startup: %v, want the current format", err)
+	}
+}
