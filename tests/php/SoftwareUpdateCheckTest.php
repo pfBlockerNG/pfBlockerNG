@@ -128,6 +128,7 @@ final class SoftwareUpdateCheckTest extends TestCase
 		return [
 			'installed_name' => $name,
 			'installed'      => $installed,
+			'installed_repo' => 'pfblockerng',
 			'provenance_ok'  => TRUE,
 			'latest'         => $latest,
 		];
@@ -268,6 +269,7 @@ final class SoftwareUpdateCheckTest extends TestCase
 		$openIo = [
 			'installed_name' => 'pfSense-pkg-pfBlockerNG-devel',
 			'installed'      => '3.2.0_1',
+			'installed_repo' => 'pfblockerng',
 			'provenance_ok'  => TRUE,
 			'latest'         => '3.2.0_9',
 		];
@@ -470,6 +472,7 @@ final class SoftwareUpdateCheckTest extends TestCase
 		$cache = pfb_software_update_check(false, [
 			'installed_name' => 'pfSense-pkg-pfBlockerNG-devel',
 			'installed'      => '3.2.0_1',
+			'installed_repo' => 'pfblockerng',
 			'provenance_ok'  => TRUE,
 			// note: NO 'latest' key -> forces the guarded live read.
 		]);
@@ -505,6 +508,7 @@ final class SoftwareUpdateCheckTest extends TestCase
 		$cache = pfb_software_update_check(false, [
 			'installed_name' => 'pfSense-pkg-pfBlockerNG-devel',
 			'installed'      => '3.2.0_1',
+			'installed_repo' => 'pfblockerng',
 			'provenance_ok'  => TRUE,
 		]);
 
@@ -541,6 +545,7 @@ final class SoftwareUpdateCheckTest extends TestCase
 		$cache = pfb_software_update_check(false, [
 			'installed_name' => 'pfSense-pkg-pfBlockerNG-devel',
 			'installed'      => '3.2.0_1',
+			'installed_repo' => 'pfblockerng',
 			'provenance_ok'  => TRUE,
 			// no 'latest' -> guarded live read returns '' (pkg locked).
 		]);
@@ -770,7 +775,7 @@ final class SoftwareUpdateCheckTest extends TestCase
 		$cache = pfb_software_update_check(false, [
 			'installed_name' => 'pfSense-pkg-pfBlockerNG',
 			'installed'      => '3.3.2',
-			'installed_repo' => '',
+			'installed_repo' => 'pfblockerng',
 			'record_channel' => 'testing',
 			'provenance_ok'  => TRUE,
 			'latest'         => '3.3.2',
@@ -990,5 +995,175 @@ final class SoftwareUpdateCheckTest extends TestCase
 		$this->assertSame(1, $calls, 'the injected fetcher is consulted for the newly notified version');
 		$this->assertCount(1, $GLOBALS['pfb_test_file_notices'], 'exactly one notice');
 		$this->assertSame('pfBlockerNG 3.2.0_9 available (devel)', $GLOBALS['pfb_test_file_notices'][0]['notice'], 'a non-string fetch result keeps the base line');
+	}
+
+	/** Issue #6575 (1): a failed local pkg query (empty name or repo) must not wipe an existing cache and re-notify. */
+	public function testFailedLocalInstallQueryLeavesExistingCacheIntact(): void
+	{
+		$this->setCheck('on');
+		$good = [
+			'installed_name' => 'pfSense-pkg-pfBlockerNG',
+			'installed'      => '4.0.0',
+			'installed_repo' => 'pfblockerng-stable',
+			'provenance_ok'  => TRUE,
+			'latest'         => '4.0.1',
+		];
+		pfb_software_update_check(false, $good);
+		$before = $this->readCache();
+		$this->assertSame('4.0.1', $before['last_notified']);
+		$this->assertCount(1, $GLOBALS['pfb_test_file_notices']);
+
+		// Repository query fails once: empty repo and no successful live read.
+		pfb_software_update_check(false, [
+			'installed_name' => 'pfSense-pkg-pfBlockerNG',
+			'installed'      => '4.0.0',
+			'installed_repo' => '',
+			'provenance_ok'  => TRUE,
+			'latest'         => '',
+			'read_ok'        => NULL,
+		]);
+		$this->assertSame($before, $this->readCache(), 'failed repo query must not wipe the cache');
+
+		// Package name query fails once: empty name.
+		pfb_software_update_check(false, [
+			'installed_name' => '',
+			'installed'      => '',
+			'installed_repo' => '',
+			'provenance_ok'  => TRUE,
+			'latest'         => '',
+			'read_ok'        => NULL,
+		]);
+		$this->assertSame($before, $this->readCache(), 'failed name query must not wipe the cache');
+
+		// Next good read must NOT file a duplicate notice for 4.0.1.
+		pfb_software_update_check(false, $good);
+		$this->assertCount(1, $GLOBALS['pfb_test_file_notices'], 'same version must not be notified a second time');
+	}
+
+	/** Issue #6575 (2a): a Check Now failure during a background notes fetch must survive when the background check writes. */
+	public function testConcurrentCheckNowFailureIsNotErasedByNotesFetch(): void
+	{
+		$this->setCheck('on');
+		$base = [
+			'installed_name' => 'pfSense-pkg-pfBlockerNG',
+			'installed'      => '4.0.0',
+			'installed_repo' => 'pfblockerng-stable',
+			'provenance_ok'  => TRUE,
+		];
+		pfb_software_update_check(false, $base + [
+			'latest'      => '4.0.1',
+			'fetch_notes' => function () use ($base): ?string {
+				pfb_software_update_check(true, $base + ['latest' => '', 'read_ok' => FALSE]);
+				return NULL;
+			},
+		]);
+
+		$onDisk = $this->readCache();
+		$this->assertSame('4.0.1', $onDisk['latest']);
+		$this->assertSame('4.0.1', $onDisk['last_notified']);
+		$this->assertArrayHasKey('last_failed', $onDisk, 'Check Now failure recorded during fetch_notes must not be erased');
+	}
+
+	/** Issue #6575 (2b): a failing background check must not overwrite a newer successful Check Now result. */
+	public function testConcurrentCheckNowSuccessIsNotOverwrittenByFailingCheck(): void
+	{
+		$this->setCheck('on');
+		$base = [
+			'installed_name' => 'pfSense-pkg-pfBlockerNG',
+			'installed'      => '4.0.0',
+			'installed_repo' => 'pfblockerng-stable',
+			'provenance_ok'  => TRUE,
+		];
+		// Seed an older cache before both checks start.
+		file_put_contents($this->cacheFile(), json_encode([
+			'pkgname'       => 'pfSense-pkg-pfBlockerNG',
+			'repo'          => 'pfblockerng-stable',
+			'channel'       => 'stable',
+			'installed'     => '4.0.0',
+			'latest'        => '4.0.0',
+			'last_notified' => '',
+			'last_checked'  => 1000,
+		]));
+
+		pfb_software_update_check(false, $base + [
+			'latest'  => function () use ($base): string {
+				// While this check's pkg read runs and fails, Check Now succeeds with 4.0.1.
+				pfb_software_update_check(true, $base + ['latest' => '4.0.1', 'read_ok' => TRUE]);
+				return '';
+			},
+			'read_ok' => FALSE,
+		]);
+
+		$onDisk = $this->readCache();
+		$this->assertSame('4.0.1', $onDisk['latest'], 'newer latest from Check Now must not be rolled back');
+		$this->assertGreaterThan(1000, $onDisk['last_checked'], 'newer last_checked from Check Now must not be rolled back');
+		$this->assertArrayNotHasKey('last_failed', $onDisk, 'failing check must not stamp last_failed onto a concurrent Check Now success');
+	}
+
+	/** Issue #6575 (2c): a same-second Check Now success with a newer version during notes fetch is not overwritten. */
+	public function testConcurrentNewerCheckNowSuccessSurvivesNotesFetch(): void
+	{
+		$this->setCheck('on');
+		$base = [
+			'installed_name' => 'pfSense-pkg-pfBlockerNG',
+			'installed'      => '4.0.0',
+			'installed_repo' => 'pfblockerng-stable',
+			'provenance_ok'  => TRUE,
+		];
+		pfb_software_update_check(false, $base + [
+			'latest'      => '4.0.1',
+			'fetch_notes' => function () use ($base): ?string {
+				pfb_software_update_check(true, $base + ['latest' => '4.0.2', 'read_ok' => TRUE]);
+				return NULL;
+			},
+		]);
+
+		$onDisk = $this->readCache();
+		$this->assertSame('4.0.2', $onDisk['latest'], 'same-second newer Check Now result must not be overwritten');
+		$this->assertSame('4.0.2', $onDisk['last_notified']);
+	}
+
+	/** Issue #6575 (3): last_notified must already be persisted on disk when file_notice() is called. */
+	public function testLastNotifiedIsPersistedBeforeFilingNotice(): void
+	{
+		$this->setCheck('on');
+		$diskAtNotice = NULL;
+		$GLOBALS['pfb_test_file_notice_hook'] = function () use (&$diskAtNotice): void {
+			$diskAtNotice = $this->readCache();
+		};
+		try {
+			pfb_software_update_check(false, [
+				'installed_name' => 'pfSense-pkg-pfBlockerNG',
+				'installed'      => '4.0.0',
+				'installed_repo' => 'pfblockerng-stable',
+				'provenance_ok'  => TRUE,
+				'latest'         => '4.0.1',
+			]);
+		} finally {
+			unset($GLOBALS['pfb_test_file_notice_hook']);
+		}
+
+		$this->assertIsArray($diskAtNotice, 'cache must exist on disk before file_notice() runs');
+		$this->assertSame('4.0.1', $diskAtNotice['last_notified'] ?? NULL, 'last_notified must be written before file_notice()');
+	}
+
+	/** Issue #6575 (3): if the cache cannot be written (e.g. full disk), do not file a notice that would repeat. */
+	public function testNoticeIsSuppressedWhenCacheWriteFails(): void
+	{
+		$this->setCheck('on');
+		$GLOBALS['pfb']['outpostdir'] = $this->dbdir . '/missing-subdir';
+		try {
+			pfb_software_update_check(false, [
+				'installed_name' => 'pfSense-pkg-pfBlockerNG',
+				'installed'      => '4.0.0',
+				'installed_repo' => 'pfblockerng-stable',
+				'provenance_ok'  => TRUE,
+				'latest'         => '4.0.1',
+			]);
+		} finally {
+			$GLOBALS['pfb']['outpostdir'] = $this->dbdir;
+		}
+
+		$this->assertSame([], $GLOBALS['pfb_test_file_notices'], 'failed cache write must suppress file_notice()');
 	}
 }
