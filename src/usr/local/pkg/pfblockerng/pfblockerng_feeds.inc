@@ -1012,7 +1012,9 @@ function pfb_shared_script_checks(): array {
 
 /** The check of a name that logs and reports show. */
 function pfb_shared_name_check(): callable {
-	return static fn(mixed $v): ?string => is_string($v) && preg_match('/^[A-Za-z0-9_]+$/D', $v) === 1 && pfb_header_reserved_error($v) === '' ? NULL : 'not a word, or reserved';
+	return static fn(mixed $v): ?string => is_string($v) && strlen($v) <= PFB_SHARED_NAME_MAX && preg_match('/^[A-Za-z0-9_]+$/D', $v) === 1 && pfb_header_reserved_error($v) === ''
+		? NULL
+		: 'not a word of at most ' . PFB_SHARED_NAME_MAX . ' characters, or reserved';
 }
 
 /** @return array<string, TRUE> the IDs of the feeds that the native $entries have on: only those need an address */
@@ -1186,7 +1188,7 @@ function pfb_core_shared_feeds(string $projection, callable $interfaces, bool $a
 	foreach (pfb_shared_feeds_stored($projection, 1) as $n => $stored) {
 		$name = $stored['aliasname'] ?? NULL;
 		// Core strips what is no word character from a name (issue #3977), and a reserved name of before stays (issue #4593)
-		if (!is_array($stored) || !is_string($name) || $name === '' || ($gtype !== 'dnsbl' && strlen($name) > 24) || isset($taken[$name])) {
+		if (!is_array($stored) || !is_string($name) || $name === '' || strlen($name) > ($gtype === 'dnsbl' ? PFB_SHARED_NAME_MAX : 24) || isset($taken[$name])) {
 			continue;
 		}
 		$taken[$name] = TRUE;
@@ -1335,7 +1337,7 @@ function pfb_core_shared_feeds_faults(mixed $value, string $projection, callable
 		$noaaaa[$feed['id']] = pfb_feed_takes_no_aaaa($feed);
 	}
 	$fields = [
-		'name'    => static fn(mixed $v): ?string => pfb_core_feed_name_valid($v, $gtype) ? NULL : 'not a word (of at most 24 characters for an IP group)',
+		'name'    => static fn(mixed $v): ?string => pfb_core_feed_name_valid($v, $gtype) ? NULL : 'not a word of at most ' . ($gtype === 'dnsbl' ? PFB_SHARED_NAME_MAX : 24) . ' characters',
 		'action'  => static fn(mixed $v): ?string => pfb_group_action_valid($v, $gtype) ? NULL : 'not a valid value',
 		'entries' => $list,
 	] + ($gtype === 'ipv4' ? ['cidrLimit' => static fn(mixed $v): ?string => is_int($v) && $v >= 0 && $v <= 32 ? NULL : 'not an integer from 0 to 32'] : [])
