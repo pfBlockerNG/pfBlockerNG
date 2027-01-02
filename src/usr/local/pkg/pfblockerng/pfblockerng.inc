@@ -6687,9 +6687,13 @@ function pfb_core_feed_formats(string $gtype): array {
 	return $gtype === 'dnsbl' ? ['auto', 'rsync'] : ['auto', 'geoip', 'regex', 'whois', 'asn', 'rsync'];
 }
 
-/** A group name the download path takes: a word, at most 24 characters for an IP group (its alias is pfB_<name>_v4). */
+// Shared feed and DNS group name ceiling (issue #6529): fits devel's 100-char editors and
+// Andaru's 128-char IP feeds while staying well under NAME_MAX (255) and PHP gettext() (4096).
+const PFB_SHARED_NAME_MAX = 128;
+
+/** A group name the download path takes: a word, at most 24 characters for an IP group (pfB_<name>_v4) and 128 for a DNSBL group. */
 function pfb_core_feed_name_valid(mixed $name, string $gtype): bool {
-	return is_string($name) && preg_match('/^[A-Za-z0-9_]+$/D', $name) === 1 && ($gtype === 'dnsbl' || strlen($name) <= 24);
+	return is_string($name) && preg_match('/^[A-Za-z0-9_]+$/D', $name) === 1 && strlen($name) <= ($gtype === 'dnsbl' ? PFB_SHARED_NAME_MAX : 24);
 }
 
 /** A script name Core may run from its script directory (issue #3946): a file name that is not `.` or `..`, does not start with `-` and holds no `/` or control character. */

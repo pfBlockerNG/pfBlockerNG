@@ -275,10 +275,14 @@ final class PfbFeedsConversion
 				$format = strtolower(is_string($row['format'] ?? NULL) ? $row['format'] : '');
 				$row['format'] = in_array($format, pfb_core_feed_formats($this->gtype), TRUE) ? $format : 'auto';
 				$second = $name === '' || $has[$name] !== [$n, $r] || pfb_header_reserved_error($name) !== '';	// and a name that Core takes from no feed
-				$row['header'] = $second ? $this->freeName($name === '' ? 'Feed' : $name) : $name;
 				if ($second) {
+					$row['header'] = $this->freeName($name === '' ? 'Feed' : $name);
 					$row['state'] = 'Disabled';
 					$this->notes['renamed'][] = $row['header'];
+				} elseif (strlen($name) > PFB_SHARED_NAME_MAX) {
+					$row['header'] = $this->freeName($name);
+				} else {
+					$row['header'] = $name;
 				}
 				match ($row['format']) {
 					'geoip'         => $this->dataEntry($items, 'country', $row, ['code' => strtok($row['url'], ' ') ?: '']),
@@ -290,7 +294,9 @@ final class PfbFeedsConversion
 			$made[] = array_diff_key($group, array_flip(PFB_FEEDS_FORMER_GROUP_CELLS)) + ['item' => $items];
 		}
 		foreach ($this->stored as $feed) {	// a feed that no converted row is
-			$feed['name'] = isset(array_column($this->feeds, NULL, 'name')[$feed['name']]) ? $this->freeName($feed['name']) : $feed['name'];
+			$feed['name'] = (strlen($feed['name']) > PFB_SHARED_NAME_MAX || isset(array_column($this->feeds, NULL, 'name')[$feed['name']]))
+				? $this->freeName($feed['name'])
+				: $feed['name'];
 			$this->feeds[] = $feed;
 		}
 		return $made;
@@ -322,24 +328,29 @@ final class PfbFeedsConversion
 	 */
 	private function groupNames(array $groups): array
 	{
-		$most = $this->gtype === 'dnsbl' ? PHP_INT_MAX : 24;
+		$most = $this->gtype === 'dnsbl' ? PFB_SHARED_NAME_MAX : 24;
 		$names = array_map(static fn(array $g): string => self::word($g['aliasname'] ?? ''), $groups);
 		$first = [];
 		foreach ($names as $n => $name) {
-			if ($name !== '' && strlen($name) <= $most && (!isset($first[$name]) || $groups[$first[$name]]['aliasname'] !== $name && $groups[$n]['aliasname'] === $name)) {
+			if ($name !== '' && ($this->gtype === 'dnsbl' || strlen($name) <= $most) && (!isset($first[$name]) || $groups[$first[$name]]['aliasname'] !== $name && $groups[$n]['aliasname'] === $name)) {
 				$first[$name] = $n;
 			}
 		}
-		$taken = $first;
+		$taken = [];
+		foreach ($first as $name => $n) {
+			if (strlen($name) <= $most) {
+				$taken[$name] = $n;
+			}
+		}
 		$result = [];
 		foreach ($names as $n => $name) {
 			$free = $name;
 			$used = ($first[$name] ?? NULL) === $n;
-			if (!$used) {
-				$name = $name === '' ? 'Group' : $name;
-				$free = substr($name, 0, $most);
+			if (!$used || strlen($name) > $most) {
+				$base = $name === '' ? 'Group' : $name;
+				$free = substr($base, 0, $most);
 				for ($i = 2; isset($taken[$free]); $i++) {
-					$free = substr($name, 0, $most - strlen("_{$i}")) . "_{$i}";
+					$free = substr($base, 0, $most - strlen("_{$i}")) . "_{$i}";
 				}
 				$taken[$free] = $n;
 			}
@@ -363,9 +374,11 @@ final class PfbFeedsConversion
 	/** $name if nothing has it, else with the first number that makes it free. */
 	private function freeName(string $name): string
 	{
-		$free = $name;
+		$base = substr($name, 0, PFB_SHARED_NAME_MAX);
+		$free = $base;
 		for ($n = 2; isset($this->names[$free]); $n++) {
-			$free = "{$name}_{$n}";
+			$suffix = "_{$n}";
+			$free = substr($base, 0, PFB_SHARED_NAME_MAX - strlen($suffix)) . $suffix;
 		}
 		$this->names[$free] = TRUE;
 		return $free;
@@ -1012,7 +1025,9 @@ function pfb_shared_script_checks(): array {
 
 /** The check of a name that logs and reports show. */
 function pfb_shared_name_check(): callable {
-	return static fn(mixed $v): ?string => is_string($v) && preg_match('/^[A-Za-z0-9_]+$/D', $v) === 1 && pfb_header_reserved_error($v) === '' ? NULL : 'not a word, or reserved';
+	return static fn(mixed $v): ?string => is_string($v) && strlen($v) <= PFB_SHARED_NAME_MAX && preg_match('/^[A-Za-z0-9_]+$/D', $v) === 1 && pfb_header_reserved_error($v) === ''
+		? NULL
+		: 'not a word of at most ' . PFB_SHARED_NAME_MAX . ' characters, or reserved';
 }
 
 /** @return array<string, TRUE> the IDs of the feeds that the native $entries have on: only those need an address */
@@ -1186,7 +1201,7 @@ function pfb_core_shared_feeds(string $projection, callable $interfaces, bool $a
 	foreach (pfb_shared_feeds_stored($projection, 1) as $n => $stored) {
 		$name = $stored['aliasname'] ?? NULL;
 		// Core strips what is no word character from a name (issue #3977), and a reserved name of before stays (issue #4593)
-		if (!is_array($stored) || !is_string($name) || $name === '' || ($gtype !== 'dnsbl' && strlen($name) > 24) || isset($taken[$name])) {
+		if (!is_array($stored) || !is_string($name) || $name === '' || strlen($name) > ($gtype === 'dnsbl' ? PFB_SHARED_NAME_MAX : 24) || isset($taken[$name])) {
 			continue;
 		}
 		$taken[$name] = TRUE;
@@ -1335,7 +1350,7 @@ function pfb_core_shared_feeds_faults(mixed $value, string $projection, callable
 		$noaaaa[$feed['id']] = pfb_feed_takes_no_aaaa($feed);
 	}
 	$fields = [
-		'name'    => static fn(mixed $v): ?string => pfb_core_feed_name_valid($v, $gtype) ? NULL : 'not a word (of at most 24 characters for an IP group)',
+		'name'    => static fn(mixed $v): ?string => pfb_core_feed_name_valid($v, $gtype) ? NULL : 'not a word of at most ' . ($gtype === 'dnsbl' ? PFB_SHARED_NAME_MAX : 24) . ' characters',
 		'action'  => static fn(mixed $v): ?string => pfb_group_action_valid($v, $gtype) ? NULL : 'not a valid value',
 		'entries' => $list,
 	] + ($gtype === 'ipv4' ? ['cidrLimit' => static fn(mixed $v): ?string => is_int($v) && $v >= 0 && $v <= 32 ? NULL : 'not an integer from 0 to 32'] : [])

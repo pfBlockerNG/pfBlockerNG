@@ -35,7 +35,7 @@ var entryRefs = map[string]*regexp.Regexp{
 // credentials.
 func sharedFeeds(kind string) Projection {
 	ip := kind != "dnsbl"
-	name, actions, formats, kinds := word, []string{"Disabled", "unbound"}, []string{"auto", "rsync"}, []string{"feed", "category"}
+	name, actions, formats, kinds := `^[A-Za-z0-9_]{1,128}$`, []string{"Disabled", "unbound"}, []string{"auto", "rsync"}, []string{"feed", "category"}
 	if ip {
 		name = `^[A-Za-z0-9_]{1,24}$` // pfB_<name>_v4 within PF's 31 characters
 		actions, formats, kinds = append(slices.Clone(ipActions), "Exempt"), []string{"auto", "regex", "rsync"}, []string{"feed", "country", "asn"}
@@ -43,7 +43,7 @@ func sharedFeeds(kind string) Projection {
 	feed := []Field{
 		{Name: "id", Type: TypeString, Default: "", Pattern: `^` + uuid + `$`},               // the catalog's for a feed of the catalog, else a random one
 		{Name: "catalogFeed", Type: TypeString, Default: "", Pattern: `^(?:` + uuid + `)?$`}, // the catalog feed a variant was made from
-		{Name: "name", Type: TypeString, Default: "", Pattern: `^[A-Za-z0-9_]*$`, Reserved: reservedHeaders},
+		{Name: "name", Type: TypeString, Default: "", Pattern: `^[A-Za-z0-9_]{0,128}$`, Reserved: reservedHeaders},
 		{Name: "state", Type: TypeEnum, Default: "enabled", Enum: []string{"enabled", "hold"}},
 		{Name: "skipCertificateCheck", Type: TypeBool, Default: false},
 		{Name: "allowOldTls", Type: TypeBool, Default: false},
@@ -72,7 +72,7 @@ func sharedFeeds(kind string) Projection {
 	}
 	if ip {
 		entry = append(entry, // a country's and an AS number's; a feed has its own
-			Field{Name: "name", Type: TypeString, Default: "", Pattern: `^[A-Za-z0-9_]*$`, Reserved: reservedHeaders},
+			Field{Name: "name", Type: TypeString, Default: "", Pattern: `^[A-Za-z0-9_]{0,128}$`, Reserved: reservedHeaders},
 			Field{Name: "preScript", Type: TypeString, Default: "", Pattern: script},
 			Field{Name: "postScript", Type: TypeString, Default: "", Pattern: script})
 		group = append(group, listClass(), statesRemoval())

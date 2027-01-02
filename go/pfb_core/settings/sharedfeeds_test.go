@@ -458,3 +458,38 @@ func TestACustomListChecksTheStagedConditionalRegexLength(t *testing.T) {
 		t.Errorf("save returned %v, want the regex length refusal", errors)
 	}
 }
+
+func TestSharedFeedAndGroupNameLengthLimits(t *testing.T) {
+	st := sharedStore(t)
+	at128 := strings.Repeat("a", 128)
+	at129 := strings.Repeat("a", 129)
+	at24 := strings.Repeat("g", 24)
+	at25 := strings.Repeat("g", 25)
+
+	if got := saveShared(t, st, "feeds/ipv4", fmt.Sprintf(`{"feeds": [{"id": %q, "name": %q, "url": "https://lists.example/a.txt"}]}`, feedA, at128)); got != nil {
+		t.Errorf("128-char IP feed name refused: %v", got)
+	}
+	if got := saveShared(t, st, "feeds/ipv4", fmt.Sprintf(`{"feeds": [{"id": %q, "name": %q, "url": "https://lists.example/a.txt"}]}`, feedA, at129)); !reflect.DeepEqual(got, []string{"feeds[0].name pattern_mismatch"}) {
+		t.Errorf("129-char IP feed name: %v, want [feeds[0].name pattern_mismatch]", got)
+	}
+
+	if got := saveShared(t, st, "feeds/dnsbl", fmt.Sprintf(`{"feeds": [{"id": %q, "name": %q, "typed": true}], "groups": [{"name": %q, "action": "unbound"}]}`, typed, at128, at128)); got != nil {
+		t.Errorf("128-char DNS feed/group name refused: %v", got)
+	}
+	if got := saveShared(t, st, "feeds/dnsbl", fmt.Sprintf(`{"feeds": [{"id": %q, "name": %q, "typed": true}]}`, typed, at129)); !reflect.DeepEqual(got, []string{"feeds[0].name pattern_mismatch"}) {
+		t.Errorf("129-char DNS feed name: %v, want [feeds[0].name pattern_mismatch]", got)
+	}
+	if got := saveShared(t, st, "feeds/dnsbl", fmt.Sprintf(`{"groups": [{"name": %q, "action": "unbound"}]}`, at129)); !reflect.DeepEqual(got, []string{"groups[0].name pattern_mismatch"}) {
+		t.Errorf("129-char DNS group name: %v, want [groups[0].name pattern_mismatch]", got)
+	}
+
+	if got := saveShared(t, st, "feeds/ipv4", fmt.Sprintf(`{"groups": [{"name": %q, "action": "Deny_Inbound", "entries": [{"kind": "asn", "ref": "AS64500", "name": %q}]}]}`, at24, at128)); got != nil {
+		t.Errorf("24-char IP group / 128-char entry name refused: %v", got)
+	}
+	if got := saveShared(t, st, "feeds/ipv4", fmt.Sprintf(`{"groups": [{"name": %q, "action": "Deny_Inbound"}]}`, at25)); !reflect.DeepEqual(got, []string{"groups[0].name pattern_mismatch"}) {
+		t.Errorf("25-char IP group name: %v, want [groups[0].name pattern_mismatch]", got)
+	}
+	if got := saveShared(t, st, "feeds/ipv4", fmt.Sprintf(`{"groups": [{"name": %q, "action": "Deny_Inbound", "entries": [{"kind": "asn", "ref": "AS64500", "name": %q}]}]}`, at24, at129)); !reflect.DeepEqual(got, []string{"groups[0].entries[0].name pattern_mismatch"}) {
+		t.Errorf("129-char IP entry name: %v, want [groups[0].entries[0].name pattern_mismatch]", got)
+	}
+}
