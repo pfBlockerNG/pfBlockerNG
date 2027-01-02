@@ -218,7 +218,8 @@ def deployed_vm(smoke_vm: SmokeVM) -> SmokeVM:
 
 # The setup wizard's own form. A fresh pfBlockerNG install AUTO-LAUNCHES the wizard --
 # pfblockerng_general.php 302-redirects to wizard.php until `pfb_wizard_skip` is 'on'
-# (or config/0 is populated), so a UI test that GETs general.php on a fresh box lands
+# or settings are stored beyond the installer defaults (pfb_wizard_settings_stored),
+# so a UI test that GETs general.php on a fresh box lands
 # on the WIZARD, not General settings (pfb_wizard_suppress_autolaunch). The readiness
 # probe accepts the wizard's 200, so it passes uninformed. Every wizard step renders
 # the Skip button + the "Do Not Show This Again" checkbox (pfb_wizard_disable) and
