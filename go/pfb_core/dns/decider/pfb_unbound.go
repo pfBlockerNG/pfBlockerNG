@@ -450,35 +450,50 @@ func (m *pfbUnbound) finishSnapshot(s *snapshot, set *pfbSettings, statsWanted b
 	s.useSettings(set)
 }
 
+// regexCounter accumulates the regex count across Baseline and Group Policy layers without retaining built snapshots.
+type regexCounter struct {
+	n       int
+	counted map[[3]string]bool // by group, pattern and exclusions
+}
+
+func (c *regexCounter) addBase(s *snapshot) {
+	for _, db := range []*regexDB{s.regexDB, s.allowRegexDB, s.userRegexDB, s.userAllowRegexDB} {
+		for _, e := range db.items() {
+			if e.log == "" {
+				c.n++
+			}
+		}
+	}
+	c.counted = map[[3]string]bool{}
+	c.add(s, 0)
+}
+
+func (c *regexCounter) addLayer(l *snapshot) {
+	if l != nil { // nil for one that bypasses all
+		c.add(l, 1)
+	}
+}
+
+func (c *regexCounter) add(l *snapshot, step int) {
+	for _, db := range []*regexDB{l.regexDB, l.userRegexDB} {
+		for _, e := range db.items() {
+			if key := [3]string{e.groupOwner, e.text(), strings.Join(e.denyAllow, "|")}; !c.counted[key] && e.log == "" {
+				c.counted[key], c.n = true, c.n+step
+			}
+		}
+	}
+}
+
 // regexes is the count of the regex patterns s holds: Baseline's, block and allow, and those that only Group Policies block by, each
 // pattern of a DNSBL group once however many policies have it. Those of a Custom Source of regular
 // expressions are entries of its group instead: they are not reported as DNSBL_Regex.
 func (s *snapshot) regexes() int {
-	n := 0
-	for _, db := range []*regexDB{s.regexDB, s.allowRegexDB, s.userRegexDB, s.userAllowRegexDB} {
-		for _, e := range db.items() {
-			if e.log == "" {
-				n++
-			}
-		}
-	}
-	counted := map[[3]string]bool{} // by group, pattern and exclusions
-	add := func(l *snapshot, step int) {
-		for _, db := range []*regexDB{l.regexDB, l.userRegexDB} {
-			for _, e := range db.items() {
-				if key := [3]string{e.groupOwner, e.text(), strings.Join(e.denyAllow, "|")}; !counted[key] && e.log == "" {
-					counted[key], n = true, n+step
-				}
-			}
-		}
-	}
-	add(s, 0)
+	var c regexCounter
+	c.addBase(s)
 	for _, l := range s.layers {
-		if l != nil { // nil for one that bypasses all
-			add(l, 1)
-		}
+		c.addLayer(l)
 	}
-	return n
+	return c.n
 }
 
 // useSettings takes the TLD Allow roots and the PSL policies of the settings.

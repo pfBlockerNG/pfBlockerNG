@@ -915,6 +915,9 @@ func programFlag(dst *string) func(string) error {
 }
 
 func prepareDNSBLSnapshot(ctx context.Context, stateDir, dbDir, resourceDir, settingsFile string, stderr io.Writer) int {
+	if ownSignals {
+		update.TuneWorkerMemory()
+	}
 	path := filepath.Join(stateDir, snapshotFile)
 	if decider.LegacySnapshot(path) == "" {
 		return 0
