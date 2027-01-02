@@ -179,6 +179,13 @@ if ($_POST) {
 			}
 		}
 
+		// The rule builder uses these interface names in pf rules. Keep only the options shown by each select.
+		$selected_interfaces = [];
+		foreach (['inbound_interface', 'outbound_interface'] as $interface_field) {
+			$selected = array_filter((array) ($_POST[$interface_field] ?? []), 'is_string');
+			$selected_interfaces[$interface_field] = array_intersect($selected, array_keys(${"options_{$interface_field}"}));
+		}
+
 		// Validate Placeholder IP address
 		if (!is_ipaddrv4($_POST['ip_placeholder'])) {
 			$input_errors[] = pfb_text('ip.placeholder.error.address');
@@ -225,7 +232,7 @@ if ($_POST) {
 		// before the MaxMind block below, which starts a background conversion when no error is set.
 		$pfb_fw_self_post = pfb_filter($_POST['fw_self_outbound'] ?? '', PFB_FILTER_ON_OFF, 'ip') ?: '';
 		if (pfb_cfg_toggle_read($pfb_fw_self_post) === PfbToggle::On &&
-		    !array_intersect((array)($_POST['inbound_interface'] ?? array()), array_keys($options_inbound_interface))) {
+		    !$selected_interfaces['inbound_interface']) {
 			$input_errors[] = pfb_text('ip.firewall_traffic.error.interface');
 		}
 
@@ -266,9 +273,9 @@ if ($_POST) {
 			if ($pfb_ip2location_token_post !== '') {
 				$pfb['iconfig']['ip2location_token'] = $pfb_ip2location_token_post;
 			}
-			$pfb['iconfig']['inbound_interface']	= implode(',', (array)$_POST['inbound_interface'])		?: '';
+			$pfb['iconfig']['inbound_interface']	= implode(',', $selected_interfaces['inbound_interface'])		?: '';
 			$pfb['iconfig']['inbound_deny_action']	= $_POST['inbound_deny_action']					?: '';
-			$pfb['iconfig']['outbound_interface']	= implode(',', (array)$_POST['outbound_interface'])		?: '';
+			$pfb['iconfig']['outbound_interface']	= implode(',', $selected_interfaces['outbound_interface'])		?: '';
 			$pfb['iconfig']['outbound_deny_action']	= $_POST['outbound_deny_action']				?: '';
 			$pfb['iconfig']['enable_float']		= pfb_filter($_POST['enable_float'] ?? '', PFB_FILTER_ON_OFF, 'ip') ?: '';
 			$pfb['iconfig']['fw_self_outbound']	= $pfb_fw_self_post;

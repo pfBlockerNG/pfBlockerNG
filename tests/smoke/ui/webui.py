@@ -46,6 +46,8 @@ import re
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     import requests
 
 # csrf-magic hidden input name (src/usr/local/www/csrf/csrf-magic.php:
@@ -380,7 +382,7 @@ class WebUI:
     def post(
         self,
         path: str,
-        overrides: dict[str, str],
+        overrides: Mapping[str, str | list[str]],
         *,
         submit: tuple[str, str] = ("save", "save"),
         **kwargs: Any,
