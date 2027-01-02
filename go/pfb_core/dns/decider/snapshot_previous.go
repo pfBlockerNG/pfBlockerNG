@@ -84,6 +84,14 @@ func loadCounted(path string) (*snapshot, error) {
 		// without the mark a crash is not counted, which is no reason to go without the DNSBL
 		_ = os.WriteFile(path+loadingSuffix, fmt.Appendf(nil, "%d %s", n+1, id), 0o600)
 	}
+	defer func() {
+		if r := recover(); r != nil {
+			if marked {
+				loading.Delete(path)
+			}
+			panic(r)
+		}
+	}()
 	s, err := loadSnapshot(path)
 	if err != nil || s == nil || s.backing == nil {
 		if marked {

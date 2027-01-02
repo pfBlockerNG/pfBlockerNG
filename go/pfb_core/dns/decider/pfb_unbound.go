@@ -398,6 +398,9 @@ func (m *pfbUnbound) deinit() {
 	if o.verifyCancel != nil {
 		o.verifyCancel()
 		o.verifyCancel = nil
+		if o.base != nil && o.base.backing != nil {
+			clearLoadingMark(o.base.backing.path)
+		}
 	}
 	if o.base != nil && o.base.backing != nil {
 		o.base.backing.release()

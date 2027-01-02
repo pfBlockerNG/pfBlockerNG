@@ -78,7 +78,6 @@ func (m *pfbUnbound) startVerify(o *overlay, backing *snapshotBacking) {
 			return
 		}
 		if ctx.Err() != nil {
-			clearLoadingMark(backing.path)
 			return
 		}
 		m.leaveFaultySnapshot(backing, err)
@@ -293,7 +292,15 @@ func (f *Frontend) Reload(unlocks []dnsbl.Unlock) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if m.retired.Load() {
+		m.snapshotServed.Store(false)
 		return errors.New("the decider is closing")
+	}
+	if o.verifyCancel != nil {
+		o.verifyCancel()
+		o.verifyCancel = nil
+		if o.base != nil && o.base.backing != nil {
+			clearLoadingMark(o.base.backing.path)
+		}
 	}
 	runtime.GC() // the last load's garbage goes before this one holds a second generation beside the one served
 	load := m.loadBase
@@ -304,6 +311,7 @@ func (f *Frontend) Reload(unlocks []dnsbl.Unlock) error {
 	o.unlocks = unlocks
 	swapped := m.swap(o, true)
 	if !swapped {
+		m.snapshotServed.Store(false)
 		if o.base != nil && o.base.backing != nil {
 			clearLoadingMark(o.base.backing.path)
 			o.base.backing.release()
