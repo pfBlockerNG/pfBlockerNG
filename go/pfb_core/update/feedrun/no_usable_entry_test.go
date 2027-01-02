@@ -184,6 +184,8 @@ func TestADownloadWithContentAndNoUsableEntryFails(t *testing.T) {
 
 		entryCase{name: "conditional start-only host over DNS label cap", kind: "dnsbl", text: "|" + strings.Repeat("a", 64) + ".org$denyallow=skip.example.org\n"},
 
+		entryCase{name: "conditional start-only host after failed IDNA", kind: "dnsbl", text: "|" + strings.Repeat("a", 64) + "ü.org$denyallow=skip.example.org\n"},
+
 		entryCase{name: "a CSV header above another header", kind: "dnsbl", text: "id, category, score\nname,kind\n"},
 		entryCase{name: "names in fields of which none is a header", kind: "dnsbl", text: "ads.example,bad.example\n"},
 		entryCase{name: "a word the failure log skips", kind: "dnsbl", mode: feedparse.ParseLenient, text: "status : down\n"},

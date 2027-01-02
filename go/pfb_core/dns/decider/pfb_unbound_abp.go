@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/pysem"
@@ -191,6 +192,10 @@ func dnsblParseAbpRegex(stripped string) (kind, inner, optsStr string, ok bool) 
 		startOnly := strings.HasPrefix(anchor, "|") && !strings.HasSuffix(anchor, "|") && !strings.HasSuffix(anchor, "^")
 		if startOnly || !strings.HasPrefix(anchor, "|") && !strings.HasPrefix(anchor, ".") {
 			host := strings.TrimRight(strings.TrimPrefix(anchor, "|"), "^|")
+			if strings.ContainsFunc(host, func(r rune) bool { return r > unicode.MaxASCII }) {
+				return "", "", "", false
+			}
+
 			pattern := strings.ReplaceAll(regexp.QuoteMeta(host), `\*`, ".*")
 			if startOnly {
 				pattern = "^" + pattern
