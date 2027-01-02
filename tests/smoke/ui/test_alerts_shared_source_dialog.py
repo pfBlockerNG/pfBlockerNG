@@ -64,9 +64,8 @@ def test_the_plus_offers_the_sources_and_a_new_one(
         )
         assert added.returncode == 0 and "OK" in added.stdout, f"the second group was not stored: {added}"
         own = _seed_source_group(vm, "v4", "ShareNone", "Permit_Inbound", ["203.0.113.2"])
-        seeded = vm.ssh(
-            f"mkdir -p /usr/local/share/pfb_core/geoip/cc && printf '203.0.113.0/23\\n' > {GEO_FEED}", timeout=15
-        )
+        helpers.ensure_core_dir(vm, "/usr/local/share/pfb_core/geoip/cc")
+        seeded = vm.ssh(f"printf '203.0.113.0/23\\n' > {GEO_FEED}", timeout=15)
         assert seeded.returncode == 0, f"cannot seed {GEO_FEED}: {seeded.stderr!r}"
         helpers.reread_lists(vm)
         row = (

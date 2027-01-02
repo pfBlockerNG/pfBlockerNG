@@ -3816,12 +3816,7 @@ def test_corrupt_group_actions_render_repairably(
             f"DNSBL action seed/normalization precondition failed: {probe_diag}"
         )
 
-        for directory in (unified_log.rsplit("/", 1)[0], ip_feed.rsplit("/", 1)[0]):
-            mkdir = vm.ssh("mkdir", "-p", directory, timeout=15)
-            assert mkdir.returncode == 0, (
-                f"failed to create alert fixture directory {directory!r}: "
-                f"rc={mkdir.returncode}, stderr={mkdir.stderr!r}"
-            )
+        helpers.ensure_core_dir(vm, unified_log.rsplit("/", 1)[0], ip_feed.rsplit("/", 1)[0])
 
         feed_append = subprocess.run(
             vm.ssh_argv("tee", "-a", ip_feed),

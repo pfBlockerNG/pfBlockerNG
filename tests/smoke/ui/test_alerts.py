@@ -2464,8 +2464,8 @@ def test_alerts_rows_render_whitelist_icons_oracle(
         # re-validates every row against the on-disk feeds and strips the icon
         # from a "Not listed!" row; the continent's row validates against ccdir, the one
         # of Proxy and Satellite against the deny folder).
+        helpers.ensure_core_dir(vm, "/var/db/pfblockerng/core/deny", "/usr/local/share/pfb_core/geoip/cc")
         seed_result = vm.ssh(
-            f"mkdir -p /var/db/pfblockerng/core/deny /usr/local/share/pfb_core/geoip/cc && "
             f"printf '{trash_host}/32\\n' > {deny_feed} && "
             f"printf '203.0.113.0/23\\n' > {geo_feed} && "
             f"printf '203.0.113.0/24\\n' > {satellite_feed}",

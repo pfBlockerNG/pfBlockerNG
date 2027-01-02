@@ -557,8 +557,7 @@ def test_a_core_file_is_listed_loaded_downloaded_and_cleared(webui: WebUI, smoke
     """A deny file is offered, read and removed by Core, with the page's answers unchanged."""
     vm = smoke_vm
     payload = "192.0.2.7\n198.51.100.7\n"
-    mk = vm.ssh("/bin/mkdir", "-p", os.path.dirname(CORE_DENY_FILE))
-    assert mk.returncode == 0, f"mkdir failed: {mk.stderr!r}"
+    helpers.ensure_core_dir(vm, os.path.dirname(CORE_DENY_FILE))
     _seed_file(vm, CORE_DENY_FILE, payload)
     try:
         token = _csrf(webui)
@@ -603,8 +602,7 @@ def test_a_core_file_is_opened_by_core_never_by_the_page(webui: WebUI, smoke_vm:
     vm = smoke_vm
     secret = "pfb-ui-core-link-target\n"
     _seed_file(vm, CORE_LINK_TARGET, secret)
-    mk = vm.ssh("/bin/mkdir", "-p", os.path.dirname(CORE_LINK))
-    assert mk.returncode == 0, f"mkdir failed: {mk.stderr!r}"
+    helpers.ensure_core_dir(vm, os.path.dirname(CORE_LINK))
     try:
         ln = vm.ssh("/bin/ln", "-sf", CORE_LINK_TARGET, CORE_LINK)
         assert ln.returncode == 0, f"ln failed: {ln.stderr!r}"
@@ -640,8 +638,7 @@ def _core_file_with_core_stopped(vm: helpers.SmokeVM) -> Iterator[None]:
     """A test-owned file in a folder Core serves, with Core stopped; afterwards Core serves and the file is gone."""
     await_core_up(vm)
     helpers.wait_no_active_pfb_task(vm)
-    mk = vm.ssh("/bin/mkdir", "-p", os.path.dirname(CORE_STOPPED_FILE))
-    assert mk.returncode == 0, f"mkdir failed: {mk.stderr!r}"
+    helpers.ensure_core_dir(vm, os.path.dirname(CORE_STOPPED_FILE))
     try:
         _seed_file(vm, CORE_STOPPED_FILE, CORE_STOPPED_LINE)
         stop = vm.ssh(f"{CORE_RC} stop", timeout=60)
