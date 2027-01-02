@@ -7,9 +7,11 @@ import (
 )
 
 const (
-	secondServerConcurrency = 16
-	secondServerInterval    = time.Second / 32
-	secondServerLogInterval = 30 * time.Second
+	secondServerConcurrency   = 16
+	secondServerInterval      = time.Second / 32
+	secondServerLogInterval   = 30 * time.Second
+	secondServerEmaMinSamples = 4
+	secondServerEmaMultiplier = 2
 )
 
 type secondServerBudget struct {
@@ -17,6 +19,39 @@ type secondServerBudget struct {
 	inFlight int
 	next     time.Time
 	nextLog  time.Time
+	ema      time.Duration
+	samples  int
+}
+
+func (b *secondServerBudget) observe(elapsed time.Duration) {
+	if elapsed < 0 {
+		elapsed = 0
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.samples == 0 {
+		b.ema = elapsed
+	} else {
+		// alpha = 0.2 (1/5): responsive without overreacting to a single outlier.
+		b.ema = (b.ema*4 + elapsed) / 5
+	}
+	b.samples++
+}
+
+func (b *secondServerBudget) delay(floor, timeout time.Duration) time.Duration {
+	b.mu.Lock()
+	samples, ema := b.samples, b.ema
+	b.mu.Unlock()
+	d := floor
+	if samples >= secondServerEmaMinSamples {
+		if scaled := ema * secondServerEmaMultiplier; scaled > d {
+			d = scaled
+		}
+	}
+	if maxDelay := timeout * 3 / 4; maxDelay > 0 && d > maxDelay {
+		d = maxDelay
+	}
+	return d
 }
 
 func (b *secondServerBudget) take() bool {
@@ -63,13 +98,16 @@ func (rt *route) askFirstTwo(ctx context.Context, wire []byte, servers []*upstre
 	r := servers[0].r
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	timer := time.NewTimer(r.cfg.SecondServerDelay)
+	delay := r.secondServers.delay(r.cfg.SecondServerDelay, r.cfg.Timeout)
+	timer := time.NewTimer(delay)
 	defer timer.Stop()
 	arrived := make(chan serverReply, 2)
+	var attemptStart [2]time.Time
 	ask := func(i int) {
 		arrived <- serverReply{index: i, wire: servers[i].exchange(ctx, wire), done: true}
 	}
 	group := serverPair{started: 1, selected: -1}
+	attemptStart[0] = time.Now()
 	go ask(0)
 wait:
 	for pending := 1; pending > 0; {
@@ -84,6 +122,7 @@ wait:
 				if ctx.Err() == nil && r.secondServers.take() {
 					group.started++
 					pending++
+					attemptStart[1] = time.Now()
 					go func() {
 						defer r.secondServers.release()
 						ask(1)
@@ -96,6 +135,7 @@ wait:
 		}
 		group.replies[result.index] = result
 		if usableReply(result.wire) {
+			r.secondServers.observe(time.Since(attemptStart[result.index]))
 			group.selected = result.index
 			break
 		}

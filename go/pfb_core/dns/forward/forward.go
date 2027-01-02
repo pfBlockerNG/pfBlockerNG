@@ -432,6 +432,7 @@ func (rt *route) exchange(ctx context.Context, wire []byte) []byte {
 			continue
 		}
 		order = order[1:]
+		start := time.Now()
 		reply := u.exchange(ctx, wire)
 		if u.r.hop != nil {
 			u.r.saw(rt.id, u.asked(reply))
@@ -443,6 +444,7 @@ func (rt *route) exchange(ctx context.Context, wire []byte) []byte {
 			last, lastServer = reply, u
 			continue
 		}
+		u.r.secondServers.observe(time.Since(start))
 		if raced {
 			rt.recordSecondServerResult(u)
 		}

@@ -2512,11 +2512,11 @@ function pfb_cfg_registry(): array
 			'no_grandfather' => 'new key; absent reads normal = plain DNS to the System servers',
 		],
 		'dns/pfb_dns_second_server_delay' => [
-			'default'       => '0',
+			'default'       => '100',
 			'read_adapter'  => NULL,
 			'write_adapter' => NULL,
 			'sync'          => 'local',
-			'no_grandfather' => 'new key; absent means the servers are asked one at a time',
+			'no_grandfather' => 'new key; absent defaults to 100 ms minimum delay before asking a second server',
 		],
 		'dns/pfb_dns_cache_max' => [
 			'default'       => '3600',

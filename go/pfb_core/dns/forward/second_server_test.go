@@ -35,6 +35,13 @@ func (c scheduledReply) exchange(ctx context.Context, wire []byte) ([]byte, erro
 
 func (scheduledReply) close() {}
 
+type dynamicClient func(ctx context.Context, wire []byte) ([]byte, error)
+
+func (f dynamicClient) exchange(ctx context.Context, wire []byte) ([]byte, error) {
+	return f(ctx, wire)
+}
+func (dynamicClient) close() {}
+
 // Scenario (#6843): an eligible second server may answer while the first is still pending.
 func TestSecondServerDelay(t *testing.T) {
 	const delay = 10 * time.Millisecond
@@ -230,6 +237,171 @@ func TestSecondServerDelayDoesNotOverlapWithARestingServer(t *testing.T) {
 		synctest.Wait()
 		if askedSecond {
 			t.Error("asked a server still resting while the healthy server answered")
+		}
+	})
+}
+
+func TestSecondServerDelayDynamicEMA(t *testing.T) {
+	const (
+		floor   = 100 * time.Millisecond
+		timeout = 5 * time.Second
+	)
+	var b secondServerBudget
+
+	// Cold start: fewer than 4 samples uses the configured floor even if early samples are slow.
+	for i := range secondServerEmaMinSamples - 1 {
+		b.observe(600 * time.Millisecond)
+		if got := b.delay(floor, timeout); got != floor {
+			t.Fatalf("cold start sample %d: delay = %v, want floor %v", i+1, got, floor)
+		}
+	}
+
+	// Once enough high-latency samples arrive (satellite link ~600 ms), delay adapts to 2 * EMA.
+	b.observe(600 * time.Millisecond)
+	if got, want := b.delay(floor, timeout), 1200*time.Millisecond; got != want {
+		t.Fatalf("satellite EMA delay = %v, want %v", got, want)
+	}
+
+	// Extreme latency clamps safely below per-attempt timeout (3/4 * timeout).
+	var slow secondServerBudget
+	for range secondServerEmaMinSamples {
+		slow.observe(3 * time.Second)
+	}
+	if got, want := slow.delay(floor, timeout), timeout*3/4; got != want {
+		t.Fatalf("clamped delay = %v, want %v", got, want)
+	}
+
+	// Fast link (15 ms) stays clamped at the configured floor (100 ms).
+	var fast secondServerBudget
+	for range secondServerEmaMinSamples + 4 {
+		fast.observe(15 * time.Millisecond)
+	}
+	if got := fast.delay(floor, timeout); got != floor {
+		t.Fatalf("fast link delay = %v, want floor %v", got, floor)
+	}
+}
+
+func TestSecondServerSatelliteLinkAvoidsSpuriousHedgingAndIgnoresErrors(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const (
+			floor   = 100 * time.Millisecond
+			satRTT  = 550 * time.Millisecond
+			stall   = 2500 * time.Millisecond
+			timeout = 5 * time.Second
+		)
+		first, second := netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("192.0.2.2")
+		good := aRecord("192.0.2.50", 60)
+		alt := aRecord("192.0.2.51", 60)
+		refused := rcodeOnly(dnsmessage.RCodeRefused, false, 0, 0)
+
+		r := newRouter(t, Config{
+			SecondServerDelay: floor,
+			Timeout:           timeout,
+			Servers: []Server{
+				{Transport: UDP, Addr: netip.AddrPortFrom(first, 0)},
+				{Transport: UDP, Addr: netip.AddrPortFrom(second, 0)},
+			},
+		}, newClock(), Seams{})
+
+		// Warm the EMA with 4 good 550 ms replies on a satellite link.
+		firstReply := &scheduledReply{satRTT, good}
+		secondReply := &scheduledReply{satRTT, alt}
+		var secondAsked int
+		r.dial = func(_ Server, addr netip.Addr, _ time.Duration, _ *tls.Config) client {
+			if addr == first {
+				return firstReply
+			}
+			return dynamicClient(func(ctx context.Context, wire []byte) ([]byte, error) {
+				secondAsked++
+				return secondReply.exchange(ctx, wire)
+			})
+		}
+
+		for i := range secondServerEmaMinSamples {
+			ask(t, r, query(t, fmt.Sprintf("warm%d.example.", i), dnsmessage.TypeA, false, false))
+			synctest.Wait()
+		}
+
+		// Normal 550 ms query on the warmed satellite link must NOT hedge (2 * 550ms = 1100ms > 550ms).
+		before := secondAsked
+		ask(t, r, query(t, "normal-sat.example.", dnsmessage.TypeA, false, false))
+		synctest.Wait()
+		if secondAsked != before {
+			t.Fatalf("normal satellite query hedged (%d extra queries), want 0", secondAsked-before)
+		}
+
+		// Errors / REFUSED / timeouts must NOT poison the EMA.
+		emaBefore := r.secondServers.delay(floor, timeout)
+		*firstReply = scheduledReply{2 * time.Second, nil}
+		*secondReply = scheduledReply{0, refused}
+		r.Exchange(context.Background(), query(t, "err.example.", dnsmessage.TypeA, false, false), nil)
+		synctest.Wait()
+		if got := r.secondServers.delay(floor, timeout); got != emaBefore {
+			t.Fatalf("failed/refused query changed EMA delay from %v to %v", emaBefore, got)
+		}
+		// Reset health on first server after the deliberate error test so it stays primary.
+		r.def.upstreams[0].downUntil = time.Time{}
+
+		// A genuinely stalled query (2500 ms) still hedges at ~1100 ms and gets the fast second answer.
+		*firstReply = scheduledReply{stall, good}
+		*secondReply = scheduledReply{10 * time.Millisecond, alt}
+		time.Sleep(secondServerInterval)
+		begin := time.Now()
+		m := ask(t, r, query(t, "stalled-sat.example.", dnsmessage.TypeA, false, false))
+		elapsed := time.Since(begin)
+		synctest.Wait()
+		if len(m.Answers) != 1 || netip.AddrFrom4(m.Answers[0].Body.(*dnsmessage.AResource).A).String() != "192.0.2.51" {
+			t.Fatalf("stalled query reply = %+v, want second server 192.0.2.51", m)
+		}
+		if elapsed >= stall {
+			t.Fatalf("stalled query took %v, expected hedge well before %v", elapsed, stall)
+		}
+	})
+}
+
+func TestSecondServerEMAUsesWinningAttemptDuration(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const (
+			floor       = 100 * time.Millisecond
+			primaryWait = 500 * time.Millisecond
+			secondRTT   = 8 * time.Millisecond
+			timeout     = 5 * time.Second
+		)
+		first, second := netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("192.0.2.2")
+		r := newRouter(t, Config{
+			SecondServerDelay: floor,
+			Timeout:           timeout,
+			Servers: []Server{
+				{Transport: UDP, Addr: netip.AddrPortFrom(first, 0)},
+				{Transport: UDP, Addr: netip.AddrPortFrom(second, 0)},
+			},
+		}, newClock(), Seams{})
+		r.dial = func(_ Server, addr netip.Addr, _ time.Duration, _ *tls.Config) client {
+			if addr == first {
+				return scheduledReply{primaryWait, aRecord("192.0.2.50", 60)}
+			}
+			return scheduledReply{secondRTT, aRecord("192.0.2.51", 60)}
+		}
+
+		for i := range secondServerEmaMinSamples {
+			time.Sleep(secondServerInterval) // allow budget token refill between lookups
+			m := ask(t, r, query(t, fmt.Sprintf("hedge%d.example.", i), dnsmessage.TypeA, false, false))
+			synctest.Wait()
+			if got := netip.AddrFrom4(m.Answers[0].Body.(*dnsmessage.AResource).A).String(); got != "192.0.2.51" {
+				t.Fatalf("lookup %d winner = %s, want secondary 192.0.2.51", i, got)
+			}
+		}
+
+		// EMA must reflect the secondary's 8 ms response time (not 108 ms total lookup time),
+		// so 2*EMA = 16 ms stays clamped at the 100 ms floor instead of inflating to 216 ms.
+		r.secondServers.mu.Lock()
+		gotEMA := r.secondServers.ema
+		r.secondServers.mu.Unlock()
+		if gotEMA != secondRTT {
+			t.Fatalf("EMA = %v, want secondary attempt duration %v (not total lookup %v)", gotEMA, secondRTT, floor+secondRTT)
+		}
+		if gotDelay := r.secondServers.delay(floor, timeout); gotDelay != floor {
+			t.Fatalf("delay = %v, want floor %v", gotDelay, floor)
 		}
 	})
 }

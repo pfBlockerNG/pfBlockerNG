@@ -767,9 +767,9 @@ def test_second_server_delay_saves_and_reloads(browser_page: Page, webui: WebUI,
         try:
             _write_config_paths(smoke_vm, {path: None})
             _open(browser_page, webui, DNS_GENERAL_PAGE)
-            delay = browser_page.get_by_role("spinbutton", name="Second Server Delay (ms)", exact=True)
+            delay = browser_page.get_by_role("spinbutton", name="Second Server Minimum Delay (ms)", exact=True)
             assert delay.count() == 1, "the second-server delay should be reachable in the DNS form"
-            assert delay.input_value() == "0", "the delay should default to off"
+            assert delay.input_value() == "100", "the delay should default to 100 ms"
             delay.fill("50")
 
             _save(browser_page)

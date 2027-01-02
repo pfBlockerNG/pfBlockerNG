@@ -5869,7 +5869,7 @@ function pfb_validate_dns_forwarding_post(array $post): array {
 	    || !array_key_exists((string) ($post['pfb_dns_transport'] ?? ''), pfb_dns_transport_options())) {
 		$errors[] = pfb_text('dns.forwarding.error.selection');
 	}
-	$delay = $post['pfb_dns_second_server_delay'] ?? '0';
+	$delay = $post['pfb_dns_second_server_delay'] ?? '100';
 	if (!is_string($delay) || !ctype_digit($delay) || strlen($delay) > 4 || (int) $delay > PFB_DNS_SECOND_SERVER_DELAY_MAX) {
 		$errors[] = pfb_text('dns.forwarding.error.number', ['label' => pfb_text('dns.second_server_delay.label'), 'max' => PFB_DNS_SECOND_SERVER_DELAY_MAX]);
 	}
