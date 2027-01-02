@@ -10518,6 +10518,41 @@ function pfb_software_check_redirect(
 }
 
 /*
+ * Preserve an unsaved "New Version Check" toggle across a single Check Now redirect
+ * (issue #6576) without saving it to config.xml or leaking it into the URL.
+ */
+function pfb_software_unsaved_check_stash(bool $posted): void {
+	if ($posted === pfb_software_check_enabled()) {
+		pfb_software_unsaved_check_take();
+		return;
+	}
+	if (function_exists('phpsession_begin')) {
+		phpsession_begin();
+	}
+	$_SESSION['pfb_sw_unsaved_check'] = $posted;
+	if (function_exists('phpsession_end')) {
+		phpsession_end(TRUE);
+	}
+}
+
+function pfb_software_unsaved_check_take(): ?bool {
+	if (!isset($_SESSION['pfb_sw_unsaved_check'])) {
+		return NULL;
+	}
+	if (function_exists('phpsession_begin')) {
+		phpsession_begin();
+	}
+	$val = (isset($_SESSION['pfb_sw_unsaved_check']) && is_bool($_SESSION['pfb_sw_unsaved_check']))
+		? $_SESSION['pfb_sw_unsaved_check']
+		: NULL;
+	unset($_SESSION['pfb_sw_unsaved_check']);
+	if (function_exists('phpsession_end')) {
+		phpsession_end(TRUE);
+	}
+	return $val;
+}
+
+/*
  * TRUE when $latest is strictly newer than $installed, via pfSense pkg_version_compare()
  * (never a string compare — it returns '<' | '=' | '>'). Empty/invalid inputs -> FALSE
  * (no update): a missing installed or latest version is never "an update is available".

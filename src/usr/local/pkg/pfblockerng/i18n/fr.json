@@ -3137,6 +3137,7 @@
 	"software.checked.label": "Dernière vérification",
 	"software.error.not_written": "Logiciel : la configuration n'a pas pu être écrite, ces paramètres n'ont donc pas été enregistrés. Réessayez d'enregistrer dans un instant.",
 	"software.failed.help": "Lors de la dernière vérification, pfBlockerNG n'a pas pu lire le catalogue de son dépôt. Les versions affichées ci-dessus proviennent donc de la dernière vérification réussie.",
+	"software.failed.help_never": "Lors de la dernière vérification, pfBlockerNG n'a pas pu lire le catalogue de son dépôt.",
 	"software.failed.label": "Échec de la dernière vérification",
 	"software.installed.label": "Version installée",
 	"software.latest.label": "Dernière version",

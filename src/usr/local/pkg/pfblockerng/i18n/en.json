@@ -3150,6 +3150,7 @@
 	"software.checked.label": "Last Checked",
 	"software.error.not_written": "Software: the configuration could not be written, so these settings were not saved. Save again in a moment.",
 	"software.failed.help": "The most recent version check could not read the pfBlockerNG repository catalogue, so the versions above are from the last check that succeeded.",
+	"software.failed.help_never": "The most recent version check could not read the pfBlockerNG repository catalogue.",
 	"software.failed.label": "Last Check Failed",
 	"software.installed.label": "Installed Version",
 	"software.latest.label": "Latest Version",

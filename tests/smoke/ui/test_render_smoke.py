@@ -4632,6 +4632,41 @@ def test_software_page_shows_a_failed_catalogue_check(
             assert _SOFTWARE_CHECK_FAILED_MARKUP not in webui.get(_SOFTWARE_PAGE).text, (
                 "a plain GET must not raise the Check Now warning — only the forced check that failed does"
             )
+
+            # Issue #6576 (2): when no check has ever succeeded, the failed-check help must
+            # not claim the versions above came from an earlier successful check.
+            smoke_vm.ssh("/bin/rm", "-f", software_cache)
+            _seed_vm_file(
+                smoke_vm,
+                software_cache,
+                json.dumps({"pkgname": pkgname, "repo": installed_repo, "last_failed": failed_at}),
+            )
+            resp = webui.get(_SOFTWARE_PAGE)
+            result = evaluate_render(_SOFTWARE_PAGE, resp.status_code, resp.text, (_SOFTWARE_PANEL_MARKER,))
+            assert result.ok, f"Software page render oracle failed on first-failed cache: {result.detail}"
+            assert _SOFTWARE_FAILED_MARKER in resp.text, "first-failed cache must still render Last Check Failed"
+            assert "could not read the pfBlockerNG repository catalogue." in resp.text, (
+                "first-failed help must explain the failed read (issue #6576)"
+            )
+            assert "from the last check that succeeded" not in resp.text, (
+                "first-failed help must not claim versions came from a prior successful check (issue #6576)"
+            )
+
+            # Issue #6576 (1): Check Now preserves an unsaved checkbox toggle across its redirect
+            # once without persisting it to config.xml.
+            before_fields = scrape_form_fields(resp.text)
+            assert before_fields.get("pfb_software_check") == "on", "precondition: New Version Check starts enabled"
+            check_resp = webui.post(_SOFTWARE_PAGE, {"pfb_software_check": ""}, submit=("pfb_sw_action", "check"))
+            result = evaluate_render(_SOFTWARE_PAGE, check_resp.status_code, check_resp.text, (_SOFTWARE_PANEL_MARKER,))
+            assert result.ok, f"Software page render oracle failed after Check Now POST: {result.detail}"
+            after_check_fields = scrape_form_fields(check_resp.text)
+            assert "pfb_software_check" not in after_check_fields, (
+                "Check Now must preserve the unsaved unticked checkbox across its redirect (issue #6576)"
+            )
+            reloaded_fields = scrape_form_fields(webui.get(_SOFTWARE_PAGE).text)
+            assert reloaded_fields.get("pfb_software_check") == "on", (
+                "a subsequent plain GET must show the saved setting (Check Now must not save it)"
+            )
     finally:
         smoke_vm.ssh("/bin/rm", "-f", software_cache)
 
