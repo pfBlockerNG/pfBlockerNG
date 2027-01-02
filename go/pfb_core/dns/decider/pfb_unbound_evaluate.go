@@ -25,7 +25,7 @@ const REGEX_REFUSAL_LOG_MAX = 20
 
 // regexRuntime is what the regex scans keep in module globals in Python: the set that rate-limits the slow-match
 // warnings to one line per rule and one per list. It is shared by every concurrent query of a module, hence the mutex.
-// Literal hostname exceptions are indexed by anchor in the snapshot; expressions have no prefilter to cache.
+// Literal hostname masks and suffix-anchored regexes are indexed by domain anchor in the snapshot.
 type regexRuntime struct {
 	mu     sync.Mutex
 	warned map[string]struct{}
@@ -123,7 +123,7 @@ func (s *regexScan) report() {
 		s.label, s.totalMs, s.rules, REGEX_WARN_MS_DEFAULT, s.slowest, s.slowestMs))
 }
 
-// regexCandidates returns general patterns and the literal hostname exceptions indexed under qName and its suffixes.
+// regexCandidates returns general patterns plus hostname masks and suffix-anchored regexes indexed under qName and its suffixes.
 //
 // shortcut: Python buckets the rules by the first character of a literal that every match must contain (read from
 // CPython's private re._parser) and skips the rules whose literal the query lacks. That prefilter only drops rules
@@ -153,6 +153,18 @@ func regexCandidates(regexDB *regexDB, qName string) []string {
 	}
 	if candidates == nil {
 		return regexDB.unindexed
+	}
+	return candidates
+}
+
+// orderedRegexCandidates is regexCandidates restored to list insertion order whenever a query hits a domain bucket,
+// so tie-breaking attribution and response shape match a full linear scan while non-matching queries stay zero-alloc.
+func orderedRegexCandidates(regexDB *regexDB, qName string) []string {
+	candidates := regexCandidates(regexDB, qName)
+	if regexDB != nil && regexDB.domains != nil && len(candidates) > len(regexDB.unindexed) && len(candidates) > 1 {
+		slices.SortFunc(candidates, func(a, b string) int {
+			return cmp.Compare(regexDB.order[a], regexDB.order[b])
+		})
 	}
 	return candidates
 }
@@ -227,11 +239,11 @@ func scanBlockBand(qName string, cfg evaluateConfig, dataDB, zoneDB map[string]*
 		// same policy as the discovery scan; no rule is removed from the live DBs.
 		if cfg.userRegexDB {
 			scan := newRegexScan(cfg.regex, "DNSBL_Regex", true)
-			best, bestMeta = bestBlockRegex(userRegexDB, regexCandidates(userRegexDB, qName), qName, &scan, best, bestMeta)
+			best, bestMeta = bestBlockRegex(userRegexDB, orderedRegexCandidates(userRegexDB, qName), qName, &scan, best, bestMeta)
 		}
 		if cfg.regexDB {
 			scan := newRegexScan(cfg.regex, "DNSBL_Regex", false)
-			best, bestMeta = bestBlockRegex(regexDB, regexCandidates(regexDB, qName), qName, &scan, best, bestMeta)
+			best, bestMeta = bestBlockRegex(regexDB, orderedRegexCandidates(regexDB, qName), qName, &scan, best, bestMeta)
 		}
 	}
 	return best, bestMeta
@@ -245,21 +257,23 @@ func scanAllowRegexBand(rt *regexRuntime, qName string, allowRegexDB, userAllowR
 	}
 	if userAllowRegexDB.len() > 0 {
 		scan := newRegexScan(rt, "DNSBL_AllowRegex", true)
-		best, by = bestAllowRegex(userAllowRegexDB, regexCandidates(userAllowRegexDB, qName), qName, &scan, best, by)
+		best, by = bestAllowRegex(userAllowRegexDB, orderedRegexCandidates(userAllowRegexDB, qName), qName, &scan, best, by)
 	}
 	if allowRegexDB.len() > 0 {
 		scan := newRegexScan(rt, "DNSBL_AllowRegex", false)
-		best, by = bestAllowRegex(allowRegexDB, regexCandidates(allowRegexDB, qName), qName, &scan, best, by)
+		best, by = bestAllowRegex(allowRegexDB, orderedRegexCandidates(allowRegexDB, qName), qName, &scan, best, by)
 	}
 	return best, by
 }
 
-// firstRegexMatch is the first rule of one block-regex list that matches qName as (name, payload), or ("", nil). The
-// pass is timed through scan and reports what it timed even when it stops on the match.
+// firstRegexMatch is the first rule of one block-regex list that matches qName in insertion order as (name, payload),
+// or ("", nil). Domain-indexed rules for unrelated suffixes are skipped via orderedRegexCandidates. The pass is timed
+// through scan and reports what it timed even when it stops on the match.
 func firstRegexMatch(regexDB *regexDB, qName string, scan *regexScan) (string, *regexEntry) {
 	var foundName string
 	var found *regexEntry
-	for key, rule := range regexDB.items() {
+	for _, key := range orderedRegexCandidates(regexDB, qName) {
+		rule, _ := regexDB.get(key)
 		if scan.search(key, rule, qName) {
 			foundName, found = key, rule
 			break
@@ -436,7 +450,7 @@ func layerPermit(qName string, cfg evaluateConfig, containers matcherContainers)
 			continue
 		}
 		scan := newRegexScan(cfg.regex, "DNSBL_AllowRegex", db == containers.userAllowRegexDB)
-		for _, name := range regexCandidates(db, qName) {
+		for _, name := range orderedRegexCandidates(db, qName) {
 			entry, _ := db.get(name)
 			if entry.band > band && scan.search(name, entry, qName) {
 				band, rule = entry.band, name
