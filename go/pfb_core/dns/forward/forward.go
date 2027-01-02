@@ -393,6 +393,7 @@ type route struct {
 	id        string
 	domain    string
 	upstreams []*upstream
+	ema       routeEMA
 }
 
 // exchange asks the servers in order, healthy ones first; a SERVFAIL, a REFUSED, a truncated reply or one with no question (plain
@@ -444,7 +445,7 @@ func (rt *route) exchange(ctx context.Context, wire []byte) []byte {
 			last, lastServer = reply, u
 			continue
 		}
-		u.r.secondServers.observe(time.Since(start))
+		rt.ema.observe(time.Since(start))
 		if raced {
 			rt.recordSecondServerResult(u)
 		}
@@ -475,6 +476,8 @@ type endpointKey struct {
 type upstream struct {
 	s Server
 	r *Router
+
+	trailing atomic.Bool // at most one background health check in flight after a hedged second server wins
 
 	mu          sync.Mutex
 	clients     map[endpointKey]client

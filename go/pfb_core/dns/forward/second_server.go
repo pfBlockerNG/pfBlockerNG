@@ -19,29 +19,33 @@ type secondServerBudget struct {
 	inFlight int
 	next     time.Time
 	nextLog  time.Time
-	ema      time.Duration
-	samples  int
 }
 
-func (b *secondServerBudget) observe(elapsed time.Duration) {
+type routeEMA struct {
+	mu      sync.Mutex
+	ema     time.Duration
+	samples int
+}
+
+func (e *routeEMA) observe(elapsed time.Duration) {
 	elapsed = max(elapsed, 0)
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.samples == 0 {
-		b.ema = elapsed
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.samples == 0 {
+		e.ema = elapsed
 	} else {
 		// alpha = 0.2 (1/5): responsive without overreacting to a single outlier.
-		b.ema = (b.ema*4 + elapsed) / 5
+		e.ema = (e.ema*4 + elapsed) / 5
 	}
-	if b.samples < secondServerEmaMinSamples {
-		b.samples++
+	if e.samples < secondServerEmaMinSamples {
+		e.samples++
 	}
 }
 
-func (b *secondServerBudget) delay(floor, timeout time.Duration) time.Duration {
-	b.mu.Lock()
-	samples, ema := b.samples, b.ema
-	b.mu.Unlock()
+func (e *routeEMA) delay(floor, timeout time.Duration) time.Duration {
+	e.mu.Lock()
+	samples, ema := e.samples, e.ema
+	e.mu.Unlock()
 	d := floor
 	if samples >= secondServerEmaMinSamples {
 		if scaled := ema * secondServerEmaMultiplier; scaled > d {
@@ -96,19 +100,20 @@ type serverPair struct {
 
 func (rt *route) askFirstTwo(ctx context.Context, wire []byte, servers []*upstream) serverPair {
 	r := servers[0].r
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	delay := r.secondServers.delay(r.cfg.SecondServerDelay, r.cfg.Timeout)
+	ctx0, cancel0 := context.WithTimeout(r.ctx, r.cfg.Timeout)
+	ctx1, cancel1 := context.WithCancel(ctx)
+	defer cancel1()
+	delay := rt.ema.delay(r.cfg.SecondServerDelay, r.cfg.Timeout)
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
 	arrived := make(chan serverReply, 2)
 	var attemptStart [2]time.Time
-	ask := func(i int) {
-		arrived <- serverReply{index: i, wire: servers[i].exchange(ctx, wire), done: true}
+	ask := func(i int, actx context.Context) {
+		arrived <- serverReply{index: i, wire: servers[i].exchange(actx, wire), done: true}
 	}
 	group := serverPair{started: 1, selected: -1}
 	attemptStart[0] = time.Now()
-	go ask(0)
+	go ask(0, ctx0)
 wait:
 	for pending := 1; pending > 0; {
 		var result serverReply
@@ -125,7 +130,7 @@ wait:
 					attemptStart[1] = time.Now()
 					go func() {
 						defer r.secondServers.release()
-						ask(1)
+						ask(1, ctx1)
 					}()
 				}
 				continue wait
@@ -135,7 +140,7 @@ wait:
 		}
 		group.replies[result.index] = result
 		if usableReply(result.wire) {
-			r.secondServers.observe(time.Since(attemptStart[result.index]))
+			rt.ema.observe(time.Since(attemptStart[result.index]))
 			group.selected = result.index
 			break
 		}
@@ -145,7 +150,31 @@ wait:
 	if ctx.Err() != nil {
 		err = ctx.Err().Error()
 	}
-	cancel()
+	cancel1()
+	// If the second server won while the first is still pending, let at most one trailing
+	// attempt per upstream finish to its timeout so a silent server is still marked down.
+	kept := false
+	if group.selected == 1 && !group.replies[0].done && servers[0].trailing.CompareAndSwap(false, true) {
+		r.fallMu.Lock()
+		if !r.closed.Load() {
+			r.probing.Add(1)
+			kept = true
+		}
+		r.fallMu.Unlock()
+		if kept {
+			go func() {
+				defer r.probing.Done()
+				defer servers[0].trailing.Store(false)
+				defer cancel0()
+				<-arrived
+			}()
+		} else {
+			servers[0].trailing.Store(false)
+		}
+	}
+	if !kept {
+		cancel0()
+	}
 	for i, result := range group.replies[:group.started] {
 		if r.hop == nil {
 			break

@@ -246,7 +246,7 @@ func TestSecondServerDelayDynamicEMA(t *testing.T) {
 		floor   = 100 * time.Millisecond
 		timeout = 5 * time.Second
 	)
-	var b secondServerBudget
+	var b routeEMA
 
 	// Cold start: fewer than 4 samples uses the configured floor even if early samples are slow.
 	for i := range 3 {
@@ -263,7 +263,7 @@ func TestSecondServerDelayDynamicEMA(t *testing.T) {
 	}
 
 	// Extreme latency clamps safely below per-attempt timeout (3/4 * timeout).
-	var slow secondServerBudget
+	var slow routeEMA
 	for range secondServerEmaMinSamples {
 		slow.observe(3 * time.Second)
 	}
@@ -272,7 +272,7 @@ func TestSecondServerDelayDynamicEMA(t *testing.T) {
 	}
 
 	// Fast link (15 ms) stays clamped at the configured floor (100 ms).
-	var fast secondServerBudget
+	var fast routeEMA
 	for range secondServerEmaMinSamples + 4 {
 		fast.observe(15 * time.Millisecond)
 	}
@@ -331,12 +331,12 @@ func TestSecondServerSatelliteLinkAvoidsSpuriousHedgingAndIgnoresErrors(t *testi
 		}
 
 		// Errors / REFUSED / timeouts must NOT poison the EMA.
-		emaBefore := r.secondServers.delay(floor, timeout)
+		emaBefore := r.def.ema.delay(floor, timeout)
 		*firstReply = scheduledReply{2 * time.Second, nil}
 		*secondReply = scheduledReply{0, refused}
 		r.Exchange(context.Background(), query(t, "err.example.", dnsmessage.TypeA, false, false), nil)
 		synctest.Wait()
-		if got := r.secondServers.delay(floor, timeout); got != emaBefore {
+		if got := r.def.ema.delay(floor, timeout); got != emaBefore {
 			t.Fatalf("failed/refused query changed EMA delay from %v to %v", emaBefore, got)
 		}
 		// Reset health on first server after the deliberate error test so it stays primary.
@@ -394,13 +394,13 @@ func TestSecondServerEMAUsesWinningAttemptDuration(t *testing.T) {
 
 		// EMA must reflect the secondary's 8 ms response time (not 108 ms total lookup time),
 		// so 2*EMA = 16 ms stays clamped at the 100 ms floor instead of inflating to 216 ms.
-		r.secondServers.mu.Lock()
-		gotEMA := r.secondServers.ema
-		r.secondServers.mu.Unlock()
+		r.def.ema.mu.Lock()
+		gotEMA := r.def.ema.ema
+		r.def.ema.mu.Unlock()
 		if gotEMA != secondRTT {
 			t.Fatalf("EMA = %v, want secondary attempt duration %v (not total lookup %v)", gotEMA, secondRTT, floor+secondRTT)
 		}
-		if gotDelay := r.secondServers.delay(floor, timeout); gotDelay != floor {
+		if gotDelay := r.def.ema.delay(floor, timeout); gotDelay != floor {
 			t.Fatalf("delay = %v, want floor %v", gotDelay, floor)
 		}
 	})
@@ -426,15 +426,98 @@ func TestSecondServerSequentialPathWarmsEMAAndIgnoresUnusableReplies(t *testing.
 			ask(t, r, query(t, fmt.Sprintf("seq%d.example.", i), dnsmessage.TypeA, false, false))
 			synctest.Wait()
 		}
-		if got, want := r.secondServers.delay(floor, timeout), 2*rtt; got != want {
+		if got, want := r.def.ema.delay(floor, timeout), 2*rtt; got != want {
 			t.Fatalf("sequential EMA delay = %v, want %v", got, want)
 		}
 
 		*current = scheduledReply{2 * time.Second, rcodeOnly(dnsmessage.RCodeServerFailure, false, 0, 0)}
 		r.Exchange(context.Background(), query(t, "seq-err.example.", dnsmessage.TypeA, false, false), nil)
 		synctest.Wait()
-		if got, want := r.secondServers.delay(floor, timeout), 2*rtt; got != want {
+		if got, want := r.def.ema.delay(floor, timeout), 2*rtt; got != want {
 			t.Fatalf("unusable sequential reply changed EMA delay to %v, want %v", got, want)
+		}
+	})
+}
+
+// Issue #6843: a server that stays silent until its timeout is counted as failed, as without the overlap.
+func TestASilentFirstServerIsStillMarkedDown(t *testing.T) {
+	for name, delay := range map[string]time.Duration{"one at a time": 0, "overlap": 100 * time.Millisecond} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				first := netip.MustParseAddr("192.0.2.1")
+				r := newRouter(t, Config{SecondServerDelay: delay, Servers: []Server{
+					{Transport: UDP, Addr: netip.AddrPortFrom(first, 53)},
+					{Transport: UDP, Addr: netip.MustParseAddrPort("192.0.2.2:53")},
+				}}, newClock(), Seams{})
+				r.dial = func(_ Server, a netip.Addr, _ time.Duration, _ *tls.Config) client {
+					if a == first {
+						return scheduledReply{2 * time.Second, nil}
+					}
+					return scheduledReply{5 * time.Millisecond, aRecord("192.0.2.51", 60)}
+				}
+				var total, last time.Duration
+				for range 200 {
+					begin := time.Now()
+					ask(t, r, query(t, "test.example.", dnsmessage.TypeA, false, false))
+					last = time.Since(begin)
+					total += last
+					time.Sleep(time.Second)
+				}
+				st := r.def.upstreams[0].state()
+				t.Logf("200 lookups: %v waited, the last one %v, server up=%v lastError=%q", total, last, st.Up, st.LastError)
+				if st.Up {
+					t.Error("the silent server is still first in line and shown as up")
+				}
+			})
+		})
+	}
+}
+
+// Issue #6843: a slow domain-override route must not raise the default route's hedge delay.
+func TestSecondServerEMAIsPerRoute(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const (
+			floor   = 100 * time.Millisecond
+			timeout = 5 * time.Second
+		)
+		defFirst := netip.MustParseAddr("192.0.2.1")
+		defSecond := netip.MustParseAddr("192.0.2.2")
+		corp := netip.MustParseAddr("192.0.2.3")
+		r := newRouter(t, Config{
+			SecondServerDelay: floor,
+			Timeout:           timeout,
+			Servers: []Server{
+				{Transport: UDP, Addr: netip.AddrPortFrom(defFirst, 53)},
+				{Transport: UDP, Addr: netip.AddrPortFrom(defSecond, 53)},
+			},
+			Domains: []DomainRoute{{
+				Domain:  "corp.example",
+				Servers: []Server{{Transport: UDP, Addr: netip.AddrPortFrom(corp, 53)}},
+			}},
+		}, newClock(), Seams{})
+		r.dial = func(_ Server, a netip.Addr, _ time.Duration, _ *tls.Config) client {
+			switch a {
+			case defFirst:
+				return scheduledReply{200 * time.Millisecond, aRecord("192.0.2.50", 60)}
+			case defSecond:
+				return scheduledReply{5 * time.Millisecond, aRecord("192.0.2.51", 60)}
+			default:
+				return scheduledReply{400 * time.Millisecond, aRecord("192.0.2.52", 60)}
+			}
+		}
+
+		// Four slow replies on corp.example warm corp.example's EMA to 400 ms (delay = 800 ms).
+		for i := range 4 {
+			ask(t, r, query(t, fmt.Sprintf("host%d.corp.example.", i), dnsmessage.TypeA, false, false))
+			synctest.Wait()
+		}
+
+		// Default route must still hedge at 100 ms and receive defSecond's 5 ms answer (192.0.2.51).
+		time.Sleep(secondServerInterval)
+		m := ask(t, r, query(t, "public.example.", dnsmessage.TypeA, false, false))
+		synctest.Wait()
+		if got := netip.AddrFrom4(m.Answers[0].Body.(*dnsmessage.AResource).A).String(); got != "192.0.2.51" {
+			t.Fatalf("default route winner = %s, want second server 192.0.2.51 (corp.example poisoned default route EMA)", got)
 		}
 	})
 }
