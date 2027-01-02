@@ -166,6 +166,14 @@ func removeName(names []string, target string) []string {
 	return slices.Delete(names, idx, idx+1)
 }
 
+func insertOrdered(names []string, name string, order map[string]int) []string {
+	pos := order[name]
+	idx, _ := slices.BinarySearchFunc(names, pos, func(existing string, target int) int {
+		return cmp.Compare(order[existing], target)
+	})
+	return slices.Insert(names, idx, name)
+}
+
 func (d *regexDB) set(name string, entry *regexEntry) {
 	if d.byName == nil {
 		d.byName = map[string]*regexEntry{}
@@ -196,9 +204,12 @@ func (d *regexDB) set(name string, entry *regexEntry) {
 				d.unindexed = removeName(d.unindexed, name)
 			}
 			if anchor != "" {
-				d.domains[anchor] = append(d.domains[anchor], name)
+				d.domains[anchor] = insertOrdered(d.domains[anchor], name, d.order)
+			} else if len(d.domains) == 0 {
+				d.domains = nil
+				d.unindexed = nil
 			} else {
-				d.unindexed = append(d.unindexed, name)
+				d.unindexed = insertOrdered(d.unindexed, name, d.order)
 			}
 		} else if anchor != "" {
 			d.domains = map[string][]string{}

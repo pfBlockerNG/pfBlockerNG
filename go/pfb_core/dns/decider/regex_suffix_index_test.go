@@ -296,6 +296,39 @@ func TestSuffixAnchoredRegexReassignmentUpdatesIndex(t *testing.T) {
 	}
 }
 
+func TestFirstRegexMatchPreservesInsertionOrderAcrossBuckets(t *testing.T) {
+	rt := newRegexRuntime()
+
+	// 1. Indexed rule inserted before unindexed rule: firstRegexMatch returns the indexed rule.
+	db := &regexDB{}
+	db.set("first-indexed", &regexEntry{re: regexp.MustCompile(`(?is)^ads\.example\.com$`), band: PRIO_FEED_BLOCK})
+	db.set("second-unindexed", &regexEntry{re: regexp.MustCompile(`(?is)^ads\.`), band: PRIO_FEED_BLOCK})
+	scan := newRegexScan(rt, "DNSBL_Regex", false)
+	if name, rule := firstRegexMatch(db, "ads.example.com", &scan); name != "first-indexed" || rule == nil {
+		t.Fatalf("indexed before unindexed: got (%q, %v), want first-indexed", name, rule)
+	}
+
+	// 2. Parent-suffix rule inserted before child-suffix rule: firstRegexMatch returns the parent rule.
+	db = &regexDB{}
+	db.set("parent-first", &regexEntry{re: regexp.MustCompile(`(?is)\.example\.com$`), band: PRIO_FEED_BLOCK})
+	db.set("child-second", &regexEntry{re: regexp.MustCompile(`(?is)\.ads\.example\.com$`), band: PRIO_FEED_BLOCK})
+	scan = newRegexScan(rt, "DNSBL_Regex", false)
+	if name, rule := firstRegexMatch(db, "x.ads.example.com", &scan); name != "parent-first" || rule == nil {
+		t.Fatalf("parent before child: got (%q, %v), want parent-first", name, rule)
+	}
+
+	// 3. Reassigning an anchored rule to unindexed preserves its original insertion order against later unindexed rules.
+	db = &regexDB{}
+	db.set("r1", &regexEntry{re: regexp.MustCompile(`(?is)^ads\.a\.example$`), band: PRIO_FEED_BLOCK})
+	db.set("r2", &regexEntry{re: regexp.MustCompile(`(?is)foo`), band: PRIO_FEED_BLOCK})
+	db.set("r3", &regexEntry{re: regexp.MustCompile(`(?is)^ads\.b\.example$`), band: PRIO_FEED_BLOCK})
+	db.set("r1", &regexEntry{re: regexp.MustCompile(`(?is)foo`), band: PRIO_FEED_BLOCK})
+	scan = newRegexScan(rt, "DNSBL_Regex", false)
+	if name, rule := firstRegexMatch(db, "foo.other.org", &scan); name != "r1" || rule == nil {
+		t.Fatalf("reassigned anchored->unindexed: got (%q, %v), want r1", name, rule)
+	}
+}
+
 func TestSuffixAnchoredRegexEndToEndPrecedenceAndSnapshotReload(t *testing.T) {
 	set := dnsbl.Set{
 		BuiltinLogFlag: "0",
