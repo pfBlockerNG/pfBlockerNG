@@ -125,3 +125,15 @@ func TestDenyAllowOptionTextOutsideOptionsKeepsDownloadRows(t *testing.T) {
 		}
 	}
 }
+
+func TestDenyAllowIPAnchorStillSelectsAdblockForDNSBLIP(t *testing.T) {
+	cfg := feedparse.DNSBLConfig{
+		DNSBLIP:             true,
+		ValidateConditional: func(row string) bool { return decider.ValidConditionalFeedRule(row, false) },
+	}
+	list := "||192.0.2.1^$denyallow=skip.example.org\n0.0.0.0 192.0.2.2\nexample.org\n"
+	adblock, err := feedparse.DNSBLFeedIsABP(strings.NewReader(list), cfg)
+	if err != nil || !adblock {
+		t.Fatalf("Adblock DNSBLIP list detected as Adblock = %t, %v", adblock, err)
+	}
+}

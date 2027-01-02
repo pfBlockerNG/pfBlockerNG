@@ -145,7 +145,13 @@ func DNSBLFeedIsABP(r io.Reader, cfg DNSBLConfig) (bool, error) {
 				}
 				l = abpHostToASCII(rule, &DNSBLLine{})
 				if cfg.ValidateConditional != nil && !cfg.ValidateConditional(rowText(l)) {
-					return nil
+					// DNSBLIP can use a literal address even when DNS cannot use the rule.
+					if !cfg.DNSBLIP {
+						return nil
+					}
+					if ip, ok := abpExtractIP(l); !ok || ip == "" {
+						return nil
+					}
 				}
 			}
 		}
