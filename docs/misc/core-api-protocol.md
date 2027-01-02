@@ -3285,16 +3285,14 @@ for `dnsbl.snapshot.previous`.
 When pfB-DNS is serving on pfSense, the package's installer runs the new binary once as Core's account to prepare
 the replacement before restarting the service. The old file remains in place during preparation. At startup Core
 takes the Update lock and activates the prepared file only if its checksum and recorded inputs agree. An intervening
-Update or settings change can require the startup rebuild. If preparation fails, the installer keeps the running Core
-and reports that the package upgrade should be retried after resolving the error in the Core log.
+Update or settings change can require the startup rebuild. If preparation fails or an Update owns the lock, the installer
+keeps the running Core and leaves the install step pending. The installer reports the failure and the Core log gives
+the reason. Retry the package upgrade once the reason has been resolved.
 
 Core can rebuild before starting its DNS listeners when no current preparation is available. If this rebuild fails,
 Core keeps the old file and tries a compatible previous snapshot. With neither file usable,
 clients receive SERVFAIL once the listeners start. A subsequent Update can rebuild and activate the snapshot. After a
 downgrade, run an Update with the older Core to regenerate a snapshot it can serve.
-
-The routine DNSBL benchmark uses 10 million unique names and reports duplicates across feeds and the total rows
-charged by the RAM gate. The 30 million name run is a stress test.
 
 ## List scripts
 

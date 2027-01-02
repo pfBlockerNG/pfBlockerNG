@@ -1219,7 +1219,7 @@
 	"dnsbl.top1m_token.help.stored": "The stored token is never displayed here.",
 	"dnsbl.top1m_token.label": "API Token",
 	"dnsbl.top1m_token.placeholder": "Enter your Cloudflare Radar API Token -- leave blank to keep the current token",
-	"dnsbl.upgrade.prepare_failed": "DNSBL snapshot preparation failed. The running Core was kept in service. Check the Core log, then retry the package upgrade.",
+	"dnsbl.upgrade.prepare_failed": "DNSBL snapshot preparation failed. The running Core was kept in service. Check the Core log, then retry the package upgrade.\n",
 	"dnsbl.wildcard.help": "Block the domains of downloaded feeds and DNSBL categories with their subdomains. In a **Custom List**, only a leading dot (`.example.com`) does that.",
 	"dnsbl.wildcard.help.at_registrable": "A Domain listed at its **registrable domain** is wildcard blocked (Block all sub-Domains).",
 	"dnsbl.wildcard.help.at_suffix": "A Domain that is itself a **public suffix** is **never** wildcard blocked (blocking it would block every registrant under it).",

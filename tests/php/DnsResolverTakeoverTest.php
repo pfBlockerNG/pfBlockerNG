@@ -407,8 +407,8 @@ final class DnsResolverTakeoverTest extends TestCase
 	public function testTheInstallNamesTheHookBeforeItStartsCore(): void
 	{
 		// An upgrade's removal pass may have cleared the name; the new Core asks for the move at once, and the next boot needs it
-		$install = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_install.inc');
-		$named = strpos($install, "\npfb_dns_resolver_hook_write();");
+		$install = php_strip_whitespace(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_install.inc');
+		$named = strpos($install, 'pfb_dns_resolver_hook_write();');
 		$this->assertNotFalse($named);
 		$this->assertGreaterThan($named, strpos($install, "mwexec(PFB_DNS_PROXY_RCFILE . ' restart')"));
 		$this->assertGreaterThan($named, strpos($install, "restart_service('pfb_core')"));

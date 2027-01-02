@@ -64,6 +64,32 @@ final class InstallPrePassWriteOrderTest extends TestCase
 		);
 	}
 
+	public function testFailedSnapshotPreparationDefersTheInstallUpdate(): void
+	{
+		$source = file_get_contents(__DIR__ . '/../../src/usr/local/pkg/pfblockerng.xml');
+		$this->assertIsString($source);
+		$guard = strpos($source, "if (!empty(\$pfb['dnsbl_upgrade_prepare_failed']))");
+		$this->assertNotFalse($guard, 'resync must inspect the installer handoff before sending an Update');
+		$update = strpos($source, '$pfb_resync_error = pfb_resync_update_start(');
+		$this->assertNotFalse($update);
+		$this->assertLessThan($update, $guard);
+		$rerun = strpos($source, 'if (pfb_install_step_rerun())');
+		$this->assertNotFalse($rerun);
+		$this->assertLessThan($rerun, $guard);
+		$defer = substr($source, $guard, $update - $guard);
+		$this->assertMatchesRegularExpression(
+			"~dnsbl_upgrade_prepare_failed'\]\)\) \{\s+pfb_feed_pass_release\(\);\s+return;~",
+			$defer,
+			'finish resync without rerunning the installer or handing the old Core an Update'
+		);
+		$installer = php_strip_whitespace(self::INSTALL);
+		$this->assertStringContainsString(
+			"if (!\$pfb['dnsbl_upgrade_prepare_failed']) { pfb_install_step_mark(); }",
+			$installer,
+			'the unfinished install step must remain eligible to run again'
+		);
+	}
+
 	public function testRegistryWritebackSeamFlushesAfterReturnedSectionWrites(): void
 	{
 		$order = [];

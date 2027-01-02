@@ -235,6 +235,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/syslogport"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/unixsock"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/regexrules"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/eventlog"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedbundle"
@@ -915,6 +916,9 @@ func programFlag(dst *string) func(string) error {
 
 func prepareDNSBLSnapshot(ctx context.Context, stateDir, dbDir, resourceDir, settingsFile string, stderr io.Writer) int {
 	path := filepath.Join(stateDir, snapshotFile)
+	if !decider.OlderSnapshot(path) {
+		return 0
+	}
 	store, err := settings.Load(&settings.PlatformFile{Path: settingsFile}, settings.Production())
 	if err == nil {
 		saved, _ := store.Get(nil)
@@ -923,6 +927,9 @@ func prepareDNSBLSnapshot(ctx context.Context, stateDir, dbDir, resourceDir, set
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "pfb-core: cannot prepare the DNSBL snapshot: %v\n", err)
+		if errors.Is(err, update.ErrRunning) {
+			return 75
+		}
 		return 1
 	}
 	return 0

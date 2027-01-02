@@ -39,8 +39,9 @@ func upgradeDNSBLSnapshot(ctx context.Context, stateDir, dbDir, share, path stri
 	staged := path + preparedDNSBLSuffix
 	inputs := staged + preparedDNSBLInputs
 	older := decider.OlderSnapshot(path)
-	_, prepared := os.Stat(staged)
-	if !older && (prepare || prepared != nil) {
+	_, stagedErr := os.Stat(staged)
+	_, tempErr := os.Stat(staged + ".tmp")
+	if !older && (prepare || stagedErr != nil && tempErr != nil) {
 		return nil
 	}
 	lock, err := operationLock(filepath.Join(stateDir, "update.log"))
@@ -48,9 +49,14 @@ func upgradeDNSBLSnapshot(ctx context.Context, stateDir, dbDir, share, path stri
 		return err
 	}
 	defer lock.Close()
+	if !prepare {
+		defer func() {
+			_ = os.Remove(inputs)
+			_ = os.Remove(staged)
+			_ = os.Remove(staged + ".tmp")
+		}()
+	}
 	if !decider.OlderSnapshot(path) {
-		_ = os.Remove(inputs)
-		_ = os.Remove(staged)
 		return nil // the last Update replaced it before we took the lock
 	}
 	if !prepare {
@@ -60,17 +66,18 @@ func upgradeDNSBLSnapshot(ctx context.Context, stateDir, dbDir, share, path stri
 				if err := os.Rename(staged, path); err != nil {
 					return err
 				}
-				_ = os.Remove(inputs)
+				if dir, err := os.Open(stateDir); err == nil {
+					_ = dir.Sync()
+					_ = dir.Close()
+				}
 				return nil
 			}
 		}
-		_ = os.Remove(inputs)
-		_ = os.Remove(staged)
 		return buildDNSBLUpgrade(ctx, dbDir, share, path, store, snap)
 	}
 
 	// Clearing the receipt first means a failed retry or interrupted build cannot authorize an older preparation.
-	for _, file := range []string{inputs, staged} {
+	for _, file := range []string{inputs, staged, staged + ".tmp"} {
 		if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}

@@ -13,6 +13,22 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 )
 
+func TestCurrentDNSBLSnapshotBypassesPreparationSettings(t *testing.T) {
+	dir := scratchDir(t)
+	state := filepath.Join(dir, "state")
+	path := filepath.Join(state, snapshotFile)
+	writeSnapshot(t, path, blockingSet("current.example"))
+	var log bytes.Buffer
+	if ret := run(t.Context(), []string{"--prepare-dnsbl-snapshot", "--state-dir", state,
+		"--db-dir", filepath.Join(dir, "db"), "--resource-dir", filepath.Join(dir, "store"),
+		"--settings-file", filepath.Join(dir, "unavailable")}, &log); ret != 0 {
+		t.Errorf("current snapshot needs no settings handoff: exit %d: %s", ret, &log)
+	}
+	if err := decider.CheckSnapshot(path); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPrepareDNSBLSnapshotWhileCoreServes(t *testing.T) {
 	for _, change := range []string{"none", "manifest", "settings", "missing list", "damaged preparation"} {
 		t.Run(change, func(t *testing.T) {
