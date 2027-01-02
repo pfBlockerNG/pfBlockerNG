@@ -137,3 +137,12 @@ func TestDenyAllowIPAnchorStillSelectsAdblockForDNSBLIP(t *testing.T) {
 		t.Fatalf("Adblock DNSBLIP list detected as Adblock = %t, %v", adblock, err)
 	}
 }
+
+func TestDenyAllowExactWildcardDoesNotAdmitWholeTLD(t *testing.T) {
+	cfg := feedparse.DNSBLConfig{ABPFeed: true, ValidateConditional: func(row string) bool { return decider.ValidConditionalFeedRule(row, false) }}
+	for _, rule := range []string{"|*.com^$denyallow=skip.com", "@@|*.com^$denyallow=skip.com"} {
+		if rows := rowsOf(rule, cfg); len(rows) != 0 {
+			t.Errorf("%s staged %q, want rejection", rule, rows)
+		}
+	}
+}
