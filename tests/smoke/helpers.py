@@ -928,15 +928,7 @@ def seed_geoip_dataset(vm: SmokeVM, *, timeout: float = 120.0) -> None:
     transfer, or a failing GeoLookup sanity probe -- never a silent skip that would
     let a 404 or a corrupt database reach the Tier-A sweep uninformed.
     """
-    mk = subprocess.run(
-        vm.ssh_argv("/bin/mkdir", "-p", GEOIP_SHARE_DIR),
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        check=False,
-    )
-    if mk.returncode != 0:
-        raise RuntimeError(f"seed_geoip_dataset: mkdir {GEOIP_SHARE_DIR} failed: rc={mk.returncode} {mk.stderr!r}")
+    ensure_core_dir(vm, GEOIP_SHARE_DIR)
 
     # The mmdb is binary: NO text=True (an SSH channel is 8-bit clean; a text-mode round
     # trip would corrupt it). Verified below by comparing the on-box byte count.
@@ -4627,11 +4619,49 @@ def ensure_core_log(vm: SmokeVM, path: str) -> None:
     assert made.returncode == 0, f"failed to ensure {path!r} exists: rc={made.returncode} stderr={made.stderr!r}"
 
 
+_CORE_OWNED_ROOTS = (
+    "/var/db/pfblockerng/core",
+    "/var/log/pfblockerng/core",
+    "/usr/local/share/pfb_core",
+    "/usr/local/etc/pfb_core",
+)
+
+
+def _expand_core_dirs(paths: tuple[str, ...]) -> list[str]:
+    """Expand paths to include intermediate parents under Core-owned roots in parent-first order.
+
+    FreeBSD ``install -d`` creates missing intermediate parents with ``mkdir(0755)`` as root
+    and only applies ``-o/-g/-m`` to the final leaf argument.
+    """
+    expanded: list[str] = []
+    seen: set[str] = set()
+    for raw in paths:
+        norm = raw.rstrip("/") or "/"
+        ancestors: list[str] = []
+        for root in _CORE_OWNED_ROOTS:
+            prefix = root + "/"
+            if norm.startswith(prefix):
+                rel_parts = norm[len(prefix) :].split("/")
+                cur = root
+                for part in rel_parts[:-1]:
+                    cur = f"{cur}/{part}"
+                    ancestors.append(cur)
+                break
+        for candidate in (*ancestors, norm):
+            if candidate not in seen:
+                seen.add(candidate)
+                expanded.append(candidate)
+    return expanded
+
+
 def ensure_core_dir(vm: SmokeVM, *paths: str) -> None:
     """Ensure Core-owned directories exist as ``_pfblockerng:_pfblockerng`` (issue #6861)."""
-    if not paths:
+    expanded = _expand_core_dirs(paths)
+    if not expanded:
         return
-    made = vm.ssh("/usr/bin/install", "-d", "-o", "_pfblockerng", "-g", "_pfblockerng", "-m", "755", *paths, timeout=15)
+    made = vm.ssh(
+        "/usr/bin/install", "-d", "-o", "_pfblockerng", "-g", "_pfblockerng", "-m", "755", "--", *expanded, timeout=15
+    )
     assert made.returncode == 0, f"failed to ensure {paths!r} exist: rc={made.returncode} stderr={made.stderr!r}"
 
 

@@ -15,6 +15,7 @@ from typing import Any, Callable, cast
 
 import pytest
 
+from .. import helpers
 from . import test_alerts_render_verify as alerts
 from . import test_alerts_stat_hostname_boundary as hostname_boundary
 
@@ -656,8 +657,11 @@ def _remote_restore_aside(vm: Any, backups: list[tuple[str, str | None]]) -> lis
 
 def _remote_create_matrix(vm: Any, paths: list[str], live_target: str, dangling_target: str) -> None:
     parents = sorted({str(Path(path).parent) for path in paths})
-    mkdir = vm.ssh("mkdir", "-p", *parents, timeout=15)
-    assert mkdir.returncode == 0, f"mkdir failed: {mkdir.stderr!r}"
+    if isinstance(vm, helpers.SmokeVM):
+        helpers.ensure_core_dir(vm, *parents)
+    else:
+        mkdir = vm.ssh("mkdir", "-p", *parents, timeout=15)
+        assert mkdir.returncode == 0, f"mkdir failed: {mkdir.stderr!r}"
     for path, content in zip(
         paths[:4],
         ("regular nonempty\n", "", "no-final-newline", "first line\nsecond line\n"),

@@ -190,8 +190,8 @@ def test_714_c8_geoip_single_ip_preserved(deployed_vm: SmokeVM) -> None:
             )
 
         # GIVEN: a controlled, deterministic single-member Antarctica ISO source.
+        h.ensure_core_dir(deployed_vm, _GEOIP_CCDIR)
         write_iso = (
-            f"@mkdir({h._php_str(_GEOIP_CCDIR)}, 0755, TRUE);\n"  # noqa: SLF001
             f"file_put_contents({h._php_str(f'{_GEOIP_CCDIR}/{_GEOIP_ISO}_v4.txt')}, "  # noqa: SLF001
             f"{h._php_str(f'{_GEOIP_CRAFTED_IP}/32' + chr(10))});\n"  # noqa: SLF001
             "echo 'OK';"
