@@ -715,8 +715,7 @@ def _append(vm: helpers.SmokeVM, path: str, content: str) -> None:
 
 
 def _seed_feed_files(vm: helpers.SmokeVM) -> None:
-    mkdir = vm.ssh(f"mkdir -p {DENY_DIR} {PERMIT_DIR} {MATCH_DIR} {ET_DIR} {GEOIP_CC_DIR}", timeout=15)
-    assert mkdir.returncode == 0, f"failed to mkdir feed dirs: rc={mkdir.returncode} stderr={mkdir.stderr!r}"
+    helpers.ensure_core_dir(vm, DENY_DIR, PERMIT_DIR, MATCH_DIR, ET_DIR, GEOIP_CC_DIR)
 
     feed_a_lines = [
         S1_IP,

@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from .. import helpers
 from .render_oracle import PhpErrorLogGuard, evaluate_render
 from .test_dns_stats_review import _stats_data
 
@@ -64,9 +65,7 @@ def _dnsbl_log_backup(smoke_vm: SmokeVM) -> Iterator[SmokeVM]:
 
 
 def _write_log(vm: SmokeVM, content: str) -> None:
-    log_dir = DNSBL_LOG.rsplit("/", 1)[0]
-    ensure = vm.ssh(f"mkdir -p {log_dir}", timeout=15)
-    assert ensure.returncode == 0, f"failed to ensure {log_dir}: {ensure.stderr!r}"
+    helpers.ensure_core_dir(vm, DNSBL_LOG.rsplit("/", 1)[0])
     write = subprocess.run(
         vm.ssh_argv("tee", DNSBL_LOG),
         input=content,

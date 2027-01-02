@@ -116,8 +116,7 @@ def _log_size(vm: helpers.SmokeVM, log_path: str, timeout: int = 15) -> str | No
 
 def _append(vm: helpers.SmokeVM, log_path: str, lines: str, timeout: int = 15) -> None:
     """Append ``lines`` to ``log_path`` on the VM via SSH tee -a (creating it if absent)."""
-    mk = vm.ssh("/bin/mkdir", "-p", os.path.dirname(log_path), timeout=timeout)
-    assert mk.returncode == 0, f"mkdir for {log_path!r} failed: {mk.stderr!r}"
+    helpers.ensure_core_dir(vm, os.path.dirname(log_path))
     result = subprocess.run(
         vm.ssh_argv("tee", "-a", log_path),
         input=lines,

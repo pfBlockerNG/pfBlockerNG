@@ -26,15 +26,18 @@ IP_SECTION = "installedpackages/pfblockerngipsettings/config/0"
 
 @pytest.fixture
 def ip_spoa_state(smoke_vm: helpers.SmokeVM) -> Iterator[helpers.SmokeVM]:
-    """Snapshot and restore the three ip/spoa_* config keys and regenerate pfb_core.sh on teardown."""
+    """Enable pfBlockerNG for SPOA list checks and restore the saved config after the test."""
     vm = smoke_vm
+    master = f"{helpers.CFG_GLOBAL}/enable_cb"
     keys = ("spoa_enable", "spoa_listen", "spoa_aliases")
-    saved = {k: helpers.config_get_state(vm, f"{IP_SECTION}/{k}") for k in keys}
+    paths = (master, *(f"{IP_SECTION}/{key}" for key in keys))
+    saved = {path: helpers.config_get_state(vm, path) for path in paths}
     try:
+        helpers.config_set(vm, master, "on")
         yield vm
     finally:
-        for k, state in saved.items():
-            helpers.config_restore_state(vm, f"{IP_SECTION}/{k}", state)
+        for path, state in saved.items():
+            helpers.config_restore_state(vm, path, state)
         helpers.php_eval(
             vm,
             "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n"

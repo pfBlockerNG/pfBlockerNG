@@ -52,8 +52,7 @@ def exact_ip_block_log(smoke_vm: SmokeVM) -> Iterator[None]:
     no_stale_backup = vm.ssh("test", "!", "-e", backup, timeout=15)
     assert no_stale_backup.returncode == 0, f"refusing to overwrite stale backup {backup!r}"
 
-    ensure = vm.ssh("mkdir", "-p", IP_BLOCK_LOG.rsplit("/", 1)[0], timeout=15)
-    assert ensure.returncode == 0, f"failed to create log directory: {ensure.stderr!r}"
+    helpers.ensure_core_dir(vm, IP_BLOCK_LOG.rsplit("/", 1)[0])
     if had_file:
         moved = vm.ssh("mv", IP_BLOCK_LOG, backup, timeout=15)
         assert moved.returncode == 0, f"failed to back up {IP_BLOCK_LOG}: {moved.stderr!r}"

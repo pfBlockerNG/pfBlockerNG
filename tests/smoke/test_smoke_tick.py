@@ -207,7 +207,7 @@ def test_maintenance_asks_core_for_no_update(deployed_vm: SmokeVM) -> None:
     fail_marker = f"{h.PFB_COREDBDIR}/original/{h.feed_stem(vm, 'v4', 'smoketick')}.fail"
     with h.scheduled_updates_on(vm):
         try:
-            assert vm.ssh("mkdir", "-p", fail_marker.rsplit("/", 1)[0]).returncode == 0
+            h.ensure_core_dir(vm, fail_marker.rsplit("/", 1)[0])
             assert vm.ssh("touch", fail_marker).returncode == 0
             marked = h.php_eval(vm, f"require_once('{h.PFB_INC}');pfb_global();pfb_mark_pending_changes();echo 'OK';")
             assert marked.returncode == 0 and "OK" in marked.stdout, f"marking a pending change failed: {marked}"
