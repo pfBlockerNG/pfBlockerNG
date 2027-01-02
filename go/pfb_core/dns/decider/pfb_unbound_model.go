@@ -137,26 +137,79 @@ func (e *regexEntry) report(builtinLogFlag string) (log, group string) {
 type regexDB struct {
 	names     []string
 	byName    map[string]*regexEntry
-	domains   map[string][]string // conditional hostname allows, by anchor
+	order     map[string]int
+	domains   map[string][]string // hostname masks and suffix-anchored regexes, by domain anchor
 	unindexed []string
+}
+
+func regexEntryAnchor(entry *regexEntry) string {
+	if entry == nil {
+		return ""
+	}
+	if entry.mask != nil {
+		if len(entry.mask.pieces) == 1 {
+			return entry.mask.pieces[0]
+		}
+		return ""
+	}
+	if entry.re != nil {
+		return regexSuffixAnchor(entry.re.String())
+	}
+	return ""
+}
+
+func removeName(names []string, target string) []string {
+	idx := slices.Index(names, target)
+	if idx < 0 {
+		return names
+	}
+	return slices.Delete(names, idx, idx+1)
 }
 
 func (d *regexDB) set(name string, entry *regexEntry) {
 	if d.byName == nil {
 		d.byName = map[string]*regexEntry{}
+		d.order = map[string]int{}
 	}
-	if _, ok := d.byName[name]; !ok {
-		if entry.mask != nil && len(entry.mask.pieces) == 1 {
+	anchor := regexEntryAnchor(entry)
+	if old, ok := d.byName[name]; !ok {
+		if anchor != "" {
 			if d.domains == nil {
 				d.domains = map[string][]string{}
 				d.unindexed = slices.Clone(d.names)
 			}
-			anchor := entry.mask.pieces[0]
 			d.domains[anchor] = append(d.domains[anchor], name)
 		} else if d.domains != nil {
 			d.unindexed = append(d.unindexed, name)
 		}
+		d.order[name] = len(d.names)
 		d.names = append(d.names, name)
+	} else if oldAnchor := regexEntryAnchor(old); oldAnchor != anchor {
+		if d.domains != nil {
+			if oldAnchor != "" {
+				if kept := removeName(d.domains[oldAnchor], name); len(kept) == 0 {
+					delete(d.domains, oldAnchor)
+				} else {
+					d.domains[oldAnchor] = kept
+				}
+			} else {
+				d.unindexed = removeName(d.unindexed, name)
+			}
+			if anchor != "" {
+				d.domains[anchor] = append(d.domains[anchor], name)
+			} else {
+				d.unindexed = append(d.unindexed, name)
+			}
+		} else if anchor != "" {
+			d.domains = map[string][]string{}
+			d.unindexed = make([]string, 0, len(d.names)-1)
+			for _, n := range d.names {
+				if n != name {
+					d.unindexed = append(d.unindexed, n)
+				}
+			}
+			d.domains[anchor] = append(d.domains[anchor], name)
+		}
 	}
 	d.byName[name] = entry
 }

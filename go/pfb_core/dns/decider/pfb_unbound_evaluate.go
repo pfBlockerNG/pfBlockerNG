@@ -25,7 +25,7 @@ const REGEX_REFUSAL_LOG_MAX = 20
 
 // regexRuntime is what the regex scans keep in module globals in Python: the set that rate-limits the slow-match
 // warnings to one line per rule and one per list. It is shared by every concurrent query of a module, hence the mutex.
-// Literal hostname exceptions are indexed by anchor in the snapshot; expressions have no prefilter to cache.
+// Literal hostname masks and suffix-anchored regexes are indexed by domain anchor in the snapshot.
 type regexRuntime struct {
 	mu     sync.Mutex
 	warned map[string]struct{}
@@ -123,7 +123,7 @@ func (s *regexScan) report() {
 		s.label, s.totalMs, s.rules, REGEX_WARN_MS_DEFAULT, s.slowest, s.slowestMs))
 }
 
-// regexCandidates returns general patterns and the literal hostname exceptions indexed under qName and its suffixes.
+// regexCandidates returns general patterns plus hostname masks and suffix-anchored regexes indexed under qName and its suffixes.
 //
 // shortcut: Python buckets the rules by the first character of a literal that every match must contain (read from
 // CPython's private re._parser) and skips the rules whose literal the query lacks. That prefilter only drops rules
@@ -254,12 +254,22 @@ func scanAllowRegexBand(rt *regexRuntime, qName string, allowRegexDB, userAllowR
 	return best, by
 }
 
-// firstRegexMatch is the first rule of one block-regex list that matches qName as (name, payload), or ("", nil). The
-// pass is timed through scan and reports what it timed even when it stops on the match.
+// firstRegexMatch is the first rule of one block-regex list that matches qName in insertion order as (name, payload),
+// or ("", nil). Domain-indexed rules for unrelated suffixes are skipped via regexCandidates. The pass is timed through
+// scan and reports what it timed even when it stops on the match.
 func firstRegexMatch(regexDB *regexDB, qName string, scan *regexScan) (string, *regexEntry) {
 	var foundName string
 	var found *regexEntry
-	for key, rule := range regexDB.items() {
+	candidates := regexCandidates(regexDB, qName)
+	if regexDB != nil && regexDB.domains != nil && len(candidates) > len(regexDB.unindexed) && len(candidates) > 1 {
+		// regexCandidates returned a freshly allocated slice merging unindexed and matching domain buckets;
+		// restore insertion order so first-match attribution matches a full linear scan.
+		slices.SortFunc(candidates, func(a, b string) int {
+			return cmp.Compare(regexDB.order[a], regexDB.order[b])
+		})
+	}
+	for _, key := range candidates {
+		rule, _ := regexDB.get(key)
 		if scan.search(key, rule, qName) {
 			foundName, found = key, rule
 			break
