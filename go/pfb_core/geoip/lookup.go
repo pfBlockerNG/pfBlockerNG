@@ -48,7 +48,7 @@ func CountryCode(res maxminddb.Result) (code string, err error) {
 //	"  ASN:  AS64500 | domain:  example.com | name:  Example Inc. |"
 //
 // one " <key>:  <value> |" per key in key order (" <key>:  |" for an empty value), the key asn written " ASN", each
-// value without the characters "{}, its runs of white space made one space. "" when ip is not an address or the database holds
+// value without the characters "{}, and with field separators replaced by spaces; runs of white space become one space. "" when ip is not an address or the database holds
 // no record for it. A record of IPinfo Lite gives the same blob, and "" when it names no AS; one of
 // IP2Location gives it with an empty domain (issue #291). The error is a database that cannot be read or looked up in.
 func ASN(db, ip string) (string, error) {
@@ -70,6 +70,9 @@ func (d *Database) ASN(ip string) (string, error) {
 			label = " ASN"
 		}
 		value := strings.Map(func(r rune) rune {
+			if strings.ContainsRune("|:", r) {
+				return ' '
+			}
 			if strings.ContainsRune(`"{},`, r) {
 				return -1
 			}
