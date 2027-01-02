@@ -646,16 +646,29 @@ final class PfbWidgetOracleTest extends TestCase
 		$this->assertStringContainsString('<li>' . htmlspecialchars($message) . '</li>', $html, "{$item} must show its message with no label");
 	}
 
-	private function renderFailed(): string
+	private function renderFailed(string $downloadLimit = '0'): string
 	{
 		$pfb = $this->basePfb();
 		$pfb['maxfails'] = 3;
+		$pfb['skipfeed'] = $downloadLimit;
 		$GLOBALS['pfb'] = $pfb;
 		$GLOBALS['config'] = ['installedpackages' => []];
 
 		ob_start();
 		pfBlockerNG_get_failed();
 		return (string) ob_get_clean();
+	}
+
+	public function testDownloadRetryLimitKeepsTheResetAvailableWithoutDismissableIssues(): void
+	{
+		$empty = $this->renderFailed('3');
+		$this->assertStringContainsString('MaxMind:', $empty);
+		$this->assertSame(1, substr_count($empty, 'pfblockerngackicon'));
+
+		pfb_sync_status_open('ip', 'pfB_Example_v4', 'apply', 'ip apply failure msg', $this->dir);
+		$applyOnly = $this->renderFailed('3');
+		$this->assertStringContainsString('ip apply failure msg', $applyOnly);
+		$this->assertSame(1, substr_count($applyOnly, 'pfblockerngackicon'));
 	}
 
 	public function testGetFailedApplyOnlyListRendersWithoutTheClearIcon(): void

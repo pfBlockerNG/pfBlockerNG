@@ -458,23 +458,30 @@ def test_get_failed_recognized_alias_builds_deep_link(
 
 @pytest.mark.ui_render
 @pytest.mark.ui_e2e
-def test_get_failed_offers_clear_only_for_an_entry_the_click_closes(
+def test_get_failed_offers_reset_for_a_retry_limit_or_dismissable_issue(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
     clean_ledger: None,
     php_error_log_guard: PhpErrorLogGuard,  # noqa: ARG001
 ) -> None:
-    """The "Clear Failed Downloads" icon shows only while a listed entry is one the click closes.
+    """The retry limit keeps the reset available even when only apply entries remain.
 
     Given only apply entries (the click leaves them open for the next apply and the quarter-hour maintenance), the
-    list renders without the icon; when a download failure is listed too, the icon appears once.
+    reset is available with a retry limit. Without a limit, the icon appears only when there is an entry to dismiss.
     """
     vm = smoke_vm
+    limit = "installedpackages/pfblockerng/config/0/skipfeed"
+    prior_limit = helpers.config_get_state(vm, limit)
     apply_msg = "smoke: synthetic apply failure (icon gate)"
     download_msg = "smoke: synthetic download failure (icon gate)"
     _ledger_open(vm, "ip", "pfB_SmokeWidget_v4", "apply", apply_msg)
     _ledger_open(vm, "dnsbl", "dnsbl", "apply", apply_msg + " dnsbl")
     try:
+        helpers.config_set(vm, limit, "3")
+        body = _widget_body(webui)
+        assert body.count('id="pfblockerngackicon"') == 1, "the retry limit must offer the reset"
+
+        helpers.config_set(vm, limit, "0")
         body = _widget_body(webui)
         assert apply_msg in body and apply_msg + " dnsbl" in body, "the apply entries must still be listed"
         assert body.count('id="pfblockerngackicon"') == 0, "an apply-only list must not offer Clear Failed Downloads"
@@ -484,6 +491,7 @@ def test_get_failed_offers_clear_only_for_an_entry_the_click_closes(
         assert download_msg in body, "the download entry must be listed"
         assert body.count('id="pfblockerngackicon"') == 1, "a closable entry must offer Clear Failed Downloads once"
     finally:
+        helpers.config_restore_state(vm, limit, prior_limit)
         _ledger_close(vm, "ip", "pfB_SmokeWidget_v4", "download")
         _ledger_close(vm, "ip", "pfB_SmokeWidget_v4", "apply")
         _ledger_close(vm, "dnsbl", "dnsbl", "apply")
