@@ -21,6 +21,10 @@ const (
 	RELOAD_RAM_HEADROOM_BYTES = 64 * 1024 * 1024
 )
 
+// ReloadRAMBudget is the most a build's rows may retain on a box of total bytes: the both-resident transient of a build
+// (two copies) plus the headroom must fit.
+func ReloadRAMBudget(total uint64) uint64 { return reloadRAMBudget(total) }
+
 // reloadRAMBudget is the most a build's rows may retain on a box of total bytes: the both-resident transient of a build
 // (two copies) plus the headroom must fit.
 func reloadRAMBudget(total uint64) uint64 {

@@ -294,6 +294,10 @@ type buildConfig struct {
 	userUnlock           []string // only tests fill it
 	regexCap             bool
 	builtinLogFlag       string
+	dataHint             int
+	zoneHint             int
+	whiteHint            int
+	top1mHint            int
 }
 
 // newBuildConfig is the config a Python caller gets from `{}`: every config.get default applied.
@@ -314,7 +318,11 @@ type lineReader func(raw string) iter.Seq2[string, error]
 // dnsblTop1mNames is the TOP1M list as validated canonical bare domains; retired comma-framed records and invalid
 // domains are rejected by normalise() and not tallied. It also returns the error the line source raised.
 func dnsblTop1mNames(lines iter.Seq2[string, error]) (map[string]struct{}, error) {
-	names := map[string]struct{}{}
+	return dnsblTop1mNamesHint(lines, 0)
+}
+
+func dnsblTop1mNamesHint(lines iter.Seq2[string, error], hint int) (map[string]struct{}, error) {
+	names := make(map[string]struct{}, hint)
 	for line, err := range lines {
 		if err != nil {
 			return nil, err
@@ -355,8 +363,9 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 		return ""
 	}
 
-	dataDB, top1mSpared := map[string]*blockEntry{}, map[string]*blockEntry{}
-	zoneDB := map[string]*blockEntry{}
+	dataDB := make(map[string]*blockEntry, config.dataHint)
+	top1mSpared := map[string]*blockEntry{}
+	zoneDB := make(map[string]*blockEntry, config.zoneHint)
 	feedGroupIndexDB := map[int]feedGroup{}
 	feedGroupDB := map[feedGroup]int{}
 	nextIndex := 0
@@ -365,7 +374,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 	var top1m map[string]struct{}
 	if top1mEnabled {
 		var err error
-		if top1m, err = dnsblTop1mNames(top1mLines); err != nil {
+		if top1m, err = dnsblTop1mNamesHint(top1mLines, config.top1mHint); err != nil {
 			return nil, err
 		}
 	}
@@ -516,6 +525,11 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 
 	// ADR-06 (#51): the temporary per-alert Unlock store loads into whiteDB as a sovereign user allow.
 	whiteDB := dnsblNormaliseWhitelist(config.userUnlock, rejects, "user-unlock")
+	if config.whiteHint > len(whiteDB) {
+		sized := make(map[string]whiteEntry, len(whiteDB)+config.whiteHint)
+		maps.Copy(sized, whiteDB)
+		whiteDB = sized
+	}
 
 	// ADR-07: an ABP-shaped line is routed by the per-line capture guard to the typed Rule stream (Stage A, parse_abp)
 	// and reconciled (Stage B); every other line keeps the ADR-06 lite parse() -> block-only path. The rules are read after all other
@@ -620,7 +634,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 						continue
 					}
 					domain, wildcard = r.keyOrPattern, r.wildcard
-				} else if entry := parseEntry(stripped); entry == nil {
+				} else if entry, ok := parseEntry(stripped); !ok {
 					continue
 				} else if user {
 					domain, wildcard, bucket = whitelistLine(stripped)
@@ -682,8 +696,8 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 				}
 				continue
 			}
-			entry := parseEntry(stripped)
-			if entry == nil {
+			entry, ok := parseEntry(stripped)
+			if !ok {
 				continue
 			}
 			// In a Custom Source the leading dot alone says whether the subdomains are blocked too, not Wildcard Blocking (issue #6119).

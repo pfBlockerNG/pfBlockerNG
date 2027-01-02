@@ -238,28 +238,72 @@ type fileSafeSearch struct{ Host, A, AAAA, List string }
 // served.
 func WriteSnapshot(path string, set dnsbl.Set, dns, policy map[string]any, policies ...Policies) (regexes int, err error) {
 	defer caught(&err)
-	builds, clients, layers, err := gatedBuilds(set, dns, policy, policies)
+	builds, clients, layerIDs, err := gatedBuilds(set, dns, policy, policies)
 	if err != nil {
 		return 0, err
 	}
-	var base *snapshot
-	for i, l := range builds {
-		s, err := cappedSnapshot(l.Set, l.settings)
-		if err != nil {
-			return 0, l.fault(err)
-		}
-		if i == 0 {
-			base, s.top1m = s, nil // it permits only in a policy
-			continue
-		}
-		s.policyID, s.off = l.ID, l.Off
-		layers[l.ID] = s
+	// Release local references to caller inputs once gatedBuilds has copied what it needs.
+	set, policies = dnsbl.Set{}, nil
+
+	// Order Group Policy layers deterministically by ID so each layer can be built and streamed one at a time.
+	buildByID := make(map[string]*gatedBuild, len(builds)-1)
+	for i := 1; i < len(builds); i++ {
+		buildByID[builds[i].ID] = &builds[i]
 	}
-	base.clients, base.layers = clients, layers
-	if err := writeSnapshotFile(path, base); err != nil {
+	ids := sortedMapKeys(layerIDs)
+	fileLayers := make([]fileLayer, 0, len(ids))
+	for _, id := range ids {
+		b := buildByID[id]
+		layer := fileLayer{ID: id, Bypass: b == nil}
+		if b != nil {
+			layer.Off = b.Off
+		}
+		fileLayers = append(fileLayers, layer)
+	}
+
+	var rc regexCounter
+	if err := writeSnapshotAtomic(path, func(out io.Writer) (int64, error) {
+		return encodeSnapshotStream(out, 1+len(buildByID), func(cw *countWriter, addHeader func(snapshotHeader)) error {
+			base, err := cappedSnapshot(builds[0].Set, builds[0].settings)
+			builds[0].Set = dnsbl.Set{}
+			if err != nil {
+				return builds[0].fault(err)
+			}
+			base.top1m = nil // it permits only in a policy
+			base.clients = clients
+			rc.addBase(base)
+			baseHdr, err := streamTables(cw, base, fileLayers, true)
+			base = nil
+			if err != nil {
+				return err
+			}
+			addHeader(baseHdr)
+
+			for _, fl := range fileLayers {
+				if fl.Bypass {
+					continue
+				}
+				b := buildByID[fl.ID]
+				s, err := cappedSnapshot(b.Set, b.settings)
+				b.Set = dnsbl.Set{}
+				if err != nil {
+					return b.fault(err)
+				}
+				s.policyID, s.off = b.ID, b.Off
+				rc.addLayer(s)
+				hdr, err := streamTables(cw, s, nil, true)
+				s = nil
+				if err != nil {
+					return fmt.Errorf("the Group Policy %s: %w", fl.ID, err)
+				}
+				addHeader(hdr)
+			}
+			return nil
+		})
+	}); err != nil {
 		return 0, err
 	}
-	return base.regexes(), nil
+	return rc.n, nil
 }
 
 // ErrRAM is the refusal of a build that the box's RAM cannot hold.
@@ -463,6 +507,11 @@ func buildFromSet(set dnsbl.Set, settings *pfbSettings) (*buildResult, error) {
 			return nil, &valueError{"PSL authority: " + err.Error()}
 		}
 	}
+	dataHint, zoneHint, whiteHint := estimateTableHints(set.Feeds)
+	top1mHint := 0
+	if set.Top1mEnabled {
+		top1mHint = len(set.Top1m)
+	}
 	config := buildConfig{
 		pslRules:             rules,
 		pslWildcardEnabled:   settings.pythonTldWildcard,
@@ -472,6 +521,10 @@ func buildFromSet(set dnsbl.Set, settings *pfbSettings) (*buildResult, error) {
 		regexCap:             settings.regexCap,
 		builtinLogFlag:       set.BuiltinLogFlag,
 		tldWildcardExclusion: set.TLDExclusions,
+		dataHint:             dataHint,
+		zoneHint:             zoneHint,
+		whiteHint:            whiteHint,
+		top1mHint:            top1mHint,
 	}
 	var manifest buildManifest
 	bodies := map[string][]string{}
@@ -514,10 +567,82 @@ func (c *countWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// tableHintSampleRows is the maximum number of evenly spaced rows sampled per feed to pre-size build() maps.
+const tableHintSampleRows = 64
+
+// estimateTableHints estimates dataDB, zoneDB and whiteDB initial capacities from unique feed bodies so large
+// builds avoid mid-build SwissTable rehashes without over-allocating empty or tiny tables.
+func estimateTableHints(feeds []dnsbl.Feed) (dataHint, zoneHint, whiteHint int) {
+	// Last feed per name supplies the body read by build().
+	type feedBody struct {
+		mode    string
+		content string
+		rows    []string
+	}
+	byName := make(map[string]feedBody, len(feeds))
+	for _, f := range feeds {
+		byName[f.Name] = feedBody{mode: f.Mode, content: f.Content, rows: f.Rows}
+	}
+	for _, b := range byName {
+		n := len(b.rows)
+		if n == 0 || b.content == "regex" {
+			continue
+		}
+		if b.content == "tlds" {
+			if b.mode == "permit" {
+				whiteHint += n
+			} else {
+				zoneHint += n
+			}
+			continue
+		}
+		sampleN := min(n, tableHintSampleRows)
+		var d, z, w int
+		for k := range sampleN {
+			line := strings.TrimSpace(b.rows[k*n/sampleN])
+			if line == "" || line[0] == '#' || line[0] == '!' || line[0] == '[' {
+				continue
+			}
+			if b.mode == "permit" {
+				w++
+			} else if strings.HasPrefix(line, "@@") {
+				w++
+			} else if strings.HasPrefix(line, "||") || strings.HasPrefix(line, ".") {
+				z++
+			} else {
+				d++
+			}
+		}
+		dataHint += n * d / sampleN
+		zoneHint += n * z / sampleN
+		whiteHint += n * w / sampleN
+	}
+	return dataHint, zoneHint, whiteHint
+}
+
+// sortedMapKeys collects all keys of m into a single pre-sized slice and sorts them in place.
+func sortedMapKeys[V any](m map[string]V) []string {
+	if len(m) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(m))
+	for k := range m {
+		names = append(names, k)
+	}
+	slices.Sort(names)
+	return names
+}
+
 // writeSnapshotFile writes s to path through path.tmp, synced and renamed over path, whose file stays as the previous one (keepPrevious):
 // a failure or a panic leaves path as it was and removes path.tmp. A leftover path.tmp is truncated. The name is fixed: only one Update worker runs at a time, under
 // the Update lock.
-func writeSnapshotFile(path string, s *snapshot) (err error) {
+func writeSnapshotFile(path string, s *snapshot) error {
+	return writeSnapshotAtomic(path, func(out io.Writer) (int64, error) {
+		return encodeSnapshotLen(out, s)
+	})
+}
+
+func writeSnapshotAtomic(path string, encode func(io.Writer) (int64, error)) (err error) {
 	tmp := path + ".tmp"
 	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
@@ -530,7 +655,7 @@ func writeSnapshotFile(path string, s *snapshot) (err error) {
 			os.Remove(tmp)
 		}
 	}()
-	written, err := encodeSnapshotLen(f, s)
+	written, err := encode(f)
 	if err != nil {
 		return err
 	}
@@ -562,6 +687,27 @@ func writeSnapshotFile(path string, s *snapshot) (err error) {
 // encodeSnapshotLen streams the v4 snapshot (header, Vellum indexes, gob metadata, 32-byte footer with metadata digest,
 // and 16-byte full-file XXH3-128 trailer) to out and returns the exact total byte count written.
 func encodeSnapshotLen(out io.Writer, s *snapshot) (int64, error) {
+	return encodeSnapshotStream(out, 1+len(s.layers), func(cw *countWriter, addHeader func(snapshotHeader)) error {
+		layers := s.fileLayers()
+		baseHdr, err := streamTables(cw, s, layers, false)
+		if err != nil {
+			return err
+		}
+		addHeader(baseHdr)
+		for _, l := range layers {
+			if !l.Bypass {
+				hdr, err := streamTables(cw, s.layers[l.ID], nil, false)
+				if err != nil {
+					return fmt.Errorf("the Group Policy %s: %w", l.ID, err)
+				}
+				addHeader(hdr)
+			}
+		}
+		return nil
+	})
+}
+
+func encodeSnapshotStream(out io.Writer, headerCap int, stream func(cw *countWriter, addHeader func(snapshotHeader)) error) (int64, error) {
 	h := xxh3.New128()
 	bw := bufio.NewWriterSize(io.MultiWriter(out, h), 1<<20)
 	cw := &countWriter{w: bw}
@@ -571,20 +717,9 @@ func encodeSnapshotLen(out io.Writer, s *snapshot) (int64, error) {
 	if err := binary.Write(cw, binary.BigEndian, uint32(snapshotVersion)); err != nil {
 		return 0, err
 	}
-	headers := make([]snapshotHeader, 0, 1+len(s.layers))
-	baseHdr, err := streamTables(cw, s)
-	if err != nil {
+	headers := make([]snapshotHeader, 0, headerCap)
+	if err := stream(cw, func(hdr snapshotHeader) { headers = append(headers, hdr) }); err != nil {
 		return 0, err
-	}
-	headers = append(headers, baseHdr)
-	for _, l := range s.fileLayers() {
-		if !l.Bypass {
-			hdr, err := streamTables(cw, s.layers[l.ID])
-			if err != nil {
-				return 0, fmt.Errorf("the Group Policy %s: %w", l.ID, err)
-			}
-			headers = append(headers, hdr)
-		}
 	}
 	metaOffset := cw.n
 	metaHash := xxh3.New128()
@@ -626,7 +761,7 @@ func encodeSnapshotLen(out io.Writer, s *snapshot) (int64, error) {
 
 // fileLayers are the Group Policies of s, in the file's order.
 func (s *snapshot) fileLayers() (layers []fileLayer) {
-	for _, id := range slices.Sorted(maps.Keys(s.layers)) {
+	for _, id := range sortedMapKeys(s.layers) {
 		layer := fileLayer{ID: id, Bypass: s.layers[id] == nil}
 		if !layer.Bypass {
 			layer.Off = s.layers[id].off
@@ -637,11 +772,12 @@ func (s *snapshot) fileLayers() (layers []fileLayer) {
 }
 
 // streamTables streams s's five Vellum maps directly to cw and returns s's snapshotHeader recording each map's byte span.
-// Every zone that holds a TOP1M set must hold the same one, as build() gives them.
-func streamTables(cw *countWriter, s *snapshot) (hdr snapshotHeader, err error) {
+// When release is true, each map is cleared from s immediately after its Vellum map is streamed so GC can reclaim it before
+// the next map or Group Policy layer is processed. Every zone that holds a TOP1M set must hold the same one, as build() gives them.
+func streamTables(cw *countWriter, s *snapshot, layers []fileLayer, release bool) (hdr snapshotHeader, err error) {
 	// The payloads, children before parents (the build's graph has no cycle), shared ones once.
 	hdr = snapshotHeader{HasSafeSearch: s.safeSearchDB != nil, ImportantRules: s.importantRules, BuiltinLogFlag: s.builtinLogFlag,
-		Clients: s.clients, TLDAllow: s.tldAllowBuilt, IDNCname: s.idnCnameBuilt, Layers: s.fileLayers()}
+		Clients: s.clients, TLDAllow: s.tldAllowBuilt, IDNCname: s.idnCnameBuilt, Layers: layers}
 	index := map[*blockEntry]int{}
 	top1m := s.top1m
 	ref := func(e *blockEntry) int {
@@ -702,8 +838,10 @@ func streamTables(cw *countWriter, s *snapshot) (hdr snapshotHeader, err error) 
 		mapIdx++
 		return nil
 	}
-	for i, db := range []map[string]*blockEntry{s.dataDB, s.zoneDB, s.top1mSpared} {
-		names := slices.Sorted(maps.Keys(db))
+	dbs := []*map[string]*blockEntry{&s.dataDB, &s.zoneDB, &s.top1mSpared}
+	for i, dbPtr := range dbs {
+		db := *dbPtr
+		names := sortedMapKeys(db)
 		for _, name := range names {
 			if err := add(db[name]); err != nil {
 				return snapshotHeader{}, err
@@ -715,9 +853,12 @@ func streamTables(cw *countWriter, s *snapshot) (hdr snapshotHeader, err error) 
 		if err := keep(names, func(name string) int { return index[db[name]] }); err != nil {
 			return snapshotHeader{}, err
 		}
+		if release {
+			*dbPtr = nil
+		}
 	}
 	allows := map[whiteEntry]int{} // equal entries once, as the payloads are
-	if err := keep(slices.Sorted(maps.Keys(s.whiteDB)), func(name string) int {
+	if err := keep(sortedMapKeys(s.whiteDB), func(name string) int {
 		e := s.whiteDB[name]
 		at, held := allows[e]
 		if !held {
@@ -729,8 +870,15 @@ func streamTables(cw *countWriter, s *snapshot) (hdr snapshotHeader, err error) 
 	}); err != nil {
 		return snapshotHeader{}, err
 	}
-	if err := keep(slices.Sorted(maps.Keys(top1m)), func(string) int { return 0 }); err != nil {
+	if release {
+		s.whiteDB = nil
+	}
+	if err := keep(sortedMapKeys(top1m), func(string) int { return 0 }); err != nil {
 		return snapshotHeader{}, err
+	}
+	if release {
+		s.top1m = nil
+		top1m = nil
 	}
 	hdr.FeedGroups = make([][2]string, len(s.feedGroupIndexDB))
 	for i, fg := range s.feedGroupIndexDB {
@@ -747,20 +895,20 @@ func streamTables(cw *countWriter, s *snapshot) (hdr snapshotHeader, err error) 
 	}
 	for _, key := range slices.SortedFunc(maps.Keys(s.rejects), func(a, b [2]string) int { return slices.Compare(a[:], b[:]) }) {
 		r := fileReject{Feed: key[0], Group: key[1]}
-		for _, name := range slices.Sorted(maps.Keys(s.rejects[key])) {
+		for _, name := range sortedMapKeys(s.rejects[key]) {
 			r.Buckets = append(r.Buckets, fileBucket{name, s.rejects[key][name]})
 		}
 		hdr.Rejects = append(hdr.Rejects, r)
 	}
 	r := s.pslRules
 	hdr.PSL = [6][]string{r.icannExact, r.icannWildcard, r.icannException, r.privateExact, r.privateWildcard, r.privateException}
-	for _, name := range slices.Sorted(maps.Keys(s.noAAAADB)) {
+	for _, name := range sortedMapKeys(s.noAAAADB) {
 		if s.noAAAADB[name] {
 			name = "." + name
 		}
 		hdr.NoAAAA = append(hdr.NoAAAA, name)
 	}
-	for _, host := range slices.Sorted(maps.Keys(s.safeSearchDB)) {
+	for _, host := range sortedMapKeys(s.safeSearchDB) {
 		e := s.safeSearchDB[host]
 		hdr.SafeSearch = append(hdr.SafeSearch, fileSafeSearch{host, e.a, e.aaaa, e.list})
 	}

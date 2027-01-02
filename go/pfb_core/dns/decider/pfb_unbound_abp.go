@@ -17,7 +17,6 @@ package decider
 import (
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -80,22 +79,36 @@ type rule struct {
 type parsedEntry struct {
 	kind  string
 	value string
-	feed  string
-	group string
-	log   string
 }
 
 func dnsblIsIpv4(token string) bool {
-	parts := strings.Split(token, ".")
-	if len(parts) != 4 {
-		return false
-	}
-	for _, p := range parts {
-		// the ASCII-decimal test and the length cap come first: Python's int() must never see anything else (#1071)
-		if !pysem.IsASCIIDigits(p) || len(p) > 3 {
+	rest := token
+	for i := range 4 {
+		var p string
+		if i < 3 {
+			dot := strings.IndexByte(rest, '.')
+			if dot < 0 {
+				return false
+			}
+			p, rest = rest[:dot], rest[dot+1:]
+		} else {
+			if strings.IndexByte(rest, '.') >= 0 {
+				return false
+			}
+			p = rest
+		}
+		if len(p) == 0 || len(p) > 3 || len(p) > 1 && p[0] == '0' {
 			return false
 		}
-		if n, _ := strconv.Atoi(p); n > 255 || len(p) > 1 && p[0] == '0' {
+		val := 0
+		for j := range len(p) {
+			c := p[j]
+			if c < '0' || c > '9' {
+				return false
+			}
+			val = val*10 + int(c-'0')
+		}
+		if val > 255 {
 			return false
 		}
 	}
@@ -103,22 +116,26 @@ func dnsblIsIpv4(token string) bool {
 }
 
 func dnsblIsNumericHost(token string) bool {
-	if strings.Contains(token, ":") {
+	if strings.IndexByte(token, ':') >= 0 {
 		return false
 	}
-	parts := strings.Split(token, ".")
-	if len(parts) > 1 && parts[len(parts)-1] == "" {
-		parts = parts[:len(parts)-1]
+	s := token
+	if len(s) > 0 && s[len(s)-1] == '.' {
+		s = s[:len(s)-1]
 	}
-	last := parts[len(parts)-1]
+	last := s
+	if dot := strings.LastIndexByte(s, '.'); dot >= 0 {
+		last = s[dot+1:]
+	}
 	if pysem.IsASCIIDigits(last) {
 		return true
 	}
-	if len(last) < 2 || pysem.Lower(last[:2]) != "0x" {
+	if len(last) < 2 || last[0] != '0' || (last[1] != 'x' && last[1] != 'X') {
 		return false
 	}
 	for i := 2; i < len(last); i++ {
-		if strings.IndexByte("0123456789abcdefABCDEF", last[i]) < 0 {
+		c := last[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
 			return false
 		}
 	}
@@ -500,25 +517,25 @@ func dnsblStripHostsPrefix(line string) string {
 	return line
 }
 
-func parseEntry(line string) *parsedEntry {
+func parseEntry(line string) (parsedEntry, bool) {
 	stripped := strings.TrimFunc(line, pysem.IsSpace)
 	if stripped == "" {
-		return nil
+		return parsedEntry{}, false
 	}
 
 	if strings.HasPrefix(stripped, "#") || strings.HasPrefix(stripped, "!") {
-		return nil
+		return parsedEntry{}, false
 	}
 	token := dnsblStripHostsPrefix(stripped)
 	token = strings.Trim(strings.TrimFunc(token, pysem.IsSpace), ".")
 	if token == "" {
-		return nil
+		return parsedEntry{}, false
 	}
 	// Bare IP -> firewall path (PHP); skipped from the domain build.
 	if dnsblIsIpv4(token) {
-		return nil
+		return parsedEntry{}, false
 	}
-	return &parsedEntry{kind: DNSBL_KIND_BLOCK, value: token, feed: "", group: "", log: ""}
+	return parsedEntry{kind: DNSBL_KIND_BLOCK, value: token}, true
 }
 
 func tallyReject(tally rejectTally, feed, group, bucket string) {
@@ -531,14 +548,42 @@ func tallyReject(tally rejectTally, feed, group, bucket string) {
 	counts[bucket]++
 }
 
+// isDNSBLLabelByte reports whether c is in DNSBL_LABEL_CHARS ("abcdefghijklmnopqrstuvwxyz0123456789-_").
+func isDNSBLLabelByte(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_'
+}
+
 // dnsblWithinWireCaps counts characters as Python's len() does: it runs before the charset check, so a non-ASCII
 // label must count the same here for its reject to land in the same bucket.
 func dnsblWithinWireCaps(host string) bool {
-	if utf8.RuneCountInString(host) > 253 {
-		return false
-	}
-	for _, label := range strings.Split(host, ".") {
-		if utf8.RuneCountInString(label) > 63 {
+	const (
+		maxHostRunes  = 253
+		maxLabelRunes = 63
+	)
+	total := 0
+	labelLen := 0
+	for i := 0; i < len(host); {
+		b := host[i]
+		if b < utf8.RuneSelf {
+			if b == '.' {
+				labelLen = 0
+			} else {
+				labelLen++
+				if labelLen > maxLabelRunes {
+					return false
+				}
+			}
+			i++
+		} else {
+			_, size := utf8.DecodeRuneInString(host[i:])
+			labelLen++
+			if labelLen > maxLabelRunes {
+				return false
+			}
+			i += size
+		}
+		total++
+		if total > maxHostRunes {
 			return false
 		}
 	}
@@ -547,7 +592,7 @@ func dnsblWithinWireCaps(host string) bool {
 
 func normaliseVerdict(value string, singleLabelOk bool) (domain, bucket string) {
 	host := pysem.Lower(strings.Trim(strings.TrimFunc(value, pysem.IsSpace), "."))
-	if !strings.Contains(host, ".") && !singleLabelOk || dnsblIsNumericHost(host) && !dnsblIsIpv4(host) {
+	if strings.IndexByte(host, '.') < 0 && !singleLabelOk || dnsblIsNumericHost(host) && !dnsblIsIpv4(host) {
 		// A numeric last label makes clients parse the name as an IPv4 literal. Canonical quads
 		// stay accepted here: parseEntry owns the bare-IP skip.
 		return "", "shape"
@@ -555,15 +600,20 @@ func normaliseVerdict(value string, singleLabelOk bool) (domain, bucket string) 
 	if !dnsblWithinWireCaps(host) {
 		return "", "wire_cap"
 	}
-	for _, label := range strings.Split(host, ".") {
+	for rest := host; ; {
+		label, after, hasDot := strings.Cut(rest, ".")
 		if strings.Trim(label, "-") == "" { // a hyphen at the edge of a label is refused in host names only: DNS answers such a name (issue #5946)
 			return "", "shape"
 		}
 		for i := range len(label) {
-			if strings.IndexByte(DNSBL_LABEL_CHARS, label[i]) < 0 {
+			if !isDNSBLLabelByte(label[i]) {
 				return "", "shape"
 			}
 		}
+		if !hasDot {
+			break
+		}
+		rest = after
 	}
 	return host, ""
 }
