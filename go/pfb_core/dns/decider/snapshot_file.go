@@ -586,17 +586,19 @@ func encodeTables(enc *gob.Encoder, s *snapshot) (built [][]byte, err error) {
 	return built, enc.Encode(hdr)
 }
 
-// LegacySnapshot returns the older snapshot that requires a rebuild. If the current header
+// LegacySnapshot returns the older snapshot that requires a rebuild. If the current file
 // is missing or damaged, the previous file may be what the old Core is serving.
 func LegacySnapshot(path string) string {
 	version := snapshotVersionAt(path)
 	if version > 0 && version < snapshotVersion {
 		return path
 	}
-	if version == 0 {
+	if version <= snapshotVersion {
 		previous := path + previousSuffix
 		if old := snapshotVersionAt(previous); old > 0 && old < snapshotVersion {
-			return previous
+			if version == 0 || CheckSnapshot(path) != nil {
+				return previous
+			}
 		}
 	}
 	return ""
