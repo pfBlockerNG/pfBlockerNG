@@ -1123,6 +1123,14 @@ STUBEOF
   End
 
   It 'exits 130 on INT during the run and still removes the real toolchain'
+    # issue #6602: restore default SIGINT before exec so dash --jobs workers can trap INT.
+    run_with_default_sigint() {
+      if env --default-signal=INT true 2>/dev/null; then
+        env --default-signal=INT "$@"
+      else
+        "$@"
+      fi
+    }
     real_go_leg
     with_go_module
     cat > "${FAKE_ROOT}/scripts/run-smoke.sh" <<'STUBEOF'
@@ -1131,7 +1139,7 @@ kill -INT "$PPID"
 exit 0
 STUBEOF
     chmod +x "${FAKE_ROOT}/scripts/run-smoke.sh"
-    When run sh "$SCRIPT" --ref HEAD --no-two-vm
+    When run run_with_default_sigint sh "$SCRIPT" --ref HEAD --no-two-vm
     The status should equal 130
     The result of function ls_gotmp should equal ''
   End
