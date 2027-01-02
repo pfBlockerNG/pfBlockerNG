@@ -559,6 +559,9 @@ final class FeedPagesTest extends TestCase
 		$this->assertSame(pfb_text('group.error.name_reserved', ['name' => 'DNSBLIP']), pfb_ip_group_name_reserved_error('DNSBLIP'));
 		$this->assertSame(pfb_text('group.error.name_reserved', ['name' => 'Africa']), pfb_ip_group_name_reserved_error('Africa'));
 		$this->assertSame('', pfb_ip_group_name_reserved_error('DNSBLIP_mine'));
+		foreach (['DoT_Block' => TRUE, 'DoT_Block_LAN' => TRUE, 'DNS_Redirect' => TRUE, 'DNS_Redirect_x' => TRUE, 'DoT_Blocked' => FALSE, 'My_DoT_Block' => FALSE, 'DNS_Redirects' => FALSE] as $name => $reserved) {
+			$this->assertSame($reserved ? pfb_text('group.error.name_reserved', ['name' => $name]) : '', pfb_ip_group_name_reserved_error($name), 'issue #5532: the start of a description that DoT/DoQ Block or DNS Redirect takes for its own rule');
+		}
 	}
 
 	/** Issue #6714: the user first says what to add, and the search field finds only that. */

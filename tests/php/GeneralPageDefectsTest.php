@@ -14,6 +14,7 @@ use PHPUnit\Framework\TestCase;
  *   - issue #6393: Back in the setup wizard and Apply Filter on Alerts work in every language of pfSense, which posts the
  *     translated label of a button as its value (View on Update: ForcedDownloadHelpTest);
  *   - issue #6398: the GeoIP page selects its own continent tab in every language of the MaxMind data;
+ *   - issue #5765: Threat Lookup opens for a name with an underscore, which a DNS Reply row can have;
  *   - issue #6749: the help of Keep Settings on General gives the steps that download all feeds again.
  */
 final class GeneralPageDefectsTest extends TestCase
@@ -55,6 +56,19 @@ final class GeneralPageDefectsTest extends TestCase
 		];
 	}
 
+	#[DataProvider('names')]
+	public function testTheDomainLookupOpensForANameOfTheLog(string $domain, bool $opens): void
+	{
+		$this->assertSame($opens ? [] : ['Invalid Domain name, cannot proceed!'], array_column($this->threats(['domain' => $domain])['boxes'], 0));
+	}
+
+	/** @return list<array{string, bool}> */
+	public static function names(): array
+	{
+		return [['_dmarc.example.com', TRUE], ['_sip._tcp.example.com', TRUE], ['my_host.example.com', TRUE], ['_.example.com', TRUE],
+			['host .example.com', FALSE], ['host..example.com', FALSE], ['-host.example.com', FALSE], [str_repeat('a', 64) . '.example.com', FALSE], ['a"<b>.example.com', FALSE]];
+	}
+
 	/** @param array<string, string> $request */
 	#[DataProvider('lookups')]
 	public function testALookupHasItsTitleAndBreadcrumbWhenPfSensePrintsThem(array $request, string $title): void
@@ -68,18 +82,19 @@ final class GeneralPageDefectsTest extends TestCase
 		$this->assertFalse($page['ended'], 'and the page goes on to its links');
 	}
 
-	/** @return array<string, array{array<string, string>, string}> the request, and the message that ends the page */
+	/** @return array<string, array{array<string, string|list<list<string>>>, string}> the request, and the message that ends the page */
 	public static function refusedLookups(): array
 	{
 		return [
 			'no address' => [['host' => 'not-an-ip'], 'Invalid IP Address, cannot proceed!'],
 			'no domain' => [['domain' => 'not a domain'], 'Invalid Domain name, cannot proceed!'],
+			'nested domain value' => [['domain' => [['lookup.example.com']]], 'Invalid Domain name, cannot proceed!'],
 			'no port' => [['port' => '99999'], 'Invalid Port cannot proceed!'],
 			'nothing to look up' => [[], 'No Requests found, cannot proceed!'],
 		];
 	}
 
-	/** @param array<string, string> $request */
+	/** @param array<string, string|list<list<string>>> $request */
 	#[DataProvider('refusedLookups')]
 	public function testARefusedLookupEndsThePageWithItsMessageBelowTheHeadOfThePage(array $request, string $message): void
 	{
@@ -104,7 +119,7 @@ final class GeneralPageDefectsTest extends TestCase
 	 * The code of the Threat Lookup page above its markup, run for $request. `head` is what pfSense's head.inc finds when the page
 	 * includes it, `boxes` the messages printed, and `ended` whether the page ended there.
 	 *
-	 * @param array<string, string> $request
+	 * @param array<string, string|list<list<string>>> $request
 	 * @return array{head: array<string, mixed>, boxes: list<array{0: string, 1: string}>, ended: bool}
 	 */
 	private function threats(array $request): array

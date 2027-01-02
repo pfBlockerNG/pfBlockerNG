@@ -466,6 +466,19 @@ def test_a_refused_group_is_shown_as_it_was_posted(webui: WebUI, smoke_vm: helpe
     assert [_stored(vm, path) for path in (CFG_DNSBL, CFG_FEEDS["dnsbl"])] == before
 
 
+@pytest.mark.parametrize("name", ["DoT_Block", "DNS_Redirect_test"])
+def test_ip_group_rejects_reserved_rule_names(webui: WebUI, smoke_vm: helpers.SmokeVM, name: str) -> None:
+    """Issue #5532: a rule name reserved by the package cannot be stored as a new group."""
+    rowid = _free_rowid(smoke_vm, CFG_IPV4)
+    row = f"{CFG_IPV4}/{rowid}"
+    try:
+        _post_form(webui, _ip_payload("ipv4", rowid, name), expect_rejection="is reserved by pfBlockerNG")
+        assert _stored(smoke_vm, row) is None
+    finally:
+        if _stored(smoke_vm, row) is not None:
+            _del_rowid(smoke_vm, CFG_IPV4, rowid)
+
+
 @pytest.mark.parametrize(("gtype", "family"), [("ipv4", "v4"), ("ipv6", "v6"), ("dnsbl", "dnsbl")])
 def test_a_feed_is_added_to_a_group_changed_and_deleted(
     webui: WebUI, smoke_vm: helpers.SmokeVM, gtype: str, family: str

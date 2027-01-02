@@ -45,6 +45,7 @@ final class LegacyTmpSweepTest extends TestCase
 		}
 		file_put_contents("{$this->tmp}/ip_unlock_other", "keep\n");
 		file_put_contents("{$this->tmp}/pfb_debug.log", "keep\n");
+		file_put_contents("{$this->tmp}/Error_External_2026-10-01.orig", "keep\n");
 
 		pfb_sweep_legacy_tmp($this->tmp);
 
@@ -53,6 +54,7 @@ final class LegacyTmpSweepTest extends TestCase
 		}
 		$this->assertFileExists("{$this->tmp}/ip_unlock_other", 'a file that is not one of ours was removed');
 		$this->assertFileExists("{$this->tmp}/pfb_debug.log", 'a file that is not one of ours was removed');
+		$this->assertFileExists("{$this->tmp}/Error_External_2026-10-01.orig", 'a file that is not one of ours was removed');
 	}
 
 	public function testRemovesALinkAtEachNameWithoutFollowingIt(): void

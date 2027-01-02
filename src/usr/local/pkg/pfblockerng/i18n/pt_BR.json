@@ -1761,7 +1761,7 @@
 	"group.error.name_empty": "O grupo precisa de um nome, que não pode ser 0.",
 	"group.error.name_long": "O nome deste grupo pode ter no máximo {count} caracteres.",
 	"group.error.name_provider": "O nome {name} é reservado para as categorias desse provedor. Escolha outro.",
-	"group.error.name_reserved": "O nome \"{name}\" é reservado pelo pfBlockerNG (IPs DNSBL ou um alias de continente do GeoIP) e não pode ser usado para um grupo IP.",
+	"group.error.name_reserved": "O nome \"{name}\" é reservado pelo pfBlockerNG e não pode ser usado para um grupo IP.",
 	"group.error.name_taken": "O nome {name} já é usado por outro grupo deste tipo.",
 	"group.error.name_twice": "Dois itens têm o nome {name}. Renomeie ou remova um deles.",
 	"group.error.no_aaaa_source": "Só uma lista personalizada do tipo Domínios ou TLDs pode ter a ação Sem AAAA.",

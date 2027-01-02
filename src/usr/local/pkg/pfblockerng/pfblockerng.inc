@@ -11922,14 +11922,14 @@ function pfb_rule_alias_packets(array $filter_rules, array $pf_rules): array {
 	$crowdsec_trackers = pfb_crowdsec_tracker_ids();
 
 	foreach ($filter_rules as $rule) {
-		if (strpos($rule['descr'], 'pfB_DNSBL_Ping') !== FALSE || strpos($rule['descr'], 'pfB_DNSBL_Permit') !== FALSE) {
+		if (preg_match('/^pfB_DNSBL_(?:Ping|Permit)(?:\s|$)/', $rule['descr']) === 1) {	// not the rule of a group whose name starts alike
 			continue;
 		}
 
 		$tracked_rules[$rule['tracker']] = array('packets' => 0);
 
 		foreach (array('source', 'destination') as $side) {
-			if (isset($rule[$side]['address']) && (stripos($rule[$side]['address'], 'pfb_') !== FALSE
+			if (isset($rule[$side]['address']) && (str_starts_with($rule[$side]['address'], PFB_MANAGED_FILTER_PFX)
 			    || (in_array($rule[$side]['address'], PFB_CROWDSEC_TABLES, TRUE)
 			    && in_array((int) $rule['tracker'], $crowdsec_trackers, TRUE)))) {
 				$alias = $rule[$side]['address'];

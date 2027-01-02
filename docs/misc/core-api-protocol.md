@@ -799,7 +799,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `repeated_header` | `header` (string) | `the header {header} is given twice` |
 | `required` | | `required` |
 | `reserved_alias` | | `must be an alias that pfBlockerNG does not make` |
-| `reserved_group_name` | `name` (string) | `"{name}" is reserved: pfBlockerNG builds the alias pfB_{name}_v4/_v6 itself` |
+| `reserved_group_name` | `name` (string) | `"{name}" is reserved: pfBlockerNG uses the name pfB_{name} for an alias or a rule of its own` |
 | `reserved_header` | `header` (string) | `the header {header} is set by the download itself` |
 | `reserved_value` | `value` (string) | `"{value}" is reserved` |
 | `server_address` | | `must be one IPv4 or IPv6 address` |

@@ -226,9 +226,10 @@ func checkFeed(item map[string]any) []FieldError {
 }
 
 // admitIPGroup refuses an IP group a write adds under a name whose alias pfB_<name>_v4/_v6 pfBlockerNG builds itself, DNSBL-IP's
-// or a GeoIP continent's (#4593). A load does not run it, so a group stored under such a name before still loads.
+// or a GeoIP continent's (#4593), or whose rule starts like those of DoT/DoQ Block or DNS Redirect, which remove it with their own (#5532). A load does not run it, so a group stored under such a name before still loads.
 func admitIPGroup(item map[string]any) []FieldError {
-	if name := item["name"].(string); name == "DNSBLIP" || slices.Contains(geoipContinents, "pfB_"+name) {
+	if name := item["name"].(string); name == "DNSBLIP" || slices.Contains(geoipContinents, "pfB_"+name) ||
+		strings.HasPrefix(name+"_", "DoT_Block_") || strings.HasPrefix(name+"_", "DNS_Redirect_") {
 		return []FieldError{at("name", reservedGroupName.With(name))}
 	}
 	return nil
