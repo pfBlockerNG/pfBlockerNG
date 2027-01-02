@@ -354,8 +354,10 @@ Resolver change and a host that is down (`DnsProxyReloadRestartTest`).
 **Core hosts pfB-DNS** (issue #4303 slice B-c): `pfb-core` runs the gateway in its own
 process (`go/pfb_core/pfb_dns.go`). The decider boots from `<state>/dnsbl.snapshot`, the file the Update worker writes, and
 from Core's `dns` and `policy/dnsbl` projections; the temporary unlocks Core holds and those settings are an overlay composed
-on the loaded snapshot and swapped in as one generation (`decider/snapshot_host.go`). On upgrade, Core takes the Update
-lock and rebuilds an older snapshot from the published manifest and the local lists it references, before starting DNS.
+on the loaded snapshot and swapped in as one generation (`decider/snapshot_host.go`). For a running pfB-DNS installation on pfSense,
+the installer asks the new Core to prepare the replacement from local lists while the old Core serves. Preparation and
+activation both take the Update lock. The new Core checks the prepared file and its inputs before replacing the old
+snapshot. It can rebuild from the published manifest at startup if preparation was unavailable or its inputs changed.
 A running Update retains ownership of the snapshot and can supply the replacement. Core loads the file again when an
 Update is done, with the settings Core read again for that Update
 (a change no page announced, such as a restore or an HA sync, is served then). That load is queued before `GetUpdate` stops

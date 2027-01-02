@@ -339,8 +339,21 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	syntaxOnly := fl.Bool("syntax-only", false, "with --check-regex: report no rule for the size of its program")
 	checkSettings := fl.Bool("check-settings", false, "check the candidate settings document on stdin and exit")
 	moveEarlier := fl.Bool("move-earlier", false, "move what an earlier install kept (the --*-from flags) and exit")
+	prepareDNSBL := fl.Bool("prepare-dnsbl-snapshot", false, "prepare a DNSBL upgrade snapshot without starting Core")
 	if err := fl.Parse(args); err != nil {
 		return 2
+	}
+	if *prepareDNSBL {
+		if !filepath.IsAbs(*stateDir) || dbDir == "" || resourceDir == "" || settingsFile == "" || fl.NFlag() != 5 || fl.NArg() != 0 {
+			fmt.Fprintln(stderr, "pfb-core: usage: pfb-core --prepare-dnsbl-snapshot --state-dir DIR --db-dir DIR --resource-dir DIR --settings-file PATH")
+			return 2
+		}
+		if ownSignals {
+			var stop context.CancelFunc
+			ctx, stop = signal.NotifyContext(ctx, syscall.SIGTERM, os.Interrupt)
+			defer stop()
+		}
+		return prepareDNSBLSnapshot(ctx, *stateDir, dbDir, resourceDir, settingsFile, stderr)
 	}
 	if *moveEarlier {
 		if *stateDir == "" || fl.NArg() != 0 {
@@ -898,6 +911,21 @@ func programFlag(dst *string) func(string) error {
 		*dst = v
 		return nil
 	}
+}
+
+func prepareDNSBLSnapshot(ctx context.Context, stateDir, dbDir, resourceDir, settingsFile string, stderr io.Writer) int {
+	path := filepath.Join(stateDir, snapshotFile)
+	store, err := settings.Load(&settings.PlatformFile{Path: settingsFile}, settings.Production())
+	if err == nil {
+		saved, _ := store.Get(nil)
+		share, _ := coreShare()
+		err = update.PrepareDNSBLSnapshot(ctx, stateDir, dbDir, share, path, resources.Open(resourceDir), saved)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "pfb-core: cannot prepare the DNSBL snapshot: %v\n", err)
+		return 1
+	}
+	return 0
 }
 
 // lockStateDir takes core.lock in dir for the life of the process, whichever backend Core reads: two Cores on one state

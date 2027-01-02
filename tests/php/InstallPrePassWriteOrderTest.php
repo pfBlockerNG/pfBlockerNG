@@ -49,6 +49,21 @@ final class InstallPrePassWriteOrderTest extends TestCase
 		}
 	}
 
+	public function testFailedSnapshotPreparationLeavesTheServingCoreRunning(): void
+	{
+		$source = php_strip_whitespace(self::INSTALL);
+		$guard = strpos($source, 'if ($pfb_core_serving && !pfb_core_prepare_dnsbl_upgrade()) {');
+		$this->assertNotFalse($guard, 'prepare the local snapshot before deciding whether to stop the serving Core');
+		$restart = strpos($source, "mwexec(PFB_DNS_PROXY_RCFILE . ' restart')");
+		$this->assertNotFalse($restart, 'the installer must still restart Core on a successful preparation');
+		$failure = substr($source, $guard, $restart - $guard);
+		$this->assertMatchesRegularExpression(
+			"~!pfb_core_prepare_dnsbl_upgrade\(\)\) \{ update_status\(pfb_text\('dnsbl\.upgrade\.prepare_failed'\)\); \} else \{~",
+			$failure,
+			'only the success branch can proceed to the service restart'
+		);
+	}
+
 	public function testRegistryWritebackSeamFlushesAfterReturnedSectionWrites(): void
 	{
 		$order = [];

@@ -489,28 +489,33 @@ unset($pfb_retired);
 // issue #3841: the Core API daemon runs whether pfB-DNS is on or not; an upgrade restarts it on the new binary. Issue #4303: Core hosts
 // pfB-DNS, which its stop keeps serving across the upgrade until here; in Unbound mode the start waits for it to become ready (one that
 // does not stays running, and a notice says why), unless only the Update after the install can hand it the Resolver. The services were registered above.
-// issue #4451: an upgrade resets Core's crash-loop safe mode: the new Core gets its full budget
-$pfb_core_was_safe = pfb_core_safe_mode_reset(FALSE);
-update_status("Starting the Core API service...");
-// issue #4386: a starting Core reads the settings itself, so a failure to tell the one before it no longer holds
-unlink_if_exists($pfb['core_settings_failed']);
-// issue #4672: the Resolver hook is named and staged before the new Core asks for the move, and for the next boot
-pfb_dns_resolver_hook_write();
-if (pfb_dns_proxy_unbound_serves()) {
-	// Core itself, through its rc script: the Core that kept pfB-DNS serving runs the old binary
-	pfb_core_service();
-	if (mwexec(PFB_DNS_PROXY_RCFILE . ' restart') === 0 && pfb_unbound_python_ours()) {
-		// issue #6181: the Resolver keeps its port until the Update after this install has the DNSBL data and removes the script
-		update_status(" pfB-DNS takes over with the Update that follows;");
-	} elseif (!pfb_dns_proxy_confirm_ready()) {
-		update_status(" the DNS proxy did not become ready (see the notices);");
-	}
+$pfb_core_serving = PfbConfig::read('dns/pfb_dns') === PfbToggle::On && isvalidpid($pfb['core_pidfile']);
+if ($pfb_core_serving && !pfb_core_prepare_dnsbl_upgrade()) {
+	update_status(pfb_text('dnsbl.upgrade.prepare_failed'));
 } else {
-	pfb_core_service();
-	// issue #4451: not restart_service(), as in pfb_core_safe_mode_reset()
-	$pfb_core_was_safe ? mwexec(PFB_CORE_RCFILE . ' restart') : restart_service('pfb_core');
+	// issue #4451: an upgrade resets Core's crash-loop safe mode: the new Core gets its full budget
+	$pfb_core_was_safe = pfb_core_safe_mode_reset(FALSE);
+	update_status("Starting the Core API service...");
+	// issue #4386: a starting Core reads the settings itself, so a failure to tell the one before it no longer holds
+	unlink_if_exists($pfb['core_settings_failed']);
+	// issue #4672: the Resolver hook is named and staged before the new Core asks for the move, and for the next boot
+	pfb_dns_resolver_hook_write();
+	if (pfb_dns_proxy_unbound_serves()) {
+		// Core itself, through its rc script: the Core that kept pfB-DNS serving runs the old binary
+		pfb_core_service();
+		if (mwexec(PFB_DNS_PROXY_RCFILE . ' restart') === 0 && pfb_unbound_python_ours()) {
+			// issue #6181: the Resolver keeps its port until the Update after this install has the DNSBL data and removes the script
+			update_status(" pfB-DNS takes over with the Update that follows;");
+		} elseif (!pfb_dns_proxy_confirm_ready()) {
+			update_status(" the DNS proxy did not become ready (see the notices);");
+		}
+	} else {
+		pfb_core_service();
+		// issue #4451: not restart_service(), as in pfb_core_safe_mode_reset()
+		$pfb_core_was_safe ? mwexec(PFB_CORE_RCFILE . ' restart') : restart_service('pfb_core');
+	}
+	update_status(" done.\n");
 }
-update_status(" done.\n");
 
 // issue #4071, #4139: the CrowdSec bouncer runs only while it should (pfBlockerNG on, CrowdSec on, a key on this node), and the update
 // pass never applies it: the installer does, and writes the rule hook's registration that pfSense's own install loses

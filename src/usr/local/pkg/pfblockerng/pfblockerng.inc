@@ -3666,6 +3666,58 @@ function pfb_core_install_remove(PfbToggle $keep): void {
 	@rmdir($pfb['logdir']);
 }
 
+/** Give the new binary a read-only settings snapshot and run it as the account that owns Core's state. */
+function pfb_core_prepare_dnsbl_upgrade(): bool {
+	global $pfb;
+	// Older installs can still have root's state. The Outpost hands it over when Core starts.
+	if (!is_file("{$pfb['core_state']}/dnsbl.snapshot") ||
+	    fileowner($pfb['core_state']) === 0) {
+		return TRUE;
+	}
+	$binary = pfb_core_binary(PFB_CORE_DIR);
+	if ($binary === NULL) {
+		return FALSE;
+	}
+	// The adapter reads config.xml into its own process. It must leave the installer's pending config changes alone.
+	$adapter = proc_open(['/usr/bin/timeout', '-s', 'TERM', '-k', '5', '20', PFB_CORE_SETTINGS_CMD],
+	    [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['file', $pfb['core_log'], 'a']], $adapterPipes);
+	if (!is_resource($adapter)) {
+		return FALSE;
+	}
+	fwrite($adapterPipes[0], '{"version":1,"op":"read"}');
+	fclose($adapterPipes[0]);
+	$reply = stream_get_contents($adapterPipes[1]);
+	fclose($adapterPipes[1]);
+	if (proc_close($adapter) !== 0 || $reply === FALSE) {
+		return FALSE;
+	}
+	$read = json_decode($reply, TRUE);
+	if (!is_array($read['settings'] ?? NULL) || !is_int($read['revision'] ?? NULL)) {
+		return FALSE;
+	}
+	$settings = tmpfile();
+	if ($settings === FALSE) {
+		return FALSE;
+	}
+	try {
+		$path = stream_get_meta_data($settings)['uri'];
+		$projections = array_map(static fn(array $values): array => ['values' => (object) $values], $read['settings']);
+		$document = json_encode(['format' => 1, 'revision' => $read['revision'], 'projections' => (object) $projections]);
+		if ($document === FALSE || fwrite($settings, $document) !== strlen($document) ||
+		    !fflush($settings) || !chown($path, PFB_CORE_USER)) {
+			return FALSE;
+		}
+		$process = proc_open(['/usr/bin/timeout', '-s', 'TERM', '-k', '5', '600',
+		    '/usr/sbin/chroot', '-u', PFB_CORE_USER, '-g', PFB_CORE_USER, '/', $binary, '--prepare-dnsbl-snapshot',
+		    '--state-dir', $pfb['core_state'], '--db-dir', $pfb['dbdir'], '--resource-dir', "{$pfb['dbdir']}/store",
+		    '--settings-file', $path],
+		    [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', $pfb['core_log'], 'a']], $pipes);
+		return is_resource($process) && proc_close($process) === 0;
+	} finally {
+		fclose($settings);
+	}
+}
+
 /**
  * Remove $path and everything in it, a link as a link: rm(1) walks the tree without following a link, also one swapped in while
  * it walks (pfSense's rmdir_recursive() follows a link named as its argument, globs it, and stops at an entry named "0", as an
