@@ -249,7 +249,7 @@ func TestSecondServerDelayDynamicEMA(t *testing.T) {
 	var b secondServerBudget
 
 	// Cold start: fewer than 4 samples uses the configured floor even if early samples are slow.
-	for i := range secondServerEmaMinSamples - 1 {
+	for i := range 3 {
 		b.observe(600 * time.Millisecond)
 		if got := b.delay(floor, timeout); got != floor {
 			t.Fatalf("cold start sample %d: delay = %v, want floor %v", i+1, got, floor)
@@ -402,6 +402,39 @@ func TestSecondServerEMAUsesWinningAttemptDuration(t *testing.T) {
 		}
 		if gotDelay := r.secondServers.delay(floor, timeout); gotDelay != floor {
 			t.Fatalf("delay = %v, want floor %v", gotDelay, floor)
+		}
+	})
+}
+
+func TestSecondServerSequentialPathWarmsEMAAndIgnoresUnusableReplies(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const (
+			floor   = 100 * time.Millisecond
+			rtt     = 400 * time.Millisecond
+			timeout = 5 * time.Second
+		)
+		only := netip.MustParseAddr("192.0.2.1")
+		current := &scheduledReply{rtt, aRecord("192.0.2.50", 60)}
+		r := newRouter(t, Config{
+			SecondServerDelay: floor,
+			Timeout:           timeout,
+			Servers:           []Server{{Transport: UDP, Addr: netip.AddrPortFrom(only, 0)}},
+		}, newClock(), Seams{})
+		r.dial = func(_ Server, _ netip.Addr, _ time.Duration, _ *tls.Config) client { return current }
+
+		for i := range 4 {
+			ask(t, r, query(t, fmt.Sprintf("seq%d.example.", i), dnsmessage.TypeA, false, false))
+			synctest.Wait()
+		}
+		if got, want := r.secondServers.delay(floor, timeout), 2*rtt; got != want {
+			t.Fatalf("sequential EMA delay = %v, want %v", got, want)
+		}
+
+		*current = scheduledReply{2 * time.Second, rcodeOnly(dnsmessage.RCodeServerFailure, false, 0, 0)}
+		r.Exchange(context.Background(), query(t, "seq-err.example.", dnsmessage.TypeA, false, false), nil)
+		synctest.Wait()
+		if got, want := r.secondServers.delay(floor, timeout), 2*rtt; got != want {
+			t.Fatalf("unusable sequential reply changed EMA delay to %v, want %v", got, want)
 		}
 	})
 }

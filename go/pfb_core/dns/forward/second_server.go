@@ -24,9 +24,7 @@ type secondServerBudget struct {
 }
 
 func (b *secondServerBudget) observe(elapsed time.Duration) {
-	if elapsed < 0 {
-		elapsed = 0
-	}
+	elapsed = max(elapsed, 0)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.samples == 0 {
@@ -35,7 +33,9 @@ func (b *secondServerBudget) observe(elapsed time.Duration) {
 		// alpha = 0.2 (1/5): responsive without overreacting to a single outlier.
 		b.ema = (b.ema*4 + elapsed) / 5
 	}
-	b.samples++
+	if b.samples < secondServerEmaMinSamples {
+		b.samples++
+	}
 }
 
 func (b *secondServerBudget) delay(floor, timeout time.Duration) time.Duration {
