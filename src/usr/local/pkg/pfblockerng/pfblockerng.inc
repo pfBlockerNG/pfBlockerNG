@@ -2472,8 +2472,13 @@ function pfb_find_marked_vip(array $vips_config, string $marker, ?string $match_
 // pinned by tests/php/PfbFilterContractTest.php.
 // issue #3540: a policy receiver creates the VIP only at the synced pfb_dns_listen_auto4/6 address (not free =
 // no VIP + $pfb['dns_listen_vip_conflict'] finding); any other node publishes the address it uses.
-// Returns FALSE iff config.xml did not take the VIP write (no VIP is brought down or up live then).
-function pfb_manage_dns_listen_vip(string $mode): bool {
+/**
+ * Returns FALSE when config.xml refuses the VIP write. A caller passing an empty $live gets the pending interface changes
+ * for a removal, which it applies only after writing the VIP and its advertisements together.
+ *
+ * @param array{down: list<array<string,mixed>>, up: list<array<string,mixed>>}|array{}|null $live
+ */
+function pfb_manage_dns_listen_vip(string $mode, ?array &$live = NULL): bool {
 	global $pfb;
 
 	// Only the two lifecycle modes drive VIP management; anything else is a no-op.
@@ -2684,14 +2689,8 @@ function pfb_manage_dns_listen_vip(string $mode): bool {
 	// then bring the alias(es) up.
 	config_set_path('virtualip/vip', $vips_config);
 	PfbConfig::writeSectionSystem($dnsblcfg_path, $dnsblconfig);	// registered VIP ids and synced addresses go through the gateway
-	if (pfb_dns_config_write_failed(write_config('pfBlockerNG: saving DNSBL auto-VIP changes'))) {
-		return FALSE;
-	}
-	foreach ($bring_down as $row) {
-		interface_vip_bring_down($row);
-	}
-
-	// Apply any created/ensured marked VIP live (config-first, then configure).
+	$bring_up = [];
+	// Collect any created or retained VIP for configuration after the write.
 	if ($mode === 'enabled') {
 		foreach ($families as $fam) {
 			if (!$fam['managed']) {
@@ -2699,13 +2698,33 @@ function pfb_manage_dns_listen_vip(string $mode): bool {
 			}
 			$idx = pfb_find_marked_vip($vips_config, $fam['marker'], $fam['address'] ?? null);
 			if ($idx !== null) {
-				$vip = $vips_config[$idx];
-				interface_ipalias_configure($vip);
+				$bring_up[] = $vips_config[$idx];
 			}
 		}
 	}
 
+	$rows = ['down' => $bring_down, 'up' => $bring_up];
+	if ($live !== NULL && $bring_down !== []) {
+		$live = $rows;
+		return TRUE;
+	}
+	if (pfb_dns_config_write_failed(write_config(PFB_LISTEN_VIP_WRITE_DESCRIPTION))) {
+		return FALSE;
+	}
+	pfb_dns_listen_vip_apply_rows($rows);
 	return TRUE;
+}
+
+const PFB_LISTEN_VIP_WRITE_DESCRIPTION = 'pfBlockerNG: saving DNSBL auto-VIP changes';
+
+/** @param array{down: list<array<string,mixed>>, up: list<array<string,mixed>>} $rows VIPs to change after the write */
+function pfb_dns_listen_vip_apply_rows(array $rows): void {
+	foreach ($rows['down'] as $row) {
+		interface_vip_bring_down($row);
+	}
+	foreach ($rows['up'] as $row) {
+		interface_ipalias_configure($row);
+	}
 }
 
 // Issue #4053: delete the auto-created DNSBL block-page VIP an earlier version made, through the ADR-13 guard: the
@@ -2914,7 +2933,8 @@ function pfb_dns_listen_auto_vips(): array {
 /** The DNS > General save and the maintenance share the VIP lifecycle and append-only DNS-list ownership. @return bool FALSE iff config.xml did not take the VIP or the advertisement write */
 function pfb_dns_listen_vips_apply(): bool {
 	$before = array_column(config_get_path('virtualip/vip', []), 'subnet');
-	if (!pfb_manage_dns_listen_vip('enabled')) {
+	$live = [];
+	if (!pfb_manage_dns_listen_vip('enabled', $live)) {
 		return FALSE;
 	}
 	$vips = pfb_dns_listen_vips();
@@ -2943,7 +2963,7 @@ function pfb_dns_listen_vips_apply(): bool {
 			$next["vip{$family}"] = [(string) $rows[$idx]['subnet']];
 		}
 	}
-	$changed = FALSE;
+	$changed = $live !== [];
 	$resolver_changed = FALSE;
 	$dhcp_changed = FALSE;
 	$vip_only = pfb_dns_listen_vip_only();
@@ -3013,8 +3033,11 @@ function pfb_dns_listen_vips_apply(): bool {
 		$changed = TRUE;
 	}
 	if ($changed) {
-		if (pfb_dns_config_write_failed(write_config('pfBlockerNG: saving DNS listener advertisements'))) {
+		if (pfb_dns_config_write_failed(write_config($live === [] ? 'pfBlockerNG: saving DNS listener advertisements' : PFB_LISTEN_VIP_WRITE_DESCRIPTION))) {
 			return FALSE;
+		}
+		if ($live !== []) {
+			pfb_dns_listen_vip_apply_rows($live);
 		}
 		if ($resolver_changed) {
 			require_once('unbound.inc');
