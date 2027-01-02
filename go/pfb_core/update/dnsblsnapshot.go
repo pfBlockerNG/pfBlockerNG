@@ -49,18 +49,9 @@ func upgradeDNSBLSnapshot(ctx context.Context, stateDir, dbDir, share, path stri
 		return err
 	}
 	defer lock.Close()
+	older = decider.OlderSnapshot(path)
 	if !prepare {
-		defer func() {
-			_ = os.Remove(inputs)
-			_ = os.Remove(staged)
-			_ = os.Remove(staged + ".tmp")
-		}()
-	}
-	if !decider.OlderSnapshot(path) {
-		return nil // the last Update replaced it before we took the lock
-	}
-	if !prepare {
-		if recorded, err := os.ReadFile(inputs); err == nil {
+		if recorded, err := os.ReadFile(inputs); older && err == nil {
 			key, err := dnsblPreparationKey(path, dbDir, share, store, snap)
 			if err == nil && string(recorded) == key && decider.CheckSnapshot(staged) == nil {
 				if err := os.Rename(staged, path); err != nil {
@@ -70,10 +61,18 @@ func upgradeDNSBLSnapshot(ctx context.Context, stateDir, dbDir, share, path stri
 					_ = dir.Sync()
 					_ = dir.Close()
 				}
+				discardDNSBLPreparation(staged, inputs)
 				return nil
 			}
 		}
+		discardDNSBLPreparation(staged, inputs)
+		if !older {
+			return nil // the last Update replaced it before we took the lock
+		}
 		return buildDNSBLUpgrade(ctx, dbDir, share, path, store, snap)
+	}
+	if !older {
+		return nil
 	}
 
 	// Clearing the receipt first means a failed retry or interrupted build cannot authorize an older preparation.
@@ -94,6 +93,12 @@ func upgradeDNSBLSnapshot(ctx context.Context, stateDir, dbDir, share, path stri
 		return err
 	}
 	return nil
+}
+
+func discardDNSBLPreparation(staged, inputs string) {
+	_ = os.Remove(inputs)
+	_ = os.Remove(staged)
+	_ = os.Remove(staged + ".tmp")
 }
 
 func dnsblUpgradeSettings(saved settings.Snapshot) map[string]map[string]any {
