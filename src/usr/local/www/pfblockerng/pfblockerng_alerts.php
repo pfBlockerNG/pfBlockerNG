@@ -773,7 +773,7 @@ if (isset($_POST) && !empty($_POST)) {
 		// If Domain field is empty, exit.
 		if (empty($domain)) {
 			$savemsg = pfb_text('reports.error.dnsbl_add_operands');
-			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
+			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg) . "&view={$alert_view}");
 			exit;
 		}
 
@@ -822,12 +822,7 @@ if (isset($_POST) && !empty($_POST)) {
 			$savemsg .= ' ' . pfb_text('reports.message.next_update');
 		}
 
-		$return_page = pfb_filter($_POST['alert_view'], PFB_FILTER_HTML, 'alerts dnsbl_add');
-		if (!in_array($return_page, array('', 'dnsbl_stat', 'dnsbl_reply_stat', 'ip_block_stat', 'ip_permit_stat', 'ip_match_stat', 'reply', 'unified', 'alert'))) {
-			$return_page = 'alert';
-		}
-
-		header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg) . "&view={$return_page}");
+		header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg) . "&view={$alert_view}");
 		exit;
 	}
 
@@ -2059,7 +2054,7 @@ function dnsbl_log_details($fields) {
 	// Select blocked Domain or Evaluated Domain
 	$qdomain = $fields[2];
 	if ($isTLD || $isCNAME) {
-		$qdomain = $fields[7];
+		$qdomain = pfb_row_evaluated($fields);
 	}
 
 	// Determine if blocked Domain is a TLD Exclusion, which only Wildcard Blocking and Adblock rules read (issues #6162, #6742)
@@ -2071,6 +2066,11 @@ function dnsbl_log_details($fields) {
 	return array($isTLD, $isCNAME, $isPython, $isExclusion, $pfb_python, $qdomain, $wt_line);
 }
 
+
+/** The evaluated domain of a dnsbl.log row; the name that was asked for where Core logs no name but a label and what it looks like, `xn--… [decoded] scripts` (issue #5904). */
+function pfb_row_evaluated(array $fields): string {
+	return str_contains($fields[7], ' ') ? strtolower($fields[2]) : $fields[7];
+}
 
 /** Whether the list of a dnsbl.log row blocks what is below a domain by itself, not through Wildcard Blocking; so did the former TLD Blacklist, `DNSBL_TLD`. */
 function pfb_row_blocked_below(array $fields): bool {
@@ -2114,12 +2114,21 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD) {
 			. 'delete_exclusion|' . pfb_alerts_id_token($fields[7]) . '" title="' . $s_txt . '"></i>';
 	}
 
-	$options = pfb_text_html('reports.whitelist.confirm', [], ['domain' => $h_f2]) . "\n\n"
+	// What "+" adds: the name asked of a row of a policy, as the TLD Exclusion List that the choices for a zone are about is Baseline's, and of a row that a list
+	// blocked with what is below; else the evaluated domain, which of Wildcard Blocking is the zone.
+	$asked = strtolower($fields[2]);
+	$for_asked = $policy !== '' || ($isTLD && pfb_row_blocked_below($fields));
+	$adds = $for_asked ? $asked : pfb_row_evaluated($fields);
+	$h_adds = pfb_hsc($adds);
+	$add_id = 'DNSBLWT|add|' . pfb_alerts_id_token($adds) . '|' . pfb_alerts_id_token($fields[8]);
+	$isZone = $isTLD && !$for_asked && !$isExclusion;	// its choices are the wildcard and the TLD Exclusion List
+
+	$options = pfb_text_html('reports.whitelist.confirm', [], ['domain' => $h_adds]) . "\n\n"
 		. $note . pfb_text_html('reports.whitelist.next_update') . "\n"
 		. '&emsp;&emsp;&emsp;&nbsp;' . pfb_text_html('reports.whitelist.cnames') . "\n\n"
 		. pfb_text_html('reports.whitelist.options') . "\n\n"
-		. pfb_text_html('reports.whitelist.option.wildcard', [], ['domain' => $h_f2]) . "\n"
-		. pfb_text_html('reports.whitelist.option.only', [], ['domain' => $h_f2]) . "\n";
+		. pfb_text_html('reports.whitelist.option.wildcard', [], ['domain' => $h_adds]) . "\n"
+		. ($isZone ? pfb_text_html('reports.whitelist.option.exclude', [], ['domain' => $h_adds]) : pfb_text_html('reports.whitelist.option.only', [], ['domain' => $h_adds])) . "\n";
 	$blocked = pfb_text_html('reports.fact.blocked_domain') . "&emsp;&emsp;[ {$h_f2} ]\n"
 		. pfb_text_html('reports.fact.evaluated_domain') . "&emsp;&nbsp;[ {$h_f7} ]\n\n"
 		. pfb_text_html('reports.fact.dnsbl_group') . "&emsp;[ {$h_f6} ]\n"
@@ -2127,7 +2136,6 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD) {
 
 	// Issue #6162: what the user allows, by the name that was asked for. A DNS Reply row has no evaluated domain: there only its own entry counts.
 	$supp_dom = '';
-	$asked = strtolower($fields[2]);
 	$entry = $by = '';
 	foreach ($policy === '' ? array('') : ($own_block ? array($policy) : array($policy, '')) as $by) {	// the policy's own (issue #6111), then Baseline's where that lifts the block
 		$allowed = $by === '' ? $clists['dnsblwhitelist']['data'] ?? array() : $clists['dnsblpolicies'][$by] ?? pfb_whitelisted($by);
@@ -2151,27 +2159,23 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD) {
 			. ($entry[0] === '.' ? 'delete_domainwildcard|' : 'delete_domain|') . pfb_alerts_id_token($entry[0] === '.' ? $entry : pfb_alerts_whitelist_name($entry))
 			. ($by === '' ? '' : '||' . pfb_alerts_id_token($by)) . '" title="' . $s_txt . '"></i>';
 	}
-	elseif ($policy !== '' && $fields[6] !== 'Unknown') {	// the name asked, as the TLD Exclusion List that the choices for a zone are about is Baseline's
+	elseif ($policy !== '' && $fields[6] !== 'Unknown') {
 		$s_txt = $note . ($own_block ? pfb_text_html('reports.blocked.by_policy_own', ['policy' => $policy_name]) : pfb_text_html('reports.blocked.by_policy', ['policy' => $policy_name])) . "\n\n{$blocked}{$options}";
-		$supp_dom = '<i class="fa-solid fa-plus icon-pointer" id="DNSBLWT|' . 'add|'
-			. pfb_alerts_id_token($asked) . '|' . pfb_alerts_id_token($fields[8]) . '||' . pfb_alerts_id_token($policy) . ($own_block ? '' : '|everyone') . '" title="' . $s_txt . '"></i>';
+		$supp_dom = '<i class="fa-solid fa-plus icon-pointer" id="' . $add_id . '||' . pfb_alerts_id_token($policy) . ($own_block ? '' : '|everyone') . '" title="' . $s_txt . '"></i>';
 	}
-	elseif ($isTLD && pfb_row_blocked_below($fields)) {
+	elseif ($isTLD && $for_asked) {
 		$s_txt = $note . pfb_text_html('reports.blocked.by_list') . "\n\n{$blocked}{$options}";
-		$supp_dom = '<i class="fa-solid fa-plus-circle icon-pointer" id="DNSBLWT|' . 'add|'
-			. pfb_alerts_id_token($asked) . '|' . pfb_alerts_id_token($fields[8]) . '" title="' . $s_txt . '"></i>';
+		$supp_dom = '<i class="fa-solid fa-plus-circle icon-pointer" id="' . $add_id . '" title="' . $s_txt . '"></i>';
 	}
 	// Root Domain blocking all Sub-Domains and is not in TLD Exclusion
 	elseif ($isTLD) {
 		$s_txt = $note . pfb_text_html('reports.blocked.by_wildcard') . "\n\n{$blocked}{$options}";
-		$supp_dom = '<i class="fa-solid ' . ($isExclusion ? 'fa-plus' : 'fa-plus-circle') . ' icon-pointer" id="DNSBLWT|' . 'add|'
-			. pfb_alerts_id_token($fields[7]) . '|' . pfb_alerts_id_token($fields[8]) . ($isExclusion ? '' : '|' . pfb_alerts_id_token($fields[5]))
+		$supp_dom = '<i class="fa-solid ' . ($isExclusion ? 'fa-plus' : 'fa-plus-circle') . ' icon-pointer" id="' . $add_id . ($isZone ? '|TLD' : '')
 			. '" title="' . $s_txt . '"></i>';
 	}
 	// No Whitelist Icon for 'Unknown'
 	elseif ($fields[6] != 'Unknown') {
-		$supp_dom = '<i class="fa-solid fa-plus icon-pointer" id="DNSBLWT|' . 'add|'
-			. pfb_alerts_id_token($fields[7]) . '|' . pfb_alerts_id_token($fields[8]) . '" title="' . $options . '"></i>';
+		$supp_dom = '<i class="fa-solid fa-plus icon-pointer" id="' . $add_id . '" title="' . $options . '"></i>';
 	}
 
 	return array ($supp_dom, $ex_dom, $isWhitelist_found);
@@ -2226,19 +2230,19 @@ function pfb_alerts_unlocked_entry_actions(string $kind, string $entry, string $
 			. pfb_text_html('reports.confirm.ok');
 		$supp = '<i class="fa-solid fa-plus icon-pointer" id="PFBIPSUP|' . 'add|' . $id_ops . $permit_option
 			. '" title="' . $supp_txt . '"></i>';
-	} elseif ($lock) {
+		return array('alert' => $alert, 'unlock' => $unlock, 'supp' => $supp);
+	}
+
+	$alert = '<a class="fa-solid fa-info icon-pointer" target="_blank" rel="noopener noreferrer"'
+		. ' href="/pfblockerng/pfblockerng_threats.php?domain='
+		. rawurlencode($entry) . '" title="' . pfb_text_html('reports.icon.lookup_domain', [], ['domain' => $h_entry]) . '"></a>';
+	if ($lock) {
 		$unlock = '<i class="fa-solid fa-lock text-warning" id="DNSBL_REULCK|' . $id_ops
 			. '" title="' . pfb_text_html('reports.icon.end_lock', [], ['domain' => $h_entry]) . '"></i>';
-		$alert = '<a class="fa-solid fa-info icon-pointer" target="_blank" rel="noopener noreferrer"'
-			. ' href="/pfblockerng/pfblockerng_threats.php?domain='
-			. $h_entry . '" title="' . pfb_text_html('reports.icon.lookup_domain', [], ['domain' => $h_entry]) . '"></a>';
 		$supp = '';
 	} else {
 		$unlock = '<i class="fa-solid fa-unlock text-primary" id="DNSBL_LCK|' . $id_ops
 			. '" title="' . pfb_text_html('reports.icon.relock_domain', [], ['domain' => $h_entry]) . '"></i>';
-		$alert = '<a class="fa-solid fa-info icon-pointer" target="_blank" rel="noopener noreferrer"'
-			. ' href="/pfblockerng/pfblockerng_threats.php?domain='
-			. $h_entry . '" title="' . pfb_text_html('reports.icon.lookup_domain', [], ['domain' => $h_entry]) . '"></a>';
 		$supp_txt = pfb_text_html('reports.whitelist.confirm', [], ['domain' => $h_entry]) . "\n\n"
 			. pfb_text_html('reports.note') . '&emsp;' . pfb_text_html('reports.whitelist.next_update') . "\n\n"
 			. (pfb_policy_group_takers() === array() ? '' : pfb_text_html('reports.unlocked.baseline') . "\n\n")
@@ -2544,7 +2548,7 @@ function convert_dnsbl_log($mode, $fields) {
 	$alert_dom = '';
 	if ($fields[6] != 'Unknown') {
 		$alert_dom = '<a class="fa-solid fa-info icon-pointer" title="' . pfb_text_html('reports.icon.lookup') . '" target="_blank" rel="noopener noreferrer" ' .
-				'href="/pfblockerng/pfblockerng_threats.php?domain=' . pfb_hsc($qdomain) . '"></a>';
+				'href="/pfblockerng/pfblockerng_threats.php?domain=' . rawurlencode($qdomain) . '"></a>';
 	}
 
 	$dup_cnt = '';
@@ -2690,7 +2694,7 @@ function convert_dns_reply_log($mode, $fields) {
 
 		// Threat Lookup Icon
 		$icons = '<a class="fa-solid fa-info icon-pointer" title="' . pfb_text_html('reports.icon.lookup') . '" target="_blank" rel="noopener noreferrer" ' .
-				'href="/pfblockerng/pfblockerng_threats.php?domain=' . pfb_hsc($fields[6]) . '"></a>';
+				'href="/pfblockerng/pfblockerng_threats.php?domain=' . rawurlencode($fields[6]) . '"></a>';
 
 		if (!empty($supp_dom)) {
 			$icons .= "&nbsp;{$supp_dom}";

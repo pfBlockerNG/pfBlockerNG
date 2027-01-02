@@ -554,6 +554,9 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 			isFound, blockBand = true, PRIO_SETTING_BLOCK
 			feed, group, groupOwner, groupOrigin = setting.feed, setting.group, setting.group, "builtin"
 			bType, bEval = "Python", setting.bEval
+			if isCname {
+				bEval = qName // Alerts actions need the full CNAME target.
+			}
 			logType = cfg.builtinLogFlag // issue #3291: built-ins inherit the global mechanism
 		}
 	}

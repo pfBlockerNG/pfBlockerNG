@@ -78,14 +78,18 @@ final class AlertsDomainListsTest extends TestCase
 		return array_map(static fn(string $t): array => array_values(array_filter(preg_split('/\r\n|\r|\n/', (string) base64_decode($t)))), array_column($typed, 'text', 'name'));
 	}
 
+	/** The view that the last post() came back to. */
+	private string $view = '';
+
 	/** What the page answers to $post: it runs the block that starts with the line $start. */
 	private function post(string $start, array $post): string
 	{
 		$_POST = $post + ['alert_view' => '', 'dnsbl_wildcard' => 'false', 'dnsbl_exclude' => 'false', 'descr' => '', 'table' => 'FeedA'];
 		$clists = ['dnsbl' => pfb_own_lists('dnsbl', 'Deny'), 'dnsblwhitelist' => ['data' => pfb_whitelisted()], 'tld_wildcard_exclusion' => ['data' => []]];
 		$source = str_replace(['header(', 'exit;', "'pfb_core_call'"], ['$redirect = (', 'return $redirect;', "static fn (): array => ['status' => 200, 'body' => [], 'error' => NULL]"], pfb_test_page_block_from(self::PAGE, $start));
-		$redirect = eval('return (static function (array $clists): string { global $pfb, $g; $redirect = ""; if (FALSE) {} ' . $source . ' return $redirect; })($clists);');
+		$redirect = eval('return (static function (array $clists): string { global $pfb, $g; $alert_view = "unified"; $redirect = ""; if (FALSE) {} ' . $source . ' return $redirect; })($clists);');
 		parse_str((string) parse_url(substr($redirect, 10), PHP_URL_QUERY), $query);
+		$this->view = $query['view'] ?? '';
 		return $query['savemsg'];
 	}
 
@@ -229,6 +233,23 @@ final class AlertsDomainListsTest extends TestCase
 		$this->allow('ads.example.org', ['dnsbl_permitlist' => 'DNSBL_Office:Allow']);
 
 		$this->assertSame(['User_DNSBL_Whitelist' => ['keep.example'], 'Allow' => ['ads.example.org', 'www.ads.example.org'], 'Stop' => ['keep.example', 'shop.example.com']], self::texts());
+	}
+
+	/** Issue #5930: a Block comes back to the view it was made in, whether it was stored or refused. */
+	#[TestWith(['ads.example.org', 'Added'])]
+	#[TestWith(['not a name', 'Cannot add'])]
+	public function testABlockComesBackToItsView(string $domain, string $says): void
+	{
+		$this->assertStringContainsString($says, $this->block($domain));
+		$this->assertSame('unified', $this->view);
+	}
+
+	/** Issue #5416: the log has a name as the client spelled it, and the lists that allow it have it in lower case. */
+	public function testABlockInCapitalsTakesTheAllowedNameOut(): void
+	{
+		self::store(['Office' => ['Allow' => ['Permit', "shop.example.com\r\nkeep.example", ''], 'Stop' => ['Deny', 'x.example', '']]]);
+		$this->block('Shop.Example.COM', ['dnsbl_customlist' => 'DNSBL_Office:Stop']);
+		$this->assertSame(['keep.example'], self::texts()['Allow']);
 	}
 
 	/** A Permit in Baseline does not weaken a policy: a domain that is allowed leaves the blocks of Baseline, also in a source that a policy shares, but not those of a group for policies only or of one that is off. */
@@ -539,6 +560,42 @@ final class AlertsDomainListsTest extends TestCase
 		$this->assertSame(['add|shop.example|Mine', 'delete_exclusion|shop.example'], self::icons([2 => 'ads.shop.example', 7 => 'shop.example'])[0]);
 	}
 
+	/** Issue #5904: a row of Wildcard Blocking has the zone, so "+" offers its wildcard or the TLD Exclusion List: an exact entry of the zone lifts no block below it. The prompt says the same. */
+	#[TestWith(['TLD', 'ads.tracker.example'])]
+	#[TestWith(['TLD', 'tracker.example'])]
+	#[TestWith(['TLD_CNAME', 'ads.shop.example.org'])]
+	public function testARowOfWildcardBlockingIsAskedAboutItsZone(string $mode, string $asked): void
+	{
+		self::store(['Ads' => ['Mine' => ['Deny', NULL, '']]]);
+		[$ids, , $title] = self::icons([2 => $asked, 5 => $mode, 7 => 'tracker.example']);
+		$this->assertSame(['add|tracker.example|Mine|TLD'], $ids);
+		$this->assertStringContainsString('[ .tracker.example ]', $title);
+		$this->assertStringContainsString('2) Add [ tracker.example ] to the TLD Exclusion list', $title);
+		$this->assertStringNotContainsString('Whitelist only', $title);
+	}
+
+	/** Issue #5777: the prompt names the domain that "+" adds, which of a CNAME row is the target. */
+	public function testThePromptNamesWhatThePlusAdds(): void
+	{
+		[$ids, , $title] = self::icons([2 => 'ads.shop.example.org', 5 => 'DNSBL_CNAME', 7 => 'x.tracker.example']);
+		$this->assertSame(['add|x.tracker.example|Mine'], $ids);
+		$this->assertStringContainsString('2) Whitelist only [ x.tracker.example ]', $title);
+		$this->assertStringNotContainsString('ads.shop.example.org', $title);
+	}
+
+	/** Issue #5904: a row of Confusable blocking has a label with what it looks like as its evaluated domain, which is no name: its icons take the name that was asked for. */
+	#[TestWith(['Python'])]
+	#[TestWith(['Homoglyph_Alert'])]
+	public function testAConfusableRowActsOnTheNameThatWasAskedFor(string $mode): void
+	{
+		$row = [2 => 'xn--Bnk-1ce.example', 5 => $mode, 6 => 'DNSBL_Homoglyph', 7 => 'xn--bnk-1ce [bаnk] Cyrillic Latin', 8 => 'Homoglyph'];
+		[$ids, $listed, $title] = self::icons($row);
+		$this->assertSame(['add|xn--bnk-1ce.example|Homoglyph'], $ids);
+		$this->assertFalse($listed);
+		$this->assertStringContainsString('2) Whitelist only [ xn--bnk-1ce.example ]', $title);
+		$this->assertSame('xn--bnk-1ce.example', strtolower(dnsbl_log_details($row)[5]), 'the Threat Lookup');
+	}
+
 	/** Whether a row is whitelisted depends on the name that was asked for, in any spelling, or on the CNAME target: a row of a zone has that zone, and not the target below it. */
 	#[TestWith(['Ads.Shop.Example', 'TLD', 'shop.example', "ads.shop.example", 'delete_domain|ads.shop.example'])]
 	#[TestWith(['www.ads.shop.example', 'TLD', 'shop.example', 'ads.shop.example', 'delete_domain|ads.shop.example'])]
@@ -547,6 +604,7 @@ final class AlertsDomainListsTest extends TestCase
 	#[TestWith(['ads.shop.example', 'DNSBL_CNAME', 'tracker.example', '.shop.example', 'delete_domainwildcard|.shop.example'])]
 	#[TestWith(['ads.shop.example', 'DNSBL_CNAME', 'x.tracker.example', '.tracker.example', 'delete_domainwildcard|.tracker.example'])]
 	#[TestWith(['ads.shop.example', 'DNSBL_CNAME', 'X.Tracker.example', 'x.tracker.example', 'delete_domain|x.tracker.example'])]
+	#[TestWith(['ads.shop.example', 'Python_CNAME', 'xn--pple-43d.com', 'xn--pple-43d.com', 'delete_domain|xn--pple-43d.com'])]
 	#[TestWith(['ads.shop.example', 'TLD_CNAME', 'tracker.example', '.tracker.example', 'delete_domainwildcard|.tracker.example'])]
 	#[TestWith(['ads.shop.example', 'TLD_CNAME', 'tracker.example', 'tracker.example', ''])]
 	#[TestWith(['ads.shop.example', 'DNSBL', 'x.tracker.example', 'x.tracker.example', ''])]

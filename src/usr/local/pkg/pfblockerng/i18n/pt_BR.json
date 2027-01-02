@@ -2962,6 +2962,7 @@
 	"reports.whitelist.no_source": "O domínio [ {domain} ] não foi adicionado. Selecione uma das listas personalizadas que permitem domínios.",
 	"reports.whitelist.not_deleted": "[ {entry} ] não foi removido da lista branca do DNSBL.",
 	"reports.whitelist.not_found": "O domínio [ {entry} ] não foi encontrado em nenhuma lista personalizada que o permita!",
+	"reports.whitelist.option.exclude": "2) Adicionar [ {domain} ] à lista de exclusão de TLDs",
 	"reports.whitelist.option.only": "2) Colocar apenas [ {domain} ] na lista branca",
 	"reports.whitelist.option.wildcard": "1) Lista branca com subdomínios [ .{domain} ]",
 	"reports.whitelist.options": "Opções de inclusão na lista branca:",
