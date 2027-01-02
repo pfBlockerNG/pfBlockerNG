@@ -675,6 +675,15 @@ def test_check_parity_alien_segment_flags_violation(tmp_path: Path) -> None:
     assert "totally alien text absent from agents md" in violations[0]
 
 
+def test_run_checks_flags_user_prompt_submit_parity_drift(tmp_path: Path) -> None:
+    # issue #6606: pin that run_checks() invokes check_parity(), not only direct callers.
+    root = _scratch_repo(tmp_path)
+    _write(root, "AGENTS.md", _PARITY_AGENTS)
+    _write(root, ".claude/settings.json", _settings_ups("DISCIPLINE: totally alien text absent from agents md"))
+    violations = ccb.run_checks(root, _tracked(root))
+    assert any("totally alien text absent from agents md" in v for v in violations), violations
+
+
 def test_check_parity_no_user_prompt_submit_capsule_clean(tmp_path: Path) -> None:
     root = tmp_path
     _write(root, "AGENTS.md", _PARITY_AGENTS)
