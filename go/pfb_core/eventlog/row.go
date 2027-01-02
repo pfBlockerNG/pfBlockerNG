@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/firewall"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
@@ -34,7 +33,7 @@ var words = map[firewall.Action]struct{ row, unified, log string }{
 	firewall.Match:  {"match", "Match", "ip_match.log"},
 }
 
-// row is what Core writes of one firewall event: its fields, and its line but for the duplicate mark. The format is the one the
+// row is what Core writes of one firewall event: its fields, and its line without the timestamp or duplicate mark. The format is the one the
 // Alerts and Reports pages read (docs/misc/alerts-reports-pipeline.md).
 type row struct {
 	of                                          *firewall.Event
@@ -102,14 +101,14 @@ func client(e *firewall.Event, addr netip.Addr, names map[string]string) string 
 }
 
 // render completes r with its line.
-func (r *row) render(e *firewall.Event, zone *time.Location) {
+func (r *row) render(e *firewall.Event) {
 	family := "6"
 	if e.Source.Is4() {
 		family = "4"
 	}
 	sport, dport := ports(e)
 	as, domain, org := asColumns(r.asn)
-	r.line = strings.Join([]string{e.Time.In(zone).Format(time.DateTime), e.Rule.ID, e.Interface, csvField(r.iface), words[e.Action].row, family,
+	r.line = strings.Join([]string{e.Rule.ID, e.Interface, csvField(r.iface), words[e.Action].row, family,
 		fmt.Sprint(e.Protocol.Number), r.proto, e.Source.String(), e.Destination.String(), sport, dport,
 		r.dir, r.country, e.Rule.List, r.entry, csvField(r.feed), csvField(r.name), csvField(r.client), as, domain, org}, ",")
 	if r.reputation != "" { // no column else: the row stays as it always was

@@ -1,5 +1,5 @@
 {
- "description": "issue #4724: recorded filter.log lines, the events the Outpost makes of them (#4723) and pfB-DNS's rows; the log files and the syslog lines are what pfb_daemon_filterlog() wrote for them before #4725 removed it, and what Core writes (go/pfb_core/eventlog).",
+ "description": "issue #4724: recorded filter.log lines, the events the Outpost makes of them (#4723) and pfB-DNS's rows; the log files and the syslog lines are what Core writes, based on the old PHP daemon's output with per-packet timestamps for repeat rows (#5485).",
  "timezone": "Europe/Madrid",
  "etHeader": "IQRisk",
  "rules": [
@@ -591,7 +591,7 @@
  "logs": {
   "ip_block.log": [
    "2026-12-16 10:00:01,1770000001,em0,WAN,block,4,6,TCP-S,192.0.2.7,192.168.89.2,8435,443,in,Unk,pfB_Deny_v4,192.0.2.7,Zeta_v4,Unknown,wan,AS64500,example.com,\"Example Inc.\",+",
-   "2026-12-16 10:00:01,1770000001,em0,WAN,block,4,6,TCP-S,192.0.2.7,192.168.89.2,8435,443,in,Unk,pfB_Deny_v4,192.0.2.7,Zeta_v4,Unknown,wan,AS64500,example.com,\"Example Inc.\",-",
+   "2026-12-16 10:00:02,1770000001,em0,WAN,block,4,6,TCP-S,192.0.2.7,192.168.89.2,8435,443,in,Unk,pfB_Deny_v4,192.0.2.7,Zeta_v4,Unknown,wan,AS64500,example.com,\"Example Inc.\",-",
    "2026-12-16 10:00:03,1770000001,em0,WAN,block,4,6,TCP-S,192.0.2.7,192.168.89.15,8437,8080,in,Unk,pfB_Deny_v4,192.0.2.7,Zeta_v4,Unknown,\"web, \"\"new\"\" server\",AS64500,example.com,\"Example Inc.\",+",
    "2026-12-16 10:00:04,1770000002,em1,LAN,block,4,17,UDP,192.168.89.15,203.0.113.9,3116,53,out,Unk,pfB_Deny_v4,203.0.113.0/24,Abuse_v4,host9.example.net,nas,AS64502,,\"No Domain\",+",
    "2026-12-16 10:00:08,1770000005,em0,WAN,block,4,6,TCP-S,2.125.160.216,192.168.89.2,40000,25,in,GB,pfB_Europe_v4,2.125.160.0/20,GB_v4,Unknown,wan,Unknown,,,+",
