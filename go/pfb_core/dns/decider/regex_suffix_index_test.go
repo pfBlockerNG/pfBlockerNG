@@ -329,6 +329,68 @@ func TestFirstRegexMatchPreservesInsertionOrderAcrossBuckets(t *testing.T) {
 	}
 }
 
+func TestTieKeepsListOrder(t *testing.T) {
+	rt := newRegexRuntime()
+
+	// 1. scanBlockBand / bestBlockRegex: indexed $important rule inserted before unindexed $important rule
+	// must keep list-order attribution (and its response shape, e.g. NXDOMAIN log "3" vs VIP log "0").
+	blockDB := &regexDB{}
+	blockDB.set("first-indexed", &regexEntry{
+		re: regexp.MustCompile(`(?is)^ads\.example\.com$`), important: true, band: PRIO_FEED_BLOCK_IMPORTANT,
+		groupOwner: "DNSBL_First", groupOrigin: "feed", log: "3",
+	})
+	blockDB.set("second-unindexed", &regexEntry{
+		re: regexp.MustCompile(`(?is)^ads\.`), important: true, band: PRIO_FEED_BLOCK_IMPORTANT,
+		groupOwner: "DNSBL_Second", groupOrigin: "feed", log: "0",
+	})
+	cfg := evaluateConfig{dataDB: true, regexDB: true, importantRules: true, builtinLogFlag: "0", regex: rt}
+	band, meta := scanBlockBand("ads.example.com", cfg, nil, nil, blockDB, nil)
+	if band != PRIO_FEED_BLOCK_IMPORTANT || meta == nil || meta.key != "first-indexed" || meta.regex.log != "3" {
+		t.Fatalf("scanBlockBand tie = (band=%d meta=%+v), want band=%d key=first-indexed log=3", band, meta, PRIO_FEED_BLOCK_IMPORTANT)
+	}
+
+	// End-to-end evaluateDomain re-attribution: lower-band dataDB match is superseded by the first $important regex.
+	containers := matcherContainers{
+		dataDB:           map[string]*blockEntry{"ads.example.com": {log: "0", index: 1, band: PRIO_FEED_BLOCK}},
+		feedGroupIndexDB: map[int]feedGroup{1: {feed: "Base", group: "DNSBL_Base"}},
+		regexDB:          blockDB,
+	}
+	dec := evaluateDomain("ads.example.com", "ads.example.com", "com", false, cfg, containers)
+	if !dec.isFound || dec.feed != "first-indexed" || !dec.nxdomain {
+		t.Fatalf("evaluateDomain tie = (isFound=%v feed=%q nxdomain=%v), want (true, first-indexed, true)", dec.isFound, dec.feed, dec.nxdomain)
+	}
+
+	// 2. scanAllowRegexBand / bestAllowRegex and layerPermit: indexed allow inserted before unindexed allow
+	// at the same band keeps list-order attribution.
+	allowDB := &regexDB{}
+	allowDB.set("first-indexed-allow", &regexEntry{re: regexp.MustCompile(`(?is)^ads\.example\.com$`), band: PRIO_FEED_ALLOW})
+	allowDB.set("second-unindexed-allow", &regexEntry{re: regexp.MustCompile(`(?is)^ads\.`), band: PRIO_FEED_ALLOW})
+	if allowBand, by := scanAllowRegexBand(rt, "ads.example.com", allowDB, nil); allowBand != PRIO_FEED_ALLOW || by != "first-indexed-allow" {
+		t.Fatalf("scanAllowRegexBand tie = (%d, %q), want (%d, first-indexed-allow)", allowBand, by, PRIO_FEED_ALLOW)
+	}
+	if permitBand, rule := layerPermit("ads.example.com", cfg, matcherContainers{allowRegexDB: allowDB}); permitBand != PRIO_FEED_ALLOW || rule != "first-indexed-allow" {
+		t.Fatalf("layerPermit tie = (%d, %q), want (%d, first-indexed-allow)", permitBand, rule, PRIO_FEED_ALLOW)
+	}
+
+	// 3. Parent-suffix rule inserted before child-suffix rule keeps list order in block, allow, and layerPermit scans.
+	parentChildBlock := &regexDB{}
+	parentChildBlock.set("parent-first", &regexEntry{re: regexp.MustCompile(`(?is)\.example\.com$`), band: PRIO_FEED_BLOCK_IMPORTANT, log: "3"})
+	parentChildBlock.set("child-second", &regexEntry{re: regexp.MustCompile(`(?is)\.ads\.example\.com$`), band: PRIO_FEED_BLOCK_IMPORTANT, log: "0"})
+	if band, meta := scanBlockBand("x.ads.example.com", cfg, nil, nil, parentChildBlock, nil); band != PRIO_FEED_BLOCK_IMPORTANT || meta == nil || meta.key != "parent-first" {
+		t.Fatalf("scanBlockBand parent-before-child = (%d, %+v), want parent-first", band, meta)
+	}
+
+	parentChildAllow := &regexDB{}
+	parentChildAllow.set("parent-allow", &regexEntry{re: regexp.MustCompile(`(?is)\.example\.com$`), band: PRIO_FEED_ALLOW})
+	parentChildAllow.set("child-allow", &regexEntry{re: regexp.MustCompile(`(?is)\.ads\.example\.com$`), band: PRIO_FEED_ALLOW})
+	if _, by := scanAllowRegexBand(rt, "x.ads.example.com", parentChildAllow, nil); by != "parent-allow" {
+		t.Fatalf("scanAllowRegexBand parent-before-child = %q, want parent-allow", by)
+	}
+	if _, rule := layerPermit("x.ads.example.com", cfg, matcherContainers{allowRegexDB: parentChildAllow}); rule != "parent-allow" {
+		t.Fatalf("layerPermit parent-before-child = %q, want parent-allow", rule)
+	}
+}
+
 func TestSuffixAnchoredRegexEndToEndPrecedenceAndSnapshotReload(t *testing.T) {
 	set := dnsbl.Set{
 		BuiltinLogFlag: "0",

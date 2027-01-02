@@ -157,6 +157,18 @@ func regexCandidates(regexDB *regexDB, qName string) []string {
 	return candidates
 }
 
+// orderedRegexCandidates is regexCandidates restored to list insertion order whenever a query hits a domain bucket,
+// so tie-breaking attribution and response shape match a full linear scan while non-matching queries stay zero-alloc.
+func orderedRegexCandidates(regexDB *regexDB, qName string) []string {
+	candidates := regexCandidates(regexDB, qName)
+	if regexDB != nil && regexDB.domains != nil && len(candidates) > len(regexDB.unindexed) && len(candidates) > 1 {
+		slices.SortFunc(candidates, func(a, b string) int {
+			return cmp.Compare(regexDB.order[a], regexDB.order[b])
+		})
+	}
+	return candidates
+}
+
 // blockMeta describes the entry that carries the best block band, so the caller can re-attribute feed / group /
 // log_type / b_type / b_eval to the rule that actually won (issue #47): kind "data" (b_type DNSBL, b_eval the query),
 // "zone" (b_type TLD, matched the suffix) or "regex" (feed = key, group DNSBL_Regex).
@@ -227,11 +239,11 @@ func scanBlockBand(qName string, cfg evaluateConfig, dataDB, zoneDB map[string]*
 		// same policy as the discovery scan; no rule is removed from the live DBs.
 		if cfg.userRegexDB {
 			scan := newRegexScan(cfg.regex, "DNSBL_Regex", true)
-			best, bestMeta = bestBlockRegex(userRegexDB, regexCandidates(userRegexDB, qName), qName, &scan, best, bestMeta)
+			best, bestMeta = bestBlockRegex(userRegexDB, orderedRegexCandidates(userRegexDB, qName), qName, &scan, best, bestMeta)
 		}
 		if cfg.regexDB {
 			scan := newRegexScan(cfg.regex, "DNSBL_Regex", false)
-			best, bestMeta = bestBlockRegex(regexDB, regexCandidates(regexDB, qName), qName, &scan, best, bestMeta)
+			best, bestMeta = bestBlockRegex(regexDB, orderedRegexCandidates(regexDB, qName), qName, &scan, best, bestMeta)
 		}
 	}
 	return best, bestMeta
@@ -245,30 +257,22 @@ func scanAllowRegexBand(rt *regexRuntime, qName string, allowRegexDB, userAllowR
 	}
 	if userAllowRegexDB.len() > 0 {
 		scan := newRegexScan(rt, "DNSBL_AllowRegex", true)
-		best, by = bestAllowRegex(userAllowRegexDB, regexCandidates(userAllowRegexDB, qName), qName, &scan, best, by)
+		best, by = bestAllowRegex(userAllowRegexDB, orderedRegexCandidates(userAllowRegexDB, qName), qName, &scan, best, by)
 	}
 	if allowRegexDB.len() > 0 {
 		scan := newRegexScan(rt, "DNSBL_AllowRegex", false)
-		best, by = bestAllowRegex(allowRegexDB, regexCandidates(allowRegexDB, qName), qName, &scan, best, by)
+		best, by = bestAllowRegex(allowRegexDB, orderedRegexCandidates(allowRegexDB, qName), qName, &scan, best, by)
 	}
 	return best, by
 }
 
 // firstRegexMatch is the first rule of one block-regex list that matches qName in insertion order as (name, payload),
-// or ("", nil). Domain-indexed rules for unrelated suffixes are skipped via regexCandidates. The pass is timed through
-// scan and reports what it timed even when it stops on the match.
+// or ("", nil). Domain-indexed rules for unrelated suffixes are skipped via orderedRegexCandidates. The pass is timed
+// through scan and reports what it timed even when it stops on the match.
 func firstRegexMatch(regexDB *regexDB, qName string, scan *regexScan) (string, *regexEntry) {
 	var foundName string
 	var found *regexEntry
-	candidates := regexCandidates(regexDB, qName)
-	if regexDB != nil && regexDB.domains != nil && len(candidates) > len(regexDB.unindexed) && len(candidates) > 1 {
-		// regexCandidates returned a freshly allocated slice merging unindexed and matching domain buckets;
-		// restore insertion order so first-match attribution matches a full linear scan.
-		slices.SortFunc(candidates, func(a, b string) int {
-			return cmp.Compare(regexDB.order[a], regexDB.order[b])
-		})
-	}
-	for _, key := range candidates {
+	for _, key := range orderedRegexCandidates(regexDB, qName) {
 		rule, _ := regexDB.get(key)
 		if scan.search(key, rule, qName) {
 			foundName, found = key, rule
@@ -446,7 +450,7 @@ func layerPermit(qName string, cfg evaluateConfig, containers matcherContainers)
 			continue
 		}
 		scan := newRegexScan(cfg.regex, "DNSBL_AllowRegex", db == containers.userAllowRegexDB)
-		for _, name := range regexCandidates(db, qName) {
+		for _, name := range orderedRegexCandidates(db, qName) {
 			entry, _ := db.get(name)
 			if entry.band > band && scan.search(name, entry, qName) {
 				band, rule = entry.band, name
