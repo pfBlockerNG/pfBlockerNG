@@ -757,6 +757,25 @@ final class AlertsDomainListsTest extends TestCase
 		$this->assertSame(['delete_domain|all.example'], self::replyIcons('all.example', [self::KIDS, 'bypass', '']), "a policy with Bypass All has Baseline's");
 	}
 
+	#[TestWith(['lan'])]
+	#[TestWith(['192.0.2.8'])]
+	#[TestWith(['2001:db8::8'])]
+	public function testTheReplyTrashRemovesTheOfferedExactPermit(string $name): void
+	{
+		self::store(['Office' => ['Allow' => ['Permit', "{$name}\r\nkeep.example", '']]]);
+		$this->assertSame(["delete_domain|{$name}"], self::replyIcons($name, []));
+		$this->assertStringContainsString("Removed [ {$name} ]", $this->trash($name, 'delete_domain', ['table' => '']));
+		$this->assertSame(['keep.example'], self::texts()['Allow']);
+	}
+
+	public function testEntryDeleteRejectsControlBytesAndTrimsPaddedIps(): void
+	{
+		self::store(['Office' => ['Allow' => ['Permit', "192.0.2.8\r\nkeep.example", '']]]);
+		$this->assertSame(pfb_text('reports.error.delete_value'), $this->trash("lan\x00", 'delete_domain', ['table' => '']));
+		$this->assertStringContainsString('Removed [ 192.0.2.8 ]', $this->trash(' 192.0.2.8 ', 'delete_domain', ['table' => '']));
+		$this->assertSame(['keep.example'], self::texts()['Allow']);
+	}
+
 	/** Issue #6531: an unlock holds for every client, so the "+" of the panel allows the domain in Baseline, and says so where a Group Policy can still block it. */
 	public function testThePlusOfAnUnlockedDomainSaysThatItIsForBaseline(): void
 	{

@@ -112,6 +112,38 @@ def test_a_reply_row_has_no_trash_of_a_tld_exclusion(smoke_vm: helpers.SmokeVM, 
             assert not errors, errors
 
 
+def test_reply_trash_removes_a_single_label_and_an_address(smoke_vm: helpers.SmokeVM, webui: WebUI) -> None:
+    vm = smoke_vm
+    original = {
+        path: helpers.config_get_state(vm, path) for path in (helpers.CFG_DNSBL_FEEDS, helpers.CFG_DNSBL_GROUPS)
+    }
+    backups = _backup_seeded_files(vm, (DNS_REPLY_LOG,))
+    names = (helpers.unique_domain().partition(".")[0], "192.0.2.8")
+    keep = helpers.unique_domain()
+    page = f"{PAGE}?view=reply"
+    try:
+        helpers.set_whitelist(vm, [*names, keep])
+        entries = helpers.whitelist_entries(vm)
+        assert entries == {*names, keep}, entries
+        for name in names:
+            reply = ["DNS-reply", "Jan 01 00:00:00", "reply", "A", "A", "123", name, "10.0.0.5", "1.2.3.4", "US"]
+            _append(vm, DNS_REPLY_LOG, _line([*reply, "UDP", "192.0.2.53", "LAN"]))
+            row = row_containing(webui.get(page).text, name)
+            assert f'DNSBLWT|delete_domain|{name}"' in row, row
+            response = webui.post(page, {"domain": name, "table": ""}, submit=("entry_delete", "delete_domain"))
+            assert response.status_code == 200, response.status_code
+            entries.remove(name)
+            actual = helpers.whitelist_entries(vm)
+            assert actual == entries, (name, entries, actual)
+    finally:
+        try:
+            for path, state in original.items():
+                helpers.config_restore_state(vm, path, state)
+        finally:
+            errors = _restore_seeded_files(vm, backups)
+            assert not errors, errors
+
+
 def test_unified_marks_the_replies_to_the_firewall_itself(smoke_vm: helpers.SmokeVM, webui: WebUI) -> None:
     """Unified marks a reply to either loopback address as the firewall's own, and no client's (#6608)."""
     vm = smoke_vm
