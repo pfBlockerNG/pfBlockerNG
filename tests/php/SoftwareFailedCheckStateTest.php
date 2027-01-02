@@ -888,4 +888,58 @@ final class SoftwareFailedCheckStateTest extends TestCase
 			'a failed forced check is a warning, not a silent redisplay'
 		);
 	}
+
+	/** Issue #6576 (1): Check Now preserves an unsaved checkbox toggle across its redirect once. */
+	public function testCheckNowPreservesUnsavedCheckboxStateOnce(): void
+	{
+		$saved_session = $_SESSION ?? NULL;
+		$saved_config = $GLOBALS['config'] ?? NULL;
+		$_SESSION = [];
+		try {
+			$GLOBALS['config'] = ['installedpackages' => ['pfblockerng' => ['config' => [0 => ['pfb_software_check' => 'on']]]]];
+			pfb_software_unsaved_check_stash(TRUE);
+			$this->assertNull(pfb_software_unsaved_check_take(), 'matching saved state needs no stash');
+
+			pfb_software_unsaved_check_stash(FALSE);
+			$this->assertFalse(pfb_software_unsaved_check_take(), 'unsaved untick survives one redirect');
+			$this->assertNull(pfb_software_unsaved_check_take(), 'stash is consumed on first read');
+
+			$GLOBALS['config'] = ['installedpackages' => ['pfblockerng' => ['config' => [0 => ['pfb_software_check' => '']]]]];
+			pfb_software_unsaved_check_stash(TRUE);
+			$this->assertTrue(pfb_software_unsaved_check_take(), 'unsaved tick survives one redirect');
+
+			$page = (string) file_get_contents(self::PAGE);
+			$this->assertStringContainsString('pfb_software_unsaved_check_stash(', $page);
+			$this->assertStringContainsString('pfb_software_unsaved_check_take(', $page);
+		} finally {
+			if ($saved_session === NULL) {
+				unset($_SESSION);
+			} else {
+				$_SESSION = $saved_session;
+			}
+			if ($saved_config === NULL) {
+				unset($GLOBALS['config']);
+			} else {
+				$GLOBALS['config'] = $saved_config;
+			}
+		}
+	}
+
+	/** Issue #6576 (2): Last check failed help only mentions prior versions when a check has succeeded. */
+	public function testFailedCheckHelpMatchesWhetherASuccessfulCheckExists(): void
+	{
+		$this->assertStringContainsString('last check that succeeded', pfb_text('software.failed.help'));
+		$this->assertStringNotContainsString('versions above', pfb_text('software.failed.help_never'));
+
+		foreach (['en.json', 'fr.json', 'pt_BR.json'] as $file) {
+			$map = json_decode((string) file_get_contents(__DIR__ . '/../../src/usr/local/pkg/pfblockerng/i18n/' . $file), TRUE);
+			$this->assertIsArray($map);
+			$this->assertArrayHasKey('software.failed.help_never', $map, "{$file} must carry software.failed.help_never");
+			$this->assertNotSame('', trim((string) $map['software.failed.help_never']));
+		}
+
+		$page = (string) file_get_contents(self::PAGE);
+		$this->assertStringContainsString("pfb_text_html('software.failed.help')", $page);
+		$this->assertStringContainsString("pfb_text_html('software.failed.help_never')", $page);
+	}
 }

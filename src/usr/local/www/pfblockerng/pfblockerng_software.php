@@ -90,13 +90,16 @@ $input_errors = array();
 if ($_POST && isset($_POST['save'])) {
 	pfb_software_check_save($_POST);
 	if (!pfb_dns_config_write_failed(write_config('[pfBlockerNG] save Software settings'))) {
+		pfb_software_unsaved_check_take();
 		header('Location: /pfblockerng/pfblockerng_software.php');
 		exit;
 	}
 	$input_errors[] = pfb_text('software.error.not_written');
 }
 
-$pfb_sw_check	= $input_errors ? !empty($_POST['pfb_software_check']) : pfb_software_check_enabled();	// a refused save shows the form as it was posted
+$pfb_sw_check	= $input_errors
+	? !empty($_POST['pfb_software_check'])
+	: ((!$_POST ? pfb_software_unsaved_check_take() : NULL) ?? pfb_software_check_enabled());	// a refused save or Check Now preserves the form as posted
 
 // "Check Now" — a manual, explicit cache refresh from the pfBlockerNG repo, then redisplay. $force=true
 // bypasses the "Check for new versions" enable-gate so a one-off check always works. The outcome of
@@ -106,6 +109,7 @@ $pfb_sw_check	= $input_errors ? !empty($_POST['pfb_software_check']) : pfb_softw
 // later deferral — that would make an identical deferral report "failed" or "fine" depending only on
 // what an earlier tick recorded. NULL (nothing was attempted) is not a failure.
 if ($pfb_sw_action === 'check') {
+	pfb_software_unsaved_check_stash(!empty($_POST['pfb_software_check']));
 	$pfb_sw_read_ok = NULL;
 	pfb_software_update_check(TRUE, NULL, $pfb_sw_read_ok);
 	header('Location: ' . pfb_software_check_redirect($pfb_sw_read_ok !== FALSE));
@@ -202,7 +206,7 @@ if ($failed_at > 0) {
 		'<span id="pfb-sw-check-failed" class="text-warning">'
 			. htmlspecialchars(date('Y-m-d H:i:s', $failed_at))
 			. '</span>'
-	))->setHelp(pfb_text_html('software.failed.help'));
+	))->setHelp($cached_latest !== '' ? pfb_text_html('software.failed.help') : pfb_text_html('software.failed.help_never'));
 }
 $form->add($section);
 
