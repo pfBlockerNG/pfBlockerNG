@@ -44,7 +44,7 @@ func RemoveSnapshot(path string) (err error) {
 
 // CheckSnapshot checks the magic, the version and the digest of the file at path without opening its tables. A file that ended Core passes:
 // a quarter hour that built it again would have it end Core again.
-func CheckSnapshot(path string) error { return verify(path, nil) }
+func CheckSnapshot(path string) error { return verify(path, nil, snapshotVersion) }
 
 // unended is how many loads of the file at path in a row never ended, and what tells the file from another one.
 func unended(path string) (n int, id string, err error) {

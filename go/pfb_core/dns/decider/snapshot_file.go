@@ -593,12 +593,12 @@ func LegacySnapshot(path string) string {
 	if version > 0 && version < snapshotVersion {
 		return path
 	}
-	if version <= snapshotVersion {
-		previous := path + previousSuffix
-		if old := snapshotVersionAt(previous); old > 0 && old < snapshotVersion {
-			if version == 0 || CheckSnapshot(path) != nil {
-				return previous
-			}
+	previous := path + previousSuffix
+	if old := snapshotVersionAt(previous); old > 0 && old < snapshotVersion {
+		// A damaged version field may look current or newer. Keep any intact
+		// current or newer file, without decoding it.
+		if version == 0 || verify(path, nil, 0) != nil {
+			return previous
 		}
 	}
 	return ""
@@ -629,8 +629,8 @@ func readSnapshotVersion(in io.Reader, head []byte) (uint32, error) {
 	return binary.BigEndian.Uint32(head[len(snapshotMagic):]), nil
 }
 
-// verify checks the magic, the version and the digest of the snapshot at path, and reads all of it into whole unless that is nil.
-func verify(path string, whole *bytes.Buffer) error {
+// verify checks the magic, the version (unless wantVersion is zero) and the digest of the snapshot at path, and reads all of it into whole unless that is nil.
+func verify(path string, whole *bytes.Buffer, wantVersion uint32) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
@@ -648,8 +648,8 @@ func verify(path string, whole *bytes.Buffer) error {
 	if err != nil {
 		return err
 	}
-	if v != snapshotVersion {
-		return fmt.Errorf("version %d, want %d", v, snapshotVersion)
+	if wantVersion != 0 && v != wantVersion {
+		return fmt.Errorf("version %d, want %d", v, wantVersion)
 	}
 	h := xxh3.New128()
 	var out io.Writer = h
@@ -682,7 +682,7 @@ func loadSnapshotFile(path string) (_ *snapshot, err error) {
 		}
 	}()
 	var whole bytes.Buffer
-	if err := verify(path, &whole); err != nil {
+	if err := verify(path, &whole, snapshotVersion); err != nil {
 		return nil, err
 	}
 	return decodeSnapshot(whole.Bytes()[snapshotHead:])
