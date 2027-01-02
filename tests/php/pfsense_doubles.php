@@ -773,6 +773,9 @@ if (!function_exists('file_notice')) {
 			'priority'   => $priority,
 			'local_only' => $local_only,
 		);
+		if (isset($GLOBALS['pfb_test_file_notice_hook']) && is_callable($GLOBALS['pfb_test_file_notice_hook'])) {
+			($GLOBALS['pfb_test_file_notice_hook'])($id, $notice);
+		}
 		// pfSense's notices.inc: a notice that is not local-only is also sent through notify_all_remote()
 		if (!$local_only) {
 			notify_all_remote($notice);

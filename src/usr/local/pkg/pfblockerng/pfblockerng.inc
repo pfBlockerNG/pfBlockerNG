@@ -10800,10 +10800,10 @@ function pfb_software_read_cache(): array {
  * Persist the cache atomically (encode -> write). Best-effort; a write failure is
  * swallowed (the next tick retries) so it can never throw into the maintenance.
  */
-function pfb_software_write_cache(array $cache): void {
+function pfb_software_write_cache(array $cache): bool {
 	$json = json_encode($cache, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
 	if ($json === FALSE) {
-		return;
+		return FALSE;
 	}
 	// Stage to a temp file then rename() into place: a concurrent reader (which takes no
 	// shared lock) then sees either the old or the new complete file, never a truncated one
@@ -10811,11 +10811,13 @@ function pfb_software_write_cache(array $cache): void {
 	$file = pfb_software_cache_file();
 	$tmp = @tempnam(dirname($file), '.pfbsw_');
 	if ($tmp === FALSE) {
-		return;
+		return FALSE;
 	}
 	if (@file_put_contents($tmp, $json . "\n", LOCK_EX) === FALSE || !@rename($tmp, $file)) {
 		@unlink($tmp);
+		return FALSE;
 	}
+	return TRUE;
 }
 
 /*
@@ -10974,10 +10976,10 @@ function pfb_software_notice_text(string $latest, ?string $channel, ?string $not
  *      outcome, not merely a non-empty return: a version rquery printed off a catalogue
  *      whose refresh failed is a fallback, so promoting it would let the notice in step 4
  *      announce an update nothing verified (issue #2674).
- *   4. Refresh the cache (pkgname/repo/channel/installed/latest; last_checked only on a
- *      successful live read, last_failed only while the last attempt failed) and, when
- *      pfb_should_notify() says so, raise a DE-DUPED file_notice (notes.json-enriched when valid)
- *      and persist last_notified = latest (so repeated ticks at the same latest do not renotify).
+ *   4. Write the cache (pkgname/repo/channel/installed/latest; last_checked only on a
+ *      successful live read, last_failed only while the last attempt failed), with
+ *      last_notified = latest when pfb_should_notify() says so, BEFORE raising a de-duped
+ *      file_notice (notes.json-enriched when valid), so repeated ticks at the same latest do not renotify.
  *
  * $read_ok reports THIS call's read outcome to the caller, with pfb_pkg_latest()'s meanings:
  * TRUE succeeded, FALSE attempted and failed, NULL not attempted (a gate above returned
@@ -11031,6 +11033,9 @@ function pfb_software_update_check(bool $force = FALSE, ?array $io = null, ?bool
 	$repo = array_key_exists('installed_repo', $io)
 		? (string) $io['installed_repo']
 		: pfb_pkg_installed_repo($pkgname);
+	if ($pkgname === '' || $repo === '') {
+		return pfb_software_read_cache();
+	}
 	// Repo, then build-record, then leftover name suffix — the ONE shared accessor so the
 	// cached channel, the notice text and the Software page label can never disagree.
 	// Tests inject $io['record_channel'] (or omit it to mean "no annotation"); the live
@@ -11044,7 +11049,14 @@ function pfb_software_update_check(bool $force = FALSE, ?array $io = null, ?bool
 	}
 	$channel = pfb_channel_for_install($repo, $pkgname, $record_channel);
 
-	$cache = pfb_software_read_cache();
+	$initial_cache = pfb_software_read_cache();
+	$initial_matches = pfb_software_cache_matches_install($initial_cache, $pkgname, $repo);
+	$initial_checked = ($initial_matches && array_key_exists('last_checked', $initial_cache))
+		? $initial_cache['last_checked']
+		: null;
+	$initial_failed = ($initial_matches && array_key_exists('last_failed', $initial_cache))
+		? $initial_cache['last_failed']
+		: null;
 
 	// 3. Read latest from the installed repo; keep the cached value when the live read did
 	// not succeed. $read_ok — not merely a non-empty version — is what "successful" means
@@ -11053,7 +11065,9 @@ function pfb_software_update_check(bool $force = FALSE, ?array $io = null, ?bool
 	// version a SUCCESSFUL read produced (issue #2379's fallback), and last_checked keeps
 	// naming that read.
 	if (array_key_exists('latest', $io)) {
-		$live_latest = (string) $io['latest'];
+		$live_latest = ($io['latest'] instanceof Closure)
+			? (string) ($io['latest'])()
+			: (string) $io['latest'];
 		// An explicitly injected outcome wins. A non-bool states none, and fails CLOSED:
 		// nothing is promoted, timestamped or notified on an outcome nobody named. Absent,
 		// an injected latest means what it means on the live path.
@@ -11066,56 +11080,14 @@ function pfb_software_update_check(bool $force = FALSE, ?array $io = null, ?bool
 	// pfb_pkg_read_ok() already requires a non-empty version for TRUE on the live path; the
 	// second half closes the $io seam against a contradictory outcome/value pair.
 	$read_succeeded = ($read_ok === TRUE && $live_latest !== '');
-	// Only reuse cached latest/last_notified when the cache belongs to the SAME install.
-	// pfb_software_cache_matches_install() is the whole question — name AND repo — and the
-	// Software page gates its DISPLAYED values on the identical call, so the two can never
-	// disagree about which cache is current.
-	$cache_matches_install = pfb_software_cache_matches_install($cache, $pkgname, $repo);
-	if ($read_succeeded) {
-		$latest = $live_latest;
-	} elseif ($cache_matches_install) {
-		$latest = (string) ($cache['latest'] ?? '');
-	} else {
-		$latest = '';
-	}
+	$attempt_at = time();
 
-	$last_notified = $cache_matches_install ? (string) ($cache['last_notified'] ?? '') : '';
-	$kept_checked = ($cache_matches_install && array_key_exists('last_checked', $cache))
-		? $cache['last_checked']
-		: null;
-	$kept_failed = ($cache_matches_install && array_key_exists('last_failed', $cache))
-		? $cache['last_failed']
-		: null;
-
-	// 4. Refresh the cache. last_notified is written from the scoped value so a cache left
-	// by a different install (a different package name OR a different catalogue) is reset
-	// rather than carried forward. last_checked stays put when the live catalog read failed.
-	$cache['pkgname']       = $pkgname;
-	$cache['repo']          = $repo;
-	$cache['channel']       = $channel;
-	$cache['installed']     = $installed;
-	$cache['latest']        = $latest;
-	$cache['last_notified'] = $last_notified;
-	if ($read_succeeded) {
-		$cache['last_checked'] = time();
-	} elseif ($kept_checked !== null) {
-		$cache['last_checked'] = $kept_checked;
-	} else {
-		unset($cache['last_checked']);
-	}
-	// last_failed is the record #2674 was missing: WHEN the most recent attempt failed, or
-	// absent when the last thing that happened was not a failure. Scoped exactly like
-	// last_checked, so a failure from a previous install is never shown against this one.
-	// A successful read supersedes it; a deliberate deferral leaves the failure that stands.
-	if ($read_ok === FALSE) {
-		$cache['last_failed'] = time();
-	} elseif (!$read_succeeded && $kept_failed !== null) {
-		$cache['last_failed'] = $kept_failed;
-	} else {
-		unset($cache['last_failed']);
-	}
-
-	if (pfb_should_notify($installed, $latest, $last_notified, $enabled)) {
+	$candidate_latest = $read_succeeded
+		? $live_latest
+		: ($initial_matches ? (string) ($initial_cache['latest'] ?? '') : '');
+	$candidate_notified = $initial_matches ? (string) ($initial_cache['last_notified'] ?? '') : '';
+	$notes = null;
+	if (pfb_should_notify($installed, $candidate_latest, $candidate_notified, $enabled)) {
 		if (array_key_exists('notes', $io)) {
 			$notes = is_string($io['notes']) ? $io['notes'] : null;
 		} elseif ($io === array() || isset($io['fetch_notes'])) {
@@ -11125,14 +11097,76 @@ function pfb_software_update_check(bool $force = FALSE, ?array $io = null, ?bool
 			$fetch = $io['fetch_notes'] ?? 'pfb_software_fetch_notes';
 			$fetched = $fetch(pfb_software_notes_url(end($urls) ?: ''));
 			$notes = is_string($fetched) ? $fetched : null;
-		} else {
-			$notes = null;
 		}
-		file_notice('pfBlockerNG', pfb_software_notice_text($latest, $channel, $notes), 'pfBlockerNG', '/pfblockerng/pfblockerng_software.php', 1);
-		$cache['last_notified'] = $latest;
 	}
 
-	pfb_software_write_cache($cache);
+	// 4. Re-read and refresh the cache just before writing so a concurrent check that ended
+	// while pkg or the release-notes fetch ran is preserved (issue #6575). Only reuse cached
+	// latest/last_notified when the cache belongs to the SAME install.
+	$cache = pfb_software_read_cache();
+	$cache_matches_install = pfb_software_cache_matches_install($cache, $pkgname, $repo);
+	$kept_latest = $cache_matches_install ? (string) ($cache['latest'] ?? '') : '';
+	$kept_notified = $cache_matches_install ? (string) ($cache['last_notified'] ?? '') : '';
+	$kept_checked = ($cache_matches_install && array_key_exists('last_checked', $cache))
+		? $cache['last_checked']
+		: null;
+	$kept_failed = ($cache_matches_install && array_key_exists('last_failed', $cache))
+		? $cache['last_failed']
+		: null;
+
+	$newer_checked = $kept_checked !== null
+		&& $kept_checked !== $initial_checked
+		&& (!is_numeric($kept_checked) || (int) $kept_checked >= $attempt_at);
+	$latest = ($read_succeeded && !$newer_checked) ? $live_latest : $kept_latest;
+	$notify = pfb_should_notify($installed, $latest, $kept_notified, $enabled);
+
+	$cache['pkgname']       = $pkgname;
+	$cache['repo']          = $repo;
+	$cache['channel']       = $channel;
+	$cache['installed']     = $installed;
+	$cache['latest']        = $latest;
+	$cache['last_notified'] = $notify ? $latest : $kept_notified;
+	if ($read_succeeded && !$newer_checked) {
+		$cache['last_checked'] = $attempt_at;
+	} elseif ($kept_checked !== null) {
+		$cache['last_checked'] = $kept_checked;
+	} else {
+		unset($cache['last_checked']);
+	}
+	// last_failed is the record #2674 was missing: WHEN the most recent attempt failed, or
+	// absent when the last thing that happened was not a failure. Scoped exactly like
+	// last_checked, so a failure from a previous install is never shown against this one.
+	// A successful read supersedes a failure older than $attempt_at. One that differs from
+	// the value at entry stays only when it is not older than $attempt_at.
+	if ($read_ok === FALSE) {
+		if ($newer_checked) {
+			if ($kept_failed !== null) {
+				$cache['last_failed'] = $kept_failed;
+			} else {
+				unset($cache['last_failed']);
+			}
+		} else {
+			$cache['last_failed'] = is_numeric($kept_failed) ? max($attempt_at, (int) $kept_failed) : $attempt_at;
+		}
+	} elseif ($read_succeeded) {
+		if ($kept_failed !== null && $kept_failed !== $initial_failed
+			&& (!is_numeric($kept_failed) || (int) $kept_failed >= $attempt_at)) {
+			$cache['last_failed'] = $kept_failed;
+		} else {
+			unset($cache['last_failed']);
+		}
+	} elseif ($kept_failed !== null) {
+		$cache['last_failed'] = $kept_failed;
+	} else {
+		unset($cache['last_failed']);
+	}
+
+	$written = pfb_software_write_cache($cache);
+
+	if ($notify && $written) {
+		file_notice('pfBlockerNG', pfb_software_notice_text($latest, $channel, $notes), 'pfBlockerNG', '/pfblockerng/pfblockerng_software.php', 1);
+	}
+
 	return $cache;
 }
 
