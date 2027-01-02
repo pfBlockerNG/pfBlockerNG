@@ -7,6 +7,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/abprule"
 )
 
 // pfb_dnsbl_abp_extract_ip(): the IP an ABP '||' anchor or a hosts line names, "" when it names none; ok is false
@@ -70,7 +72,16 @@ func isABPRuleLine(line string) bool {
 	if strings.HasPrefix(line, ",") {
 		return false
 	}
-	if strings.HasPrefix(line, "||") || strings.HasPrefix(line, "@@") || abpSubdomainMaskRE.MatchString(line) {
+	conditional := line
+	if strings.Contains(line, "denyallow") {
+		conditional = abpCommentRE.ReplaceAllString(line, "")
+		if strings.HasPrefix(line, "/") || strings.HasPrefix(line, "@@/") {
+			conditional = RuleWithoutComment(line)
+		}
+	}
+	_, matchAll := abprule.MatchAllDenyAllow(conditional)
+	if strings.HasPrefix(line, "||") || strings.HasPrefix(line, "@@") ||
+		matchAll || abprule.ShortDenyAllow(conditional) || abpSubdomainMaskRE.MatchString(line) {
 		return true
 	}
 	if strings.Contains(line, "#") {
@@ -98,9 +109,11 @@ func isABPRuleLine(line string) bool {
 	return false
 }
 
+var idnaLabelSeparators = strings.NewReplacer("。", ".", "．", ".", "｡", ".")
+
 // abpHostRE cuts a '||host', '@@||host', '@@|host^|' or '.host^' rule into its marker, its host and the rest. The host ends at
 // the first '^', '$' or '|', as in the decider's parseAbp().
-var abpHostRE = regexp.MustCompile(`(?s)^((?:@@)?\|\||@@\||\.)([^^$|]+)(.*)$`)
+var abpHostRE = regexp.MustCompile(`(?s)^((?:@@)?\|\||@@\||\||(?:@@)?\.)([^^$|]+)(.*)$`)
 
 // abpHostToASCII is the rule with its Unicode host as punycode, the only form the decider takes (issue #4089). Any other
 // line, and a rule whose host is not valid UTF-8 or does not convert to a domain, is returned as it is.
@@ -109,13 +122,23 @@ func abpHostToASCII(line string, out *DNSBLLine) string {
 		return line
 	}
 	m := abpHostRE.FindStringSubmatch(line)
+	if m == nil && abprule.ShortDenyAllow(line) {
+		host, options, _ := strings.Cut(line, "$")
+		prefix := ""
+		if bare, allow := strings.CutPrefix(host, "@@"); allow {
+			prefix, host = "@@", bare
+		}
+		name := strings.TrimRight(host, "^|")
+		m = []string{line, prefix, name, host[len(name):] + "$" + options}
+	}
 	if m == nil || ctypePrint(m[2]) {
 		return line
 	}
-	if slices.ContainsFunc(strings.Split(m[2], "."), func(label string) bool { return strings.Contains(label, "*") && !ctypePrint(label) }) {
+	host := idnaLabelSeparators.Replace(m[2])
+	if slices.ContainsFunc(strings.Split(host, "."), func(label string) bool { return strings.Contains(label, "*") && !ctypePrint(label) }) {
 		return line // the punycode of a label is none of a part of it
 	}
-	ascii := idnToASCIIWildcard(m[2])
+	ascii := idnToASCIIWildcard(host)
 	rule := m[1] + ascii + m[3]
 	if !domainOK(strings.ReplaceAll(ascii, "*", "x")) || !isABPRuleLine(rule) {
 		return line

@@ -47,6 +47,8 @@ type entryCase struct {
 	pre, post         string // bodies of shell scripts
 	star              string // the body of a Starlark pre-script
 	suppression, ips  bool
+	regexCap          bool
+	permitOnly        bool
 	converters        bool // the setting Require Converter Scripts
 	mode              feedparse.ParseMode
 	postFailed        bool   // of a run that fails
@@ -61,7 +63,9 @@ func runEntryCase(t *testing.T, tc entryCase) (result Result, before, after, log
 	stage, _, source := localStage(t)
 	stage.ReservedFilter, stage.DNSBLIP, stage.ParseMode = tc.suppression, tc.ips, tc.mode
 	stage.ConverterScripts = tc.converters
+	stage.RegexCap = tc.regexCap
 	feed := testFeed(tc.kind, "enabled", "auto", "file://"+source)
+	feed.Denies = !tc.permitOnly
 	if tc.typed {
 		feed.Origin, feed.Source = feedset.Typed, ""
 	}
@@ -174,6 +178,19 @@ func TestADownloadWithContentAndNoUsableEntryFails(t *testing.T) {
 		entryCase{name: "a changed format: a CSV list", kind: "dnsbl",
 			text: "id,name,category,score\n1,ads.example,malware,127\n2,bad.example,malware,127\n"},
 		entryCase{name: "Adblock rules Core does not support only", kind: "dnsbl", text: "[Adblock Plus 2.0]\n! Title: paths\n-banner-ads.\n/ads/banner.gif?\n"},
+		entryCase{name: "malformed conditional hostname", kind: "dnsbl", text: "||foo..org^$denyallow=skip.example.org\n"},
+		entryCase{name: "malformed conditional regex", kind: "dnsbl", text: "/(broken/$denyallow=skip.example.org\n"},
+		entryCase{name: "malformed conditional badfilter", kind: "dnsbl", text: "/(broken/$denyallow=skip.example.org,badfilter\n"},
+		entryCase{name: "conditional regex over active cap", kind: "dnsbl", regexCap: true, text: strings.Repeat(strings.Repeat("a", 49)+".", 3) + strings.Repeat("a", 49) + "^$denyallow=skip.example.org\n"},
+		entryCase{name: "conditional fold over DNS label cap", kind: "dnsbl", text: "/^" + strings.Repeat("a", 64) + `\.org$/$denyallow=skip.example.org` + "\n"},
+
+		entryCase{name: "conditional start-only host over DNS label cap", kind: "dnsbl", text: "|" + strings.Repeat("a", 64) + ".org$denyallow=skip.example.org\n"},
+
+		entryCase{name: "conditional start-only host after failed IDNA", kind: "dnsbl", text: "|" + strings.Repeat("a", 64) + "ü.org$denyallow=skip.example.org\n"},
+
+		entryCase{name: "conditional invalid IDNA label", kind: "dnsbl", text: "abc.\u0308example.org^$denyallow=skip.example.org\n"},
+		entryCase{name: "conditional exact IP regex", kind: "dnsbl", text: `/^192\.0\.2\.1$/$denyallow=skip.example.org` + "\n"},
+
 		entryCase{name: "a CSV header above another header", kind: "dnsbl", text: "id, category, score\nname,kind\n"},
 		entryCase{name: "names in fields of which none is a header", kind: "dnsbl", text: "ads.example,bad.example\n"},
 		entryCase{name: "a word the failure log skips", kind: "dnsbl", mode: feedparse.ParseLenient, text: "status : down\n"},
@@ -270,6 +287,10 @@ func TestAListWithoutAnEntryForAReasonDoesNotFail(t *testing.T) {
 			star: "def transform(text, family):\n    return [l[4:-5].replace(\"[.]\", \".\") for l in text.splitlines() if l.startswith(\"<li>bad\")]\n"},
 		{name: "one entry among lines no one reads", kind: "ipv4", text: "what is this\n198.51.100.7\nnor this\n", disposition: "changed", list: "198.51.100.7\n"},
 		{name: "one entry below a line no one reads", kind: "dnsbl", text: "what is this\nads.example\n", disposition: "changed", list: "[\"d\",\"ads.example\"]\n"},
+		{name: "capped conditional row does not select Adblock", kind: "dnsbl", regexCap: true, text: "https://ads.example.org/\n" + strings.Repeat(strings.Repeat("a", 49)+".", 3) + strings.Repeat("a", 49) + "^$denyallow=skip.example.org\n", disposition: "changed", list: "[\"d\",\"ads.example.org\"]\n"},
+
+		{name: "unused conditional row does not select Adblock on Permit", kind: "dnsbl", permitOnly: true, text: "https://ads.example.org/\nbackup.example.org\npixel.example.net^$denyallow=skip.example.net\n", disposition: "changed", list: "[\"d\",\"ads.example.org\"]\n[\"d\",\"backup.example.org\"]\n"},
+
 		{name: "one address below a line no one reads", kind: "dnsbl", text: "what is this\n198.51.100.7\n", disposition: "empty"},
 		{name: "one rule's address below a line no one reads", kind: "dnsbl", ips: true, text: "what is this\n||198.51.100.7^\n", disposition: "empty"},
 		{name: "Adblock exceptions only", kind: "dnsbl", text: "! exceptions\n@@||good.example^\n", disposition: "changed", list: "[\"a\",\"@@||good.example^\"]\n"},

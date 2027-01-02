@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/abprule"
 )
 
 // ParseMode is the Feed Line Parsing setting dnsbl/pfb_dnsbl_parse_mode (PfbDnsblParseMode, issue #4272): how a domain is
@@ -114,7 +116,7 @@ var (
 // an Adblock feed only by its header): its first non-blank line is an Adblock-family header, or any line not led by '#'
 // is an Adblock rule or an AdGuard HTML filter. Hosts and IP feeds open with '#' banners such as '#####' or '##Title:'.
 // A line over 1 MiB counts for neither, as the parse skips it (ParseDNSBLFeed); the old path reads it whole.
-func DNSBLFeedIsABP(r io.Reader, custom bool) (bool, error) {
+func DNSBLFeedIsABP(r io.Reader, cfg DNSBLConfig) (bool, error) {
 	first, abp := true, false
 	err := eachLine(r, func(line string, overlong, _ bool) error {
 		if first {
@@ -126,7 +128,7 @@ func DNSBLFeedIsABP(r io.Reader, custom bool) (bool, error) {
 				abp = true
 				return errFeedEnd
 			}
-			if custom {
+			if cfg.Custom {
 				return errFeedEnd
 			}
 		}
@@ -134,7 +136,26 @@ func DNSBLFeedIsABP(r io.Reader, custom bool) (bool, error) {
 			return nil
 		}
 		l := scrubLine(stripBOM(line))
-		if !strings.HasPrefix(l, "#") && (isABPRuleLine(l) || abpHTMLFilterRE.MatchString(l)) {
+		if strings.Contains(l, "denyallow") {
+			rule := RuleWithoutComment(l)
+			opts := abprule.Options(rule)
+			if abprule.HasDenyAllow(opts) {
+				if !abprule.ValidDenyAllowOptions(opts) {
+					return nil
+				}
+				l = abpHostToASCII(rule, &DNSBLLine{})
+				if cfg.ValidateConditional != nil && !cfg.ValidateConditional(rowText(l)) {
+					// DNSBLIP can use a literal address even when DNS cannot use the rule.
+					if !cfg.DNSBLIP {
+						return nil
+					}
+					if ip, ok := abpExtractIP(l); !ok || ip == "" {
+						return nil
+					}
+				}
+			}
+		}
+		if !strings.HasPrefix(l, "#") && !strings.HasPrefix(l, "!") && (isABPRuleLine(l) || abpHTMLFilterRE.MatchString(l)) {
 			abp = true
 			return errFeedEnd
 		}
@@ -177,7 +198,9 @@ var (
 // RuleWithoutComment is a line of a Custom List without the comment behind its Adblock rule, which starts at a # after a space: of an
 // expression between slashes, behind the closing slash and its options (issue #6787). Any other line stays as it is.
 func RuleWithoutComment(line string) string {
-	if strings.HasPrefix(line, "||") || strings.HasPrefix(line, "@@|") {
+	_, matchAll := abprule.MatchAllDenyAllow(line)
+	if strings.HasPrefix(line, "||") || strings.HasPrefix(line, "@@|") || matchAll ||
+		abpSubdomainMaskRE.MatchString(line) && abprule.HasDenyAllow(abprule.Options(line)) || abprule.ShortDenyAllow(line) {
 		return phpTrim(abpCommentRE.ReplaceAllString(line, ""))
 	}
 	return abpRegexRE.ReplaceAllString(line, "$1")

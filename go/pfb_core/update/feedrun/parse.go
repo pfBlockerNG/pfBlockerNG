@@ -299,9 +299,12 @@ func (r *run) parseDNSBL(content io.ReadSeeker, post feedparse.PostScript) Resul
 	if l.Content != "" {
 		return r.parseContent(content, post)
 	}
+	if !cfg.Custom {
+		cfg.ValidateConditional = func(row string) bool { return l.ServesRegex() && decider.ValidConditionalFeedRule(row, r.RegexCap) }
+	}
 	// An Adblock list is parsed as Adblock (issue #4272): its kind is read from the whole list first.
 	var err error
-	if cfg.ABPFeed, err = feedparse.DNSBLFeedIsABP(content, cfg.Custom); err == nil {
+	if cfg.ABPFeed, err = feedparse.DNSBLFeedIsABP(content, cfg); err == nil {
 		_, err = content.Seek(0, io.SeekStart)
 	}
 	if err != nil {

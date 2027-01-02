@@ -146,6 +146,26 @@ func heavyRegexFeeds(set dnsbl.Set, regexCap bool) []RegexFeedLoad {
 	})
 }
 
+// ValidConditionalFeedRule reports whether the builder can use a staged conditional download row.
+func ValidConditionalFeedRule(row string, regexCap bool) bool {
+	r := parseAbp(pyStrip(row), RULE_PROV_FEED, "", "", "", nil)
+	if r == nil {
+		return false
+	}
+	if r.target == RULE_TARGET_REGEX {
+		if _, domain, folded := dnsblReduceRegex(r.keyOrPattern); folded {
+			return validConditionalFold(domain)
+		}
+		_, err := regexrules.Compile(r.keyOrPattern, regexCap)
+		return err == nil
+	}
+	return true
+}
+
+func validConditionalFold(domain string) bool {
+	return dnsblWithinWireCaps(domain) && !dnsblIsNumericHost(domain)
+}
+
 // IgnoredRule reports whether row, as a Custom List stages it, is an Adblock rule that the build makes nothing of: one of a page or a path, one
 // with an option that DNSBL does not know, or a $badfilter, which takes out no rule of the user.
 func IgnoredRule(row string) bool {
@@ -154,7 +174,14 @@ func IgnoredRule(row string) bool {
 		return false
 	}
 	r := parseAbp(stripped, RULE_PROV_USER, "", "", "", nil)
-	return r == nil || r.badfilter
+	if r == nil || r.badfilter {
+		return true
+	}
+	if r.target == RULE_TARGET_REGEX && len(r.denyAllow) > 0 {
+		_, domain, folded := dnsblReduceRegex(r.keyOrPattern)
+		return folded && !validConditionalFold(domain)
+	}
+	return false
 }
 
 // composeSnapshot is a new snapshot of build's tables.

@@ -10,10 +10,9 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/dnswire"
 )
 
-// A regex rule is its action, its expression and its options, and nothing else of the line is lost. The options that a rule may have
-// are `important` and `badfilter`: any other makes it a rule that DNS cannot apply.
+// A regex or match-all rule preserves its action and options. Classifying the canonical options is idempotent.
 func FuzzABPRegexRule(f *testing.F) {
-	for _, line := range []string{"/ads[0-9]/", "@@/ads/$important", `/a\/b/$badfilter,important`, "/ads/$third-party", "/a/$b/$important", "||example.com^"} {
+	for _, line := range []string{"/ads[0-9]/", "@@/ads/$important", `/a\/b/$badfilter,important`, "/ads/$third-party", "/a/$b/$important", "||example.com^", "/ads/$denyallow=skip.example.org", "*$denyallow=example.*", "@@*$important,denyallow=net", "$denyallow=net", "example.org^|$denyallow=skip.example.org"} {
 		f.Add(line)
 	}
 	f.Fuzz(func(t *testing.T, line string) {
@@ -21,18 +20,28 @@ func FuzzABPRegexRule(f *testing.F) {
 		if !ok {
 			return
 		}
-		rule := map[string]string{DNSBL_KIND_ALLOW: "@@", DNSBL_KIND_BLOCK: ""}[kind] + "/" + inner + "/"
-		if inner == "" || strings.Contains(opts, "/$") || line != rule+"$"+opts && (line != rule || opts != "") {
+		prefix := map[string]string{DNSBL_KIND_ALLOW: "@@", DNSBL_KIND_BLOCK: ""}[kind]
+		rule := prefix + "/" + inner + "/"
+		anchor, _, conditional := strings.Cut(line, "$")
+		shorthand := conditional && !strings.HasPrefix(strings.TrimPrefix(line, "@@"), "/")
+		if shorthand {
+			rule = anchor
+		}
+		if inner == "" || !shorthand && strings.Contains(opts, "/$") || line != rule+"$"+opts && (line != rule || opts != "") {
 			t.Fatalf("%q reads as %s of %q with the options %q", line, kind, inner, opts)
 		}
-		kept, important, badfilter, ok := dnsblClassifyOptions(opts)
+		kept, exclusions, important, badfilter, ok := dnsblClassifyOptions(opts)
 		if !ok {
 			return
 		}
-		if slices.Contains(kept, "important") != important || slices.ContainsFunc(kept, func(o string) bool { return o != "important" }) || badfilter && !strings.Contains(opts, "badfilter") {
+		denyAllowOption := "denyallow=" + strings.Join(exclusions, "|")
+		if slices.Contains(kept, "important") != important ||
+			(len(exclusions) > 0) != slices.Contains(kept, denyAllowOption) ||
+			slices.ContainsFunc(kept, func(opt string) bool { return opt != "important" && opt != denyAllowOption }) ||
+			badfilter && !strings.Contains(opts, "badfilter") {
 			t.Fatalf("the options %q read as %q, important %t, badfilter %t", opts, kept, important, badfilter)
 		}
-		again, imp, bad, ok := dnsblClassifyOptions(strings.Join(kept, ","))
+		again, _, imp, bad, ok := dnsblClassifyOptions(strings.Join(kept, ","))
 		if !ok || imp != important || bad || !slices.Equal(again, kept) {
 			t.Fatalf("the kept options %q of %q read as %q", kept, opts, again)
 		}

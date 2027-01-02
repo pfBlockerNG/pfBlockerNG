@@ -175,7 +175,8 @@ capture guard of the feed parse, mirrored by the decider's per-line routing in `
 full shape set: `||…`, `@@…`, `/regex/…$options`, and the element-hiding family
 `##`/`#@#`/`#?#`/`#%#`/`#$#`). A matching line is captured verbatim, but for the
 Unicode host of a `||host`, `@@||host`, `@@|host^|` or `.host^` rule (staged as punycode, valid UTF-8 only, issue #4089), and reaches `parse_abp()`
-regardless of which feed it sits in; apart from that host the feed parse never interprets the shapes — it is a capture guard,
+regardless of which feed it sits in. For downloaded `$denyallow` rules, the parser strips inline comments and checks that the rule
+can be used before it selects Adblock for the feed or stages that row. The capture guard leaves rule matching to the decider,
 not a parser, so `parse_abp()` stays the sole ABP authority. `isSkippableControlLine()`
 gives the plain path the same `''`/`!`/`[…]` comment/control skip the old ABP branch had, with a
 bracketed-IPv6 carve-out: `unbracketIP6()` runs FIRST, so `[2604:2dc0::]` unwraps and
@@ -215,10 +216,10 @@ badfilter prunes it.
 rule a `nameMask` (`name_mask.go`), which searches a name for the pieces between the asterisks, at the name's start and below each dot, or for `@@|` at the start and behind one `www.` alone. The masks
 are in the same tables as the regex rules and decide at the same bands, but they are no regular expressions: none of the limits of those counts
 them (AdGuard DNS Filter has 394: as expressions, over 11,000 instructions and 0.3 ms for a name; as masks, 4 µs), and a block is logged as `<feed>#<name>` with the group and
-the Logging of the feed. A name that ends in a dot with no `^` or `|` behind it goes on: `||host.` is the mask `||host.*`, which takes in
+the Logging of the feed. Conditional masks use a unique `<feed>#conditional-<index>` key so separate conditions keep separate entries. A name that ends in a dot with no `^` or `|` behind it goes on: `||host.` is the mask `||host.*`, which takes in
 `host.com` and not `host` (issue #6810). So `||example.com.` is not `||example.com^`, as AdGuard has it too. A feed's `||*.host^` is `.host^`, so that the PSL feed policy, the refusal of a whole TLD
 and the TOP1M setting hold for it, and the log names the feed alone; its `@@||*.host^` is dropped for a whole TLD, and where that policy is `ignore` or `apex`. As with a regex, no policy judges any other mask, nor does the TLD Exclusion List narrow one, a Custom List's `||*.host^` included. A name that
-cannot be used, such as `||*^`, is tallied as `shape`. A rule for a page (a path, or an option that DNS has no use for) is skipped without a tally,
+cannot be used, such as an unconditional `||*^`, is tallied as `shape`. A rule for a page (a path, or an option that DNS has no use for) is skipped without a tally,
 as one without an asterisk is, but a Custom List refuses on save each Adblock rule that the build would skip (`IgnoredRule()`), unless the stored list has the line.
 
 **Amended by issue #4294: rows that collide on a name are ranked, not overwritten.** The higher band
@@ -2355,7 +2356,8 @@ without a letter or digit (`[]`), an XML list without elements, `Array` above an
 text, also when the answer is cut short right there) and an address that stands for nothing (`0.0.0.0`) are no failure; any other form of an empty list, such as `{"prefixes": []}` or a lone metadata line, is one, and needs a list
 script. An error of bare words between commas, such as `error,forbidden`, reads as a header and is no failure when it is
 all the feed holds. One entry is enough to pass, so a page that holds a bare address or domain is still taken as a list
-while the setting below is off, and an Adblock rule is one whether or not pfB-DNS can use it.
+while the setting below is off. Ordinary Adblock rules can count as entries even when pfB-DNS skips them. A downloaded
+`$denyallow` rule counts only if it passes conditional rule validation, including the active regex length cap for patterns that need compilation.
 
 **A feed that is no plain text needs a converter script** (issue #5136) while `gen/pfb_require_converter_scripts`
 (`requireConverterScripts`) is on. A fresh install and the setup wizard store it on; a configuration without it (an upgrade, a restore) reads as off, and the

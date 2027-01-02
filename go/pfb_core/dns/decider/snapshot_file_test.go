@@ -153,6 +153,37 @@ func TestTheSnapshotFileRecompilesEachRegexFromItsText(t *testing.T) {
 	}
 }
 
+func TestSnapshotWithoutDenyAllowStillLoads(t *testing.T) {
+	data, err := os.ReadFile(writtenSnapshot(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary.BigEndian.PutUint32(data[len(snapshotMagic):], snapshotVersionWithoutDenyAllow)
+	payload, trailer := data[:len(data)-16], data[len(data)-16:]
+	checksum := xxh3.Hash128(payload).Bytes()
+	copy(trailer, checksum[:])
+	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := loadSnapshotFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.hashes.zoneEntry("zone.example") == nil || snap.regexDB.len() == 0 {
+		t.Error("loading the old snapshot lost a block or regex")
+	}
+	if err := CheckSnapshot(path); err != nil {
+		t.Errorf("the old snapshot failed the digest check: %v", err)
+	}
+	if err := keepPrevious(path); err != nil {
+		t.Fatal(err)
+	}
+	if previous, err := os.ReadFile(path + previousSuffix); err != nil || !slices.Equal(previous, data) {
+		t.Errorf("the working old snapshot was not preserved: %v", err)
+	}
+}
+
 // A file the loader cannot verify is refused, whatever is wrong with it, and a swap that loads it keeps the live generation.
 func TestASnapshotFileThatDoesNotVerifyIsRefusedAndTheLiveGenerationKept(t *testing.T) {
 	good, err := os.ReadFile(writtenSnapshot(t))
@@ -175,7 +206,7 @@ func TestASnapshotFileThatDoesNotVerifyIsRefusedAndTheLiveGenerationKept(t *test
 		"trailer byte": changed(func(b []byte) []byte { b[len(b)-1] ^= 1; return b }),
 		"magic":        changed(func(b []byte) []byte { b[0] ^= 1; return resum(b) }),
 		"older version": changed(func(b []byte) []byte {
-			binary.BigEndian.PutUint32(b[len(snapshotMagic):], snapshotVersion-1)
+			binary.BigEndian.PutUint32(b[len(snapshotMagic):], snapshotVersionWithoutDenyAllow-1)
 			return resum(b)
 		}),
 		"newer version": changed(func(b []byte) []byte {

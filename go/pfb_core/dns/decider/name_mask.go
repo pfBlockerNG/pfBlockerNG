@@ -6,18 +6,21 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/pysem"
 )
 
-// nameMask is the name of an Adblock rule with an asterisk, which stands for any text, none and dots too (issue #6796), or
-// of one whose name goes on behind a dot at its end (issue #6810). It is no regular expression: a query tries every rule
-// of a list, and a search for the pieces costs a small part of one.
+// nameMask matches a hostname or an Adblock hostname pattern without a regular expression. An asterisk matches any text,
+// including dots (issue #6796).
 type nameMask struct {
-	text   string   // the name behind "||", or behind "|" for one that the start of the asked name must match
-	pieces []string // what stands between the asterisks, at least two
-	exact  bool
+	text         string   // the name behind "||", or behind "|" for one that the start of the asked name must match
+	pieces       []string // what stands between asterisks, or the one literal hostname
+	exact        bool
+	childrenOnly bool
+	strictExact  bool
 }
 
 func newNameMask(text string) *nameMask {
-	name, below := strings.CutPrefix(text, "||")
-	return &nameMask{text: text, pieces: strings.Split(strings.TrimPrefix(name, "|"), "*"), exact: !below}
+	raw, strictExact := strings.CutPrefix(text, "|=")
+	name, below := strings.CutPrefix(raw, "||")
+	name, childrenOnly := strings.CutPrefix(name, ".")
+	return &nameMask{text: text, pieces: strings.Split(strings.TrimPrefix(name, "|"), "*"), exact: !below, childrenOnly: childrenOnly, strictExact: strictExact}
 }
 
 // allBelow is the name of a mask that says no more than all the names below one.
@@ -28,9 +31,16 @@ func (m *nameMask) allBelow() (string, bool) {
 	return strings.CutPrefix(m.pieces[1], ".")
 }
 
-// match reports whether the mask takes in name, in lower case, or a name above it: for an exact one only the name behind "www.", as an exact entry does.
+// match tests a lower-case name. A strict exact mask matches only its anchor. Other exact masks also accept a leading "www.".
 func (m *nameMask) match(name string) bool {
 	last := len(m.pieces) - 1
+	if last == 0 {
+		anchor := m.pieces[0]
+		if m.exact {
+			return name == anchor || !m.strictExact && name == "www."+anchor
+		}
+		return (!m.childrenOnly || name != anchor) && withinDomain(name, anchor)
+	}
 	if !strings.HasSuffix(name, m.pieces[last]) {
 		return false
 	}
@@ -40,7 +50,7 @@ func (m *nameMask) match(name string) bool {
 			return true
 		}
 		label, above, found := strings.Cut(name, ".")
-		if !found || m.exact && (label != "www" || below) {
+		if !found || m.strictExact || m.exact && (label != "www" || below) {
 			return false
 		}
 		name, below = above, true

@@ -24,7 +24,12 @@ func rowsOf(line string, cfg feedparse.DNSBLConfig) (rows []string) {
 }
 
 // blocks is whether a DNS server with the feeds blocks each of names.
-func blocks(t *testing.T, feeds []dnsbl.Feed, names ...string) (blocked []bool) {
+func blocks(t *testing.T, feeds []dnsbl.Feed, names ...string) []bool {
+	t.Helper()
+	return blocksInSet(t, dnsbl.Set{Feeds: feeds}, names...)
+}
+
+func blocksInSet(t *testing.T, set dnsbl.Set, names ...string) (blocked []bool) {
 	t.Helper()
 	resolved := netip.MustParseAddr("192.0.2.80")
 	forward := func(query []byte) []byte {
@@ -42,7 +47,8 @@ func blocks(t *testing.T, feeds []dnsbl.Feed, names ...string) (blocked []bool) 
 	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
 	dns, policy := coretest.Settings()
 	psl := []byte("// ===BEGIN ICANN DOMAINS===\ncom\nnet\norg\n// ===END ICANN DOMAINS===\n// ===BEGIN PRIVATE DOMAINS===\n// ===END PRIVATE DOMAINS===\n")
-	if _, err := decider.WriteSnapshot(path, dnsbl.Set{BuiltinLogFlag: "1", PSL: psl, Feeds: feeds}, dns, policy); err != nil {
+	set.BuiltinLogFlag, set.PSL = "1", psl
+	if _, err := decider.WriteSnapshot(path, set, dns, policy); err != nil {
 		t.Fatal(err)
 	}
 	f, err := decider.Open(decider.Options{StatsDir: t.TempDir(), LogDir: t.TempDir(), Snapshot: path, DNS: dns, Policy: policy})
@@ -62,7 +68,14 @@ func blocks(t *testing.T, feeds []dnsbl.Feed, names ...string) (blocked []bool) 
 			t.Fatalf("the answer for %s = %+v, %v; want one record", name, reply.Answers, err)
 		}
 		a, ok := reply.Answers[0].Body.(*dnsmessage.AResource)
-		blocked = append(blocked, !ok || netip.AddrFrom4(a.A) != resolved)
+		if !ok || reply.Answers[0].Header.Name != q.Questions[0].Name {
+			t.Fatalf("unexpected answer for %s: %+v", name, reply.Answers[0])
+		}
+		address := netip.AddrFrom4(a.A)
+		if address != resolved && address != netip.IPv4Unspecified() {
+			t.Fatalf("unexpected A address for %s: %v", name, address)
+		}
+		blocked = append(blocked, address != resolved)
 	}
 	return blocked
 }

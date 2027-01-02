@@ -459,6 +459,7 @@ func (m *pfbUnbound) dbGroupEpochs(wanted bool, s *snapshot) map[[2]string]strin
 // row, sorted. A zone entry's TOP1M fallback chain counts too, and so does a '.host^' zone's apex payload (issue #4284).
 func missingEpochOwners(epochs map[[2]string]string, s *snapshot) [][2]string {
 	missing := map[[2]string]bool{}
+	seen := map[*blockEntry]bool{}
 	note := func(owner, origin string) {
 		if _, ok := epochs[[2]string{owner, origin}]; owner != "" && !ok {
 			missing[[2]string{owner, origin}] = true
@@ -469,9 +470,10 @@ func missingEpochOwners(epochs map[[2]string]string, s *snapshot) [][2]string {
 			for pending := []*blockEntry{entry}; len(pending) > 0; {
 				rule := pending[len(pending)-1]
 				pending = pending[:len(pending)-1]
-				if rule == nil {
+				if rule == nil || seen[rule] {
 					continue
 				}
+				seen[rule] = true
 				pending = append(pending, rule.top1mFallback, rule.apex)
 				origin, owner := "custom", ""
 				if rule.hasGroupOrigin {

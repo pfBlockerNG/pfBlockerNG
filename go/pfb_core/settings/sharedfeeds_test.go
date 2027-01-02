@@ -421,13 +421,16 @@ func TestACustomListTakesNoRuleThatIsIgnored(t *testing.T) {
 	for _, line := range []string{
 		`/^ads[0-9]+\./$script`, `@@/^bad(?=x)`, "||ads.example.com^$third-party", "||ads*.example.com^$script", "||example.com/ads*", "||*^", "||ads*.müll*.de^",
 		"||10.0.*^", "@@|example.com^", "example.com##.ad", "||ads*.example.com^$badfilter", "||acrxnews", "||acrxnews.^", "||142.91.159.",
+		"||example.org^$denyallow=skip.example.org|", "/example/$denyallow=~skip.example.org", "*$denyallow=~com",
+		"||93.184.216.34^$denyallow=", `/^` + strings.Repeat("a", 64) + `\.org$/$denyallow=skip.example.org`,
 	} {
 		if got := save(line); !reflect.DeepEqual(got, refused) {
 			t.Errorf("%s: %v, want %v", line, got, refused)
 		}
 	}
 	used := []string{"||ads*.example.com^", "@@||email.microsoft*.com^ # mine", "||*.loan^", "||ads*.müller.de^", "||*.stats.", "||müller.de^", "||ads*.example.com^$important",
-		`/^ads[0-9]+\./$important`, "||192.0.2.1^", ".example.net^", "@@|example.org^|", "! note", "# note", "plain.example", "||acrxnews.", "@@||acrxnews. # mine"}
+		`/^ads[0-9]+\./$important`, "||192.0.2.1^", ".example.net^", "@@|example.org^|", "! note", "# note", "plain.example", "||acrxnews.", "@@||acrxnews. # mine",
+		"||example.org^$denyallow=skip.example.org", "/example/$denyallow=skip.example.org", "*$denyallow=example.* # scope"}
 	if got := save(used...); got != nil {
 		t.Errorf("rules that DNSBL uses: %v, want none refused", got)
 	}
@@ -443,5 +446,15 @@ func TestACustomListTakesNoRuleThatIsIgnored(t *testing.T) {
 	}
 	if got := save("example.com##.ad", "example.com##.new"); !reflect.DeepEqual(got, refused) {
 		t.Errorf("a new line beside one of before: %v, want %v", got, refused)
+	}
+}
+
+func TestACustomListChecksTheStagedConditionalRegexLength(t *testing.T) {
+	st := sharedStore(t)
+	line := "|" + strings.Repeat(strings.Repeat("ä", 45)+".", 4) + "org$denyallow=skip.example.org"
+	_, err := st.Save(t.Context(), changes(t, fmt.Sprintf(`{"dns":{"regexCap":true},"feeds/dnsbl":{"feeds":[{"id":%q,"name":"Mine","typed":true,"text":%q}]}}`, typed, line)))
+	errors := validationErr(t, "Save", err)
+	if len(errors) != 1 || errors[0].Code != "typed_regex_too_long" {
+		t.Errorf("save returned %v, want the regex length refusal", errors)
 	}
 }

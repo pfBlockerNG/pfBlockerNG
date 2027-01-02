@@ -25,7 +25,7 @@ const REGEX_REFUSAL_LOG_MAX = 20
 
 // regexRuntime is what the regex scans keep in module globals in Python: the set that rate-limits the slow-match
 // warnings to one line per rule and one per list. It is shared by every concurrent query of a module, hence the mutex.
-// The four literal-prefilter index slots are not here: regexCandidates has no prefilter to cache.
+// Literal hostname exceptions are indexed by anchor in the snapshot; expressions have no prefilter to cache.
 type regexRuntime struct {
 	mu     sync.Mutex
 	warned map[string]struct{}
@@ -103,7 +103,7 @@ func newRegexScan(rt *regexRuntime, group string, user bool) regexScan {
 
 func (s *regexScan) search(name string, rule *regexEntry, qName string) bool {
 	if rule.mask != nil { // too cheap to time
-		return rule.mask.match(qName)
+		return rule.mask.match(qName) && !denyAllowExcludes(qName, rule.denyAllow)
 	}
 	matched, elapsedMs := s.rt.timedSearch(rule.re, qName)
 	s.rt.warnSlow(name, elapsedMs, REGEX_WARN_MS_DEFAULT, s.label)
@@ -112,7 +112,7 @@ func (s *regexScan) search(name string, rule *regexEntry, qName string) bool {
 	if elapsedMs > s.slowestMs {
 		s.slowest, s.slowestMs = name, elapsedMs
 	}
-	return matched
+	return matched && !denyAllowExcludes(qName, rule.denyAllow)
 }
 
 func (s *regexScan) report() {
@@ -123,7 +123,7 @@ func (s *regexScan) report() {
 		s.label, s.totalMs, s.rules, REGEX_WARN_MS_DEFAULT, s.slowest, s.slowestMs))
 }
 
-// regexCandidates is the names of the rules of regexDB that can match qName.
+// regexCandidates returns general patterns and the literal hostname exceptions indexed under qName and its suffixes.
 //
 // shortcut: Python buckets the rules by the first character of a literal that every match must contain (read from
 // CPython's private re._parser) and skips the rules whose literal the query lacks. That prefilter only drops rules
@@ -133,13 +133,28 @@ func (s *regexScan) report() {
 // log text only, no decision reads it. (2) Candidates keep list order, where Python iterates a set (hash order, which
 // varies with PYTHONHASHSEED): when two rules of one list match at the SAME band, the one scanned first holds the
 // meta, so the feed, group, group_owner and group_origin the band re-scan re-attributes to can differ from Python's
-// pick; the band, and so the decision, cannot. Go needs its own walk of regexp/syntax for the same skip. Upgrade
-// when scanning a large list shows up in a profile. The returned slice is the list's own; never modify it.
+// pick; the band, and so the decision, cannot. General patterns keep their list order, followed by literal hostname
+// candidates from the closest suffix out. The slice may share the index's storage; never modify it.
 func regexCandidates(regexDB *regexDB, qName string) []string {
 	if regexDB == nil {
 		return nil
 	}
-	return regexDB.names
+	if regexDB.domains == nil {
+		return regexDB.names
+	}
+	var candidates []string
+	for suffix := range iterDomainSuffixes(qName) {
+		if indexed := regexDB.domains[suffix]; len(indexed) > 0 {
+			if candidates == nil {
+				candidates = slices.Clone(regexDB.unindexed)
+			}
+			candidates = append(candidates, indexed...)
+		}
+	}
+	if candidates == nil {
+		return regexDB.unindexed
+	}
+	return candidates
 }
 
 // blockMeta describes the entry that carries the best block band, so the caller can re-attribute feed / group /
@@ -421,7 +436,8 @@ func layerPermit(qName string, cfg evaluateConfig, containers matcherContainers)
 			continue
 		}
 		scan := newRegexScan(cfg.regex, "DNSBL_AllowRegex", db == containers.userAllowRegexDB)
-		for name, entry := range db.items() {
+		for _, name := range regexCandidates(db, qName) {
+			entry, _ := db.get(name)
 			if entry.band > band && scan.search(name, entry, qName) {
 				band, rule = entry.band, name
 			}

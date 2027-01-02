@@ -5,7 +5,6 @@ package decider
 import (
 	"bufio"
 	"bytes"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -59,18 +58,18 @@ func CheckSnapshot(path string) error {
 	if err != nil {
 		return err
 	}
-	head := binary.BigEndian.AppendUint32([]byte(snapshotMagic), snapshotVersion)
+	headLen := len(snapshotMagic) + 4
 	h := xxh3.New128()
 	r := bufio.NewReaderSize(f, 1<<20)
-	got := make([]byte, len(head))
+	got := make([]byte, headLen)
 	if _, err := io.ReadFull(r, got); err != nil {
 		return err
 	}
-	if !bytes.Equal(got, head) {
-		return errors.New("not a DNSBL snapshot of this version")
+	if err := checkSnapshotHeader(got); err != nil {
+		return err
 	}
 	h.Write(got)
-	if _, err := io.CopyN(h, r, info.Size()-int64(len(head))-16); err != nil {
+	if _, err := io.CopyN(h, r, info.Size()-int64(headLen)-16); err != nil {
 		return err
 	}
 	sum := make([]byte, 16)

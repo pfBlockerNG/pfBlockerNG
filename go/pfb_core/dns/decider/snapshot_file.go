@@ -35,6 +35,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/abprule"
 	"github.com/zeebo/xxh3"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/regexrules"
@@ -43,9 +44,10 @@ import (
 
 const (
 	snapshotMagic = "pfbDNSBL"
-	// snapshotVersion changes with the stream's shape or meaning: a file of another version is refused.
-	snapshotVersion = 1
-	snapshotChunk   = 4096
+	// Snapshots written with exclusions need a reader that can enforce them. Version 1 remains readable.
+	snapshotVersionWithoutDenyAllow = 1
+	snapshotVersion                 = 2
+	snapshotChunk                   = 4096
 )
 
 // snapshotTotalRAM is the RAM the worker's gate measures; a test's seam.
@@ -97,6 +99,7 @@ func (s *snapshot) recordSettings(set *pfbSettings) {
 
 // fileBlock is a blockEntry; Fallback and Apex are 1 + the index of an earlier fileBlock, 0 for none.
 type fileBlock struct {
+	DenyAllow                                                                 []string
 	Log                                                                       string
 	Index, Band                                                               int
 	Important, HasGroupOwner, HasGroupOrigin, Top1m, HasTop1m, SubdomainsOnly bool // Top1m: the entry holds the TOP1M set
@@ -121,6 +124,7 @@ type fileWhite struct {
 }
 
 type fileRegex struct {
+	DenyAllow               []string
 	Name, Pattern           string // Pattern: the compiled program's text
 	Important               bool
 	Band                    int
@@ -281,6 +285,25 @@ func cappedRetainedBytes(set dnsbl.Set, regexCap bool, budget uint64) (retained 
 	retained = uint64(entries) * RELOAD_BYTES_PER_ENTRY
 	if retained > budget {
 		return retained, entries
+	}
+	for _, f := range set.Feeds {
+		if f.Content != "" || f.Mode == dnsbl.NoAAAA || !compilesRegex(f) {
+			continue
+		}
+		for _, row := range f.Rows {
+			if !strings.Contains(row, "denyallow") {
+				continue
+			}
+			options := abprule.Options(row)
+			if abprule.HasDenyAllow(options) {
+				// Charge the option text and one string slot per possible exclusion.
+				const stringSlotBytes = 16 // two words on supported 64-bit targets
+				retained += uint64(len(options) + stringSlotBytes*(1+strings.Count(options, "|")))
+				if retained > budget {
+					return retained, entries
+				}
+			}
+		}
 	}
 	for _, r := range feedRegexRules(set) {
 		patterns = append(patterns, r.keyOrPattern)
@@ -521,7 +544,8 @@ func encodeTables(enc *gob.Encoder, s *snapshot) error {
 	}
 	for i, db := range []*regexDB{s.regexDB, s.allowRegexDB, s.userRegexDB, s.userAllowRegexDB} {
 		for name, e := range db.items() {
-			hdr.Regex[i] = append(hdr.Regex[i], fileRegex{name, e.text(), e.important, e.band, e.groupOwner, e.groupOrigin, e.log})
+			hdr.Regex[i] = append(hdr.Regex[i], fileRegex{Name: name, Pattern: e.text(), Important: e.important, Band: e.band, GroupOwner: e.groupOwner,
+				GroupOrigin: e.groupOrigin, Log: e.log, DenyAllow: e.denyAllow})
 		}
 	}
 	for _, key := range slices.SortedFunc(maps.Keys(s.rejects), func(a, b [2]string) int { return slices.Compare(a[:], b[:]) }) {
@@ -562,7 +586,7 @@ func encodeTables(enc *gob.Encoder, s *snapshot) error {
 			out[i] = fileBlock{Log: e.log, Index: e.index, Band: e.band, Important: e.important, HasGroupOwner: e.hasGroupOwner,
 				HasGroupOrigin: e.hasGroupOrigin, Top1m: e.top1m != nil, HasTop1m: e.hasTop1m, SubdomainsOnly: e.subdomainsOnly,
 				GroupOwner: e.groupOwner, GroupOrigin: e.groupOrigin, Fallback: ref(e.top1mFallback), Apex: ref(e.apex),
-				Regex: e.regex}
+				Regex: e.regex, DenyAllow: e.denyAllow}
 		}
 		if err := enc.Encode(out); err != nil {
 			return err
@@ -624,6 +648,16 @@ func loadSnapshotFile(path string) (*snapshot, error) {
 	return s, nil
 }
 
+func checkSnapshotHeader(head []byte) error {
+	if string(head[:len(snapshotMagic)]) != snapshotMagic {
+		return errors.New("not a DNSBL snapshot")
+	}
+	if v := binary.BigEndian.Uint32(head[len(snapshotMagic):]); v != snapshotVersion && v != snapshotVersionWithoutDenyAllow {
+		return fmt.Errorf("version %d, want %d or %d", v, snapshotVersionWithoutDenyAllow, snapshotVersion)
+	}
+	return nil
+}
+
 func decodeSnapshot(path string) (*snapshot, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -641,11 +675,8 @@ func decodeSnapshot(path string) (*snapshot, error) {
 	if _, err := io.ReadFull(f, head); err != nil {
 		return nil, err
 	}
-	if string(head[:len(snapshotMagic)]) != snapshotMagic {
-		return nil, errors.New("not a DNSBL snapshot")
-	}
-	if v := binary.BigEndian.Uint32(head[len(snapshotMagic):]); v != snapshotVersion {
-		return nil, fmt.Errorf("version %d, want %d", v, snapshotVersion)
+	if err := checkSnapshotHeader(head); err != nil {
+		return nil, err
 	}
 	h := xxh3.New128()
 	h.Write(head)
@@ -735,7 +766,7 @@ func decodeTables(dec *gob.Decoder, streamLen int64, seed maphash.Seed) (*snapsh
 			}
 			e := &blockEntry{log: b.Log, index: b.Index, band: b.Band, important: b.Important, groupOwner: b.GroupOwner,
 				groupOrigin: b.GroupOrigin, hasGroupOwner: b.HasGroupOwner, hasGroupOrigin: b.HasGroupOrigin, hasTop1m: b.HasTop1m,
-				subdomainsOnly: b.SubdomainsOnly, top1mFallback: fallback, apex: apex, regex: b.Regex}
+				subdomainsOnly: b.SubdomainsOnly, top1mFallback: fallback, apex: apex, regex: b.Regex, denyAllow: b.DenyAllow}
 			if b.Top1m {
 				e.top1mHashes = hashes
 			}
@@ -824,7 +855,8 @@ func (s *snapshot) takeHeader(hdr snapshotHeader) error {
 	}
 	for i, dst := range []*regexDB{s.regexDB, s.allowRegexDB, s.userRegexDB, s.userAllowRegexDB} {
 		for _, row := range hdr.Regex[i] {
-			entry := &regexEntry{important: row.Important, band: row.Band, groupOwner: row.GroupOwner, groupOrigin: row.GroupOrigin, log: row.Log}
+			entry := &regexEntry{important: row.Important, band: row.Band, groupOwner: row.GroupOwner, groupOrigin: row.GroupOrigin, log: row.Log,
+				denyAllow: row.DenyAllow}
 			if strings.HasPrefix(row.Pattern, "|") {
 				entry.mask = newNameMask(row.Pattern)
 				dst.set(row.Name, entry)

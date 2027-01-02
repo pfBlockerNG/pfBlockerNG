@@ -63,7 +63,7 @@ func wantRegexRule(kind, pattern string, important, badfilter bool) rule {
 func expectRule(t *testing.T, line string, want rule) {
 	t.Helper()
 	got := abpParse(line)
-	if got == nil || *got != want {
+	if got == nil || !reflect.DeepEqual(*got, want) {
 		t.Errorf("parseAbp(%s):\n got  %+v\n want %+v", pysem.Repr(line), got, want)
 	}
 }
@@ -691,7 +691,7 @@ func TestReconcilePurityReentrancy(t *testing.T) {
 	}
 	exclusion := map[string]struct{}{}
 	reconcile(rules, abpTlds, exclusion, nil)
-	if !slices.Equal(rules, before) || !reflect.DeepEqual(abpTlds, tlds) || len(exclusion) != 0 {
+	if !reflect.DeepEqual(rules, before) || !reflect.DeepEqual(abpTlds, tlds) || len(exclusion) != 0 {
 		t.Error("reconcile mutated an argument")
 	}
 
@@ -775,15 +775,15 @@ func TestDnsblIsAbpRuleLine(t *testing.T) {
 
 func TestDnsblClassifyOptions(t *testing.T) {
 	// test_branch_coverage_gaps: a trailing comma is an empty token, skipped
-	opts, important, badfilter, ok := dnsblClassifyOptions("important,")
+	opts, _, important, badfilter, ok := dnsblClassifyOptions("important,")
 	if !slices.Equal(opts, []string{"important"}) || !important || badfilter || !ok {
 		t.Errorf("important, = %v %v %v %v", opts, important, badfilter, ok)
 	}
-	if _, _, _, ok := dnsblClassifyOptions("important,third-party"); ok {
+	if _, _, _, _, ok := dnsblClassifyOptions("important,third-party"); ok {
 		t.Error("one page-context option must poison the rule")
 	}
 	// a repeated $important keeps both names: Python's sorted() list, not a set
-	if opts, _, _, ok := dnsblClassifyOptions("important,badfilter,important"); !ok || !slices.Equal(opts, []string{"important", "important"}) {
+	if opts, _, _, _, ok := dnsblClassifyOptions("important,badfilter,important"); !ok || !slices.Equal(opts, []string{"important", "important"}) {
 		t.Errorf("repeated important: %v %v", opts, ok)
 	}
 	if name := dnsblOptName(" \u00a0dnsrewrite=0.0.0.0"); name != "dnsrewrite" {
@@ -1167,7 +1167,7 @@ func TestAbpOracleLines(t *testing.T) {
 		if got, want := []string{kind, inner, opts}, row.RegexHit; ok != (want != nil) || ok && !slices.Equal(got, want) {
 			bad("dnsblParseAbpRegex", []any{ok, got}, want)
 		}
-		gotOpts, important, badfilter, ok := dnsblClassifyOptions(in)
+		gotOpts, _, important, badfilter, ok := dnsblClassifyOptions(in)
 		if ok != (row.Classify != nil) {
 			bad("dnsblClassifyOptions ok", ok, row.Classify != nil)
 		} else if ok {
@@ -1198,7 +1198,7 @@ func TestAbpOracleLines(t *testing.T) {
 			}
 			want := rule{kind: row.Rule.Kind, target: row.Rule.Target, keyOrPattern: row.Rule.Key, important: row.Rule.Important, badfilter: row.Rule.Badfilter,
 				provenance: RULE_PROV_FEED, feed: "F", group: "G", log: "1", signature: ruleSignature{sigKey, strings.Join(row.Rule.Opts, ",")}, wildcard: row.Rule.Wildcard}
-			if *got != want {
+			if !reflect.DeepEqual(*got, want) {
 				bad("parseAbp", *got, want)
 			}
 		}

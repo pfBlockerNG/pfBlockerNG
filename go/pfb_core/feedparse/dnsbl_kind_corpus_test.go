@@ -54,7 +54,7 @@ func TestDNSBLFeedKindCorpus(t *testing.T) {
 			custom bool
 			want   bool
 		}{{false, *c.Expect.Feed}, {true, *c.Expect.Custom}} {
-			got, err := DNSBLFeedIsABP(strings.NewReader(input), k.custom)
+			got, err := DNSBLFeedIsABP(strings.NewReader(input), DNSBLConfig{Custom: k.custom})
 			if err != nil || got != k.want {
 				t.Errorf("case %s (custom %v): got %v, %v; want %v", c.ID, k.custom, got, err, k.want)
 			}

@@ -2195,3 +2195,41 @@ func TestNoRegexListRowTakesAnothersName(t *testing.T) {
 	db := dnsblCompileUserRegex(loadUserRegexEntries("one#label_3\ntwo#label\nthree#label"), false)
 	bldWantRegexDB(t, "userRegexDB", db, []string{"label_3", "label", "label_3_3"}, []string{"one", "two", "three"})
 }
+
+func TestDenyAllowSuffixApexPolicy(t *testing.T) {
+	result := bld2371Build(t, []string{
+		"@@.co.uk^$denyallow=skip.co.uk",
+		"@@||github.io^$denyallow=skip.github.io",
+	}, bld2371Options{privatePolicy: "apex", icannPolicy: "apex"})
+	for name, want := range map[string]bool{"co.uk": false, "github.io": true, "www.github.io": true, "shop.github.io": false} {
+		got := false
+		for _, candidate := range regexCandidates(result.allowRegexDB, name) {
+			got = got || result.allowRegexDB.byName[candidate].mask.match(name)
+		}
+		if got != want {
+			t.Errorf("%s matched conditional exception = %t, want %t", name, got, want)
+		}
+	}
+}
+
+func TestDenyAllowSinglePipeSubtreeFollowsSuffixPolicy(t *testing.T) {
+	result := bld2371Build(t, []string{
+		"|*.co.uk^$denyallow=skip.co.uk",
+		"|*.github.io^$denyallow=skip.github.io",
+	}, bld2371Options{privatePolicy: "apex", icannPolicy: "apex"})
+	if len(result.zoneDB) != 0 || len(result.dataDB) != 0 || result.regexDB.len() != 0 {
+		t.Errorf("Apex policy kept a descendant-only rule: zones=%d exact=%d regex=%d", len(result.zoneDB), len(result.dataDB), result.regexDB.len())
+	}
+	if rejects := bldRejectRow(result, "FEED", "GRP"); rejects["suffix_drop"] != 2 {
+		t.Errorf("suffix refusals = %v, want two dropped rules", rejects)
+	}
+}
+
+func TestDenyAllowSinglePipeSubtreeFollowsTLDExclusions(t *testing.T) {
+	cfg := newBuildConfig()
+	cfg.tldWildcardExclusion = []string{"example.org"}
+	result := bldMustBuild(t, []manifestFeed{bldFeed("feed.raw", "FEED", "GRP")}, cfg, bldReader("|*.example.org^$denyallow=skip.example.org"))
+	if len(result.zoneDB) != 0 || len(result.dataDB) != 0 || result.regexDB.len() != 0 {
+		t.Errorf("TLD exclusion kept a descendant-only rule: zones=%d exact=%d regex=%d", len(result.zoneDB), len(result.dataDB), result.regexDB.len())
+	}
+}

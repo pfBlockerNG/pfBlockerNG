@@ -15,6 +15,7 @@ import (
 	"iter"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -72,7 +73,8 @@ type blockEntry struct {
 	// subdomainsOnly marks a '.host^' zone (issue #4284), whose apex is the next entry in rank: zoneEntryFor
 	// resolves it for the key itself. nil (Python's "apex": False) when there is none.
 	subdomainsOnly bool
-	apex           *blockEntry
+	denyAllow      []string
+	apex           *blockEntry // next candidate when this one declines the name
 	// regex marks a dataDB entry a regex rule was folded into, alone or with exact lines.
 	regex bool
 }
@@ -104,6 +106,7 @@ type rejectTally map[[2]string]map[string]int
 // regexEntry is a regexDB / allowRegexDB / userRegexDB / userAllowRegexDB payload. Every builder sets group_owner
 // and group_origin, so Python's .get(key, "") reads need no has* flag.
 type regexEntry struct {
+	denyAllow   []string
 	re          *regexp.Regexp
 	mask        *nameMask // instead of re, of an Adblock rule with an asterisk
 	important   bool
@@ -132,8 +135,10 @@ func (e *regexEntry) report(builtinLogFlag string) (log, group string) {
 // regexDB is an insertion-ordered dict[str, regexEntry]; re-assigning a key keeps its position, as in Python.
 // A nil *regexDB is an empty dict.
 type regexDB struct {
-	names  []string
-	byName map[string]*regexEntry
+	names     []string
+	byName    map[string]*regexEntry
+	domains   map[string][]string // conditional hostname allows, by anchor
+	unindexed []string
 }
 
 func (d *regexDB) set(name string, entry *regexEntry) {
@@ -141,6 +146,16 @@ func (d *regexDB) set(name string, entry *regexEntry) {
 		d.byName = map[string]*regexEntry{}
 	}
 	if _, ok := d.byName[name]; !ok {
+		if entry.mask != nil && len(entry.mask.pieces) == 1 {
+			if d.domains == nil {
+				d.domains = map[string][]string{}
+				d.unindexed = slices.Clone(d.names)
+			}
+			anchor := entry.mask.pieces[0]
+			d.domains[anchor] = append(d.domains[anchor], name)
+		} else if d.domains != nil {
+			d.unindexed = append(d.unindexed, name)
+		}
 		d.names = append(d.names, name)
 	}
 	d.byName[name] = entry
@@ -620,22 +635,18 @@ func iterDomainSuffixes(name string) iter.Seq[string] {
 
 // zoneEntryFor is the zone payload at key that blocks qName (issue #3648): a key won by a TOP1M-filtered
 // Group yields, for a name TOP1M lists, to the key's best unfiltered entry, or blocks nothing (nil) when there is none.
-// issue #4284: a '.host^' entry blocks key itself only through its apex payload, the next in rank. That one
-// can be a '.host^' or filtered too, so it is resolved like the entry.
+// An entry can also yield to the next ranked rule at its apex or when its $denyallow excludes the query.
 func zoneEntryFor(qName, key string, entry *blockEntry, top1mOff bool) *blockEntry {
-	if !top1mOff && entry.hasTop1m && (top1mListed(qName, entry.top1m) || entry.top1mHashes.top1mLists(qName)) {
-		if entry.top1mFallback == nil {
-			return nil
+	for entry != nil {
+		if !top1mOff && entry.hasTop1m && (top1mListed(qName, entry.top1m) || entry.top1mHashes.top1mLists(qName)) {
+			entry = entry.top1mFallback
+		} else if key == qName && entry.subdomainsOnly || denyAllowExcludes(qName, entry.denyAllow) {
+			entry = entry.apex
+		} else {
+			return entry
 		}
-		return zoneEntryFor(qName, key, entry.top1mFallback, top1mOff)
 	}
-	if key != qName || !entry.subdomainsOnly {
-		return entry
-	}
-	if entry.apex == nil {
-		return nil
-	}
-	return zoneEntryFor(qName, key, entry.apex, top1mOff)
+	return nil
 }
 
 // zoneMatch returns the matching zone key and its payload; a nil payload is Python's (None, None).
