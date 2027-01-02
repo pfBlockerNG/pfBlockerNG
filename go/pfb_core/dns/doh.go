@@ -66,6 +66,10 @@ type limitedListener struct {
 	trusted []netip.Prefix // front ends: their PROXY header or X-Forwarded-For names the client
 	acl     *ACL           // an untrusted TCP peer; a trusted front end is accepted and screened per request
 	logf    func(format string, args ...any)
+	// track puts the raw TCP connection in the set stop() cuts at the TCP level after its first wait; false when already
+	// stopping, and the connection is then closed here. untrack takes it off the list when it closes.
+	track   func(conn net.Conn) bool
+	untrack func(conn net.Conn)
 	// watch lists an untrusted peer's connection so that a later deny ends it (gateway.watchPeer); a trusted front end's
 	// connection carries other clients and stays, its denied clients are screened per request
 	watch func(peer func() netip.Addr, hangUp func()) (unwatch func(), denied bool)
@@ -89,20 +93,26 @@ func (l *limitedListener) Accept() (net.Conn, error) {
 			_ = conn.Close()
 			continue
 		}
-		if trusted {
-			return &countedConn{Conn: conn, release: sync.OnceFunc(l.limit.release)}, nil
-		}
 		unwatch := func() {}
 		counted := &countedConn{Conn: conn, release: sync.OnceFunc(func() {
 			unwatch()
+			if l.untrack != nil {
+				l.untrack(conn)
+			}
 			l.limit.release()
 		})}
-		// A deny closes the connection under the server, which then closes counted: the release runs on the server's
-		// goroutine, after unwatch is set here.
-		var denied bool
-		if unwatch, denied = l.watch(func() netip.Addr { return peer }, func() { _ = conn.Close() }); denied {
+		if l.track != nil && !l.track(conn) {
 			_ = counted.Close()
 			continue
+		}
+		if !trusted {
+			// A deny closes the connection under the server, which then closes counted: the release runs on the server's
+			// goroutine, after unwatch is set here.
+			var denied bool
+			if unwatch, denied = l.watch(func() netip.Addr { return peer }, func() { _ = conn.Close() }); denied {
+				_ = counted.Close()
+				continue
+			}
 		}
 		return counted, nil
 	}
@@ -151,7 +161,8 @@ func rawConnInfo(c net.Conn) connInfo {
 // serveDoH answers DoH on ln until stop() or the returned closeNow. Connections: TCP, the cap, PROXY header parsing for
 // trusted peers only (everyone else's bytes are never parsed as one), TLS, HTTP.
 func (g *gateway) serveDoH(ln *net.TCPListener, conf *tls.Config, trusted []netip.Prefix) (closeNow func()) {
-	limited := &limitedListener{Listener: ln, limit: g.dohConns, trusted: trusted, acl: g.acl, logf: g.logf, watch: g.watchPeer}
+	limited := &limitedListener{Listener: ln, limit: g.dohConns, trusted: trusted, acl: g.acl, logf: g.logf,
+		watch: g.watchPeer, track: g.track, untrack: g.untrack}
 	proxied := &proxyproto.Listener{
 		Listener:          limited,
 		ReadHeaderTimeout: g.handshake,
@@ -180,11 +191,15 @@ func (g *gateway) serveDoH(ln *net.TCPListener, conf *tls.Config, trusted []neti
 			return context.WithValue(ctx, connInfoKey{}, rawConnInfo(c))
 		},
 	}
-	closeNow = g.closeOnStop(func() { _ = srv.Close() })
+	// The closer closes the listener only: srv.Close() closes every connection with a close_notify, which waits for its
+	// client, and stop() runs its closers before its bounded waits. The server is closed once Serve has returned, on the
+	// serving goroutine stop() waits for, and a connection still open then is cut at the TCP level with the others.
+	closeNow = g.closeOnStop(func() { _ = ln.Close() })
 	g.wg.Add(1)
 	go func() {
 		defer g.wg.Done()
 		_ = srv.Serve(tls.NewListener(proxied, conf))
+		_ = srv.Close()
 	}()
 	return closeNow
 }
