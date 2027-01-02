@@ -154,12 +154,16 @@ func ValidConditionalFeedRule(row string, regexCap bool) bool {
 	}
 	if r.target == RULE_TARGET_REGEX {
 		if _, domain, folded := dnsblReduceRegex(r.keyOrPattern); folded {
-			return dnsblWithinWireCaps(domain)
+			return validConditionalFold(domain)
 		}
 		_, err := regexrules.Compile(r.keyOrPattern, regexCap)
 		return err == nil
 	}
 	return true
+}
+
+func validConditionalFold(domain string) bool {
+	return dnsblWithinWireCaps(domain) && !dnsblIsNumericHost(domain)
 }
 
 // IgnoredRule reports whether row, as a Custom List stages it, is an Adblock rule that the build makes nothing of: one of a page or a path, one
@@ -170,7 +174,14 @@ func IgnoredRule(row string) bool {
 		return false
 	}
 	r := parseAbp(stripped, RULE_PROV_USER, "", "", "", nil)
-	return r == nil || r.badfilter
+	if r == nil || r.badfilter {
+		return true
+	}
+	if r.target == RULE_TARGET_REGEX && len(r.denyAllow) > 0 {
+		_, domain, folded := dnsblReduceRegex(r.keyOrPattern)
+		return folded && !validConditionalFold(domain)
+	}
+	return false
 }
 
 // composeSnapshot is a new snapshot of build's tables.

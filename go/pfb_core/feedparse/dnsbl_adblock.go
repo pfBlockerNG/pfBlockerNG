@@ -116,7 +116,7 @@ var (
 // an Adblock feed only by its header): its first non-blank line is an Adblock-family header, or any line not led by '#'
 // is an Adblock rule or an AdGuard HTML filter. Hosts and IP feeds open with '#' banners such as '#####' or '##Title:'.
 // A line over 1 MiB counts for neither, as the parse skips it (ParseDNSBLFeed); the old path reads it whole.
-func DNSBLFeedIsABP(r io.Reader, custom bool) (bool, error) {
+func DNSBLFeedIsABP(r io.Reader, cfg DNSBLConfig) (bool, error) {
 	first, abp := true, false
 	err := eachLine(r, func(line string, overlong, _ bool) error {
 		if first {
@@ -128,7 +128,7 @@ func DNSBLFeedIsABP(r io.Reader, custom bool) (bool, error) {
 				abp = true
 				return errFeedEnd
 			}
-			if custom {
+			if cfg.Custom {
 				return errFeedEnd
 			}
 		}
@@ -137,9 +137,16 @@ func DNSBLFeedIsABP(r io.Reader, custom bool) (bool, error) {
 		}
 		l := scrubLine(stripBOM(line))
 		if strings.Contains(l, "denyallow") {
-			opts := abprule.Options(RuleWithoutComment(l))
-			if abprule.HasDenyAllow(opts) && !abprule.ValidDenyAllowOptions(opts) {
-				return nil
+			rule := RuleWithoutComment(l)
+			opts := abprule.Options(rule)
+			if abprule.HasDenyAllow(opts) {
+				if !abprule.ValidDenyAllowOptions(opts) {
+					return nil
+				}
+				l = abpHostToASCII(rule, &DNSBLLine{})
+				if cfg.ValidateConditional != nil && !cfg.ValidateConditional(rowText(l)) {
+					return nil
+				}
 			}
 		}
 		if !strings.HasPrefix(l, "#") && !strings.HasPrefix(l, "!") && (isABPRuleLine(l) || abpHTMLFilterRE.MatchString(l)) {

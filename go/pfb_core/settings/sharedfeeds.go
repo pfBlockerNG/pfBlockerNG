@@ -16,7 +16,6 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/regexrules"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedparse"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/reason"
 )
 
@@ -274,7 +273,7 @@ func checkTypedText(before, after map[string]map[string]any) []FieldError {
 			held := map[string]bool{} // the patterns and Adblock rules of before: one stands in no save's way, also with another description
 			if old, _ := was["text"].(string); same {
 				for _, l := range customsource.Read(old, content) {
-					if pattern, ok := regexPattern(l.Value, content); ok {
+					if pattern, ok := regexPattern(l, content); ok {
 						held[pattern] = true
 					}
 					if content == "dnsbl" {
@@ -297,7 +296,7 @@ func checkTypedText(before, after map[string]map[string]any) []FieldError {
 					} else if rule := l.AdblockRule(); held[rule] || !decider.IgnoredRule(rule) {
 						why = nil
 					}
-					if pattern, ok := regexPattern(l.Value, content); ok && !held[pattern] {
+					if pattern, ok := regexPattern(l, content); ok && !held[pattern] {
 						why = typedRegexRefusal(l.Number, pattern, after["dns"]["regexCap"] == true)
 					}
 				}
@@ -325,13 +324,13 @@ func checkTypedText(before, after map[string]map[string]any) []FieldError {
 
 // regexPattern is the regular expression of a line of the content given: in a list of them, without its description, which follows a #; in a list
 // of domains, that of an Adblock rule between slashes (issue #6787). ok is false for a line that has none.
-func regexPattern(line, content string) (pattern string, ok bool) {
+func regexPattern(line customsource.Line, content string) (pattern string, ok bool) {
 	switch content {
 	case "regex":
-		pattern, _ = regexrules.SplitRegexLine(line)
+		pattern, _ = regexrules.SplitRegexLine(line.Value)
 		return strings.TrimSpace(pattern), true
 	case "dnsbl":
-		return decider.RegexRulePattern(feedparse.RuleWithoutComment(line))
+		return decider.RegexRulePattern(line.AdblockRule())
 	}
 	return "", false
 }

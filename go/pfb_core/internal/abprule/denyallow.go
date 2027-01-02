@@ -12,7 +12,7 @@ const (
 	maxLabelBytes  = 63
 )
 
-var shortAnchor = regexp.MustCompile(`^(?:@@)?(?:\|[\pL\pM\pN_.-]+(?:\^\|?|\|)?|\.[\pL\pM\pN_.-]+(?:\^\|?|\|)|[\pL\pN_*\-][\pL\pM\pN_.*-]*(?:\^\|?|\|)?)\$`)
+var shortAnchor = regexp.MustCompile(`^(?:@@)?(?:\|[\pL\pM\pN_.。．｡*-]+(?:\^\|?|\|)?|\.[\pL\pM\pN_.-]+(?:\^\|?|\|)|[\pL\pN_*\-][\pL\pM\pN_.*。．｡-]*(?:\^\|?|\|)?)\$`)
 var exclusionDomain = regexp.MustCompile(`\A(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)*[A-Za-z][A-Za-z0-9-]*[A-Za-z]\z`)
 
 func Options(line string) string {
@@ -66,7 +66,7 @@ func ShortDenyAllow(line string) bool {
 func MatchAllDenyAllow(line string) (string, bool) {
 	rule := strings.TrimPrefix(line, "@@")
 	anchor, options, found := strings.Cut(rule, "$")
-	return options, found && (anchor == "" || anchor == "*") && HasDenyAllow(options)
+	return options, found && (anchor == "" || anchor == "*" || anchor == "||*^") && HasDenyAllow(options)
 }
 
 func ParseDenyAllow(value string) []string {

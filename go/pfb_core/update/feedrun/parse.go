@@ -299,9 +299,12 @@ func (r *run) parseDNSBL(content io.ReadSeeker, post feedparse.PostScript) Resul
 	if l.Content != "" {
 		return r.parseContent(content, post)
 	}
+	if !cfg.Custom {
+		cfg.ValidateConditional = func(row string) bool { return decider.ValidConditionalFeedRule(row, r.RegexCap && l.ServesRegex()) }
+	}
 	// An Adblock list is parsed as Adblock (issue #4272): its kind is read from the whole list first.
 	var err error
-	if cfg.ABPFeed, err = feedparse.DNSBLFeedIsABP(content, cfg.Custom); err == nil {
+	if cfg.ABPFeed, err = feedparse.DNSBLFeedIsABP(content, cfg); err == nil {
 		_, err = content.Seek(0, io.SeekStart)
 	}
 	if err != nil {
@@ -310,9 +313,6 @@ func (r *run) parseDNSBL(content io.ReadSeeker, post feedparse.PostScript) Resul
 	// The rows are written only when the parse yields one: rows the run does not publish are never in its folder.
 	rows := &lazyFile{path: feedPath(r.files, ".parsed.ndjson")}
 	regex := &regexRowCount{w: rows, measure: l.ServesRegex(), capped: r.RegexCap}
-	if !cfg.Custom {
-		cfg.ValidateConditional = func(row string) bool { return decider.ValidConditionalFeedRule(row, r.RegexCap) }
-	}
 	parsed, err := feedparse.ParseDNSBLFeed(content, cfg, regex, r.sink())
 	if errors.Join(err, rows.Close()) != nil {
 		return failed("parse", "dnsbl_parse_failed")

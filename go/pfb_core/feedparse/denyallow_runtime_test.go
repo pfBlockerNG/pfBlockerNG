@@ -50,6 +50,19 @@ func TestDenyAllowConditionalRules(t *testing.T) {
 		},
 
 		{
+			name:    "anchored match all",
+			rules:   []string{"||*^$denyallow=com|net", "@@||*^$denyallow=keep.example.org"},
+			blocked: "keep.example.org",
+			passed:  "example.org skip.example.com skip.example.net",
+		},
+		{
+			name:    "start-only wildcard",
+			rules:   []string{"|ads*.example.org$denyallow=skip.ads.example.org"},
+			blocked: "ads01.example.org",
+			passed:  "prefixads01.example.org skip.ads.example.org",
+		},
+
+		{
 			name:    "bare anchor is a reference substring",
 			rules:   []string{"example.org$denyallow=skip.example.org"},
 			blocked: "example.org notexample.org example.org.other.net",
@@ -73,6 +86,13 @@ func TestDenyAllowConditionalRules(t *testing.T) {
 			blocked: "www.example.org child.example.org skip.example.net",
 			passed:  "example.org example.net other.example.net",
 		},
+		{
+			name:    "paired exact exception keeps existing www coverage",
+			rules:   []string{"||example.org^", "@@|example.org^|$denyallow=unrelated.net"},
+			blocked: "child.example.org",
+			passed:  "example.org www.example.org",
+		},
+
 		{
 			name:    "descendant-only exception",
 			rules:   []string{"||example.org^", "@@.example.org^$denyallow=skip.example.org"},

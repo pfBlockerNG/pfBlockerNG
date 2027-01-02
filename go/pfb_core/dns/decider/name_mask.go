@@ -31,7 +31,7 @@ func (m *nameMask) allBelow() (string, bool) {
 	return strings.CutPrefix(m.pieces[1], ".")
 }
 
-// match reports whether the mask takes in name, in lower case, or a name above it: for an exact one only the name behind "www.", as an exact entry does.
+// match tests a lower-case name. A strict exact mask matches only its anchor. Other exact masks also accept a leading "www.".
 func (m *nameMask) match(name string) bool {
 	last := len(m.pieces) - 1
 	if last == 0 {

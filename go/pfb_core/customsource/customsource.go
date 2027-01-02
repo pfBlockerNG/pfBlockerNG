@@ -39,7 +39,7 @@ func Read(text, kind string) []Line {
 	number := 0
 	cfg := dnsblConfig
 	if kind == "dnsbl" {
-		cfg.ABPFeed, _ = feedparse.DNSBLFeedIsABP(strings.NewReader(text), true)
+		cfg.ABPFeed, _ = feedparse.DNSBLFeedIsABP(strings.NewReader(text), cfg)
 	}
 	for raw := range strings.SplitSeq(text, "\n") {
 		number++

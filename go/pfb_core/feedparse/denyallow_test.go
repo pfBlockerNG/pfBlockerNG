@@ -68,7 +68,7 @@ func TestDenyAllowOptionDoesNotAcceptPaddedTokens(t *testing.T) {
 }
 
 func TestDenyAllowCommentDoesNotSelectAdblock(t *testing.T) {
-	abp, err := feedparse.DNSBLFeedIsABP(strings.NewReader("! Example rule example.org^$denyallow=skip.example.org\nrouter.lan\n"), false)
+	abp, err := feedparse.DNSBLFeedIsABP(strings.NewReader("! Example rule example.org^$denyallow=skip.example.org\nrouter.lan\n"), feedparse.DNSBLConfig{})
 	if err != nil || abp {
 		t.Fatalf("plain feed became Adblock: %t, %v", abp, err)
 	}
@@ -86,7 +86,7 @@ func TestDenyAllowMalformedCompanionIsIgnored(t *testing.T) {
 }
 
 func TestDenyAllowBareUnicodeIsStagedAsASCII(t *testing.T) {
-	for _, host := range []string{"bücher.org", "bu\u0308cher.org"} {
+	for _, host := range []string{"bücher.org", "bu\u0308cher.org", "bücher。org"} {
 		rows := rowsOf(host+"^$denyallow=skip.xn--bcher-kva.org", feedparse.DNSBLConfig{ABPFeed: true})
 		if len(rows) != 1 || rows[0] != "xn--bcher-kva.org^$denyallow=skip.xn--bcher-kva.org" {
 			t.Fatalf("staged %q, want the ASCII anchor", rows)
@@ -105,7 +105,7 @@ func TestDenyAllowMalformedDownloadStagesNoRows(t *testing.T) {
 
 func TestDenyAllowMalformedRuleDoesNotSelectAdblock(t *testing.T) {
 	for _, rule := range []string{"*$denyallow=", "|foo..org^$denyallow=skip.example.org"} {
-		abp, err := feedparse.DNSBLFeedIsABP(strings.NewReader("router.lan\nad.example.org\n"+rule+"\n"), false)
+		abp, err := feedparse.DNSBLFeedIsABP(strings.NewReader("router.lan\nad.example.org\n"+rule+"\n"), feedparse.DNSBLConfig{})
 		if err != nil || abp {
 			t.Fatalf("plain feed became Adblock: %t, %v", abp, err)
 		}

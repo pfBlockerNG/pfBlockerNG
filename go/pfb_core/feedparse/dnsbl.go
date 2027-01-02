@@ -139,6 +139,13 @@ func (p *DNSBLParser) Line(raw string) DNSBLLine {
 			return out
 		}
 		if ip != "" {
+			if p.cfg.Custom {
+				options := abprule.Options(line)
+				if abprule.HasDenyAllow(options) && !abprule.ValidDenyAllowOptions(options) {
+					p.fail(&out, line)
+					return out
+				}
+			}
 			if !strings.Contains(line, ip) {
 				out.Messages = append(out.Messages, "\n  IP literal decoded: [ "+line+" ] -> [ "+ip+" ]")
 			}

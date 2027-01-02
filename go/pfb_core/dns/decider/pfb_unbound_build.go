@@ -814,7 +814,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 				}
 				importantRules = true
 				anchor := "|=" + a.domain
-				if suffixDemoted || r.target == RULE_TARGET_REGEX && strings.HasPrefix(pysem.Lower(r.keyOrPattern), "^"+DNSBL_RX_WWW_OPT) {
+				if suffixDemoted || r.exactWWW || r.target == RULE_TARGET_REGEX && strings.HasPrefix(pysem.Lower(r.keyOrPattern), "^"+DNSBL_RX_WWW_OPT) {
 					anchor = "|" + a.domain
 				}
 				if a.wildcard {
