@@ -2156,6 +2156,7 @@ def test_a_refused_wizard_finish_keeps_the_data_and_renders_the_finalize_step(
 WIZARD_DB_BACKUP = "/root/pfb_wizard_finish_db.tar"
 
 
+@pytest.mark.timeout(780)
 def test_a_wizard_finish_with_no_concurrent_save_writes_the_reset_and_sweeps_the_files(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
