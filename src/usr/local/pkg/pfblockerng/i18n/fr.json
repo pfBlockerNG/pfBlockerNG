@@ -3128,7 +3128,7 @@
 	"safesearch.youtube.strict": "Strict",
 	"software.available": "Nouvelle version disponible",
 	"software.channel.label": "Canal",
-	"software.check.failed": "**Vérifier maintenant** n'a pas pu lire le catalogue du dépôt pfBlockerNG. Les versions ci-dessous proviennent de la dernière vérification réussie.",
+	"software.check.failed": "**Vérifier maintenant** n'a pas pu lire le catalogue du dépôt pfBlockerNG.",
 	"software.check.help": "Vérifie régulièrement s'il existe une nouvelle version et prévient lorsqu'il y en a une.",
 	"software.check.label": "Vérification des nouvelles versions",
 	"software.check_now.help": "Vérifie maintenant s'il existe une nouvelle version.",

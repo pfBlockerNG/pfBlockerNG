@@ -3141,7 +3141,7 @@
 	"safesearch.youtube.strict": "Strict",
 	"software.available": "Update available",
 	"software.channel.label": "Channel",
-	"software.check.failed": "**Check Now** could not read the pfBlockerNG repository catalogue. The versions below are from the last check that succeeded.",
+	"software.check.failed": "**Check Now** could not read the pfBlockerNG repository catalogue.",
 	"software.check.help": "Periodically check for a new version and notify when one is available.",
 	"software.check.label": "New Version Check",
 	"software.check_now.help": "Check for a new version now.",
