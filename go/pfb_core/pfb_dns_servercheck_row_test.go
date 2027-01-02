@@ -40,6 +40,10 @@ func TestTheCertificateCheckOfAGivenRowChecksThatRowAloneAndRefusesAMalformedOne
 	for _, c := range []struct{ row, field string }{
 		{`{"transport":"normal","host":"dns.example","address":""}`, "row.address"},
 		{`{"transport":"tls","host":"dns.example","address":""}`, "row.transport"},
+		{`{"transport":"odoh","host":"dns.example"}`, "row.relay"},
+		{`{"transport":"odoh","host":"dns.example","relay":"http://relay.example/proxy"}`, "row.relay"},
+		{`{"transport":"odoh","host":"192.0.2.1","relay":"https://relay.example/proxy"}`, "row.host"},
+		{`{"transport":"odoh","host":"dns.example:8443","relay":"https://relay.example/proxy"}`, "row.host"},
 		{`{"transport":"dot","host":"","address":""}`, "row.host"},
 		{`{"transport":"dot","host":"","address":"192.0.2.1:853"}`, "row.address"},
 		{`{"transport":"dot","host":"","address":"fe80::1%em0"}`, "row.address"},

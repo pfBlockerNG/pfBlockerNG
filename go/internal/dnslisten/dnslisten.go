@@ -78,10 +78,11 @@ type System struct {
 	AllowOverride  bool        `json:"allowOverride"`         // "Allow DNS server list to be overridden by DHCP/PPP on WAN or remote OpenVPN server"
 }
 
-// DNSServer is one System DNS server: its address, and the TLS host name the platform holds for it.
+// DNSServer is one System DNS server: its address, TLS hostname, and a relay when the platform selects ODoH.
 type DNSServer struct {
-	Address string `json:"address"`
-	Host    string `json:"host"`
+	Address  string `json:"address"`
+	Host     string `json:"host"`
+	RelayURL string `json:"relay,omitempty"`
 }
 
 // HostOverride is one host override and its aliases.
@@ -149,7 +150,7 @@ type Plan struct {
 }
 
 // SystemServer is one System or learned DNS server: an address, and the TLS host name pfSense holds for it.
-type SystemServer struct{ Address, Host string }
+type SystemServer = DNSServer
 
 // Own is every address p listens on.
 func (p *Plan) Own() []string {
@@ -239,7 +240,7 @@ func (p *Plan) forwards(s Settings) bool {
 		})
 	}
 	return slices.ContainsFunc(p.System, func(srv SystemServer) bool {
-		_, ok := UpstreamServer(s.SystemTransport(), srv.Address, srv.Host)
+		_, ok := srv.Upstream(s.SystemTransport())
 		return ok
 	})
 }
@@ -248,13 +249,10 @@ func (p *Plan) forwards(s Settings) bool {
 // encrypted: a learned server has no TLS host name (#4410). One that is pfB-DNS itself (loopback, or one of own, the addresses it
 // listens on) is left out, with a warning.
 func (f *Facts) SystemServers(s Settings, own, warnings []string) ([]SystemServer, []string) {
-	var servers []SystemServer
-	for _, srv := range f.System.Servers {
-		servers = append(servers, SystemServer(srv))
-	}
+	servers := slices.Clone(f.System.Servers)
 	if f.System.AllowOverride && s.SystemTransport() == "udp" {
 		for _, a := range f.System.DynamicServers {
-			servers = append(servers, SystemServer{a, ""})
+			servers = append(servers, SystemServer{Address: a})
 		}
 	}
 	servers = slices.DeleteFunc(servers, func(srv SystemServer) bool {
@@ -275,10 +273,11 @@ type Server struct {
 	Addr      netip.AddrPort
 	Host      string
 	DoHPort   uint16
+	RelayURL  string
 }
 
 // Transports is each transport option of the settings (#4410), as the forwarder names it.
-var Transports = map[string]string{"normal": "udp", "auto": "auto", "doq": "doq", "doh": "doh", "dot": "dot"}
+var Transports = map[string]string{"normal": "udp", "auto": "auto", "doq": "doq", "doh": "doh", "dot": "dot", "odoh": "odoh"}
 
 // SystemTransport is the System servers' transport (#4410): the stored option's, plain DNS for any other.
 func (s Settings) SystemTransport() string {
@@ -286,6 +285,14 @@ func (s Settings) SystemTransport() string {
 		return t
 	}
 	return "udp"
+}
+
+// Upstream applies the System Transport to a platform server.
+func (s DNSServer) Upstream(transport string) (Server, bool) {
+	if transport == "odoh" {
+		return ODoHServer(s.Address, s.Host, s.RelayURL)
+	}
+	return UpstreamServer(transport, s.Address, s.Host)
 }
 
 // UpstreamServer is one configured upstream over t: an address (a port of 0 is the transport's), a TLS host name, or both.
@@ -315,6 +322,13 @@ func CustomRow(line string) (Server, bool) {
 // CustomServer is one custom server row's server over t (#4410): its IP address, its hostname, or both (ADDR, HOST, ADDR HOST). With
 // Encrypted (Auto) or (DoH) the hostname may carry DoH's port (HOST:PORT); DoQ and DoT ask the same host on their own port.
 func CustomServer(t, line string) (Server, bool) {
+	if t == "odoh" {
+		words := strings.Fields(line)
+		if len(words) != 2 {
+			return Server{}, false
+		}
+		return ODoHServer("", words[0], words[1])
+	}
 	var address, host string
 	switch words := strings.Fields(line); {
 	case len(words) == 2:

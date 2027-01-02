@@ -267,7 +267,7 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
 | `SetTemporaryIPUnlocks` | `requestId`, `unlocks`: `[{"address", "table", "expires"}]`, at most 4096; `exempt` (optional): `[address]` | `{}` once Core holds them, `{"queued": true}` while an Update runs, the Outpost is busy or cannot be reached, or its jobs outlast 3 s ([SetTemporaryIPUnlocks](#settemporaryipunlocks)); `conflict` for a new unlock of an address neither the table's set nor a Deny set holds, or for a new or longer one of an address `table` holds through GeoIP or a Custom List, and nothing changes; `conflict` also, with the rest carried out, for a longer one that Core ends meanwhile; `unavailable` when the Outpost could not punch or restore an address, or without `--resource-dir` |
 | `GetTemporaryIPUnlocks` | none | `{"unlocks": [{"address", "table", "expires"}], "queued", "denyTables": [table]}` (`queued` only while a Set waits): the unexpired temporary IP unlocks and the Deny tables each of them covers; `unavailable` without `--resource-dir` |
 | `GetUpstreamState` | none | `{"serving", "unbound", "fallbackActive", "routes": [{"route", "servers": [{"server", "addresses", "transport", "up", "downUntil", "lastError", "lastErrorAt"}]}]}`: pfB-DNS's upstreams as its forwarder holds them (`go/pfb_core/dns/forward`); `serving` `false`, `routes` `null`, while pfB-DNS serves nothing. No `fallback` route with `unboundFallback` off |
-| `CheckUpstreamServers` | `row` (optional): `{"transport", "host", "address"}` | `{"servers": [{"server", "host", "addresses": [{"address", "works", "transport", "rcode", "reason"}], "reason", "reasonCode", "reasonParams"}]}`: each server asked the root's NS as the forwarder asks it, within 8 s; without `row` the servers DNS > Status checks (issue #4410), with it that one server; a server that no address was found for has a `reason` with its [`reasonCode`](#the-code-of-a-reason), the `reason` of an address is that of the network or the server and has none; a `row` that cannot be checked is `invalid_argument` (`row.<field>`, with a [code](#codes-of-the-settings-checks)), platform data that cannot be read is `internal` |
+| `CheckUpstreamServers` | `row` (optional): `{"transport", "host", "address", "relay"}`. `relay` is required for `odoh`. | `{"servers": [{"server", "host", "addresses": [{"address", "works", "transport", "rcode", "reason"}], "reason", "reasonCode", "reasonParams"}]}`: each server asked the root's NS as the forwarder asks it, within 8 s; without `row` the servers DNS > Status checks (issue #4410), with it that one server; a server that no address was found for has a `reason` with its [`reasonCode`](#the-code-of-a-reason), the `reason` of an address is that of the network or the server and has none; a `row` that cannot be checked is `invalid_argument` (`row.<field>`, with a [code](#codes-of-the-settings-checks)), platform data that cannot be read is `internal` |
 | `GetSPOAStatus` | none | `{"enabled", "listen", "generation", "loadedAt", "entriesV4", "entriesV6", "aliases", "lookups", "blocked", "errors", "byAlias", "byFeed"}`: the SPOA listener's lists and counters (`go/pfb_core/spoa.go`); `enabled` is whether it answers from pfBlockerNG's lists, the counters cover CrowdSec's answers too. `listen` is the address or the socket's path it listens on, `""` for none. Without `--jobs-fd`, `listenError` says why Core does not listen although SPOA is on ([the SPOA socket](#the-spoa-socket)); it is left out otherwise |
 | `ReloadSPOA` | `requestId` | what `GetSPOAStatus` answers, after the SPOA lists were read again from the database folder; with the lists off nothing is read. When a list cannot be read, the lists served stay, `generation` with them, and Core logs why |
 | `GetResources` | `resources` (optional; none: nothing is read): resource id to cursor | `{"resources": {id: item}}`: per resource unchanged, a delta from the cursor, or the full body, described without its members; read-only |
@@ -804,7 +804,8 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `reserved_value` | `value` (string) | `"{value}" is reserved` |
 | `server_address` | | `must be one IPv4 or IPv6 address` |
 | `server_host` | | `must be a DNS hostname, with Encrypted (Auto) or (DoH) optionally with :port` |
-| `server_transport` | | `must be normal, auto, doq, doh or dot` |
+| `server_relay` | | `must be an HTTPS relay URL without user information, a query, or a fragment` |
+| `server_transport` | | `must be normal, auto, doq, doh, dot or odoh` |
 | `statistics_unopened` | `database` (string) | `Failed to open {database} database` |
 | `tld_allow_tld_required` | | `TLD Allow needs at least one TLD` |
 | `tls_certificate_unusable` | `detail` (string) | `TLS certificate not loaded: {detail}; DoT, DoH and DoQ handshakes fail until a usable one is handed over` |
@@ -1623,6 +1624,8 @@ them had them until then, and as saved while no Update has; every other field at
 pfSense makes its `mode` and `interfaces` wait by answering the ones pfB-DNS serves with until its apply (`pfb_dns_served()`). A
 platform whose settings Core reads from a file (`--settings-file`) gets those two at `SettingsChanged`.
 
+For ODoH, Core fetches the public key configuration directly from the DNS server over certificate-verified HTTPS and caches it in memory. All ODoH queries and retries use the configured relay. Server checks show the DNS hostname and the relay URL in the address column. When available, a check includes the relay's report about the DNS server.
+
 | Field | Type, default | config.xml (PHP reader `pfb_core_pfbdns_settings()`) |
 |---|---|---|
 | `interfaces` | string, `all` | `dns/pfb_dns_interface`: plain DNS's interface list |
@@ -1640,8 +1643,8 @@ platform whose settings Core reads from a file (`--settings-file`) gets those tw
 | `vipOnly` | bool, `false` | the VIP-only listener policy (`pfb_dns_listen_vip_only()`) |
 | `mode` | enum `unbound`, `standalone`; `unbound` | `dns/pfb_dns_mode`; anything else is `unbound` |
 | `servers` | enum `system`, `custom`; `system` | `dns/pfb_dns_servers`; anything else is `system` |
-| `customServers` | string, `""` | `dns/pfb_dns_custom_servers` (base64 of JSON rows): one server per line, as its transport, address and optional host |
-| `transport` | enum `normal`, `auto`, `dot`, `doh`, `doq`; `normal` | `dns/pfb_dns_transport`; anything else is `normal` |
+| `customServers` | string, `""` | `dns/pfb_dns_custom_servers` (base64 of JSON rows): one server per line, as its transport, address and optional host. ODoH uses `odoh <server-hostname> <relay-https-url>`. |
+| `transport` | enum `normal`, `auto`, `dot`, `doh`, `doq`, `odoh`; `normal` | `dns/pfb_dns_transport`. pfSense offers ODoH in Custom Servers. A file platform may select ODoH for System servers and supply `host` and `relay` for each one. |
 | `unboundFallback` | bool, `true` | always `true`. `false` (issue #6528) is for a platform that promises recursive resolution only: in Unbound mode pfB-DNS then asks neither the System servers nor the public ones when Unbound counts as down. The query gets `SERVFAIL`, no notice is filed, and Unbound is asked again for the next one. Domain overrides keep their own servers. Only the System servers then resolve the host name of a server that is given without an address, so such a server needs one of them |
 | `cacheMaxTime` | int 0..604800, `3600` | `dns/pfb_dns_cache_max`, clamped |
 | `cacheSize` | int 0..1000000, `10000` | `dns/pfb_dns_cache_size`, clamped |

@@ -421,41 +421,62 @@ $section->addInput(new Form_Select(
 		. '</ul>'
 		. '<p>' . pfb_text_html('dns.transport.help.no_fallback') . '</p>'
 		. '<p>' . pfb_text_html('dns.transport.help.custom') . '</p></div>');
-// issue #4410: the custom servers, one row each: its transport, Hostname, IP Address and a description
+// Custom servers use a hostname and/or an address, or a DNS server hostname and relay for ODoH.
+$pfb_dns_custom_transports = pfb_dns_custom_transport_options();
 $pfb_dns_rows = $pconfig['pfb_dns_custom_rows'] ?: [['transport' => 'normal', 'host' => '', 'address' => '', 'descr' => '']];
 $pfb_dns_last = count($pfb_dns_rows) - 1;
 foreach ($pfb_dns_rows as $pfb_dns_i => $pfb_dns_row) {
 	$group = new Form_Group($pfb_dns_i === 0 ? pfb_text('dns.server.label') : NULL);
 	$group->addClass('repeatable');
 	$pfb_dns_n = $pfb_dns_i + 1;	// the placeholders follow the row's transport; the page's script keeps them so
-	$group->add(new Form_Select("pfb_dns_server_transport-{$pfb_dns_i}", NULL, $pfb_dns_row['transport'], $pfb_dns_transports))
-	    ->setHelp($pfb_dns_i === $pfb_dns_last ? pfb_text_html('dns.server.transport') : NULL)->setWidth(2)->setAttribute('aria-label', pfb_text('dns.server.transport.aria', array('number' => $pfb_dns_n)));
+	$pfb_dns_odoh = $pfb_dns_row['transport'] === 'odoh';
+	$group->add(new Form_Select("pfb_dns_server_transport-{$pfb_dns_i}", NULL, $pfb_dns_row['transport'], $pfb_dns_custom_transports))
+	    ->setHelp($pfb_dns_i === $pfb_dns_last ? pfb_text_html('dns.server.transport') : NULL)->setWidth($pfb_dns_odoh ? 3 : 2)
+	    ->setAttribute('aria-label', pfb_text('dns.server.transport.aria', array('number' => $pfb_dns_n)));
 	$pfb_dns_host = new Form_Input("pfb_dns_server_host-{$pfb_dns_i}", NULL, 'text', $pfb_dns_row['host'], ['placeholder' => in_array($pfb_dns_row['transport'],
-	    ['auto', 'doh'], TRUE) ? pfb_text('dns.server.host.placeholder') : 'dns.quad9.net', 'aria-label' => pfb_text('dns.server.host.aria', array('number' => $pfb_dns_n))]);
+	    ['auto', 'doh'], TRUE) ? pfb_text('dns.server.host.placeholder') : ($pfb_dns_odoh ? 'odoh.cloudflare-dns.com' : 'dns.quad9.net'),
+	    'aria-label' => $pfb_dns_odoh ? pfb_text('dns.server.odoh.hostname.aria', array('number' => $pfb_dns_n))
+	        : pfb_text('dns.server.host.aria', array('number' => $pfb_dns_n))]);
 	if ($pfb_dns_row['transport'] === 'normal') {
 		$pfb_dns_host->addClass('hidden');	// a Normal server is its IP Address alone; the script shows a dash in its place
 	}
-	$group->add($pfb_dns_host)->setHelp($pfb_dns_i === $pfb_dns_last ? pfb_text_html('dns.server.host') : NULL)->setWidth(3);
-	$group->add(new Form_Input("pfb_dns_server_address-{$pfb_dns_i}", NULL, 'text', $pfb_dns_row['address'], ['placeholder' => $pfb_dns_row['transport'] === 'normal'
+	$group->add($pfb_dns_host)->setHelp(($pfb_dns_i === $pfb_dns_last ? ($pfb_dns_odoh ? '<span class="pfb-dns-host-help hidden">' : '<span class="pfb-dns-host-help">')
+	    . pfb_text_html('dns.server.host') . '</span>' : '') . ($pfb_dns_odoh ? '<span class="pfb-dns-odoh-host-help">' : '<span class="pfb-dns-odoh-host-help hidden">') . '<strong>'
+	    . pfb_text_html('dns.server.odoh.hostname') . '</strong><br>' . pfb_text_html('dns.server.odoh.hostname.help') . '</span>')->setWidth(3);
+	$pfb_dns_address = $group->add(new Form_Input("pfb_dns_server_address-{$pfb_dns_i}", NULL, 'text', $pfb_dns_row['address'], ['placeholder' => $pfb_dns_row['transport'] === 'normal'
 	    ? '9.9.9.9' : pfb_text('dns.server.address.placeholder'), 'aria-label' => pfb_text('dns.server.address.aria', array('number' => $pfb_dns_n))]))
 	    ->setHelp($pfb_dns_i === $pfb_dns_last ? pfb_text_html('dns.server.address') : NULL)->setWidth(2);
+	if ($pfb_dns_odoh) {
+		$pfb_dns_address->column->addClass('hidden');
+	}
 	$group->add(new Form_Input("pfb_dns_server_descr-{$pfb_dns_i}", NULL, 'text', $pfb_dns_row['descr'], ['placeholder' => pfb_text('dns.server.descr'),
 	    'aria-label' => pfb_text('dns.server.descr.aria', array('number' => $pfb_dns_n))]))
 	    ->setHelp($pfb_dns_i === $pfb_dns_last ? pfb_text_html('dns.server.descr') : NULL)->setWidth(2);
-	$group->add(pfb_row_delete($pfb_dns_i, pfb_text_html('dns.server.delete.aria', array('number' => $pfb_dns_n))));
+	$group->add(pfb_row_delete($pfb_dns_i, pfb_text_html('dns.server.delete.aria', array('number' => $pfb_dns_n))))->setWidth(1);
+	$pfb_dns_relay = $group->add(new Form_Input("pfb_dns_server_relay-{$pfb_dns_i}", NULL, 'url', $pfb_dns_row['relay'] ?? '',
+	    ['placeholder' => 'https://relay.example.net/proxy', 'aria-label' => pfb_text('dns.server.odoh.relay.aria', array('number' => $pfb_dns_n))]))
+	    ->setHelp('<strong>' . pfb_text_html('dns.server.odoh.relay') . '</strong><br>' . pfb_text_html('dns.server.odoh.relay.help'))->setWidth(10);
+	$pfb_dns_relay->column->addClass('col-sm-offset-2');
+	if (!$pfb_dns_odoh) {
+		$pfb_dns_relay->column->addClass('hidden');
+		$pfb_dns_relay->setAttribute('disabled', 'disabled');
+	}
 	$section->add($group);
 }
 $pfb_dns_add = new Form_Button('addrow', pfb_text('dns.server.add'), NULL, 'fa-solid fa-plus');
 $pfb_dns_add->removeClass('btn-primary')->addClass('btn-success btn-xs')->setAttribute('type', 'button');
 $group = new Form_Group(NULL);
 $group->add(new Form_StaticText(NULL, $pfb_dns_add))->setHelp(pfb_text_html('dns.server.help')
+		. '<div id="pfb-dns-odoh-help" class="hidden"><p>' . pfb_text_html('dns.server.odoh.key') . '</p></div>'
 		. '<div class="infoblock"><ul>'
 		. '<li>' . pfb_text_html('dns.server.help.transport') . '</li>'
 		. '<li>' . pfb_text_html('dns.server.help.host') . '</li>'
 		. '<li>' . pfb_text_html('dns.server.help.address') . '</li>'
 		. '</ul>'
 		. '<p>' . pfb_text_html('dns.server.help.ports') . '</p>'
-		. '<p>' . pfb_text_html('dns.server.help.example') . '</p></div>');
+		. '<p>' . pfb_text_html('dns.server.help.example') . '</p>'
+		. '<p>' . pfb_text_html('dns.server.odoh.privacy') . '</p>'
+		. '<p>' . pfb_text_html('dns.server.odoh.fallback') . '</p></div>');
 $section->add($group);
 $section->addInput(new Form_Input(
 	'pfb_dns_cache_max',
@@ -778,7 +799,9 @@ events.push(function() {
 		'aria' => array(
 			'transport' => pfb_text('dns.server.transport.aria', array('number' => '{n}')),
 			'host' => pfb_text('dns.server.host.aria', array('number' => '{n}')),
+			'odohHost' => pfb_text('dns.server.odoh.hostname.aria', array('number' => '{n}')),
 			'address' => pfb_text('dns.server.address.aria', array('number' => '{n}')),
+			'relay' => pfb_text('dns.server.odoh.relay.aria', array('number' => '{n}')),
 			'descr' => pfb_text('dns.server.descr.aria', array('number' => '{n}'))
 		)
 	), JSON_HEX_TAG | JSON_HEX_AMP)?>;
@@ -800,17 +823,29 @@ events.push(function() {
 		return $(control).closest('.form-group')[0];
 	}
 
-	function showHost(group) {
-		const transport = field(group, 'transport').val();
+	function showFields(group) {
+		const select = field(group, 'transport');
+		const transport = select.val();
+		const odoh = transport === 'odoh';
 		const host = field(group, 'host');
 		let dash = host.siblings('.pfb-dns-host-none');
 		if (!dash.length) {
 			dash = $('<p class="form-control-static text-muted pfb-dns-host-none hidden-xs" aria-hidden="true">—</p>').insertAfter(host);
 		}
 		host.toggleClass('hidden', transport === 'normal').attr('placeholder', transport === 'auto' || transport === 'doh'
-		    ? texts.hostPort : 'dns.quad9.net');
+		    ? texts.hostPort : odoh ? 'odoh.cloudflare-dns.com' : 'dns.quad9.net');
+		select.parent().toggleClass('col-sm-2', !odoh).toggleClass('col-sm-3', odoh);
+		$(group).find('.pfb-dns-host-help').toggleClass('hidden', odoh);
+		$(group).find('.pfb-dns-odoh-host-help').toggleClass('hidden', !odoh);
+		field(group, 'address').prop('disabled', odoh).parent().toggleClass('hidden', odoh);
+		field(group, 'relay').prop('disabled', !odoh).parent().toggleClass('hidden', !odoh);
 		dash.toggleClass('hidden', transport !== 'normal');
 		field(group, 'address').attr('placeholder', transport === 'normal' ? '9.9.9.9' : texts.addressOptional);
+	}
+
+	function showPrivacyHelp() {
+		$('#pfb-dns-odoh-help').toggleClass('hidden', !$('select[id^="pfb_dns_server_transport-"]').toArray()
+		    .some((select) => select.value === 'odoh'));
 	}
 
 	function result(group) {
@@ -844,7 +879,11 @@ events.push(function() {
 		if (data.transport === 'normal') {
 			data.host = '';	// a Normal row has no Hostname
 		}
-		if (!data.host.trim() && !data.address.trim() && !data.descr.trim()) {
+		if (data.transport === 'odoh') {
+			data.address = '';
+			data.relay = field(group, 'relay').val();
+		}
+		if (!data.host.trim() && !data.address.trim() && !data.descr.trim() && !data.relay?.trim()) {
 			clear(group);
 			return;
 		}
@@ -892,34 +931,39 @@ events.push(function() {
 	function relabel() {
 		$('.repeatable').each(function(i) {
 			const n = i + 1;
-			['transport', 'host', 'address', 'descr'].forEach(function(name) {
-				field(this, name).attr('aria-label', texts.aria[name].replaceAll('{n}', n));
+			const odoh = field(this, 'transport').val() === 'odoh';
+			['transport', 'host', 'address', 'descr', 'relay'].forEach(function(name) {
+				const key = name === 'host' && odoh ? 'odohHost' : name;
+				field(this, name).attr('aria-label', texts.aria[key].replaceAll('{n}', n));
 			}, this);
 			const remove = texts.delete.replaceAll('{n}', n);
 			$(this).find('[id^="deleterow"]').attr({title: remove, 'aria-label': remove});
 		});
+		showPrivacyHelp();
 	}
 
 	$(document).on('change', 'select[id^="pfb_dns_server_transport-"]', function() {
 		const group = rowOf(this);
-		showHost(group);
+		showFields(group);
+		relabel();
 		if ($(this).val() === 'normal') {
 			field(group, 'host').val('');	// a Normal server is its IP Address alone
 			clear(group);	// an encrypted result says nothing of the Normal server
 		}
 		schedule(this);
 	});
-	$(document).on('input', 'input[id^="pfb_dns_server_host-"], input[id^="pfb_dns_server_address-"], input[id^="pfb_dns_server_descr-"]', function() {
+	$(document).on('input', 'input[id^="pfb_dns_server_host-"], input[id^="pfb_dns_server_address-"], input[id^="pfb_dns_server_descr-"], input[id^="pfb_dns_server_relay-"]', function() {
 		schedule(this);
 	});
 	$('select[id^="pfb_dns_server_transport-"]').each(function() {
-		showHost(rowOf(this));
+		showFields(rowOf(this));
 		result(rowOf(this));
 	});
+	showPrivacyHelp();
 	$('#addrow').on('click', function() {	// after pfSense's add_row, which cloned the last row, its result and error included
 		const added = $('.repeatable').last();
 		added.removeClass('has-error').children('.pfb-dns-row-check').empty().attr('aria-busy', 'false');
-		showHost(added[0]);
+		showFields(added[0]);
 		relabel();
 	});
 	$(document).on('click', '[id^="deleterow"]', function() {

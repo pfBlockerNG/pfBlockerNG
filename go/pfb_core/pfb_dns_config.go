@@ -321,7 +321,7 @@ func upstreamServer(t forward.Transport, address, host string) (forward.Server, 
 }
 
 func forwardServer(s dnslisten.Server) forward.Server {
-	return forward.Server{Transport: forward.Transport(s.Transport), Addr: s.Addr, Host: s.Host, DoHPort: s.DoHPort}
+	return forward.Server{Transport: forward.Transport(s.Transport), Addr: s.Addr, Host: s.Host, DoHPort: s.DoHPort, RelayURL: s.RelayURL}
 }
 
 // forwardConfig is what pfB-DNS forwards to: Standalone, the System > General Setup servers (and the learned ones when they may
@@ -336,8 +336,9 @@ func (f *dnsFacts) forwardConfig(s pfbSettings, p *dnslisten.Plan) forward.Confi
 	system := func() []forward.Server {
 		var out []forward.Server
 		for _, srv := range servers {
-			if sv, ok := upstreamServer(t, srv.Address, srv.Host); ok && !slices.Contains(out, sv) {
-				out = append(out, sv)
+			sv, ok := srv.Upstream(string(t))
+			if server := forwardServer(sv); ok && !slices.Contains(out, server) {
+				out = append(out, server)
 			}
 		}
 		return out
@@ -363,14 +364,16 @@ func (f *dnsFacts) forwardConfig(s pfbSettings, p *dnslisten.Plan) forward.Confi
 		} else {
 			public = nil
 		}
-		for _, pf := range public {
-			for _, a := range pf.addrs {
-				host := pf.host
-				if t == forward.UDP {
-					host = ""
+		if t != forward.ODoH { // public addresses only bootstrap ODoH's two configured names
+			for _, pf := range public {
+				for _, a := range pf.addrs {
+					host := pf.host
+					if t == forward.UDP {
+						host = ""
+					}
+					sv, _ := upstreamServer(t, a, host)
+					c.Fallback = append(c.Fallback, sv)
 				}
-				sv, _ := upstreamServer(t, a, host)
-				c.Fallback = append(c.Fallback, sv)
 			}
 		}
 	}
@@ -484,8 +487,10 @@ func (f *dnsFacts) serversToCheck(in dnsInputs) ([]forward.Server, []netip.AddrP
 	servers := c.Servers
 	if len(c.Fallback) > 0 {
 		public := 0
-		for _, pf := range publicFallback {
-			public += len(pf.addrs)
+		if dnslisten.Settings(s).SystemTransport() != string(forward.ODoH) {
+			for _, pf := range publicFallback {
+				public += len(pf.addrs)
+			}
 		}
 		servers = c.Fallback[:len(c.Fallback)-public]
 	}

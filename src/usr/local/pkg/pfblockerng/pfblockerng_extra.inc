@@ -876,7 +876,7 @@ function pfb_cfg_dns_transport(mixed $stored): string
 }
 
 /**
- * issue #4410: the transport options of a DNS server row and of the System servers, as stored, with their names; here, beside
+ * issue #4410: the transport options of the System servers, as stored, with their names; here, beside
  * pfb_cfg_dns_transport(), because the config hooks load this file alone.
  *
  * @return array<string, string>
@@ -885,6 +885,12 @@ function pfb_dns_transport_options(): array
 {
 	return ['normal' => pfb_text('dns.transport.normal'), 'auto' => pfb_text('dns.transport.auto'), 'doq' => pfb_text('dns.transport.doq'),
 		'doh' => pfb_text('dns.transport.doh'), 'dot' => pfb_text('dns.transport.dot')];
+}
+
+/** @return array<string, string> */
+function pfb_dns_custom_transport_options(): array
+{
+	return pfb_dns_transport_options() + ['odoh' => pfb_text('dns.transport.odoh')];
 }
 
 /** Normalize the timeout before scalar coercion, retaining the gateway's string API. */

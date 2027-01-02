@@ -683,13 +683,15 @@ type serverCheckRow struct {
 	Transport string `json:"transport"`
 	Host      string `json:"host"`
 	Address   string `json:"address"`
+	RelayURL  string `json:"relay"`
 }
 
 // Why a row cannot be checked.
 var (
-	serverTransport = reason.New("server_transport", "must be normal, auto, doq, doh or dot")
+	serverTransport = reason.New("server_transport", "must be normal, auto, doq, doh, dot or odoh")
 	serverAddress   = reason.New("server_address", "must be one IPv4 or IPv6 address")
 	serverHost      = reason.New("server_host", "must be a DNS hostname, with Encrypted (Auto) or (DoH) optionally with :port")
+	serverRelay     = reason.New("server_relay", "must be an HTTPS relay URL without user information, a query, or a fragment")
 )
 
 // server is the row's server: a Normal one at one IPv4 or IPv6 address; an encrypted one at such an address, a host name that is no
@@ -705,6 +707,15 @@ func (r serverCheckRow) server() (forward.Server, error) {
 	}
 	if a, err := netip.ParseAddr(r.Address); r.Address != "" && (err != nil || a.Zone() != "") || r.Address == "" && t == "udp" {
 		return refuse("address", serverAddress)
+	}
+	if t == string(forward.ODoH) {
+		if sv, ok := dnslisten.ODoHServer(r.Address, r.Host, r.RelayURL); ok {
+			return forwardServer(sv), nil
+		}
+		if _, err := dnslisten.ODoHRelay(r.RelayURL); err != nil {
+			return refuse("relay", serverRelay)
+		}
+		return refuse("host", serverHost)
 	}
 	if t == "udp" { // a Normal server is asked at its address alone
 		r.Host = ""
