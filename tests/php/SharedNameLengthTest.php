@@ -62,4 +62,35 @@ final class SharedNameLengthTest extends TestCase
 			}
 		}
 	}
+
+	public function testUpgradeShortensOverlongDnsblGroupAndFeedNamesWithoutDisabling(): void
+	{
+		$longGroup = str_repeat('g', 129);
+		$longFeed = str_repeat('f', 129);
+
+		$dnsbl = new PfbFeedsConversion('dnsbl', [], NULL);
+		$dnsblGroups = $dnsbl->groups([[
+			'aliasname' => $longGroup,
+			'action'    => 'unbound',
+			'cron'      => 'Never',
+			'row'       => [['header' => $longFeed, 'url' => 'https://lists.example/a.txt', 'state' => 'ON', 'format' => 'auto']],
+		]]);
+		$this->assertCount(1, $dnsblGroups);
+		$this->assertSame(PFB_SHARED_NAME_MAX, strlen($dnsblGroups[0]['aliasname']));
+		$this->assertSame('unbound', $dnsblGroups[0]['action'], 'overlong 4.0 DNSBL group stays enabled after shortening');
+		$this->assertCount(1, $dnsbl->feeds);
+		$this->assertSame(PFB_SHARED_NAME_MAX, strlen($dnsbl->feeds[0]['name']));
+		$this->assertSame('Enabled', $dnsblGroups[0]['item'][0]['state'], 'overlong 4.0 DNSBL feed stays enabled after shortening');
+
+		$ipv4 = new PfbFeedsConversion('ipv4', [], NULL);
+		$ipv4Groups = $ipv4->groups([[
+			'aliasname' => 'MyIP',
+			'action'    => 'Deny_Inbound',
+			'cron'      => 'Never',
+			'row'       => [['header' => $longFeed, 'url' => 'https://lists.example/ip.txt', 'state' => 'ON', 'format' => 'auto']],
+		]]);
+		$this->assertCount(1, $ipv4->feeds);
+		$this->assertSame(PFB_SHARED_NAME_MAX, strlen($ipv4->feeds[0]['name']));
+		$this->assertSame('Enabled', $ipv4Groups[0]['item'][0]['state'], 'overlong 4.0 IPv4 feed stays enabled after shortening');
+	}
 }
