@@ -507,7 +507,6 @@ func buildFromSet(set dnsbl.Set, settings *pfbSettings) (*buildResult, error) {
 			return nil, &valueError{"PSL authority: " + err.Error()}
 		}
 	}
-	dataHint, zoneHint, whiteHint := estimateTableHints(set.Feeds)
 	top1mHint := 0
 	if set.Top1mEnabled {
 		top1mHint = len(set.Top1m)
@@ -521,9 +520,6 @@ func buildFromSet(set dnsbl.Set, settings *pfbSettings) (*buildResult, error) {
 		regexCap:             settings.regexCap,
 		builtinLogFlag:       set.BuiltinLogFlag,
 		tldWildcardExclusion: set.TLDExclusions,
-		dataHint:             dataHint,
-		zoneHint:             zoneHint,
-		whiteHint:            whiteHint,
 		top1mHint:            top1mHint,
 	}
 	var manifest buildManifest
@@ -565,59 +561,6 @@ func (c *countWriter) Write(p []byte) (int, error) {
 		c.err = err
 	}
 	return n, err
-}
-
-// tableHintSampleRows is the maximum number of evenly spaced rows sampled per feed to pre-size build() maps.
-const tableHintSampleRows = 64
-
-// estimateTableHints estimates dataDB, zoneDB and whiteDB initial capacities from unique feed bodies so large
-// builds avoid mid-build SwissTable rehashes without over-allocating empty or tiny tables.
-func estimateTableHints(feeds []dnsbl.Feed) (dataHint, zoneHint, whiteHint int) {
-	// Last feed per name supplies the body read by build().
-	type feedBody struct {
-		mode    string
-		content string
-		rows    []string
-	}
-	byName := make(map[string]feedBody, len(feeds))
-	for _, f := range feeds {
-		byName[f.Name] = feedBody{mode: f.Mode, content: f.Content, rows: f.Rows}
-	}
-	for _, b := range byName {
-		n := len(b.rows)
-		if n == 0 || b.content == "regex" {
-			continue
-		}
-		if b.content == "tlds" {
-			if b.mode == "permit" {
-				whiteHint += n
-			} else {
-				zoneHint += n
-			}
-			continue
-		}
-		sampleN := min(n, tableHintSampleRows)
-		var d, z, w int
-		for k := range sampleN {
-			line := strings.TrimSpace(b.rows[k*n/sampleN])
-			if line == "" || line[0] == '#' || line[0] == '!' || line[0] == '[' {
-				continue
-			}
-			if b.mode == "permit" {
-				w++
-			} else if strings.HasPrefix(line, "@@") {
-				w++
-			} else if strings.HasPrefix(line, "||") || strings.HasPrefix(line, ".") {
-				z++
-			} else {
-				d++
-			}
-		}
-		dataHint += n * d / sampleN
-		zoneHint += n * z / sampleN
-		whiteHint += n * w / sampleN
-	}
-	return dataHint, zoneHint, whiteHint
 }
 
 // sortedMapKeys collects all keys of m into a single pre-sized slice and sorts them in place.

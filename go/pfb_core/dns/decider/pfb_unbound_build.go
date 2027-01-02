@@ -294,9 +294,6 @@ type buildConfig struct {
 	userUnlock           []string // only tests fill it
 	regexCap             bool
 	builtinLogFlag       string
-	dataHint             int
-	zoneHint             int
-	whiteHint            int
 	top1mHint            int
 }
 
@@ -363,9 +360,8 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 		return ""
 	}
 
-	dataDB := make(map[string]*blockEntry, config.dataHint)
-	top1mSpared := map[string]*blockEntry{}
-	zoneDB := make(map[string]*blockEntry, config.zoneHint)
+	dataDB, top1mSpared := map[string]*blockEntry{}, map[string]*blockEntry{}
+	zoneDB := map[string]*blockEntry{}
 	feedGroupIndexDB := map[int]feedGroup{}
 	feedGroupDB := map[feedGroup]int{}
 	nextIndex := 0
@@ -525,11 +521,6 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 
 	// ADR-06 (#51): the temporary per-alert Unlock store loads into whiteDB as a sovereign user allow.
 	whiteDB := dnsblNormaliseWhitelist(config.userUnlock, rejects, "user-unlock")
-	if config.whiteHint > len(whiteDB) {
-		sized := make(map[string]whiteEntry, len(whiteDB)+config.whiteHint)
-		maps.Copy(sized, whiteDB)
-		whiteDB = sized
-	}
 
 	// ADR-07: an ABP-shaped line is routed by the per-line capture guard to the typed Rule stream (Stage A, parse_abp)
 	// and reconciled (Stage B); every other line keeps the ADR-06 lite parse() -> block-only path. The rules are read after all other
