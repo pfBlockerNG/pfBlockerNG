@@ -45,7 +45,7 @@ type overlay struct {
 
 // compose is the generation of base under the overlay's settings, unlocks and locks: base's tables shared, whiteDB copied only to
 // widen it with the unlocks, keyed as whitelist entries are (ADR-06); the locks go to lockDB. The settings base records
-// (recordSettings) are served as it was built with them, and those it lacks as the overlay has them. With
+// (recordSettings) are served as it was built with them. With
 // carry (a load or an unlock, not a settings change) the generation keeps what control commands changed at runtime: the live
 // settings, and the Group Policy tables rebuildAndSwap carries, as a reload did.
 func (m *pfbUnbound) compose(o *overlay, carry bool) *snapshot {
@@ -80,7 +80,6 @@ func (m *pfbUnbound) compose(o *overlay, carry bool) *snapshot {
 	if live := m.snapshot.Load(); carry && live != nil {
 		set = *live.settings
 	}
-	next.recordSettings(o.set)
 	next.builtSettings(&set)
 	if set.tldAllow && len(set.tldAllowList) > 0 || set.idnMode != IdnModeOff {
 		set.pythonBlacklist = true // neither needs a blocklist, TLD Allow only a TLD selection; a held "disable" still wins (Held.putOn)
@@ -110,7 +109,7 @@ func (m *pfbUnbound) compose(o *overlay, carry bool) *snapshot {
 	return &next
 }
 
-// builtSettings puts the settings that s was built with, all of which it carries, in set.
+// builtSettings puts the settings that s was built with in set.
 func (s *snapshot) builtSettings(set *pfbSettings) {
 	tld, idn := s.tldAllowBuilt, s.idnCnameBuilt
 	set.tldAllow, set.tldAllowList, set.pslAllowPrivate = tld.On, tld.TLDs, tld.AllowPrivate

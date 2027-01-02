@@ -333,14 +333,17 @@ trait DnsProxyMovedResolverFixtureTrait
 	private function runInstallProxyBlock(): void
 	{
 		$install = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_install.inc');
-		$from = strpos($install, '// The package services, registered now');
-		$to = strpos($install, '// issue #4071, #4139: the CrowdSec bouncer runs only', (int) $from);
-		$this->assertIsInt($from, 'test bootstrap: the installer\'s proxy block lost its start anchor');
-		$this->assertIsInt($to, 'test bootstrap: the installer\'s proxy block lost its end anchor');
+		$register = strpos($install, '// The package services, registered now');
+		$migrations = strpos($install, '// Firefox Doh settings to new DoH settings');
+		$restart = strpos($install, '// issue #3841: the Core API daemon runs whether pfB-DNS is on or not');
+		$done = strpos($install, '// issue #4071, #4139: the CrowdSec bouncer runs only', (int) $restart);
+		foreach ([$register, $migrations, $restart, $done] as $anchor) {
+			$this->assertIsInt($anchor, 'test bootstrap: the installer lost a proxy block anchor');
+		}
 		(static function (string $code): void {
 			global $pfb;
 			eval($code);
-		})(substr($install, $from, $to - $from));
+		})(substr($install, $register, $migrations - $register) . substr($install, $restart, $done - $restart));
 	}
 
 	/** The quarter-hour maintenance (issue #4599) with Core behind a seam; its ledger and state stay in the sandbox. */

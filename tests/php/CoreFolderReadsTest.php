@@ -38,6 +38,8 @@ final class CoreFolderReadsTest extends TestCase
 		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'core_state\']' => 'defines the folders',
 		self::PKG . 'pfblockerng.inc :: pfb_core_service :: $pfb[\'core_state\']' => "passes Core its state folder",
 		self::PKG . 'pfblockerng.inc :: pfb_core_run_hooks :: $pfb[\'core_state\']' => "passes the hooks' one-shot Core's state folder (issue #5692)",
+		self::PKG . 'pfblockerng.inc :: pfb_core_prepare_dnsbl_upgrade :: $pfb[\'core_state\']' => "checks state ownership and passes the folder to the DNSBL preparation command",
+		self::PKG . 'pfblockerng.inc :: pfb_core_prepare_dnsbl_upgrade :: $pfb[\'dbdir\']' => "passes Core's local list and resource folders to the DNSBL preparation command",
 		self::PKG . 'pfblockerng.inc :: pfb_core_install_remove :: $pfb[\'dbdir\']' => "the removal of Core's install, once Core has stopped",
 		self::PKG . 'pfblockerng.inc :: pfb_core_install_remove :: $pfb[\'corelogdir\']' => "the removal of Core's install, once Core has stopped",
 		self::PKG . 'pfblockerng.inc :: pfb_core_install_remove :: $pfb[\'core_state\']' => "the removal of Core's install, once Core has stopped",

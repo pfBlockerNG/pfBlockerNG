@@ -13,6 +13,8 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 )
 
+const policyTop1mMissing = "policy_top1m_missing"
+
 // inGroups is whether a feed is of one of groups, which are named as the settings do.
 func inGroups(groups []string) func(dnsbl.Feed) bool {
 	return func(f dnsbl.Feed) bool {
@@ -70,7 +72,7 @@ func (s DNSBLSet) policyLayers(snap map[string]map[string]any, set dnsbl.Set) (b
 			var err error
 			if l.Set.Top1m, err = feedfetch.Top1MDomains(feedfetch.Top1MWhitelistConfig{DBDir: s.ListDir, Provider: settingText(snap["extras"], "top1mProvider"),
 				Inclusions: settingItems(p["top1mInclusions"], "tld"), Count: num(p, "top1mCount")}); err != nil {
-				issue("policy_top1m_missing", map[string]any{"policy": name}, "the Group Policy %q has no TOP1M list, and blocks what it would permit: %s", name, oneLine(err))
+				issue(policyTop1mMissing, map[string]any{"policy": name}, "the Group Policy %q has no TOP1M list, and blocks what it would permit: %s", name, oneLine(err))
 			}
 		}
 		for _, f := range set.Feeds {

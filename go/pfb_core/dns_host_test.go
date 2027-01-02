@@ -199,10 +199,40 @@ func startDNSCoreOff(t *testing.T, dir string, dns, pfbdns map[string]any, extra
 	return startDNSCoreOn(t, dir, dnsPaths(t, dir), dns, pfbdns, extra...)
 }
 
+// startDNSCoreSaved is startDNSCore with saved over the settings of any projection.
+func startDNSCoreSaved(t *testing.T, dir string, saved map[string]map[string]any, extra ...string) *dnsHost {
+	t.Helper()
+	var reply struct {
+		Version  int                       `json:"version"`
+		Revision uint64                    `json:"revision"`
+		Settings map[string]map[string]any `json:"settings"`
+	}
+	if err := json.Unmarshal([]byte(dnsReadReply(t, 1, nil, nil)), &reply); err != nil {
+		t.Fatal(err)
+	}
+	for id, values := range saved {
+		maps.Copy(reply.Settings[id], values)
+	}
+	b, err := json.Marshal(reply)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := startDNSCoreWith(t, dir, dnsPaths(t, dir), string(b), extra...)
+	waitFor(t, h.ready)
+	h.addr = lastListener(t, h.runningCore)
+	return h
+}
+
 // startDNSCoreOn is startDNSCoreOff with paths in place of dnsPaths.
 func startDNSCoreOn(t *testing.T, dir string, paths []string, dns, pfbdns map[string]any, extra ...string) *dnsHost {
 	t.Helper()
-	h := &dnsHost{adapter: dnsAdapter(t, dnsReadReply(t, 1, dns, pfbdns)), dir: dir}
+	return startDNSCoreWith(t, dir, paths, dnsReadReply(t, 1, dns, pfbdns), extra...)
+}
+
+// startDNSCoreWith is startDNSCoreOn with the adapter's whole read.
+func startDNSCoreWith(t *testing.T, dir string, paths []string, read string, extra ...string) *dnsHost {
+	t.Helper()
+	h := &dnsHost{adapter: dnsAdapter(t, read), dir: dir}
 	writeFacts(t, h.adapter, freeport.Get(t), fakeResolver(t), nil)
 	o := &fakeOutpost{t: t, adapter: h.adapter} // binds pfB-DNS's sockets, as the Outpost does
 	h.outpost = o

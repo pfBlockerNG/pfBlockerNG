@@ -3690,6 +3690,53 @@ function pfb_core_install_remove(PfbToggle $keep): void {
 	@rmdir($pfb['logdir']);
 }
 
+/** Give the new binary a read-only settings snapshot and run it as the account that owns Core's state. */
+function pfb_core_prepare_dnsbl_upgrade(): bool {
+	global $pfb;
+	$state = $pfb['core_state'];
+	// Older installs can still have root's state. The Outpost hands it over when Core starts.
+	if ((!is_file("{$state}/dnsbl.snapshot") && !is_file("{$state}/dnsbl.snapshot.previous")) || fileowner($state) === 0) {
+		return TRUE;
+	}
+	$binary = pfb_core_binary(PFB_CORE_DIR);
+	if ($binary === NULL) {
+		$pfb['dnsbl_upgrade_prepare_failed'] = TRUE;
+		error_log("pfb-core: cannot prepare the DNSBL snapshot: the new executable is unavailable\n", 3, $pfb['core_log']);
+		return FALSE;
+	}
+	// Use the settings the installer has just written. The adapter's read also checks for a settings revert and can rerun the install.
+	try {
+		$settings = pfb_core_settings();
+		$projections = [];
+		foreach (['dns', 'policy/dnsbl', 'policy/clients', 'feeds/dnsbl', 'extras', 'ingest'] as $id) {
+			$projections[$id] = ['values' => (object) $settings[$id]];
+		}
+		$document = json_encode(['format' => 1, 'revision' => 1, 'projections' => $projections], JSON_INVALID_UTF8_SUBSTITUTE);
+	} catch (Throwable) {
+		$document = FALSE;
+	}
+	// Core checks the version before reading the pipe, so a reinstall of a compatible snapshot needs no settings handoff.
+	$process = proc_open(['/usr/bin/timeout', '-s', 'TERM', '-k', '5', '600',
+	    '/usr/sbin/chroot', '-u', PFB_CORE_USER, '-g', PFB_CORE_USER, '/', $binary, '--prepare-dnsbl-snapshot',
+	    '--state-dir', $state, '--db-dir', $pfb['dbdir'], '--resource-dir', "{$pfb['dbdir']}/store",
+	    '--settings-file', '/dev/stdin'],
+	    [0 => ['pipe', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', $pfb['core_log'], 'a']], $pipes);
+	if (!is_resource($process)) {
+		$pfb['dnsbl_upgrade_prepare_failed'] = TRUE;
+		error_log("pfb-core: cannot start DNSBL snapshot preparation\n", 3, $pfb['core_log']);
+		return FALSE;
+	}
+	if ($document !== FALSE) {
+		@fwrite($pipes[0], $document);
+	}
+	fclose($pipes[0]);
+	$pfb['dnsbl_upgrade_prepare_failed'] = proc_close($process) !== 0;
+	if ($pfb['dnsbl_upgrade_prepare_failed'] && $document === FALSE) {
+		error_log("pfb-core: the installer could not encode the settings for DNSBL snapshot preparation\n", 3, $pfb['core_log']);
+	}
+	return !$pfb['dnsbl_upgrade_prepare_failed'];
+}
+
 /**
  * Remove $path and everything in it, a link as a link: rm(1) walks the tree without following a link, also one swapped in while
  * it walks (pfSense's rmdir_recursive() follows a link named as its argument, globs it, and stops at an entry named "0", as an

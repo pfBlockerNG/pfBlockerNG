@@ -92,6 +92,10 @@
 	<custom_php_resync_config_command>
 		<![CDATA[
 		global $pfb;
+		if (!empty($pfb['dnsbl_upgrade_prepare_failed'])) {
+			pfb_feed_pass_release();
+			return;
+		}
 		// issue #4064: a pfSense upgrade can skip the install step; it runs here then, and this command with it
 		if (pfb_install_step_rerun()) {
 			return;

@@ -3,14 +3,9 @@
 package decider
 
 import (
-	"bytes"
-	"encoding/binary"
-	"encoding/gob"
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/zeebo/xxh3"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 )
@@ -132,64 +127,6 @@ func TestASavedIDNBlockingBlocksNothingWhileNoSnapshotLoaded(t *testing.T) {
 			if !blockedBy(t, f, idnMalicious) {
 				t.Errorf("after the first Update: %s answers %v, want it blocked", idnMalicious, answers(t, f, idnMalicious))
 			}
-		})
-	}
-}
-
-// A snapshot of an earlier version does not say which IDN Blocking and CNAME Validation it was built with, and one from before
-// issue #4806 not which TLD Allow either: it still loads, and what it lacks is taken from the settings, at a Core start, at a
-// save, and when it is loaded by a Core that served none.
-func TestASnapshotOfAnEarlierVersionServesTheSettingsItLacks(t *testing.T) {
-	type earlierHeader struct {
-		BuiltinLogFlag string
-		PSL            [6][]string
-		TLDAllow       *fileTLDAllow
-	}
-	for _, c := range []struct {
-		name     string
-		tldAllow *fileTLDAllow
-	}{{"with TLD Allow", &fileTLDAllow{On: true, TLDs: []string{"com"}}}, {"with neither", nil}} {
-		t.Run(c.name, func(t *testing.T) {
-			var b bytes.Buffer
-			b.WriteString("pfbDNSBL")
-			binary.Write(&b, binary.BigEndian, uint32(1))
-			hdr := earlierHeader{BuiltinLogFlag: "1", PSL: [6][]string{{"com", "org"}}, TLDAllow: c.tldAllow}
-			if err := gob.NewEncoder(&b).Encode(hdr); err != nil {
-				t.Fatal(err)
-			}
-			sum := xxh3.Hash128(b.Bytes()).Bytes()
-			b.Write(sum[:])
-			path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
-			on := map[string]any{"idnMode": "on", "cnameValidation": true}
-			want := func(f *Frontend, when string, blocked bool) {
-				t.Helper()
-				// ads.org is blocked by TLD Allow, and so is alias.com when its CNAME target is checked
-				for _, name := range []string{idnMalicious, "alias.com"} {
-					if blockedBy(t, f, name) != blocked || forwards(t, f, name) == blocked {
-						t.Errorf("%s: %s answers %v, want blocked %t", when, name, answers(t, f, name), blocked)
-					}
-				}
-			}
-
-			dns, policy := tldAllowSaved(on, "com")
-			running := openOn(t, path, dns, policy)
-			want(running, "with no snapshot", false)
-			if err := os.WriteFile(path, b.Bytes(), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if err := running.Reload(nil); err != nil {
-				t.Fatalf("Reload: %v", err)
-			}
-			want(running, "loaded by a running Core", true)
-
-			f := openOn(t, path, dns, policy)
-			if parts := f.Degraded(); len(parts) != 0 {
-				t.Errorf("Degraded = %+v, want the earlier version's snapshot served", parts)
-			}
-			want(f, "at a Core start", true)
-			dns, policy = tldAllowSaved(nil, "com")
-			saveSettings(t, f, dns, policy)
-			want(f, "after both are saved off", false)
 		})
 	}
 }

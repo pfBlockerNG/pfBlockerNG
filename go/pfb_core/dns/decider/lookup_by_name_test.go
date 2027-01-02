@@ -1,9 +1,6 @@
 package decider
 
-import (
-	"fmt"
-	"hash/maphash"
-)
+import "fmt"
 
 // findZoneMatch and whitelistLookupRule are the lookups in tables by name alone, which most tests build.
 func findZoneMatch(qName string, zoneDB map[string]*blockEntry, top1mOff bool) (string, *blockEntry) {
@@ -14,21 +11,21 @@ func whitelistLookupRule(name string, whiteDB map[string]whiteEntry) (int, strin
 	return whiteRule(name, whiteDB, nil)
 }
 
-// named is s, a loaded snapshot, with its tables by name again: each name that like, a built one, has is looked up in the hashes, and
+// named is s, a loaded snapshot, with its tables by name again: each name that like, a built one, has is looked up in the loaded tables, and
 // equal payloads stay one. A name that s has and like has not shows as a key "+N more".
 func named(s, like *snapshot) *snapshot {
-	if s.hashes == nil {
+	if s.listed == nil {
 		return s
 	}
 	out := *s
-	out.hashes = nil
+	out.listed = nil
 	top1m := map[string]struct{}{}
 	for name := range like.top1m {
-		if _, ok := s.hashes.top1m[maphash.String(s.hashes.seed, name)]; ok { // top1mLists also asks without "www."
+		if _, ok := s.listed.top1m.find(name); ok { // top1mLists also asks without "www."
 			top1m[name] = struct{}{}
 		}
 	}
-	_, _, _, white, listed := s.hashes.counts()
+	_, _, _, white, listed := s.listed.counts()
 	if more := listed - len(top1m); more != 0 {
 		top1m[fmt.Sprintf("+%d more", more)] = struct{}{}
 	}
@@ -41,31 +38,31 @@ func named(s, like *snapshot) *snapshot {
 		}
 		if plain[e] == nil {
 			c := *e
-			if c.top1mHashes != nil {
-				c.top1mHashes, c.top1m = nil, top1m
+			if c.listed != nil {
+				c.listed, c.top1m = nil, top1m
 			}
 			c.top1mFallback, c.apex = payload(e.top1mFallback), payload(e.apex)
 			plain[e] = &c
 		}
 		return plain[e]
 	}
-	table := func(like map[string]*blockEntry, hashed map[uint64]uint32) map[string]*blockEntry {
+	table := func(like map[string]*blockEntry, loaded *nameTable) map[string]*blockEntry {
 		db := map[string]*blockEntry{}
 		for name := range like {
-			if e := s.hashes.block(hashed, name); e != nil {
+			if e := s.listed.block(loaded, name); e != nil {
 				db[name] = payload(e)
 			}
 		}
-		if more := len(hashed) - len(db); more != 0 {
+		if more := loaded.names - len(db); more != 0 {
 			db[fmt.Sprintf("+%d more", more)] = nil
 		}
 		return db
 	}
-	out.dataDB, out.zoneDB = table(like.dataDB, s.hashes.data), table(like.zoneDB, s.hashes.zone)
-	out.top1mSpared = table(like.top1mSpared, s.hashes.spared)
+	out.dataDB, out.zoneDB = table(like.dataDB, &s.listed.data), table(like.zoneDB, &s.listed.zone)
+	out.top1mSpared = table(like.top1mSpared, &s.listed.spared)
 	out.whiteDB = map[string]whiteEntry{}
 	for name := range like.whiteDB {
-		if e, ok := s.hashes.allow(name); ok {
+		if e, ok := s.listed.allow(name); ok {
 			out.whiteDB[name] = e
 		}
 	}

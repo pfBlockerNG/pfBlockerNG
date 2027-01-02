@@ -3277,6 +3277,27 @@ pfB-DNS now runs in Core's process and serves the DNSBL snapshot the Update work
 loaded at start and when an Update is done (`GetDNSStatus`'s `snapshot` says when), so nothing reports what it serves and Core keeps no `applied.json`. A call
 is answered `not_found`, as for any method Core does not have.
 
+### DNSBL snapshot upgrades
+
+Keep the resource store and state directory together when upgrading Core. With DNSBL on, Core detects an older
+`<state>/dnsbl.snapshot` before it starts DNS and rebuilds it from the local `dnsbl/manifest`, the lists it references,
+and the local settings and data. This requires no feed downloads. The manifest, resource IDs, and API responses keep their
+existing formats. Core rebuilds version 1 and version 2 snapshots as version 3. The binary snapshot is private to Core,
+and both the active file and `dnsbl.snapshot.previous` must be version 3 to serve. A feed Update can pick up rule forms
+that an older parser omitted before publishing the local lists.
+
+When pfB-DNS is serving on pfSense, the package's installer runs the new binary once as Core's account to prepare
+the replacement before restarting the service. The old file remains in place during preparation. At startup Core
+takes the Update lock and activates the prepared file only if its checksum and recorded inputs agree. An intervening
+Update or settings change can require the startup rebuild. If preparation fails or an Update owns the lock, the installer
+keeps the running Core and leaves the install step pending. The installer reports the failure and the Core log gives
+the reason. Retry the package upgrade once the reason has been resolved.
+
+Core can rebuild before starting its DNS listeners when no current preparation is available. If this rebuild fails,
+Core keeps the old file and tries a compatible previous snapshot. With neither file usable,
+clients receive SERVFAIL once the listeners start. A subsequent Update can rebuild and activate the snapshot. After a
+downgrade, run an Update with the older Core to regenerate a snapshot it can serve.
+
 ## List scripts
 
 Core keeps the list scripts a feed's `script_pre` and `script_post` name (issue #4454); each feed has its

@@ -13,6 +13,8 @@ import (
 // RELOAD_BYTES_PER_ENTRY is half of what the gate charges for a row, 552 B; a regex's compiled program is charged on top. Measured (issue
 // #6776: 1 to 10 million names of about 21 characters, peak of the worker with its rows plus that of Core), a row that names a domain costs at most
 // 380 B if it blocks and 535 B if it allows. The text of long regex, $badfilter and cosmetic rows is not covered.
+// With worker-built Vellum maps (#6819), the sum of those peaks on Linux amd64 was at most 420 B per row at 1, 6 and 10 million
+// names (mixed exact and Adblock wildcard blocks, or all permits). The 552 B charge still covers these builds.
 // RELOAD_RAM_HEADROOM_BYTES is what the projection must leave free of the box's total RAM.
 const (
 	RELOAD_BYTES_PER_ENTRY    = 276

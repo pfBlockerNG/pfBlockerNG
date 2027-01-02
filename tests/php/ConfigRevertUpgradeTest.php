@@ -259,7 +259,10 @@ final class ConfigRevertUpgradeTest extends TestCase
 		$this->assertSame([[FALSE, TRUE]], array_map(static fn(array $args): array => array_slice($args, 1), $GLOBALS['pfb_test_write_config_args']));
 
 		$install = php_strip_whitespace(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_install.inc');
-		$this->assertMatchesRegularExpression('/pfb_repo_conf_regenerate\(\);.*pfb_install_step_mark\(\);\s*unset\(\$g\[/s', $install);
+		$this->assertMatchesRegularExpression(
+			"/pfb_repo_conf_regenerate\\(\\);.*if \\(!\\\$pfb\\['dnsbl_upgrade_prepare_failed'\\]\\) \\{ pfb_install_step_mark\\(\\); \\}\\s*unset\\(\\\$g\\[/s",
+			$install
+		);
 	}
 
 	public function testTheUpgradeDoesNothingWithoutADifference(): void

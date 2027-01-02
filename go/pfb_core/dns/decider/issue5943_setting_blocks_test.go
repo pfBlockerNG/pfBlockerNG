@@ -159,22 +159,3 @@ func TestSettingBlocksLeaveOtherNamesToTheFeeds(t *testing.T) {
 		t.Run(label, func(t *testing.T) { c.check(t) })
 	}
 }
-
-// A snapshot file of an older version has the user's rules at bands 5 and 6. Its allows open what a setting blocks, and its blocks hold.
-func TestUserRulesOfAnOlderSnapshotFileOutrankTheSettings(t *testing.T) {
-	cfg := evCfg()
-	cfg.tldAllow, cfg.tldAllowList, cfg.importantRules, cfg.whiteDB, cfg.dataDB = true, []string{"com"}, true, true, true
-	old := matcherContainers{whiteDB: map[string]whiteEntry{"open.ru": evWhite(false, true, 6), "both.ru": evWhite(false, true, 6)},
-		dataDB: map[string]*blockEntry{"both.ru": evBlk("1", 0, 5), "shut.ru": evBlk("1", 0, 5)}, feedGroupIndexDB: evFG}
-	for name, opened := range map[string]bool{"open.ru": true, "both.ru": true, "shut.ru": false, "other.ru": false} {
-		if got := evEval(name, "ru", false, cfg, old); !got.isFound || got.inWhitelist != opened {
-			t.Errorf("%s: isFound %v, opened %v, want true, %v", name, got.isFound, got.inWhitelist, opened)
-		}
-	}
-	layer := matcherContainers{ownWhiteDB: map[string]whiteEntry{"alias.com": evWhite(false, true, 6)}, dataDB: map[string]*blockEntry{"t.com": evBlk("1", 0, 1)},
-		feedGroupIndexDB: evFG}
-	cfg.policyID = "guests"
-	if got := evaluateDomain("t.com", "alias.com", "com", true, cfg, layer); !got.inWhitelist {
-		t.Error("a policy's Permit for the alias no longer covers its target")
-	}
-}

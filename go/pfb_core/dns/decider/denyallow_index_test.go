@@ -24,9 +24,51 @@ func TestDenyAllowZoneRetainsFeedOrderAfterReload(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]string{"example.org": "3", "sub.example.org": "3", "skip.example.org": "0"} {
-		key, entry := zoneMatch(name, snap.zoneDB, snap.hashes, false)
+		key, entry := zoneMatch(name, snap.zoneDB, snap.listed, false)
 		if key != "example.org" || entry == nil || entry.log != want {
 			t.Errorf("%s matched %q %+v, want the example.org zone with log flag %q", name, key, entry, want)
+		}
+	}
+}
+
+func TestDenyAllowKeepsRankedFallbacksInAStoredGroupPolicy(t *testing.T) {
+	layer := layerOf("p.one", nil, nil)
+	layer.Set = dnsbl.Set{
+		BuiltinLogFlag: "1", Top1mEnabled: true, Top1m: []string{"popular.example.org"},
+		Feeds: []dnsbl.Feed{
+			{Name: "First", Group: "DNSBL_First", LogFlag: "3", Top1m: true,
+				Rows: []string{".example.org^$denyallow=skip.example.org"}},
+			{Name: "Second", Group: "DNSBL_Second", LogFlag: "0", Rows: []string{"||example.org^"}},
+		},
+	}
+	snap := loadedFrom(t, smallSet(), Policies{Layers: []Layer{layer}}).layers[layer.ID]
+	if snap == nil {
+		t.Fatal("snapshot lost the Group Policy layer")
+	}
+	for _, query := range []struct {
+		name      string
+		topOff    bool
+		wantFirst bool
+	}{
+		{name: "child.example.org", wantFirst: true},
+		{name: "not-skip.example.org", wantFirst: true},
+		{name: "example.org"},
+		{name: "skip.example.org"},
+		{name: "child.skip.example.org"},
+		{name: "popular.example.org"},
+		{name: "popular.example.org", topOff: true, wantFirst: true},
+	} {
+		key, entry := zoneMatch(query.name, snap.zoneDB, snap.listed, query.topOff)
+		if key != "example.org" || entry == nil {
+			t.Errorf("%+v matched %q %+v, want the example.org zone", query, key, entry)
+			continue
+		}
+		want, log := feedGroup{"Second", "DNSBL_Second"}, "0"
+		if query.wantFirst {
+			want, log = feedGroup{"First", "DNSBL_First"}, "3"
+		}
+		if got := snap.feedGroupIndexDB[entry.index]; got != want || entry.log != log {
+			t.Errorf("%+v attributed to %+v with log flag %q, want %+v with flag %q", query, got, entry.log, want, log)
 		}
 	}
 }

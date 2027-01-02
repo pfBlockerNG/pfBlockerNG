@@ -75,6 +75,48 @@ func sampleSet() dnsbl.Set {
 	}
 }
 
+func TestReadPublishedKeepsFeedOrderAndBuildInputs(t *testing.T) {
+	store := resources.Open(t.TempDir())
+	input := sampleSet()
+	input.Feeds[1].Mode, input.Feeds[1].Content = dnsbl.NoAAAA, "tlds"
+	input.Feeds = append(input.Feeds, dnsbl.Feed{Name: "Ads_2", Group: "Other", LogFlag: "2", Rows: []string{"extra.example"}})
+	// Positions 2 and 10 sort differently as text, so restoring the feed order needs a numeric sort.
+	for i := range 6 {
+		input.Feeds = append(input.Feeds, dnsbl.Feed{Name: fmt.Sprintf("Extra_%d", i), Group: "Other", LogFlag: "1", Rows: []string{"other.example"}})
+	}
+	published, err := dnsbl.Publish(store, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := dnsbl.ReadPublished(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := published.Set
+	for i := range want.Feeds {
+		if want.Feeds[i].Mode == "" {
+			want.Feeds[i].Mode = "deny"
+		}
+		if want.Feeds[i].Provenance == "" {
+			want.Feeds[i].Provenance = "feed"
+		}
+	}
+	if !reflect.DeepEqual(got.Feeds, want.Feeds) {
+		t.Errorf("feeds rebuilt in order = %#v, want %#v", got.Feeds, want.Feeds)
+	}
+	const wantPSL = "// ===BEGIN ICANN DOMAINS===\n!www.ck\n*.ck\ncom\n// ===END ICANN DOMAINS===\n" +
+		"// ===BEGIN PRIVATE DOMAINS===\ngithub.io\n// ===END PRIVATE DOMAINS===\n"
+	if string(got.PSL) != wantPSL {
+		t.Errorf("rebuilt PSL = %q, want %q", got.PSL, wantPSL)
+	}
+	if got.BuiltinLogFlag != want.BuiltinLogFlag || got.Top1mEnabled != want.Top1mEnabled ||
+		!slices.Equal(got.Top1m, want.Top1m) || !slices.Equal(got.TLDExclusions, want.TLDExclusions) {
+		t.Errorf("rebuilt config: log %q, TOP1M %t %v, exclusions %v; want log %q, TOP1M %t %v, exclusions %v",
+			got.BuiltinLogFlag, got.Top1mEnabled, got.Top1m, got.TLDExclusions,
+			want.BuiltinLogFlag, want.Top1mEnabled, want.Top1m, want.TLDExclusions)
+	}
+}
+
 // Scenario: a whole set. The manifest is the commit record: its rows name every body with the generation, digest and
 // entries the store holds for it, in byte order, and its metadata counts each group's entries in feed order.
 func TestPublishWritesEveryBodyAndAManifestNamingThem(t *testing.T) {
