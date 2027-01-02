@@ -1156,7 +1156,6 @@ if (isset($_POST) && !empty($_POST)) {
 	// Delete entry from the TLD Exclusion customlist and from Custom Sources (Exempt and Permit)
 	elseif (isset($_POST['entry_delete']) && !empty($_POST['entry_delete'])) {
 
-		$entry = '';
 		$table = '';
 		// issue #1497: every case that reaches the $pfb_found gate below sets $type
 		// unconditionally before any read of it; this file-scope name used to be
@@ -1165,24 +1164,31 @@ if (isset($_POST) && !empty($_POST)) {
 		// rewrite removed. Same hand-crafted-only class as $table above.
 		$type = '';
 
-		// IPv4/IPv6 validation
-		if ($entry = pfb_filter($_POST['domain'], PFB_FILTER_IP, 'alerts entry_delete', '', TRUE)) {
-			$table = pfb_filter($_POST['table'], PFB_FILTER_WORD, 'alerts entry_delete', '', TRUE);
-			if (empty($entry) || empty($table)) {
-				$savemsg = pfb_text('reports.error.delete_table', ['ip' => $entry]);
-				header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
-				exit;
+		$domain = $_POST['domain'] ?? '';
+		$exact_permit = $_POST['entry_delete'] === 'delete_domain';
+		if ($entry = pfb_filter($domain, PFB_FILTER_IP, 'alerts entry_delete', '', !$exact_permit)) {
+			if (!$exact_permit) {
+				$table = pfb_filter($_POST['table'] ?? '', PFB_FILTER_WORD, 'alerts entry_delete', '', TRUE);
+				if (empty($entry) || empty($table)) {
+					$savemsg = pfb_text('reports.error.delete_table', ['ip' => $entry]);
+					header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
+					exit;
+				}
 			}
 		}
 
-		// Domain validation
-		elseif ($entry = pfb_filter($_POST['domain'], PFB_FILTER_DOMAIN, 'alerts entry_delete')) {
-			// Domain
-		}
 		else {
-			$savemsg = pfb_text('reports.error.delete_value');
-			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
-			exit;
+			// The domain filter accepts a single DNS label in its dotted form.
+			$single_label = $exact_permit && is_string($domain) && $domain !== '' && !str_contains($domain, '.');
+			$entry = pfb_filter($single_label ? '.' . $domain : $domain, PFB_FILTER_DOMAIN, 'alerts entry_delete');
+			if ($single_label) {
+				$entry = substr($entry, 1);
+			}
+			if ($entry === '') {
+				$savemsg = pfb_text('reports.error.delete_value');
+				header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
+				exit;
+			}
 		}
 
 		$pfb_found = TRUE;

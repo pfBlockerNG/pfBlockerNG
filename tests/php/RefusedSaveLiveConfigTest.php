@@ -248,7 +248,7 @@ final class RefusedSaveLiveConfigTest extends TestCase
 	{
 		$add = "\$domain	= pfb_filter(\$_POST['domain'], PFB_FILTER_DOMAIN, 'alerts dnsbl_add');";
 		$whitelist = '// Whitelist Domain/CNAME(s)';	// after the look-up of the CNAME chain, which needs a network
-		$delete = "\$entry = '';\n\t\t\$table = '';";
+		$delete = "\$table = '';";
 		$vars = ['cname_list' => [], 'descr' => '', 'wildcard' => FALSE, 'dnsbl_changed' => FALSE];
 		return [
 			'a domain added to a group' => [$add, ['domain' => 'new.example.com', 'dnsbl_customlist' => 'DNSBL_Mine', 'dnsbl_wildcard' => ''], []],
