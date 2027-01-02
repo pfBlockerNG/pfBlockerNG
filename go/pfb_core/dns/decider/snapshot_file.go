@@ -65,10 +65,11 @@ type fileMap struct {
 // compose() shares one backing across settings and unlock overlays; Unmap and Close run only
 // when the last active reference (base, live snapshot, in-flight query, or verifier) drops.
 type snapshotBacking struct {
-	refs   atomic.Int64
-	file   *os.File
-	mapped mmap.MMap
-	path   string
+	refs     atomic.Int64
+	verified atomic.Bool
+	file     *os.File
+	mapped   mmap.MMap
+	path     string
 }
 
 func (b *snapshotBacking) retain() {

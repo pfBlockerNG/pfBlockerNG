@@ -8,18 +8,20 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"strings"
 	"sync"
 )
 
 const (
-	previousSuffix = ".previous"
-	loadingSuffix  = ".loading" // counts the loads of the file beside it that never ended
-	maxUnended     = 2          // one can be a power cut
+	previousSuffix     = ".previous"
+	loadingSuffix      = ".loading" // counts the loads of the file beside it that never ended
+	unusableMarkPrefix = "unusable" // marks a file abandoned for digest mismatch or mapped-page read fault
+	maxUnended         = 2          // one can be a power cut
 )
 
-// keepPrevious gives the file at path the previous one's name too, unless it does not verify or ended Core: it never replaces a good one.
+// keepPrevious gives the file at path the previous one's name too, unless it does not verify, ended Core, or was marked unusable: it never replaces a good one.
 func keepPrevious(path string) error {
-	if n, _, err := unended(path); err != nil || n >= maxUnended || CheckSnapshot(path) != nil {
+	if n, unusable, _, err := loadingMark(path); err != nil || n >= maxUnended || unusable != "" || CheckSnapshot(path) != nil {
 		return nil
 	}
 	link := path + previousSuffix + ".tmp"
@@ -46,36 +48,54 @@ func RemoveSnapshot(path string) (err error) {
 // a quarter hour that built it again would have it end Core again.
 func CheckSnapshot(path string) error { return verify(path, nil, snapshotVersion) }
 
-// unended is how many loads of the file at path in a row never ended, and what tells the file from another one.
-func unended(path string) (n int, id string, err error) {
+func snapshotFileID(info os.FileInfo) string {
+	return fmt.Sprintf("%d %d", info.Size(), info.ModTime().UnixNano())
+}
+
+// loadingMark reports the crash count and any fault/digest unusable reason recorded in path.loading for the current file at path.
+func loadingMark(path string) (n int, unusableReason, id string, err error) {
 	info, err := os.Stat(path)
 	if err != nil {
-		return 0, "", err
+		return 0, "", "", err
 	}
-	id = fmt.Sprintf("%d %d", info.Size(), info.ModTime().UnixNano())
+	id = snapshotFileID(info)
 	if b, err := os.ReadFile(path + loadingSuffix); err == nil {
-		if count, rest, _ := bytes.Cut(b, []byte(" ")); string(rest) == id {
-			fmt.Sscan(string(count), &n)
+		if tag, rest, ok := bytes.Cut(b, []byte(" ")); ok {
+			if string(tag) == unusableMarkPrefix {
+				if after, match := strings.CutPrefix(string(rest), id); match && (after == "" || after[0] == ' ') {
+					reason := strings.TrimSpace(after)
+					if reason == "" {
+						reason = "abandoned after verification or read failure"
+					}
+					return 0, reason, id, nil
+				}
+			} else if string(rest) == id {
+				fmt.Sscan(string(tag), &n)
+			}
 		}
 	}
-	return n, id, nil
+	return n, "", id, nil
 }
 
 // loading holds the paths this process loads now. The load of a boot that was given up runs on beside that of the next boot, and is no
 // load that never ended.
 var loading sync.Map
 
-// loadCounted is loadSnapshot of the file at path. It refuses a file whose last maxUnended loads never ended.
+// loadCounted is loadSnapshot of the file at path. It refuses a file marked unusable or whose last maxUnended loads never ended.
 // For a mapped snapshot (s.backing != nil), path.loading remains in place until background digest verification finishes
 // (clearLoadingMark) or StopLoading runs on clean shutdown, so a crash during verification is counted on restart.
 func loadCounted(path string) (*snapshot, error) {
 	marked := false
 	if _, other := loading.LoadOrStore(path, true); !other {
 		marked = true
-		n, id, err := unended(path)
+		n, unusableReason, id, err := loadingMark(path)
 		if err != nil {
 			loading.Delete(path)
 			return nil, fmt.Errorf("DNSBL snapshot %s: %w", path, err)
+		}
+		if unusableReason != "" {
+			loading.Delete(path)
+			return nil, fmt.Errorf("DNSBL snapshot %s: %s", path, unusableReason)
 		}
 		if n >= maxUnended {
 			loading.Delete(path)
@@ -111,15 +131,26 @@ func clearLoadingMark(path string) {
 	_ = os.Remove(path + loadingSuffix)
 }
 
-// markSnapshotUnusable persists maxUnended in path.loading so a restart skips a snapshot abandoned for digest mismatch or SIGBUS.
-func markSnapshotUnusable(path string) {
-	if path == "" {
+// markSnapshotUnusable persists the fault/digest reason in b.path.loading only if b.path still names the same file as b.file,
+// so a fault in a superseded mapped file never poisons a newer snapshot atomically renamed into place.
+func markSnapshotUnusable(b *snapshotBacking, cause error) {
+	if b == nil || b.path == "" || b.file == nil {
 		return
 	}
-	loading.Delete(path)
-	if _, id, err := unended(path); err == nil {
-		_ = os.WriteFile(path+loadingSuffix, fmt.Appendf(nil, "%d %s", maxUnended, id), 0o600)
+	loading.Delete(b.path)
+	bInfo, err := b.file.Stat()
+	if err != nil {
+		return
 	}
+	pInfo, err := os.Stat(b.path)
+	if err != nil || !os.SameFile(bInfo, pInfo) {
+		return
+	}
+	reason := "abandoned after verification or read failure"
+	if cause != nil && cause.Error() != "" {
+		reason = strings.ReplaceAll(cause.Error(), "\n", " ")
+	}
+	_ = os.WriteFile(b.path+loadingSuffix, fmt.Appendf(nil, "%s %s %s", unusableMarkPrefix, snapshotFileID(bInfo), reason), 0o600)
 }
 
 // StopLoading is called as Core stops: a load that the stop cuts short is no load that ended Core.

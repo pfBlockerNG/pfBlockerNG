@@ -267,9 +267,14 @@ func TestV4BackgroundDigestFailureFallsBackToPreviousAndServfail(t *testing.T) {
 		}
 		f.Close()
 
-		// Persisted .loading mark must prevent a restart from opening the abandoned snapshot again.
-		if _, err := loadCounted(path); err == nil {
-			t.Error("loadCounted reopened an abandoned snapshot after restart; want persistent .loading refusal")
+		// Persisted .loading mark must prevent a restart from opening the abandoned snapshot again,
+		// reporting the actual fault/digest reason rather than claiming Core crashed twice.
+		_, err = loadCounted(path)
+		if err == nil {
+			t.Fatal("loadCounted reopened an abandoned snapshot after restart; want persistent .loading refusal")
+		}
+		if !strings.Contains(err.Error(), "digest mismatch") || strings.Contains(err.Error(), "Core ended") {
+			t.Errorf("loadCounted error = %q, want digest mismatch reason without Core-ended crash claim", err.Error())
 		}
 	})
 
@@ -564,5 +569,98 @@ func TestV4ConcurrentReloadSetUnlocksAndResolveUnderRace(t *testing.T) {
 		if live, deleted := procMapsCount(t, path); live != 0 || deleted != 0 {
 			t.Errorf("after concurrent stress + Close: live=%d deleted=%d mappings, want 0/0", live, deleted)
 		}
+	}
+}
+
+func TestV4MarkUnusableDoesNotPoisonNewerRenamedSnapshot(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
+	writeBlocking(t, path, "first.example")
+	dns, policy := coretest.Settings()
+	f := openOn(t, path, dns, policy)
+	f.module.verifyWG.Wait()
+
+	// An Update atomically renames a new good snapshot into place before Core reloads.
+	writeBlocking(t, path, "second.example")
+	if err := CheckSnapshot(path); err != nil {
+		t.Fatalf("new snapshot failed CheckSnapshot: %v", err)
+	}
+
+	// While Core still holds the old mapped base, a fault/digest failure on the old base must NOT poison the new path.
+	f.module.leaveFaultySnapshot(f.module.overlay.base.backing, errors.New("digest mismatch"))
+
+	if err := f.Reload(nil); err != nil {
+		t.Fatalf("Reload of newer good snapshot failed after old base faulted: %v", err)
+	}
+	if !blockedBy(t, f, "second.example") {
+		t.Error("second.example not blocked after Reload")
+	}
+}
+
+func TestV4FailedReloadDuringBackgroundCheckKeepsVerifyingKeptBase(t *testing.T) {
+	path := twoGenerations(t)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw[len(raw)-1] ^= 0xff
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	pub := make(chan struct{}, 16)
+	dns, policy := coretest.Settings()
+	// Open on a clean file first, then deterministically install the unverified corrupt gen 2 with an in-flight verifyCancel.
+	goodPath := filepath.Join(t.TempDir(), "good.snapshot")
+	writeBlocking(t, goodPath, "seed.example")
+	f := openOK(t, Options{
+		StatsDir:  t.TempDir(),
+		LogDir:    t.TempDir(),
+		Snapshot:  goodPath,
+		DNS:       dns,
+		Policy:    policy,
+		Published: func() { pub <- struct{}{} },
+	})
+	<-pub // initial open
+	f.module.verifyWG.Wait()
+
+	corrupt, err := loadSnapshotFile(path)
+	if err != nil {
+		t.Fatalf("loadSnapshotFile(corrupt): %v", err)
+	}
+	o := &f.module.overlay
+	o.mu.Lock()
+	o.path = path
+	o.setBase(corrupt)
+	o.verifyCancel = func() {} // simulate background verification still in progress
+	f.module.swap(o, true)
+	o.mu.Unlock()
+	<-pub // corrupt gen 2 installed
+
+	// Replace path with a broken file so Reload fails and keeps the unverified corrupt gen 2 base.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("pfbDNSBL damaged"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Reload(nil); err == nil {
+		t.Fatal("Reload of damaged file returned nil, want error")
+	}
+	<-pub // Reload's overlay swap (keeping corrupt base)
+
+	// Background verification must restart for the kept unverified base and fall back to .previous (first.example).
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	select {
+	case <-pub:
+	case <-deadline.C:
+		t.Fatal("timed out waiting for restarted background verification fallback on kept base")
+	}
+	if !blockedBy(t, f, "first.example") || blockedBy(t, f, "second.example") {
+		t.Fatalf("after restarted verification fallback: first=%t second=%t, want true/false",
+			blockedBy(t, f, "first.example"), blockedBy(t, f, "second.example"))
 	}
 }

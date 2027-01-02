@@ -29,7 +29,7 @@ Policy, a 32-byte footer (big-endian metadata offset, metadata length, and an xx
 and the 16-byte xxh3-128 trailer covering everything before it. Core maps the file read-only via `mmap-go`, verifies the header,
 footer, and metadata+footer digest synchronously before answering, opens the Vellum maps in place, serves immediately, and
 verifies the full-file xxh3-128 digest by reading the file in the background (keeping `.loading` until verification succeeds,
-persisting `maxUnended` and falling back to `.previous` or SERVFAIL on mismatch or mapped-page read fault). The metadata preserves per-rule AdGuard `$denyallow` exclusions for blocks and
+persisting an unusable mark for that file and falling back to `.previous` or SERVFAIL on mismatch or mapped-page read fault). The metadata preserves per-rule AdGuard `$denyallow` exclusions for blocks and
 patterns. Core compiles each stored regex text again on load.
 Its tests run the build oracle and the parity corpus through it. Decision-equivalence is pinned by the Go decider's tests (`TestDnsblBuildFromManifestMatchesPython`,
 `TestBuild*`, the parity corpus, over the `tests/fixtures/adr06_golden/` and `tests/fixtures/dnsbl_corpus/` fixtures); the init/peak-RAM kill-gate is

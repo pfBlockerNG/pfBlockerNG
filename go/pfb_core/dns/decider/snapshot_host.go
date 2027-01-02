@@ -74,6 +74,7 @@ func (m *pfbUnbound) startVerify(o *overlay, backing *snapshotBacking) {
 		defer backing.release()
 		err := backing.verifyDigest(ctx)
 		if err == nil {
+			backing.verified.Store(true)
 			clearLoadingMark(backing.path)
 			return
 		}
@@ -97,7 +98,7 @@ func (m *pfbUnbound) leaveFaultySnapshot(backing *snapshotBacking, cause error) 
 		o.verifyCancel()
 		o.verifyCancel = nil
 	}
-	markSnapshotUnusable(backing.path)
+	markSnapshotUnusable(backing, cause)
 	wasPrevious := o.base.stale != nil
 	m.pfbPyStatusOpen("dnsbl", o.path, "parse", cause.Error())
 	var first, second string
@@ -106,10 +107,11 @@ func (m *pfbUnbound) leaveFaultySnapshot(backing *snapshotBacking, cause error) 
 		before, perr := loadCounted(prevPath)
 		if perr == nil && before.backing != nil {
 			if verr := before.backing.verifyDigest(context.Background()); verr != nil {
-				markSnapshotUnusable(prevPath)
+				markSnapshotUnusable(before.backing, verr)
 				before.backing.release()
 				before, perr = nil, verr
 			} else {
+				before.backing.verified.Store(true)
 				clearLoadingMark(prevPath)
 			}
 		}
@@ -320,7 +322,7 @@ func (f *Frontend) Reload(unlocks []dnsbl.Unlock) error {
 		return errors.New("the decider is closing")
 	}
 	m.snapshotServed.Store(err == nil && o.base.stale == nil)
-	if err == nil && o.base != nil && o.base.backing != nil {
+	if o.base != nil && o.base.backing != nil && !o.base.backing.verified.Load() {
 		m.startVerify(o, o.base.backing)
 	}
 	return err
