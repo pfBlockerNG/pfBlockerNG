@@ -148,15 +148,25 @@ STUBEOF
   Context 'when a SIGINT arrives during the network step'
     send_sigint() { CLEANUP_SEND_SIGNAL=INT; export CLEANUP_SEND_SIGNAL; }
     BeforeEach 'send_sigint'
+    # issue #6602: under dash with --jobs, shellspec starts workers in the background
+    # with SIGINT ignored, so a child shell cannot trap INT unless default disposition
+    # is restored before exec.
+    run_with_default_sigint() {
+      if env --default-signal=INT true 2>/dev/null; then
+        env --default-signal=INT "$@"
+      else
+        "$@"
+      fi
+    }
 
     It 'install-from-repo.sh: exits 130 and does not continue past cleanup'
-      When run sh "${FAKE_ROOT}/scripts/install-from-repo.sh" root@target --port 2222
+      When run run_with_default_sigint sh "${FAKE_ROOT}/scripts/install-from-repo.sh" root@target --port 2222
       The status should equal 130
       The result of function calls should not include 'info.xml'
     End
 
     It 'deploy.sh: exits 130 and does not continue past cleanup'
-      When run sh "${FAKE_ROOT}/scripts/deploy.sh" root@target
+      When run run_with_default_sigint sh "${FAKE_ROOT}/scripts/deploy.sh" root@target
       The status should equal 130
       The result of function calls should not include 'info.xml'
     End
