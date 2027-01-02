@@ -1,15 +1,19 @@
-// Issue #6885: single-file streamed v4 snapshot, mmap-go backing, background XXH3-128 verification, and ref-counted unmap.
+// Issue #6885: single-file streamed v4 snapshot, mmap-go backing, synchronous metadata digest,
+// background file-read XXH3-128 verification, .loading persistence, and ref-counted unmap.
 package decider
 
 import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -37,11 +41,8 @@ func (w *failAfterWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func TestV4SnapshotLayoutFooterAndParity(t *testing.T) {
-	dns, policy := coretest.Settings()
-	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
-
-	baseSet := dnsbl.Set{
+func v4TestSet() dnsbl.Set {
+	return dnsbl.Set{
 		BuiltinLogFlag: "1",
 		Top1mEnabled:   true,
 		Top1m:          []string{"top.example"},
@@ -64,6 +65,12 @@ func TestV4SnapshotLayoutFooterAndParity(t *testing.T) {
 			},
 		},
 	}
+}
+
+func TestV4SnapshotLayoutFooterAndParity(t *testing.T) {
+	dns, policy := coretest.Settings()
+	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
+
 	layer := layerOf("p.one", nil, nil)
 	layer.Set = dnsbl.Set{
 		BuiltinLogFlag: "1",
@@ -79,7 +86,7 @@ func TestV4SnapshotLayoutFooterAndParity(t *testing.T) {
 			},
 		},
 	}
-	if _, err := WriteSnapshot(path, baseSet, dns, policy, Policies{Clients: []byte("{}"), Layers: []Layer{layer}}); err != nil {
+	if _, err := WriteSnapshot(path, v4TestSet(), dns, policy, Policies{Clients: []byte("{}"), Layers: []Layer{layer}}); err != nil {
 		t.Fatalf("WriteSnapshot: %v", err)
 	}
 
@@ -87,9 +94,7 @@ func TestV4SnapshotLayoutFooterAndParity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const footerSize = 16
-	const digestSize = 16
-	if len(raw) < int(snapshotHead)+footerSize+digestSize {
+	if int64(len(raw)) < snapshotMinSize {
 		t.Fatalf("snapshot too small: %d bytes", len(raw))
 	}
 	if got := string(raw[:len(snapshotMagic)]); got != snapshotMagic {
@@ -98,7 +103,7 @@ func TestV4SnapshotLayoutFooterAndParity(t *testing.T) {
 	if got := binary.BigEndian.Uint32(raw[len(snapshotMagic):]); got != 4 {
 		t.Fatalf("version = %d, want 4", got)
 	}
-	footerStart := len(raw) - digestSize - footerSize
+	footerStart := len(raw) - int(snapshotDigestSize) - int(snapshotFooterSize)
 	metaOffset := binary.BigEndian.Uint64(raw[footerStart : footerStart+8])
 	metaLength := binary.BigEndian.Uint64(raw[footerStart+8 : footerStart+16])
 	if metaOffset <= uint64(snapshotHead) {
@@ -136,29 +141,7 @@ func TestV4SnapshotParityAndWriteErrors(t *testing.T) {
 	dns, policy := coretest.Settings()
 	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
 
-	baseSet := dnsbl.Set{
-		BuiltinLogFlag: "1",
-		Top1mEnabled:   true,
-		Top1m:          []string{"top.example"},
-		PSL:            smallSet().PSL,
-		Feeds: []dnsbl.Feed{
-			{
-				Name:       "Base",
-				Group:      "DNSBL_Base",
-				Mode:       "deny",
-				Provenance: "feed",
-				LogFlag:    "1",
-				Top1m:      true,
-				Rows: []string{
-					"exact.example",
-					"||wild.example^",
-					"@@||allow.wild.example^",
-					"||da.example^$denyallow=ok.da.example",
-					"top.example",
-				},
-			},
-		},
-	}
+	baseSet := v4TestSet()
 	if _, err := WriteSnapshot(path, baseSet, dns, policy); err != nil {
 		t.Fatalf("WriteSnapshot: %v", err)
 	}
@@ -189,7 +172,7 @@ func TestV4SnapshotParityAndWriteErrors(t *testing.T) {
 		}
 	}
 
-	// Verify encodeSnapshot surfaces write errors at every stage (header, Vellum stream, metadata, footer, digest).
+	// Verify encodeSnapshotLen surfaces write errors at every stage (header, Vellum stream, metadata, footer, digest).
 	setObj, _, err := (&pfbUnbound{}).settingsFromProjections(dns, policy, "")
 	if err != nil {
 		t.Fatal(err)
@@ -198,9 +181,38 @@ func TestV4SnapshotParityAndWriteErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, cut := range []int{0, 4, int(snapshotHead), int(snapshotHead) + 16, len(raw) - 32, len(raw) - 8, len(raw) - 1} {
-		if err := encodeSnapshot(&failAfterWriter{limit: cut}, snap); err == nil {
-			t.Errorf("encodeSnapshot with write failure at byte %d returned nil, want error", cut)
+	for _, cut := range []int{0, 4, int(snapshotHead), int(snapshotHead) + 16, len(raw) - 48, len(raw) - 20, len(raw) - 8, len(raw) - 1} {
+		if _, err := encodeSnapshotLen(&failAfterWriter{limit: cut}, snap); err == nil {
+			t.Errorf("encodeSnapshotLen with write failure at byte %d returned nil, want error", cut)
+		}
+	}
+}
+
+func TestV4MetadataBitFlipRejectedSynchronously(t *testing.T) {
+	dns, policy := coretest.Settings()
+	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
+	if _, err := WriteSnapshot(path, v4TestSet(), dns, policy); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	footerStart := len(raw) - int(snapshotDigestSize) - int(snapshotFooterSize)
+	metaOffset := int(binary.BigEndian.Uint64(raw[footerStart : footerStart+8]))
+	badPath := filepath.Join(t.TempDir(), "bad.snapshot")
+	// Every byte in [metaOffset .. footerStart+snapshotFooterSize) is covered by the synchronous metadata digest.
+	for at := metaOffset; at < footerStart+int(snapshotFooterSize); at++ {
+		mut := bytes.Clone(raw)
+		mut[at] ^= 0x01
+		if err := os.WriteFile(badPath, mut, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if s, err := loadSnapshotFile(badPath); err == nil || s != nil {
+			if s != nil {
+				s.backing.release()
+			}
+			t.Fatalf("loadSnapshotFile accepted metadata/footer bit flip at byte %d", at)
 		}
 	}
 }
@@ -235,7 +247,6 @@ func TestV4BackgroundDigestFailureFallsBackToPreviousAndServfail(t *testing.T) {
 			Published: func() { pub <- struct{}{} },
 		})
 
-		// Wait for the initial open publish (#1) and the background digest fallback publish (#2).
 		deadline := time.NewTimer(5 * time.Second)
 		defer deadline.Stop()
 		for i := range 2 {
@@ -253,6 +264,12 @@ func TestV4BackgroundDigestFailureFallsBackToPreviousAndServfail(t *testing.T) {
 		if st := f.DNSBL(); st.SnapshotServed || st.Problem == "" {
 			t.Errorf("DNSBL status after fallback: SnapshotServed=%t Problem=%q, want false and non-empty",
 				st.SnapshotServed, st.Problem)
+		}
+		f.Close()
+
+		// Persisted .loading mark must prevent a restart from opening the abandoned snapshot again.
+		if _, err := loadCounted(path); err == nil {
+			t.Error("loadCounted reopened an abandoned snapshot after restart; want persistent .loading refusal")
 		}
 	})
 
@@ -305,6 +322,60 @@ func TestV4BackgroundDigestFailureFallsBackToPreviousAndServfail(t *testing.T) {
 	})
 }
 
+func TestV4ReloadBackgroundDigestFailureFallsBackToPrevious(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
+	writeBlocking(t, path, "first.example")
+
+	pub := make(chan struct{}, 16)
+	dns, policy := coretest.Settings()
+	f := openOK(t, Options{
+		StatsDir:  t.TempDir(),
+		LogDir:    t.TempDir(),
+		Snapshot:  path,
+		DNS:       dns,
+		Policy:    policy,
+		Published: func() { pub <- struct{}{} },
+	})
+	<-pub // initial open
+	f.module.verifyWG.Wait()
+
+	// Write gen 2 (which hard-links gen 1 to .previous), then corrupt gen 2's digest trailer.
+	writeBlocking(t, path, "second.example")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw[len(raw)-1] ^= 0xff
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := f.Reload(nil); err != nil {
+		t.Fatalf("Reload: %v", err)
+	}
+	// Expect publish for Reload + publish for background digest fallback to .previous.
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	for i := range 2 {
+		select {
+		case <-pub:
+		case <-deadline.C:
+			t.Fatalf("timed out waiting for Reload publish #%d", i+1)
+		}
+	}
+	if !blockedBy(t, f, "first.example") || blockedBy(t, f, "second.example") {
+		t.Fatalf("after Reload background fallback: first=%t second=%t, want true/false",
+			blockedBy(t, f, "first.example"), blockedBy(t, f, "second.example"))
+	}
+	if st := f.DNSBL(); st.SnapshotServed || st.Problem == "" {
+		t.Errorf("DNSBL status after Reload fallback: SnapshotServed=%t Problem=%q, want false and non-empty",
+			st.SnapshotServed, st.Problem)
+	}
+}
+
 func procMapsCount(t *testing.T, path string) (live, deleted int) {
 	t.Helper()
 	b, err := os.ReadFile("/proc/self/maps")
@@ -346,7 +417,6 @@ func TestV4RefCountedUnmapSurvivesOverlaySwapsAndReleasesOnClose(t *testing.T) {
 		}
 	}
 
-	// Multiple overlay swaps via compose() must NOT unmap the shared base.
 	if err := f.SetSettings(dns, policy); err != nil {
 		t.Fatalf("SetSettings: %v", err)
 	}
@@ -362,7 +432,6 @@ func TestV4RefCountedUnmapSurvivesOverlaySwapsAndReleasesOnClose(t *testing.T) {
 		t.Fatal("first.example not blocked after overlay swaps")
 	}
 
-	// Reload with a new file (new inode) must release the old mapping and map the new one.
 	writeBlocking(t, path, "second.example")
 	if err := f.Reload(nil); err != nil {
 		t.Fatalf("Reload: %v", err)
@@ -376,12 +445,124 @@ func TestV4RefCountedUnmapSurvivesOverlaySwapsAndReleasesOnClose(t *testing.T) {
 		}
 	}
 
-	// Close must release the last reference and unmap cleanly.
 	f.Close()
 	closed = true
 	if runtime.GOOS == "linux" {
 		if live, deleted := procMapsCount(t, path); live != 0 || deleted != 0 {
 			t.Errorf("after Close: live=%d deleted=%d mappings for %s, want 0/0", live, deleted, path)
+		}
+	}
+}
+
+func TestV4PostCloseGroupPolicyResolveAndReloadNoFaultNoLeak(t *testing.T) {
+	dns, policy := coretest.Settings()
+	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
+	layer := layerOf("p.one", nil, nil)
+	layer.Set = dnsbl.Set{
+		BuiltinLogFlag: "1",
+		PSL:            smallSet().PSL,
+		Feeds: []dnsbl.Feed{{
+			Name:       "Policy",
+			Group:      "DNSBL_Policy",
+			Mode:       "deny",
+			Provenance: "feed",
+			LogFlag:    "1",
+			Rows:       []string{"policy-only.example"},
+		}},
+	}
+	if _, err := WriteSnapshot(path, v4TestSet(), dns, policy, Policies{Clients: []byte("{}"), Layers: []Layer{layer}}); err != nil {
+		t.Fatal(err)
+	}
+	f, err := Open(Options{
+		StatsDir: t.TempDir(),
+		LogDir:   t.TempDir(),
+		Snapshot: path,
+		DNS:      dns,
+		Policy:   policy,
+		PoliciesOf: func(_ []byte, client netip.Addr) []string {
+			if client == netip.MustParseAddr("192.0.2.99") {
+				return []string{"p.one"}
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+
+	// Late Resolve for a Group Policy client after Close must NOT fault on unmapped mmap memory.
+	rcode, _ := rcodeFor(t, f, "192.0.2.99", "policy-only.example")
+	if rcode != dnsmessage.RCodeSuccess {
+		t.Errorf("post-Close Resolve for policy client got %v, want NOERROR without fault", rcode)
+	}
+	// Late Reload after Close must return closing error and leave 0 mappings.
+	if err := f.Reload(nil); err == nil {
+		t.Error("Reload after Close returned nil, want closing error")
+	}
+	if runtime.GOOS == "linux" {
+		if live, deleted := procMapsCount(t, path); live != 0 || deleted != 0 {
+			t.Errorf("after post-Close Reload: live=%d deleted=%d mappings, want 0/0", live, deleted)
+		}
+	}
+}
+
+func TestV4ConcurrentReloadSetUnlocksAndResolveUnderRace(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
+	writeBlocking(t, path, "gen0.example")
+	dns, policy := coretest.Settings()
+	f, err := Open(Options{StatsDir: t.TempDir(), LogDir: t.TempDir(), Snapshot: path, DNS: dns, Policy: policy, RowsOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var stop atomic.Bool
+	var bad atomic.Int64
+	var wg sync.WaitGroup
+	fwd := func(w []byte) []byte {
+		r := append([]byte(nil), w...)
+		r[2] |= 0x80
+		return r
+	}
+	for g := range 8 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			q := dnsmessage.Message{
+				Header:    dnsmessage.Header{ID: uint16(id + 1), RecursionDesired: true},
+				Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName(fmt.Sprintf("clean%d.ok.example.", id)), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}},
+			}
+			wire, _ := q.Pack()
+			for !stop.Load() {
+				rep := f.Resolve(wire, "192.0.2.7", fwd, "UDP", "192.0.2.53", "")
+				var msg dnsmessage.Message
+				if err := msg.Unpack(rep); err != nil || msg.RCode != dnsmessage.RCodeSuccess {
+					bad.Add(1)
+				}
+			}
+		}(g)
+	}
+
+	for round := 1; round <= 10; round++ {
+		writeBlocking(t, path, fmt.Sprintf("gen%d.example", round))
+		if err := f.Reload(nil); err != nil {
+			t.Errorf("Reload round %d: %v", round, err)
+		}
+		f.SetUnlocks([]dnsbl.Unlock{{Domain: fmt.Sprintf("u%d.example", round)}})
+		if err := f.SetSettings(dns, policy); err != nil {
+			t.Errorf("SetSettings round %d: %v", round, err)
+		}
+	}
+	stop.Store(true)
+	wg.Wait()
+	f.Close()
+
+	if n := bad.Load(); n != 0 {
+		t.Errorf("concurrent Resolve had %d bad replies, want 0", n)
+	}
+	if runtime.GOOS == "linux" {
+		if live, deleted := procMapsCount(t, path); live != 0 || deleted != 0 {
+			t.Errorf("after concurrent stress + Close: live=%d deleted=%d mappings, want 0/0", live, deleted)
 		}
 	}
 }

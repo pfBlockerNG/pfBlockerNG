@@ -12,7 +12,7 @@ import (
 	"github.com/zeebo/xxh3"
 )
 
-// craftedSnapshot is a file of the current format holding hdr, with a valid footer and digest.
+// craftedSnapshot is a file of the current format holding hdr, with a valid footer, metadata digest, and full-file digest.
 func craftedSnapshot(t *testing.T, hdr snapshotHeader) string {
 	t.Helper()
 	var b bytes.Buffer
@@ -24,6 +24,8 @@ func craftedSnapshot(t *testing.T, hdr snapshotHeader) string {
 	}
 	metaLength := uint64(b.Len()) - metaOffset
 	binary.Write(&b, binary.BigEndian, [2]uint64{metaOffset, metaLength})
+	metaSum := xxh3.Hash128(b.Bytes()[metaOffset:]).Bytes()
+	b.Write(metaSum[:])
 	sum := xxh3.Hash128(b.Bytes()).Bytes()
 	b.Write(sum[:])
 	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")

@@ -20,12 +20,12 @@ import (
 // tableOf is want as a nameTable.
 func tableOf(t *testing.T, want map[string]uint32) *nameTable {
 	t.Helper()
-	data, err := nameMap(slices.Sorted(maps.Keys(want)), func(name string) int { return int(want[name]) })
-	if err != nil {
+	var out bytes.Buffer
+	if err := writeNameMap(&out, slices.Sorted(maps.Keys(want)), func(name string) int { return int(want[name]) }); err != nil {
 		t.Fatal(err)
 	}
 	table := &nameTable{}
-	if err := table.open(data); err != nil {
+	if err := table.open(out.Bytes()); err != nil {
 		t.Fatal(err)
 	}
 	return table

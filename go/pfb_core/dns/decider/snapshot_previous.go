@@ -66,22 +66,52 @@ func unended(path string) (n int, id string, err error) {
 var loading sync.Map
 
 // loadCounted is loadSnapshot of the file at path. It refuses a file whose last maxUnended loads never ended.
+// For a mapped snapshot (s.backing != nil), path.loading remains in place until background digest verification finishes
+// (clearLoadingMark) or StopLoading runs on clean shutdown, so a crash during verification is counted on restart.
 func loadCounted(path string) (*snapshot, error) {
+	marked := false
 	if _, other := loading.LoadOrStore(path, true); !other {
-		defer loading.Delete(path)
+		marked = true
 		n, id, err := unended(path)
 		if err != nil {
+			loading.Delete(path)
 			return nil, fmt.Errorf("DNSBL snapshot %s: %w", path, err)
 		}
 		if n >= maxUnended {
+			loading.Delete(path)
 			return nil, fmt.Errorf("DNSBL snapshot %s: Core ended %d times while it loaded it", path, n)
 		}
 		// without the mark a crash is not counted, which is no reason to go without the DNSBL
 		_ = os.WriteFile(path+loadingSuffix, fmt.Appendf(nil, "%d %s", n+1, id), 0o600)
 	}
 	s, err := loadSnapshot(path)
-	_ = os.Remove(path + loadingSuffix)
+	if err != nil || s == nil || s.backing == nil {
+		if marked {
+			loading.Delete(path)
+		}
+		_ = os.Remove(path + loadingSuffix)
+	}
 	return s, err
+}
+
+// clearLoadingMark removes path.loading once background verification finishes cleanly or is cancelled by shutdown/reload.
+func clearLoadingMark(path string) {
+	if path == "" {
+		return
+	}
+	loading.Delete(path)
+	_ = os.Remove(path + loadingSuffix)
+}
+
+// markSnapshotUnusable persists maxUnended in path.loading so a restart skips a snapshot abandoned for digest mismatch or SIGBUS.
+func markSnapshotUnusable(path string) {
+	if path == "" {
+		return
+	}
+	loading.Delete(path)
+	if _, id, err := unended(path); err == nil {
+		_ = os.WriteFile(path+loadingSuffix, fmt.Appendf(nil, "%d %s", maxUnended, id), 0o600)
+	}
 }
 
 // StopLoading is called as Core stops: a load that the stop cuts short is no load that ended Core.

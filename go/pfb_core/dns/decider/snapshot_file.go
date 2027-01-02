@@ -2,11 +2,12 @@
 // published and the Update's dns and policy/dnsbl settings, in memory, and writes it to one file; Core maps it read-only (slice B-c).
 //
 // The file is the magic, a big-endian uint32 version (4), the streamed vellum maps of the listed names (Baseline's five, then each
-// non-bypass Group Policy's five in fileLayers order), the gob stream of snapshotHeaders, a 16-byte footer (big-endian metaOffset and
-// metaLength), and the 16-byte xxh3-128 digest of everything before the trailer. Core maps the file via mmap-go, validates header,
-// footer, metadata and map bounds, opens each vellum slice in place, serves immediately, and verifies the xxh3-128 digest in the
-// background (falling back to .previous or SERVFAIL on mismatch). One input gives the same bytes. A regex is stored as its text and
-// compiled again on load.
+// non-bypass Group Policy's five in fileLayers order), the gob stream of snapshotHeaders, a 32-byte footer (big-endian metaOffset,
+// metaLength, and a 16-byte xxh3-128 digest covering the gob metadata plus metaOffset and metaLength), and the 16-byte xxh3-128 digest
+// of everything before the trailer. Core maps the file via mmap-go, verifies header, footer, and the metadata+footer digest
+// synchronously before answering, opens each vellum slice in place, serves immediately, and verifies the full-file xxh3-128 digest by
+// reading the file in the background (falling back to .previous or SERVFAIL on mismatch). One input gives the same bytes. A regex is
+// stored as its text and compiled again on load.
 //
 // The file holds the DNSBL tables, SafeSearch and the TLD Allow, IDN Blocking and CNAME Validation settings the build used
 // (fileTLDAllow, fileIDNCname), and of Baseline not what the settings decide at query time (the Group Policy bypass, statistics), which
@@ -47,8 +48,9 @@ const (
 	// snapshotVersion changes with the stream's shape or meaning: a file of another version is refused.
 	snapshotVersion    = 4
 	snapshotHead       = int64(len(snapshotMagic) + 4)
-	snapshotFooterSize = int64(16) // big-endian metaOffset (uint64) + metaLength (uint64)
-	snapshotDigestSize = int64(16) // XXH3-128 trailer
+	snapshotFooterSpan = int64(16) // big-endian metaOffset (uint64) + metaLength (uint64)
+	snapshotDigestSize = int64(16) // XXH3-128 digest size (metadata digest and full-file trailer)
+	snapshotFooterSize = snapshotFooterSpan + snapshotDigestSize
 	snapshotMinSize    = snapshotHead + snapshotFooterSize + snapshotDigestSize
 	verifyChunkBytes   = 1 << 20 // 1 MiB chunks so background digest verification cancels promptly
 )
@@ -98,27 +100,38 @@ func (b *snapshotBacking) close() {
 	}
 }
 
-// verifyDigest verifies the XXH3-128 trailer over the mapped file in cancellable chunks.
-// debug.SetPanicOnFault converts a mapped-page I/O fault (SIGBUS) into a recoverable error.
-func (b *snapshotBacking) verifyDigest(ctx context.Context) (err error) {
-	if b == nil || len(b.mapped) < int(snapshotMinSize) {
+// verifyDigest verifies the full-file XXH3-128 trailer by reading b.file in cancellable chunks (never walking b.mapped),
+// so storage I/O errors return ordinary Go errors instead of faulting the verifier goroutine.
+func (b *snapshotBacking) verifyDigest(ctx context.Context) error {
+	if b == nil || b.file == nil || int64(len(b.mapped)) < snapshotMinSize {
 		return errors.New("truncated")
 	}
-	prevFault := debug.SetPanicOnFault(true)
-	defer debug.SetPanicOnFault(prevFault)
-	defer caught(&err)
-	body := b.mapped[:len(b.mapped)-int(snapshotDigestSize)]
-	want := b.mapped[len(body):]
+	bodyLen := int64(len(b.mapped)) - snapshotDigestSize
 	h := xxh3.New128()
-	for off := 0; off < len(body); off += verifyChunkBytes {
+	buf := make([]byte, verifyChunkBytes)
+	for off := int64(0); off < bodyLen; {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		end := min(off+verifyChunkBytes, len(body))
-		_, _ = h.Write(body[off:end])
+		chunk := buf[:min(int64(len(buf)), bodyLen-off)]
+		n, err := b.file.ReadAt(chunk, off)
+		if n > 0 {
+			_, _ = h.Write(chunk[:n])
+			off += int64(n)
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) && off == bodyLen {
+				break
+			}
+			return err
+		}
+	}
+	var want [snapshotDigestSize]byte
+	if _, err := b.file.ReadAt(want[:], bodyLen); err != nil {
+		return err
 	}
 	got := h.Sum128().Bytes()
-	if !bytes.Equal(got[:], want) {
+	if !bytes.Equal(got[:], want[:]) {
 		return errors.New("digest mismatch")
 	}
 	return nil
@@ -545,14 +558,8 @@ func writeSnapshotFile(path string, s *snapshot) (err error) {
 	return nil
 }
 
-// encodeSnapshot writes the file's bytes to out.
-func encodeSnapshot(out io.Writer, s *snapshot) error {
-	_, err := encodeSnapshotLen(out, s)
-	return err
-}
-
-// encodeSnapshotLen streams the v4 snapshot (header, Vellum indexes, gob metadata, footer, XXH3-128 trailer) to out
-// and returns the exact total byte count written.
+// encodeSnapshotLen streams the v4 snapshot (header, Vellum indexes, gob metadata, 32-byte footer with metadata digest,
+// and 16-byte full-file XXH3-128 trailer) to out and returns the exact total byte count written.
 func encodeSnapshotLen(out io.Writer, s *snapshot) (int64, error) {
 	h := xxh3.New128()
 	bw := bufio.NewWriterSize(io.MultiWriter(out, h), 1<<20)
@@ -579,7 +586,9 @@ func encodeSnapshotLen(out io.Writer, s *snapshot) (int64, error) {
 		}
 	}
 	metaOffset := cw.n
-	enc := gob.NewEncoder(cw)
+	metaHash := xxh3.New128()
+	metaWriter := io.MultiWriter(cw, metaHash)
+	enc := gob.NewEncoder(metaWriter)
 	for i := range headers {
 		if err := enc.Encode(headers[i]); err != nil {
 			return 0, err
@@ -589,7 +598,11 @@ func encodeSnapshotLen(out io.Writer, s *snapshot) (int64, error) {
 	if metaLength <= 0 {
 		return 0, errors.New("empty snapshot metadata")
 	}
-	if err := binary.Write(cw, binary.BigEndian, [2]uint64{uint64(metaOffset), uint64(metaLength)}); err != nil {
+	if err := binary.Write(metaWriter, binary.BigEndian, [2]uint64{uint64(metaOffset), uint64(metaLength)}); err != nil {
+		return 0, err
+	}
+	metaSum := metaHash.Sum128().Bytes()
+	if _, err := cw.Write(metaSum[:]); err != nil {
 		return 0, err
 	}
 	bodyLen := cw.n
@@ -916,6 +929,11 @@ func decodeMappedSnapshot(mapped []byte) (s *snapshot, err error) {
 	metaLength := binary.BigEndian.Uint64(mapped[footerStart+8 : footerStart+16])
 	if metaOffset < uint64(snapshotHead) || metaOffset > footerStart || metaLength == 0 || metaLength != footerStart-metaOffset {
 		return nil, errors.New("invalid snapshot footer")
+	}
+	metaDigestStart := footerStart + uint64(snapshotFooterSpan)
+	gotMetaSum := xxh3.Hash128(mapped[metaOffset:metaDigestStart]).Bytes()
+	if !bytes.Equal(gotMetaSum[:], mapped[metaDigestStart:metaDigestStart+uint64(snapshotDigestSize)]) {
+		return nil, errors.New("metadata digest mismatch")
 	}
 	stream := bytes.NewReader(mapped[metaOffset : metaOffset+metaLength])
 	dec := gob.NewDecoder(stream)

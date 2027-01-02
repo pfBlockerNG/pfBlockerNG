@@ -373,10 +373,23 @@ func (m *pfbUnbound) deinit() {
 		timer.Stop()
 	}
 	if live := m.snapshot.Load(); live != nil && live.backing != nil {
-		// Keep settings readable for late callers/tests after Close while releasing the live snapshot's mmap ref.
+		// Keep settings and layer bypass keys readable for late callers/tests after Close while releasing all mmap refs.
 		detached := *live
 		detached.backing = nil
 		detached.listed = nil
+		if len(live.layers) > 0 {
+			detached.layers = make(map[string]*snapshot, len(live.layers))
+			for id, l := range live.layers {
+				if l == nil {
+					detached.layers[id] = nil
+					continue
+				}
+				lc := *l
+				lc.backing = nil
+				lc.listed = nil
+				detached.layers[id] = &lc
+			}
+		}
 		m.publishSnapshot(&detached)
 	}
 	m.publishMu.Unlock()

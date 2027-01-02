@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -12,6 +13,15 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 )
+
+func dnsblVersion(t *testing.T, data []byte) uint32 {
+	t.Helper()
+	const magic = "pfbDNSBL"
+	if len(data) < len(magic)+4 || string(data[:len(magic)]) != magic {
+		t.Fatalf("invalid DNSBL snapshot header in %d bytes", len(data))
+	}
+	return binary.BigEndian.Uint32(data[len(magic):])
+}
 
 func TestCoreRebuildsGenuineLegacyDNSBLSnapshotsAsV4(t *testing.T) {
 	for _, version := range []uint32{1, 2, 3} {
