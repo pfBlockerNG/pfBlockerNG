@@ -1,7 +1,7 @@
 package decider
 
 import (
-	"bytes"
+	"io"
 	"strings"
 	"sync"
 
@@ -21,26 +21,26 @@ type nameReader struct {
 	name []byte
 }
 
-// nameMap is the file's map of names, which are sorted and each there once, to their numbers; empty without names.
-func nameMap(names []string, number func(name string) int) ([]byte, error) {
+// writeNameMap streams the file's map of names, which are sorted and each there once, directly to out; writes nothing without names.
+func writeNameMap(out io.Writer, names []string, number func(name string) int) error {
 	if len(names) == 0 {
-		return nil, nil
+		return nil
 	}
-	var out bytes.Buffer
-	builder, err := vellum.New(&out, nil)
+	builder, err := vellum.New(out, nil)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for _, name := range names {
 		if err := builder.Insert([]byte(name), uint64(number(name))); err != nil {
-			return nil, err
+			_ = builder.Close()
+			return err
 		}
 	}
-	err = builder.Close()
-	return out.Bytes(), err
+	return builder.Close()
 }
 
-// open has t answer from data, a map that nameMap made, in place. The caller has verified data: vellum does not.
+// open has t answer from data, a map that writeNameMap made, in place. In v4, full-file digest verification runs in the
+// background while mapped lookups execute under debug.SetPanicOnFault(true).
 func (t *nameTable) open(data []byte) (err error) {
 	if len(data) == 0 {
 		return nil

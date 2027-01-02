@@ -361,8 +361,11 @@ func TestAnUpdateDoneSwapsInTheNewSnapshotAndACorruptOneKeepsTheGenerationServed
 			h.forwarded("old.example"))
 	}
 
-	// Given a damaged file, when the next Update is done, then the generation served stays
-	if err := os.WriteFile(h.snapshot, []byte("pfbDNSBL damaged"), 0o600); err != nil {
+	// Given a damaged file (atomically replaced, never truncated in place while mmap'd), when the next Update is done, then the generation served stays
+	if err := os.WriteFile(h.snapshot+".bad", []byte("pfbDNSBL damaged"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(h.snapshot+".bad", h.snapshot); err != nil {
 		t.Fatal(err)
 	}
 	wantJSON(t, h.post("StartUpdate", `{"requestId":"u2","trigger":"manual"}`), 200, `{}`)

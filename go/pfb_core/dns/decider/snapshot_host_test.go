@@ -357,6 +357,10 @@ func TestASnapshotThatDoesNotLoadStillServesTheUnlocksAndLocksCoreHoldsNow(t *te
 	if !blockedBy(t, f, "w.example") {
 		t.Fatalf("before: w.example, under a temporary lock, answers %v; want blocked", answers(t, f, "w.example"))
 	}
+	// Replace atomically (never truncate the live mmap'd inode in place).
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(path, []byte("not a snapshot"), 0o644); err != nil {
 		t.Fatal(err)
 	}

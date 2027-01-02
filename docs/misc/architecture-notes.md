@@ -22,11 +22,14 @@ downloads and parses the feeds and publishes the result as `dnsbl/*` resources (
 builds the decider's snapshot from the set it published and the Update's settings, in memory, behind the reload's RAM gate, and writes it to `dnsbl.snapshot` in Core's
 state folder (removed while DNSBL is off). When the new lists do not pass that gate, the feeds that grew the most since the last
 publication keep their last list, or are left out when they have none, until the rest passes (`DNSBLSet.fitRAM()`, #6032): the choice is
-made before the publication and once for Baseline and all Group Policies, and a Custom List never waits. In version 3, the
-snapshot starts with the magic and version, followed by gob metadata for Baseline and each Group Policy. The Update worker
-adds a separate Vellum map keyed by the full name for exact blocks, wildcard blocks, blocks spared by TOP1M, allows, and
-TOP1M membership (#6819). The xxh3-128 trailer covers the header, metadata, and all maps. Core verifies the digest before
-opening the maps in the verified bytes. The metadata preserves per-rule AdGuard `$denyallow` exclusions for blocks and
+made before the publication and once for Baseline and all Group Policies, and a Custom List never waits. In version 4, the
+snapshot starts with the magic and version, followed by streamed Vellum maps keyed by the full name for exact blocks, wildcard
+blocks, blocks spared by TOP1M, allows, and TOP1M membership (#6819, #6885), then gob metadata for Baseline and each Group
+Policy, a 32-byte footer (big-endian metadata offset, metadata length, and an xxh3-128 digest covering the metadata and span),
+and the 16-byte xxh3-128 trailer covering everything before it. Core maps the file read-only via `mmap-go`, verifies the header,
+footer, and metadata+footer digest synchronously before answering, opens the Vellum maps in place, serves immediately, and
+verifies the full-file xxh3-128 digest by reading the file in the background (keeping `.loading` until verification succeeds,
+persisting an unusable mark for that file and falling back to `.previous` or SERVFAIL on mismatch or mapped-page read fault). The metadata preserves per-rule AdGuard `$denyallow` exclusions for blocks and
 patterns. Core compiles each stored regex text again on load.
 Its tests run the build oracle and the parity corpus through it. Decision-equivalence is pinned by the Go decider's tests (`TestDnsblBuildFromManifestMatchesPython`,
 `TestBuild*`, the parity corpus, over the `tests/fixtures/adr06_golden/` and `tests/fixtures/dnsbl_corpus/` fixtures); the init/peak-RAM kill-gate is

@@ -18,7 +18,7 @@ func TestUpgradeRecognizesLegacyFallbackWhenDamageLooksLikeV3(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A damaged version byte can make an old file look current before verification.
-	legacy[len(snapshotMagic)+3] ^= 1
+	legacy[len(snapshotMagic)+3] = byte(snapshotVersion)
 	if err := os.WriteFile(path, legacy, 0o600); err != nil {
 		t.Fatal(err)
 	}

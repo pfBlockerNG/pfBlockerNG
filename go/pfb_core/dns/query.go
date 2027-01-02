@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net"
 	"net/netip"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -465,6 +466,8 @@ const deciderFailureLogInterval = 30 * time.Second
 // decideSafely is decide that a panic of the decider cannot take the process down through: as an exception of the
 // Python decider was, the query is answered SERVFAIL and the panic value is logged, at most once per deciderFailureLogInterval.
 func (g *gateway) decideSafely(decide decideFunc, wire []byte, clientIP string, fwd func([]byte) []byte, transport, listenerIP, listenerInterface string) (answer []byte) {
+	prevFault := debug.SetPanicOnFault(true)
+	defer debug.SetPanicOnFault(prevFault)
 	defer func() {
 		if r := recover(); r != nil {
 			answer = buildServfail(wire)

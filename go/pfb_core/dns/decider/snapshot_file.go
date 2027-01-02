@@ -1,11 +1,13 @@
-// The DNSBL snapshot file (issue #4303, slice B-b): the Update worker builds the decider's snapshot from the DNSBL set it
-// published and the Update's dns and policy/dnsbl settings, in memory, and writes it to one file; Core loads it (slice B-c).
+// The DNSBL snapshot file (issue #4303, slice B-b; issue #6885): the Update worker builds the decider's snapshot from the DNSBL set it
+// published and the Update's dns and policy/dnsbl settings, in memory, and writes it to one file; Core maps it read-only (slice B-c).
 //
-// The file is the magic, a big-endian uint32 version, a gob stream, the maps of the listed names, and the xxh3-128 of all that before it.
-// The stream is a snapshotHeader of Baseline's tables, then one of each Group Policy's layer (snapshot_layers.go). The maps are vellum's
-// (name_tables.go), five for each header in the headers' order, and Core uses them in place, in the one copy of the file that it reads
-// (issue #6819). One input gives the same bytes. A file whose magic, version or digest is not right is refused before anything else of it is
-// read, so the caller keeps the generation it serves. A regex is stored as its text and compiled again on load.
+// The file is the magic, a big-endian uint32 version (4), the streamed vellum maps of the listed names (Baseline's five, then each
+// non-bypass Group Policy's five in fileLayers order), the gob stream of snapshotHeaders, a 32-byte footer (big-endian metaOffset,
+// metaLength, and a 16-byte xxh3-128 digest covering the gob metadata plus metaOffset and metaLength), and the 16-byte xxh3-128 digest
+// of everything before the trailer. Core maps the file via mmap-go, verifies header, footer, and the metadata+footer digest
+// synchronously before answering, opens each vellum slice in place, serves immediately, and verifies the full-file xxh3-128 digest by
+// reading the file in the background (falling back to .previous or SERVFAIL on mismatch). One input gives the same bytes. A regex is
+// stored as its text and compiled again on load.
 //
 // The file holds the DNSBL tables, SafeSearch and the TLD Allow, IDN Blocking and CNAME Validation settings the build used
 // (fileTLDAllow, fileIDNCname), and of Baseline not what the settings decide at query time (the Group Policy bypass, statistics), which
@@ -15,6 +17,7 @@ package decider
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/gob"
 	"errors"
@@ -26,11 +29,13 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
 
+	"github.com/blevesearch/mmap-go"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/abprule"
 	"github.com/zeebo/xxh3"
 
@@ -41,16 +46,115 @@ import (
 const (
 	snapshotMagic = "pfbDNSBL"
 	// snapshotVersion changes with the stream's shape or meaning: a file of another version is refused.
-	snapshotVersion = 3
-	snapshotHead    = int64(len(snapshotMagic) + 4)
+	snapshotVersion    = 4
+	snapshotHead       = int64(len(snapshotMagic) + 4)
+	snapshotFooterSpan = int64(16) // big-endian metaOffset (uint64) + metaLength (uint64)
+	snapshotDigestSize = int64(16) // XXH3-128 digest size (metadata digest and full-file trailer)
+	snapshotFooterSize = snapshotFooterSpan + snapshotDigestSize
+	snapshotMinSize    = snapshotHead + snapshotFooterSize + snapshotDigestSize
+	verifyChunkBytes   = 1 << 20 // 1 MiB chunks so background digest verification cancels promptly
 )
+
+// fileMap is the byte span of one streamed Vellum index inside the snapshot file.
+type fileMap struct {
+	Offset int64
+	Length int64
+}
+
+// snapshotBacking owns the read-only mmap and file descriptor of one opened snapshot base.
+// compose() shares one backing across settings and unlock overlays; Unmap and Close run only
+// when the last active reference (base, live snapshot, in-flight query, or verifier) drops.
+type snapshotBacking struct {
+	refs     atomic.Int64
+	verified atomic.Bool
+	file     *os.File
+	mapped   mmap.MMap
+	path     string
+}
+
+func (b *snapshotBacking) retain() {
+	if b == nil {
+		return
+	}
+	if b.refs.Add(1) <= 1 {
+		panic("decider: retained released snapshot backing")
+	}
+}
+
+func (b *snapshotBacking) release() {
+	if b == nil {
+		return
+	}
+	if b.refs.Add(-1) == 0 {
+		b.close()
+	}
+}
+
+func (b *snapshotBacking) close() {
+	if b.mapped != nil {
+		_ = b.mapped.Unmap()
+		b.mapped = nil
+	}
+	if b.file != nil {
+		_ = b.file.Close()
+		b.file = nil
+	}
+}
+
+// verifyDigest verifies the full-file XXH3-128 trailer by reading b.file in cancellable chunks (never walking b.mapped),
+// so storage I/O errors return ordinary Go errors instead of faulting the verifier goroutine.
+func (b *snapshotBacking) verifyDigest(ctx context.Context) error {
+	if b == nil || b.file == nil || int64(len(b.mapped)) < snapshotMinSize {
+		return errors.New("truncated")
+	}
+	bodyLen := int64(len(b.mapped)) - snapshotDigestSize
+	h := xxh3.New128()
+	buf := make([]byte, verifyChunkBytes)
+	for off := int64(0); off < bodyLen; {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		chunk := buf[:min(int64(len(buf)), bodyLen-off)]
+		n, err := b.file.ReadAt(chunk, off)
+		if n > 0 {
+			_, _ = h.Write(chunk[:n])
+			off += int64(n)
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) && off == bodyLen {
+				break
+			}
+			return err
+		}
+	}
+	var want [snapshotDigestSize]byte
+	if _, err := b.file.ReadAt(want[:], bodyLen); err != nil {
+		return err
+	}
+	got := h.Sum128().Bytes()
+	if !bytes.Equal(got[:], want[:]) {
+		return errors.New("digest mismatch")
+	}
+	return nil
+}
+
+// isFaultPanic reports whether a recovered panic value came from a memory fault (e.g. SIGBUS with SetPanicOnFault).
+func isFaultPanic(r any) bool {
+	if _, ok := r.(interface{ Addr() uintptr }); ok {
+		return true
+	}
+	if err, ok := r.(error); ok {
+		return strings.Contains(err.Error(), "unexpected fault address")
+	}
+	return false
+}
 
 // snapshotTotalRAM is the RAM the worker's gate measures; a test's seam.
 var snapshotTotalRAM = totalPhysicalRAM
 
-// snapshotHeader is a part of the stream: all of a snapshot's tables but the maps of the listed names.
+// snapshotHeader is a part of the stream: all of a snapshot's tables and the byte spans of its streamed maps.
 type snapshotHeader struct {
-	Maps           [5]int // the length of each map, in the order of nameTables.fileMaps; 0: none
+	Maps           [5]fileMap // byte offset and length of each map, in the order of nameTables.fileMaps; Length==0: none
 	Blocks         []fileBlock
 	Allows         []fileWhite
 	SafeSearch     []fileSafeSearch
@@ -391,6 +495,25 @@ func buildFromSet(set dnsbl.Set, settings *pfbSettings) (*buildResult, error) {
 	return build(manifest, config, func(raw string) iter.Seq2[string, error] { return lineSeq(bodies[raw]) }, set.Top1mEnabled, top1m)
 }
 
+// countWriter tracks bytes written and retains the first write error so short or dropped writes cannot succeed silently.
+type countWriter struct {
+	w   io.Writer
+	n   int64
+	err error
+}
+
+func (c *countWriter) Write(p []byte) (int, error) {
+	if c.err != nil {
+		return 0, c.err
+	}
+	n, err := c.w.Write(p)
+	c.n += int64(n)
+	if err != nil {
+		c.err = err
+	}
+	return n, err
+}
+
 // writeSnapshotFile writes s to path through path.tmp, synced and renamed over path, whose file stays as the previous one (keepPrevious):
 // a failure or a panic leaves path as it was and removes path.tmp. A leftover path.tmp is truncated. The name is fixed: only one Update worker runs at a time, under
 // the Update lock.
@@ -407,11 +530,19 @@ func writeSnapshotFile(path string, s *snapshot) (err error) {
 			os.Remove(tmp)
 		}
 	}()
-	if err := encodeSnapshot(f, s); err != nil {
+	written, err := encodeSnapshotLen(f, s)
+	if err != nil {
 		return err
 	}
 	if err := f.Sync(); err != nil {
 		return err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if info.Size() != written {
+		return fmt.Errorf("DNSBL snapshot short write: file size %d, expected %d", info.Size(), written)
 	}
 	if err := f.Close(); err != nil {
 		return err
@@ -428,35 +559,69 @@ func writeSnapshotFile(path string, s *snapshot) (err error) {
 	return nil
 }
 
-// encodeSnapshot writes the file's bytes to out.
-func encodeSnapshot(out io.Writer, s *snapshot) error {
+// encodeSnapshotLen streams the v4 snapshot (header, Vellum indexes, gob metadata, 32-byte footer with metadata digest,
+// and 16-byte full-file XXH3-128 trailer) to out and returns the exact total byte count written.
+func encodeSnapshotLen(out io.Writer, s *snapshot) (int64, error) {
 	h := xxh3.New128()
-	w := bufio.NewWriterSize(io.MultiWriter(out, h), 1<<20)
-	w.WriteString(snapshotMagic)
-	binary.Write(w, binary.BigEndian, uint32(snapshotVersion))
-	enc := gob.NewEncoder(w)
-	built, err := encodeTables(enc, s)
-	if err != nil {
-		return err
+	bw := bufio.NewWriterSize(io.MultiWriter(out, h), 1<<20)
+	cw := &countWriter{w: bw}
+	if _, err := io.WriteString(cw, snapshotMagic); err != nil {
+		return 0, err
 	}
+	if err := binary.Write(cw, binary.BigEndian, uint32(snapshotVersion)); err != nil {
+		return 0, err
+	}
+	headers := make([]snapshotHeader, 0, 1+len(s.layers))
+	baseHdr, err := streamTables(cw, s)
+	if err != nil {
+		return 0, err
+	}
+	headers = append(headers, baseHdr)
 	for _, l := range s.fileLayers() {
 		if !l.Bypass {
-			more, err := encodeTables(enc, s.layers[l.ID])
+			hdr, err := streamTables(cw, s.layers[l.ID])
 			if err != nil {
-				return fmt.Errorf("the Group Policy %s: %w", l.ID, err)
+				return 0, fmt.Errorf("the Group Policy %s: %w", l.ID, err)
 			}
-			built = append(built, more...)
+			headers = append(headers, hdr)
 		}
 	}
-	for _, m := range built {
-		w.Write(m)
+	metaOffset := cw.n
+	metaHash := xxh3.New128()
+	metaWriter := io.MultiWriter(cw, metaHash)
+	enc := gob.NewEncoder(metaWriter)
+	for i := range headers {
+		if err := enc.Encode(headers[i]); err != nil {
+			return 0, err
+		}
 	}
-	if err := w.Flush(); err != nil { // the writes' error too
-		return err
+	metaLength := cw.n - metaOffset
+	if metaLength <= 0 {
+		return 0, errors.New("empty snapshot metadata")
+	}
+	if err := binary.Write(metaWriter, binary.BigEndian, [2]uint64{uint64(metaOffset), uint64(metaLength)}); err != nil {
+		return 0, err
+	}
+	metaSum := metaHash.Sum128().Bytes()
+	if _, err := cw.Write(metaSum[:]); err != nil {
+		return 0, err
+	}
+	bodyLen := cw.n
+	if err := bw.Flush(); err != nil {
+		return 0, err
+	}
+	if cw.err != nil {
+		return 0, cw.err
 	}
 	sum := h.Sum128().Bytes()
-	_, err = out.Write(sum[:])
-	return err
+	n, err := out.Write(sum[:])
+	if err != nil {
+		return 0, err
+	}
+	if int64(n) != snapshotDigestSize {
+		return 0, io.ErrShortWrite
+	}
+	return bodyLen + snapshotDigestSize, nil
 }
 
 // fileLayers are the Group Policies of s, in the file's order.
@@ -471,11 +636,11 @@ func (s *snapshot) fileLayers() (layers []fileLayer) {
 	return layers
 }
 
-// encodeTables writes the header of s, and returns the maps of its listed names. Every zone that holds a TOP1M set must hold the same one, as
-// build() gives them.
-func encodeTables(enc *gob.Encoder, s *snapshot) (built [][]byte, err error) {
+// streamTables streams s's five Vellum maps directly to cw and returns s's snapshotHeader recording each map's byte span.
+// Every zone that holds a TOP1M set must hold the same one, as build() gives them.
+func streamTables(cw *countWriter, s *snapshot) (hdr snapshotHeader, err error) {
 	// The payloads, children before parents (the build's graph has no cycle), shared ones once.
-	hdr := snapshotHeader{HasSafeSearch: s.safeSearchDB != nil, ImportantRules: s.importantRules, BuiltinLogFlag: s.builtinLogFlag,
+	hdr = snapshotHeader{HasSafeSearch: s.safeSearchDB != nil, ImportantRules: s.importantRules, BuiltinLogFlag: s.builtinLogFlag,
 		Clients: s.clients, TLDAllow: s.tldAllowBuilt, IDNCname: s.idnCnameBuilt, Layers: s.fileLayers()}
 	index := map[*blockEntry]int{}
 	top1m := s.top1m
@@ -516,23 +681,39 @@ func encodeTables(enc *gob.Encoder, s *snapshot) (built [][]byte, err error) {
 		}
 		return nil
 	}
+	mapIdx := 0
 	keep := func(names []string, number func(name string) int) error {
-		m, err := nameMap(names, number)
-		hdr.Maps[len(built)], built = len(m), append(built, m)
-		return err
+		if len(names) == 0 {
+			mapIdx++
+			return nil
+		}
+		start := cw.n
+		if err := writeNameMap(cw, names, number); err != nil {
+			return err
+		}
+		if cw.err != nil {
+			return cw.err
+		}
+		length := cw.n - start
+		if length <= 0 {
+			return errors.New("non-empty Vellum map wrote zero bytes")
+		}
+		hdr.Maps[mapIdx] = fileMap{Offset: start, Length: length}
+		mapIdx++
+		return nil
 	}
 	for i, db := range []map[string]*blockEntry{s.dataDB, s.zoneDB, s.top1mSpared} {
 		names := slices.Sorted(maps.Keys(db))
 		for _, name := range names {
 			if err := add(db[name]); err != nil {
-				return nil, err
+				return snapshotHeader{}, err
 			}
 			if i < 2 {
 				hdr.Blocks[index[db[name]]].Served = true
 			}
 		}
 		if err := keep(names, func(name string) int { return index[db[name]] }); err != nil {
-			return nil, err
+			return snapshotHeader{}, err
 		}
 	}
 	allows := map[whiteEntry]int{} // equal entries once, as the payloads are
@@ -546,15 +727,15 @@ func encodeTables(enc *gob.Encoder, s *snapshot) (built [][]byte, err error) {
 		}
 		return at
 	}); err != nil {
-		return nil, err
+		return snapshotHeader{}, err
 	}
 	if err := keep(slices.Sorted(maps.Keys(top1m)), func(string) int { return 0 }); err != nil {
-		return nil, err
+		return snapshotHeader{}, err
 	}
 	hdr.FeedGroups = make([][2]string, len(s.feedGroupIndexDB))
 	for i, fg := range s.feedGroupIndexDB {
 		if i < 0 || i >= len(hdr.FeedGroups) {
-			return nil, fmt.Errorf("feed/group index %d is not dense", i)
+			return snapshotHeader{}, fmt.Errorf("feed/group index %d is not dense", i)
 		}
 		hdr.FeedGroups[i] = [2]string{fg.feed, fg.group}
 	}
@@ -583,7 +764,7 @@ func encodeTables(enc *gob.Encoder, s *snapshot) (built [][]byte, err error) {
 		e := s.safeSearchDB[host]
 		hdr.SafeSearch = append(hdr.SafeSearch, fileSafeSearch{host, e.a, e.aaaa, e.list})
 	}
-	return built, enc.Encode(hdr)
+	return hdr, nil
 }
 
 // LegacySnapshot returns the older snapshot that requires a rebuild. If the current file
@@ -673,34 +854,93 @@ func verify(path string, whole *bytes.Buffer, wantVersion uint32) error {
 	return nil
 }
 
-// loadSnapshotFile reads the snapshot path holds, its regex compiled and the listed names looked up in the file's bytes (nameTables). A file
-// that does not verify is an error.
-func loadSnapshotFile(path string) (_ *snapshot, err error) {
+// loadSnapshotFile maps the snapshot at path read-only via mmap-go, validates header, footer, metadata, and Vellum map
+// bounds, and opens each Vellum index in place without blocking on a full-file hash scan. The caller owns the returned
+// snapshotBacking reference and verifies the XXH3-128 digest in the background.
+func loadSnapshotFile(path string) (s *snapshot, err error) {
 	defer func() {
 		if err != nil {
+			s = nil
 			err = fmt.Errorf("DNSBL snapshot %s: %w", path, err)
 		}
 	}()
-	var whole bytes.Buffer
-	if err := verify(path, &whole, snapshotVersion); err != nil {
+	f, err := os.Open(path)
+	if err != nil {
 		return nil, err
 	}
-	return decodeSnapshot(whole.Bytes()[snapshotHead:])
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, errors.New("not a regular file")
+	}
+	if info.Size() < snapshotMinSize {
+		_ = f.Close()
+		return nil, errors.New("truncated")
+	}
+	mapped, err := mmap.Map(f, mmap.RDONLY, 0)
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	if int64(len(mapped)) != info.Size() {
+		_ = mapped.Unmap()
+		_ = f.Close()
+		return nil, errors.New("mapped size mismatch")
+	}
+	backing := &snapshotBacking{file: f, mapped: mapped, path: path}
+	backing.refs.Store(1)
+	defer func() {
+		if err != nil {
+			backing.release()
+		}
+	}()
+	s, err = decodeMappedSnapshot(mapped)
+	if err != nil {
+		return nil, err
+	}
+	s.backing = backing
+	return s, nil
 }
 
-// decodeSnapshot is the snapshot of a file's stream and maps, which are verified.
-func decodeSnapshot(data []byte) (s *snapshot, err error) {
+// decodeMappedSnapshot validates the v4 header, footer, gob metadata, and map spans inside mapped and opens each Vellum index in place.
+func decodeMappedSnapshot(mapped []byte) (s *snapshot, err error) {
+	prevFault := debug.SetPanicOnFault(true)
+	defer debug.SetPanicOnFault(prevFault)
 	defer func() {
 		if err != nil {
 			s = nil
 		}
 	}()
-	defer caught(&err)              // by what the digest did not find
-	stream := bytes.NewReader(data) // gob takes no more of it than it decodes: it is an io.ByteReader
+	defer caught(&err)
+	if int64(len(mapped)) < snapshotMinSize {
+		return nil, errors.New("truncated")
+	}
+	if string(mapped[:len(snapshotMagic)]) != snapshotMagic {
+		return nil, errors.New("not a DNSBL snapshot")
+	}
+	if v := binary.BigEndian.Uint32(mapped[len(snapshotMagic):snapshotHead]); v != snapshotVersion {
+		return nil, fmt.Errorf("version %d, want %d", v, snapshotVersion)
+	}
+	footerStart := uint64(len(mapped)) - uint64(snapshotDigestSize) - uint64(snapshotFooterSize)
+	metaOffset := binary.BigEndian.Uint64(mapped[footerStart : footerStart+8])
+	metaLength := binary.BigEndian.Uint64(mapped[footerStart+8 : footerStart+16])
+	if metaOffset < uint64(snapshotHead) || metaOffset > footerStart || metaLength == 0 || metaLength != footerStart-metaOffset {
+		return nil, errors.New("invalid snapshot footer")
+	}
+	metaDigestStart := footerStart + uint64(snapshotFooterSpan)
+	gotMetaSum := xxh3.Hash128(mapped[metaOffset:metaDigestStart]).Bytes()
+	if !bytes.Equal(gotMetaSum[:], mapped[metaDigestStart:metaDigestStart+uint64(snapshotDigestSize)]) {
+		return nil, errors.New("metadata digest mismatch")
+	}
+	stream := bytes.NewReader(mapped[metaOffset : metaOffset+metaLength])
 	dec := gob.NewDecoder(stream)
 	type part struct {
 		s    *snapshot
-		maps [5]int
+		maps [5]fileMap
 	}
 	var parts []part
 	var layers []fileLayer
@@ -735,21 +975,30 @@ func decodeSnapshot(data []byte) (s *snapshot, err error) {
 		layer.policyID, layer.off, layer.ownWhiteDB = l.ID, l.Off, layer.whiteDB
 		s.layers[l.ID] = layer
 	}
-	data = data[len(data)-stream.Len():]
+	if stream.Len() != 0 {
+		return nil, errors.New("data after the snapshot metadata")
+	}
+	pos := snapshotHead
 	for _, p := range parts {
 		for i, table := range p.s.listed.fileMaps() {
-			n := p.maps[i]
-			if n < 0 || n > len(data) {
-				return nil, errors.New("a map is longer than the file")
+			span := p.maps[i]
+			if span.Length == 0 {
+				if span.Offset != 0 {
+					return nil, errors.New("empty map has non-zero offset")
+				}
+				continue
 			}
-			if err := table.open(data[:n:n]); err != nil {
+			if span.Length < 0 || span.Offset != pos || span.Offset > int64(metaOffset) || span.Length > int64(metaOffset)-span.Offset {
+				return nil, errors.New("a map is out of bounds")
+			}
+			if err := table.open(mapped[span.Offset : span.Offset+span.Length : span.Offset+span.Length]); err != nil {
 				return nil, err
 			}
-			data = data[n:]
+			pos += span.Length
 		}
 	}
-	if len(data) > 0 {
-		return nil, errors.New("data after the snapshot")
+	if pos != int64(metaOffset) {
+		return nil, errors.New("unreferenced bytes before snapshot metadata")
 	}
 	return s, nil
 }

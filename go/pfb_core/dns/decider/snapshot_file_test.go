@@ -191,6 +191,19 @@ func TestASnapshotFileThatDoesNotVerifyIsRefusedAndTheLiveGenerationKept(t *test
 			if err := os.WriteFile(path, data, 0o600); err != nil {
 				t.Fatal(err)
 			}
+			if name == "body byte" || name == "trailer byte" {
+				if err := CheckSnapshot(path); err == nil {
+					t.Fatalf("CheckSnapshot(%s) = nil; want digest refusal", name)
+				}
+				if s, err := loadSnapshotFile(path); err == nil && s != nil {
+					verr := s.backing.verifyDigest(t.Context())
+					s.backing.release()
+					if verr == nil {
+						t.Fatalf("verifyDigest(%s) = nil; want digest refusal", name)
+					}
+				}
+				return
+			}
 			if s, err := loadSnapshotFile(path); err == nil || s != nil {
 				t.Fatalf("loadSnapshotFile = %v, %v; want a refusal", s, err)
 			}

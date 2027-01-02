@@ -24,7 +24,7 @@ func damage(t *testing.T, path string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b[len(b)/2] ^= 1
+	b[len(b)-20] ^= 1                       // corrupt the v4 footer so both synchronous open and CheckSnapshot refuse it
 	if err := os.Remove(path); err != nil { // a file of its own: another name of the old one keeps its bytes
 		t.Fatal(err)
 	}
@@ -237,6 +237,7 @@ func TestAPreviousSnapshotThatEndsCoreIsNotTriedForEver(t *testing.T) {
 }
 
 // A changed setting starts the decider again while the load of the one before still runs: that is no load that ended Core.
+// In v4, .loading remains after loadCounted returns until background digest verification of a served file ends.
 func TestLoadsThatOverlapAreNotTakenForACrash(t *testing.T) {
 	path := twoGenerations(t)
 	entered, release := make(chan struct{}, 3), make(chan struct{})
@@ -246,15 +247,25 @@ func TestLoadsThatOverlapAreNotTakenForACrash(t *testing.T) {
 		return loadSnapshotFile(p)
 	}
 	t.Cleanup(func() { loadSnapshot = loadSnapshotFile })
-	errs := make(chan error, 3)
+	type loadResult struct {
+		s   *snapshot
+		err error
+	}
+	results := make(chan loadResult, 3)
 	started := 0
 	for range 3 {
-		go func() { _, err := loadCounted(path); errs <- err }()
+		go func() {
+			s, err := loadCounted(path)
+			results <- loadResult{s, err}
+		}()
 		select {
 		case <-entered:
 			started++
-		case err := <-errs:
-			t.Errorf("a load was refused: %v", err)
+		case res := <-results:
+			if res.s != nil {
+				res.s.backing.release()
+			}
+			t.Errorf("a load was refused: %v", res.err)
 		}
 	}
 	if _, err := os.Stat(path + loadingSuffix); err != nil {
@@ -262,12 +273,22 @@ func TestLoadsThatOverlapAreNotTakenForACrash(t *testing.T) {
 	}
 	close(release)
 	for range started {
-		if err := <-errs; err != nil {
-			t.Error(err)
+		res := <-results
+		if res.s != nil {
+			res.s.backing.release()
+		}
+		if res.err != nil {
+			t.Error(res.err)
 		}
 	}
+	if n, unusable, _, err := loadingMark(path); err != nil || n != 1 || unusable != "" {
+		t.Errorf("after overlapping loadCounted: n=%d unusable=%q err=%v, want n=1 unusable=\"\" (mark stays until verification ends)", n, unusable, err)
+	}
+	clearLoadingMark(path)
+	f := openSnapshot(t, path)
+	f.module.verifyWG.Wait()
 	if _, err := os.Stat(path + loadingSuffix); err == nil {
-		t.Error("the mark is still there after the loads ended")
+		t.Error("the mark is still there after background verification of the served file ended")
 	}
 }
 

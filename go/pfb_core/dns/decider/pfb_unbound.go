@@ -96,9 +96,12 @@ type pfbUnbound struct {
 	pfb     pfbSettings
 	rcodeDB map[int]string
 
-	// snapshot is the live matcher snapshot, every piece of decision data in one immutable value. rebuildAndSwap
-	// is the only place it is bound; a query Loads it once (moduleQstate.snap).
-	snapshot atomic.Pointer[snapshot]
+	// snapshot is the live matcher snapshot, every piece of decision data in one immutable value. publishSnapshot
+	// is the only place it is bound; a query acquires a ref under snapRefMu (acquireSnapshot) so an mmap backing is
+	// never unmapped while a query holds qstate.snap.
+	snapshot  atomic.Pointer[snapshot]
+	snapRefMu sync.RWMutex
+	verifyWG  sync.WaitGroup
 	// decisionDB is the unified per-name LRU query memo, each entry stamped with the snapshot generation that
 	// produced it.
 	decisionDB *lruCache[*decision]
@@ -316,6 +319,11 @@ func initModuleWith(opts Options, settings func(m *pfbUnbound) (*pfbSettings, *s
 	o.set = &saved
 	m.rebuildAndSwap(func() (*snapshot, error) { return m.compose(o, false), nil })
 	m.pfb = *m.snapshot.Load().settings
+	if o.base != nil && o.base.backing != nil {
+		o.mu.Lock()
+		m.startVerify(o, o.base.backing)
+		o.mu.Unlock()
+	}
 	m.dbCapturePrivacyEpochs()
 
 	// Start the background DB-write worker (persistent sqlite connection, batched).
@@ -364,12 +372,72 @@ func (m *pfbUnbound) deinit() {
 	for _, timer := range m.controlTimers {
 		timer.Stop()
 	}
+	if live := m.snapshot.Load(); live != nil && live.backing != nil {
+		// Keep settings and layer bypass keys readable for late callers/tests after Close while releasing all mmap refs.
+		detached := *live
+		detached.backing = nil
+		detached.listed = nil
+		if len(live.layers) > 0 {
+			detached.layers = make(map[string]*snapshot, len(live.layers))
+			for id, l := range live.layers {
+				if l == nil {
+					detached.layers[id] = nil
+					continue
+				}
+				lc := *l
+				lc.backing = nil
+				lc.listed = nil
+				detached.layers[id] = &lc
+			}
+		}
+		m.publishSnapshot(&detached)
+	}
 	m.publishMu.Unlock()
+	o := &m.overlay
+	o.mu.Lock()
+	if o.verifyCancel != nil {
+		o.verifyCancel()
+		o.verifyCancel = nil
+		if o.base != nil && o.base.backing != nil {
+			clearLoadingMark(o.base.backing.path)
+		}
+	}
+	if o.base != nil && o.base.backing != nil {
+		o.base.backing.release()
+		o.base.backing = nil
+	}
+	o.mu.Unlock()
+	m.verifyWG.Wait()
 	m.closeDb()
 	m.stopLogging()
 	m.closeMaxmind()
 	m.restoreStderr()
 	logInfo("[pfBlockerNG]: pfb_unbound.py script exiting")
+}
+
+// acquireSnapshot loads the live snapshot and retains its mmap backing until the caller releases it.
+func (m *pfbUnbound) acquireSnapshot() *snapshot {
+	m.snapRefMu.RLock()
+	s := m.snapshot.Load()
+	if s != nil {
+		s.backing.retain()
+	}
+	m.snapRefMu.RUnlock()
+	return s
+}
+
+// publishSnapshot swaps m.snapshot to next, retaining next's backing and releasing the previous snapshot's backing.
+// Caller must hold m.publishMu.
+func (m *pfbUnbound) publishSnapshot(next *snapshot) {
+	if next != nil {
+		next.backing.retain()
+	}
+	m.snapRefMu.Lock()
+	old := m.snapshot.Swap(next)
+	m.snapRefMu.Unlock()
+	if old != nil {
+		old.backing.release()
+	}
 }
 
 // finishSnapshot fills the fields init and a reload derive the same way once the strata are loaded into s: the group
@@ -805,7 +873,7 @@ func (m *pfbUnbound) rebuildAndSwap(buildSnapshot func() (*snapshot, error)) boo
 	}
 	m.held.putOn(next, &settings)
 
-	m.snapshot.Store(next)
+	m.publishSnapshot(next)
 	m.tell()
 	m.publishMu.Unlock()
 	m.decisionDB.clear()
@@ -935,6 +1003,9 @@ func (m *pfbUnbound) operate(id int, event int, qstate *moduleQstate, qdata any)
 	q := &layerQuery{qstate: qstate, id: id, event: event, qType: qstate.qinfo.qtype, name: pysem.Lower(getQNameQstate(qstate)), client: getQIp(qstate)}
 	if qstate.snap == nil {
 		qstate.snap = m.snapshot.Load()
+	}
+	if !qstate.layersInit {
+		qstate.layersInit = true
 		var bypassed string
 		if qstate.layers, bypassed = m.layersOf(qstate.snap, qstate); bypassed != "" {
 			qstate.by = decidedBy{bypassed, "bypass", ""}

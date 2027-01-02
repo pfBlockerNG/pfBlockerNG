@@ -95,7 +95,7 @@ func (m *pfbUnbound) publishControl(e *controlEdit) {
 	if e.gpListDB != nil {
 		next.gpListDB = e.gpListDB
 	}
-	m.snapshot.Store(&next)
+	m.publishSnapshot(&next)
 	m.tell()
 }
 

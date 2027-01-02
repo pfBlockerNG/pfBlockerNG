@@ -20,12 +20,12 @@ import (
 // tableOf is want as a nameTable.
 func tableOf(t *testing.T, want map[string]uint32) *nameTable {
 	t.Helper()
-	data, err := nameMap(slices.Sorted(maps.Keys(want)), func(name string) int { return int(want[name]) })
-	if err != nil {
+	var out bytes.Buffer
+	if err := writeNameMap(&out, slices.Sorted(maps.Keys(want)), func(name string) int { return int(want[name]) }); err != nil {
 		t.Fatal(err)
 	}
 	table := &nameTable{}
-	if err := table.open(data); err != nil {
+	if err := table.open(out.Bytes()); err != nil {
 		t.Fatal(err)
 	}
 	return table
@@ -106,7 +106,7 @@ func fullSnapshot(t testing.TB) []byte {
 	return whole
 }
 
-// Each file that is cut, or that differs in one byte, is refused, for the digest covers all of it.
+// Each file that is cut, or that differs in one byte, is refused (by loadSnapshotFile or background verifyDigest, and always by CheckSnapshot), for the digest covers all of it.
 func TestASnapshotWithAnyByteWrongIsRefused(t *testing.T) {
 	whole, path := fullSnapshot(t), filepath.Join(t.TempDir(), "dnsbl.snapshot")
 	refused := func(what string, at int, file []byte) {
@@ -114,8 +114,15 @@ func TestASnapshotWithAnyByteWrongIsRefused(t *testing.T) {
 		if err := os.WriteFile(path, file, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if s, err := loadSnapshotFile(path); err == nil || s != nil {
-			t.Fatalf("a file %s byte %d is loaded", what, at)
+		if err := CheckSnapshot(path); err == nil {
+			t.Fatalf("CheckSnapshot accepted a file %s byte %d", what, at)
+		}
+		if s, err := loadSnapshotFile(path); err == nil && s != nil {
+			verr := s.backing.verifyDigest(t.Context())
+			s.backing.release()
+			if verr == nil {
+				t.Fatalf("a file %s byte %d passed both open and digest verification", what, at)
+			}
 		}
 	}
 	for at := range whole {
@@ -138,7 +145,11 @@ func FuzzALoadOfAnyFileEnds(f *testing.F) {
 			if err := os.WriteFile(path, data, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if s, err := loadSnapshotFile(path); (err == nil) == (s == nil) {
+			s, err := loadSnapshotFile(path)
+			if s != nil {
+				s.backing.release()
+			}
+			if (err == nil) == (s == nil) {
 				t.Errorf("loadSnapshotFile = %v, %v", s, err)
 			}
 		}

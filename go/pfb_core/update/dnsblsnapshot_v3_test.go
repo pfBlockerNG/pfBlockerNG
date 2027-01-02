@@ -53,8 +53,8 @@ func TestUpgradeRejectsAnOldPreparedSnapshotWithAMatchingReceipt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.HasPrefix(got, []byte("pfbDNSBL\x00\x00\x00\x03")) {
-		t.Errorf("live header = %x, want v3 rebuilt from the published manifest", got[:min(12, len(got))])
+	if !bytes.HasPrefix(got, []byte("pfbDNSBL\x00\x00\x00\x04")) {
+		t.Errorf("live header = %x, want v4 rebuilt from the published manifest", got[:min(12, len(got))])
 	}
 	if err := decider.CheckSnapshot(s.Snapshot); err != nil {
 		t.Errorf("rebuilt snapshot failed verification: %v", err)

@@ -333,8 +333,9 @@ type snapshot struct {
 	top1m       map[string]struct{}    // the build's TOP1M set: in a policy's layer, names it permits
 	top1mSpared map[string]*blockEntry // the exact entries the TOP1M set took out of dataDB
 	// listed has the block, allow and TOP1M names of a snapshot file, whose tables by name then hold only the temporary unlocks; nil in a
-	// snapshot that was built, not loaded.
-	listed *nameTables
+	// snapshot that was built, not loaded. backing owns the read-only mmap and file descriptor shared across compose() overlays.
+	listed  *nameTables
+	backing *snapshotBacking
 	// tldAllowBuilt and idnCnameBuilt are the settings the snapshot was built with, which compose serves.
 	tldAllowBuilt fileTLDAllow
 	idnCnameBuilt fileIDNCname
