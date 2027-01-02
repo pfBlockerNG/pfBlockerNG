@@ -521,3 +521,33 @@ func TestSecondServerEMAIsPerRoute(t *testing.T) {
 		}
 	})
 }
+
+// An "auto" first server whose first transport is silent still answers over the next one when the second server does not.
+func TestAnAutoFirstServerReachesItsNextTransport(t *testing.T) {
+	for name, delay := range map[string]time.Duration{"one at a time": 0, "overlap": 100 * time.Millisecond} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				first := netip.MustParseAddr("192.0.2.1")
+				r := newRouter(t, Config{SecondServerDelay: delay, Timeout: 5 * time.Second, Servers: []Server{
+					{Transport: Auto, Addr: netip.AddrPortFrom(first, 0), Host: "first.example"},
+					{Transport: DoT, Addr: netip.MustParseAddrPort("192.0.2.2:853"), Host: "second.example"},
+				}}, newClock(), Seams{})
+				silent := Auto.order()[0]
+				r.dial = func(s Server, a netip.Addr, timeout time.Duration, _ *tls.Config) client {
+					if a == first && s.Transport != silent {
+						return scheduledReply{20 * time.Millisecond, aRecord("192.0.2.50", 60)}
+					}
+					return scheduledReply{timeout, nil}
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 11*time.Second)
+				defer cancel()
+				begin := time.Now()
+				got := r.Exchange(ctx, query(t, "test.example.", dnsmessage.TypeA, false, false), nil)
+				t.Logf("answered=%v after %v, first %+v", got != nil && Rcode(got) == "NOERROR", time.Since(begin), r.def.upstreams[0].state())
+				if got == nil || Rcode(got) != "NOERROR" {
+					t.Error("no answer, though the first server answers over its next transport")
+				}
+			})
+		})
+	}
+}

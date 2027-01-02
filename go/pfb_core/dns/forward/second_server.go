@@ -100,7 +100,7 @@ type serverPair struct {
 
 func (rt *route) askFirstTwo(ctx context.Context, wire []byte, servers []*upstream) serverPair {
 	r := servers[0].r
-	ctx0, cancel0 := context.WithTimeout(r.ctx, r.cfg.Timeout)
+	ctx0, cancel0 := context.WithCancel(r.ctx)
 	ctx1, cancel1 := context.WithCancel(ctx)
 	defer cancel1()
 	delay := rt.ema.delay(r.cfg.SecondServerDelay, r.cfg.Timeout)
@@ -166,7 +166,14 @@ wait:
 				defer r.probing.Done()
 				defer servers[0].trailing.Store(false)
 				defer cancel0()
-				<-arrived
+				t := time.NewTimer(r.cfg.Timeout)
+				defer t.Stop()
+				select {
+				case <-arrived:
+				case <-t.C:
+					cancel0()
+					<-arrived
+				}
 			}()
 		} else {
 			servers[0].trailing.Store(false)
