@@ -243,7 +243,7 @@ nothing loaded that needs that path (an allow, a regex or an `$important` rule o
 source, a Custom List's block of a domain with its subdomains or of a TLD, a user's regex, a Group Policy), the first match is still the one logged. As with a Custom List
 entry, the rule that wins also gives the answer and the logging. The TOP1M list of a Group Policy is
 a downloaded list, so it does not open such a name either, as in Baseline. Version 1 snapshots written before this change
-kept the earlier ranks until the next Update. Version 2 rebuilds those rules using the current ranks.
+kept the earlier ranks until the next Update. The version 3 upgrade rebuilds those rules using the current ranks.
 
 **Amended by issue #4286 (ported to devel by #4287): a `$badfilter` prunes only a rule of its own
 type.** The build (and `reconcile()`, for a list) prunes a feed rule whose kind (block or allow) and signature both match a feed

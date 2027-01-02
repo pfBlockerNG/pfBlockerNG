@@ -38,10 +38,10 @@ func upgradeDNSBLSnapshot(ctx context.Context, stateDir, dbDir, share, path stri
 	}
 	staged := path + preparedDNSBLSuffix
 	inputs := staged + preparedDNSBLInputs
-	older := decider.OlderSnapshot(path)
+	legacy := decider.LegacySnapshot(path)
 	_, stagedErr := os.Stat(staged)
 	_, tempErr := os.Stat(staged + ".tmp")
-	if !older && (prepare || stagedErr != nil && tempErr != nil) {
+	if legacy == "" && (prepare || stagedErr != nil && tempErr != nil) {
 		return nil
 	}
 	lock, err := operationLock(filepath.Join(stateDir, "update.log"))
@@ -49,10 +49,10 @@ func upgradeDNSBLSnapshot(ctx context.Context, stateDir, dbDir, share, path stri
 		return err
 	}
 	defer lock.Close()
-	older = decider.OlderSnapshot(path)
+	legacy = decider.LegacySnapshot(path)
 	if !prepare {
-		if recorded, err := os.ReadFile(inputs); older && err == nil {
-			key, err := dnsblPreparationKey(path, dbDir, share, store, snap)
+		if recorded, err := os.ReadFile(inputs); legacy != "" && err == nil {
+			key, err := dnsblPreparationKey(legacy, dbDir, share, store, snap)
 			if err == nil && string(recorded) == key && decider.CheckSnapshot(staged) == nil {
 				if err := os.Rename(staged, path); err != nil {
 					return err
@@ -66,12 +66,12 @@ func upgradeDNSBLSnapshot(ctx context.Context, stateDir, dbDir, share, path stri
 			}
 		}
 		discardDNSBLPreparation(staged, inputs)
-		if !older {
+		if legacy == "" {
 			return nil // the last Update replaced it before we took the lock
 		}
 		return buildDNSBLUpgrade(ctx, dbDir, share, path, store, snap)
 	}
-	if !older {
+	if legacy == "" {
 		return nil
 	}
 
@@ -81,7 +81,7 @@ func upgradeDNSBLSnapshot(ctx context.Context, stateDir, dbDir, share, path stri
 			return err
 		}
 	}
-	key, err := dnsblPreparationKey(path, dbDir, share, store, snap)
+	key, err := dnsblPreparationKey(legacy, dbDir, share, store, snap)
 	if err != nil {
 		return err
 	}
@@ -116,12 +116,12 @@ func dnsblPreparationKey(path, dbDir, share string, store *resources.Store, snap
 	if err != nil {
 		return "", err
 	}
-	manifest, err := store.Current(dnsbl.ManifestID)
+	manifest, err := store.Get(dnsbl.ManifestID, nil)
 	if err != nil {
 		return "", err
 	}
 	key := sha256.New()
-	if err := json.NewEncoder(key).Encode([]any{old.Size(), old.ModTime(), manifest.Generation, manifest.Digest,
+	if err := json.NewEncoder(key).Encode([]any{filepath.Base(path), old.Size(), old.ModTime(), manifest.Generation, manifest.Digest,
 		snap["dns"], snap["policy/dnsbl"], snap["policy/clients"], settings.DNSBLGroups(snap["feeds/dnsbl"]),
 		snap["extras"]["top1mProvider"]}); err != nil {
 		return "", err

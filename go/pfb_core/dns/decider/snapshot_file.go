@@ -586,20 +586,35 @@ func encodeTables(enc *gob.Encoder, s *snapshot) (built [][]byte, err error) {
 	return built, enc.Encode(hdr)
 }
 
-// OlderSnapshot reports whether path has the header of a snapshot from before this version. No old tables are read.
-func OlderSnapshot(path string) bool {
+// LegacySnapshot returns the older snapshot that requires a rebuild. If the current header
+// is missing or damaged, the previous file may be what the old Core is serving.
+func LegacySnapshot(path string) string {
+	version := snapshotVersionAt(path)
+	if version > 0 && version < snapshotVersion {
+		return path
+	}
+	if version == 0 {
+		previous := path + previousSuffix
+		if old := snapshotVersionAt(previous); old > 0 && old < snapshotVersion {
+			return previous
+		}
+	}
+	return ""
+}
+
+func snapshotVersionAt(path string) uint32 {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return false
+		return 0
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Size() < snapshotHead+16 {
-		return false
+		return 0
 	}
 	var head [snapshotHead]byte
-	version, err := readSnapshotVersion(f, head[:])
-	return err == nil && version > 0 && version < snapshotVersion
+	version, _ := readSnapshotVersion(f, head[:])
+	return version
 }
 
 func readSnapshotVersion(in io.Reader, head []byte) (uint32, error) {

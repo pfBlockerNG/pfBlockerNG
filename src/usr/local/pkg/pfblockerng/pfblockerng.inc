@@ -3671,7 +3671,7 @@ function pfb_core_prepare_dnsbl_upgrade(): bool {
 	global $pfb;
 	$state = $pfb['core_state'];
 	// Older installs can still have root's state. The Outpost hands it over when Core starts.
-	if (!is_file("{$state}/dnsbl.snapshot") || fileowner($state) === 0) {
+	if ((!is_file("{$state}/dnsbl.snapshot") && !is_file("{$state}/dnsbl.snapshot.previous")) || fileowner($state) === 0) {
 		return TRUE;
 	}
 	$binary = pfb_core_binary(PFB_CORE_DIR);

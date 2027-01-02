@@ -15,7 +15,11 @@ import (
 // ReadPublished reconstructs the DNSBL inputs held by the current manifest. Read the named generations so a feed that
 // changed after the last published manifest cannot replace the rows of that manifest during a snapshot rebuild.
 func ReadPublished(store *resources.Store) (Set, error) {
-	_, lines, err := currentManifest(store)
+	manifest, err := store.Get(ManifestID, nil)
+	if err != nil {
+		return Set{}, err
+	}
+	lines, err := publishedMembers(store, memberRow{Resource: ManifestID, Generation: strconv.FormatUint(manifest.Generation, 10)})
 	if err != nil {
 		return Set{}, err
 	}
