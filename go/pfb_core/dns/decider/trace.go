@@ -3,6 +3,7 @@ package decider
 import (
 	"cmp"
 	"net/netip"
+	"runtime/debug"
 	"slices"
 )
 
@@ -104,10 +105,13 @@ func (f *Frontend) Trace(wire []byte, clientIP string, fwd func(wire []byte) []b
 	silent.silent = true
 	t := Trace{NoModule: f.module == nil, Refused: f.refuses(clientIP, "TCP")}
 	if m := f.module; m != nil {
+		prevFault := debug.SetPanicOnFault(true)
+		defer debug.SetPanicOnFault(prevFault)
 		silent.module = &pfbUnbound{decisionDB: newLruCache[*decision](0), regexRuntime: &regexRuntime{timedSearch: m.regexRuntime.timedSearch},
 			rcodeDB: m.rcodeDB, held: &Held{}, policiesOf: policiesOf, trace: &t}
 		silent.module.retired.Store(true) // it writes no row and runs no control command
-		snap := m.snapshot.Load()
+		snap := m.acquireSnapshot()
+		defer snap.backing.release()
 		silent.module.snapshot.Store(snap)
 		t.Generation, t.Clients, t.BlockingOff = snap.gen, snap.clients, snap.settings.dnsblDisabled
 		if snap.dnsblUnbuilt != nil {

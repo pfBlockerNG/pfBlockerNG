@@ -11,6 +11,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"net/netip"
+	"runtime/debug"
 	"slices"
 	"sync"
 	"time"
@@ -271,6 +272,22 @@ func (f *Frontend) Resolve(wire []byte, clientIP string, fwd forward, transport,
 		listenerIP,
 		listenerInterface,
 	)
+	qstate.snap = f.module.acquireSnapshot()
+	defer func() {
+		if qstate.snap != nil {
+			qstate.snap.backing.release()
+		}
+	}()
+	prevFault := debug.SetPanicOnFault(true)
+	defer debug.SetPanicOnFault(prevFault)
+	defer func() {
+		if r := recover(); r != nil {
+			if isFaultPanic(r) && qstate.snap != nil && qstate.snap.backing != nil {
+				f.module.leaveFaultySnapshot(qstate.snap.backing, fmt.Errorf("mapped snapshot read fault: %v", r))
+			}
+			panic(r)
+		}
+	}()
 	var relay []byte
 	state := f.operate(qstate, MODULE_EVENT_NEW)
 	if state == MODULE_WAIT_MODULE {

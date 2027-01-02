@@ -13,6 +13,7 @@
 package decider
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -34,13 +35,102 @@ var loadSnapshot = loadSnapshotFile
 // overlay is what the module composes each generation from: the loaded base and what Core gives on top of it. Only compose
 // touches it, under mu.
 type overlay struct {
-	mu      sync.Mutex
-	path    string    // the snapshot file
-	base    *snapshot // the last file that loaded; an empty one, its dnsblUnbuilt set, until one does
-	set     *pfbSettings
-	tables  *snapshot      // the settings' Group Policy tables
-	unlocks []dnsbl.Unlock // the temporary unlocks and locks Core holds; the domain and the kind alone are read
-	logf    func(format string, args ...any)
+	mu           sync.Mutex
+	path         string    // the snapshot file
+	base         *snapshot // the last file that loaded; an empty one, its dnsblUnbuilt set, until one does
+	set          *pfbSettings
+	tables       *snapshot      // the settings' Group Policy tables
+	unlocks      []dnsbl.Unlock // the temporary unlocks and locks Core holds; the domain and the kind alone are read
+	logf         func(format string, args ...any)
+	verifyCancel context.CancelFunc
+}
+
+// setBase replaces o.base with next and releases the previous base's mmap backing; caller holds o.mu.
+func (o *overlay) setBase(next *snapshot) {
+	old := o.base
+	o.base = next
+	if old != nil && old != next {
+		old.backing.release()
+	}
+}
+
+// startVerify runs background XXH3-128 verification of backing and falls back to .previous or SERVFAIL if it fails.
+// Caller holds o.mu.
+func (m *pfbUnbound) startVerify(o *overlay, backing *snapshotBacking) {
+	if o.verifyCancel != nil {
+		o.verifyCancel()
+		o.verifyCancel = nil
+	}
+	if backing == nil || m.retired.Load() {
+		return
+	}
+	backing.retain()
+	ctx, cancel := context.WithCancel(context.Background())
+	o.verifyCancel = cancel
+	m.verifyWG.Add(1)
+	go func() {
+		defer m.verifyWG.Done()
+		defer backing.release()
+		err := backing.verifyDigest(ctx)
+		if err == nil || ctx.Err() != nil {
+			return
+		}
+		m.leaveFaultySnapshot(backing, err)
+	}()
+}
+
+// leaveFaultySnapshot abandons a mapped snapshot whose background digest failed or whose page faulted (SIGBUS),
+// falling back to .previous (verified) or SERVFAIL if neither works.
+func (m *pfbUnbound) leaveFaultySnapshot(backing *snapshotBacking, cause error) {
+	o := &m.overlay
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if m.retired.Load() || o.base == nil || o.base.backing != backing {
+		return
+	}
+	if o.verifyCancel != nil {
+		o.verifyCancel()
+		o.verifyCancel = nil
+	}
+	wasPrevious := o.base.stale != nil
+	m.pfbPyStatusOpen("dnsbl", o.path, "parse", cause.Error())
+	if !wasPrevious {
+		prevPath := o.path + previousSuffix
+		perr := CheckSnapshot(prevPath)
+		var before *snapshot
+		if perr == nil {
+			before, perr = loadCounted(prevPath)
+		}
+		if perr == nil {
+			before.stale = snapshotPrevious.With(cause.Error())
+			o.setBase(before)
+			m.swap(o, true)
+			m.snapshotServed.Store(false)
+			o.logf("%s", before.stale.Message)
+			return
+		}
+		empty := newSnapshot()
+		empty.safeSearchDB = nil
+		defaults := newModuleSettings("")
+		empty.recordSettings(&defaults)
+		empty.refuse = true
+		empty.dnsblUnbuilt = snapshotUnusable.With(cause.Error(), perr.Error())
+		o.setBase(empty)
+		m.swap(o, true)
+		m.snapshotServed.Store(false)
+		o.logf("%s", empty.dnsblUnbuilt.Message)
+		return
+	}
+	empty := newSnapshot()
+	empty.safeSearchDB = nil
+	defaults := newModuleSettings("")
+	empty.recordSettings(&defaults)
+	empty.refuse = true
+	empty.dnsblUnbuilt = snapshotUnusable.With(o.base.stale.Message, cause.Error())
+	o.setBase(empty)
+	m.swap(o, true)
+	m.snapshotServed.Store(false)
+	o.logf("%s", empty.dnsblUnbuilt.Message)
 }
 
 // compose is the generation of base under the overlay's settings, unlocks and locks: base's tables shared, whiteDB copied only to
@@ -180,7 +270,7 @@ func (m *pfbUnbound) loadBase(o *overlay) error {
 	}
 	m.pfbPyStatusClose("dnsbl", o.path, "parse")
 	o.logf("DNSBL snapshot loaded from %s", o.path)
-	o.base = s
+	o.setBase(s)
 	return nil
 }
 
@@ -206,6 +296,9 @@ func (f *Frontend) Reload(unlocks []dnsbl.Unlock) error {
 	o.unlocks = unlocks
 	swapped := m.swap(o, true)
 	m.snapshotServed.Store(err == nil && swapped && o.base.stale == nil)
+	if err == nil && swapped && o.base != nil && o.base.backing != nil {
+		m.startVerify(o, o.base.backing)
+	}
 	if !swapped {
 		return errors.New("the decider is closing")
 	}

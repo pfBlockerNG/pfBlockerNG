@@ -29,7 +29,7 @@ const OwnModule = "github.com/pfBlockerNG/pfBlockerNG/go"
 // databases' SQLite driver, github.com/ncruces/go-sqlite3 with the modules it links (go-sqlite3-wasm, julianday), replaced
 // modernc.org/sqlite (owner decision of 2026-12-01, #4355). go.starlark.net: the interpreter for .star list scripts, at a
 // pinned pseudo-version (owner-approved 2026-12-02, #4365). github.com/blevesearch/vellum: the map of the listed DNSBL names
-// (owner-approved 2027-01-01, #6819), with bits-and-blooms/bitset and blevesearch/mmap-go, which it links and Core never calls. The nftables Outpost's own modules (#5115) are approved for that
+// (owner-approved 2027-01-01, #6819), with bits-and-blooms/bitset (which it links) and blevesearch/mmap-go (read-only snapshot mapping, #6885). The nftables Outpost's own modules (#5115) are approved for that
 // program alone: its boundary test lists them.
 var AllowedModules = []string{"golang.org/x/net", "golang.org/x/sys", "golang.org/x/text", "github.com/zeebo/xxh3", "go4.org/netipx",
 	"github.com/oschwald/maxminddb-golang/v2", "github.com/gaissmai/bart",

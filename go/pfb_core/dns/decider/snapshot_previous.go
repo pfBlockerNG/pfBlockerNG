@@ -102,7 +102,7 @@ func (m *pfbUnbound) openBase(o *overlay) error {
 	before, perr := loadCounted(o.path + previousSuffix)
 	if perr == nil {
 		before.stale = snapshotPrevious.With(err.Error())
-		o.base = before
+		o.setBase(before)
 		o.logf("%s", before.stale.Message)
 		return nil
 	}

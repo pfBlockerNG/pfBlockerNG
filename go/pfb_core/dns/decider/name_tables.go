@@ -2,6 +2,7 @@ package decider
 
 import (
 	"bytes"
+	"io"
 	"strings"
 	"sync"
 
@@ -21,23 +22,34 @@ type nameReader struct {
 	name []byte
 }
 
+// writeNameMap streams the file's map of names, which are sorted and each there once, directly to out; writes nothing without names.
+func writeNameMap(out io.Writer, names []string, number func(name string) int) error {
+	if len(names) == 0 {
+		return nil
+	}
+	builder, err := vellum.New(out, nil)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		if err := builder.Insert([]byte(name), uint64(number(name))); err != nil {
+			_ = builder.Close()
+			return err
+		}
+	}
+	return builder.Close()
+}
+
 // nameMap is the file's map of names, which are sorted and each there once, to their numbers; empty without names.
 func nameMap(names []string, number func(name string) int) ([]byte, error) {
 	if len(names) == 0 {
 		return nil, nil
 	}
 	var out bytes.Buffer
-	builder, err := vellum.New(&out, nil)
-	if err != nil {
+	if err := writeNameMap(&out, names, number); err != nil {
 		return nil, err
 	}
-	for _, name := range names {
-		if err := builder.Insert([]byte(name), uint64(number(name))); err != nil {
-			return nil, err
-		}
-	}
-	err = builder.Close()
-	return out.Bytes(), err
+	return out.Bytes(), nil
 }
 
 // open has t answer from data, a map that nameMap made, in place. The caller has verified data: vellum does not.

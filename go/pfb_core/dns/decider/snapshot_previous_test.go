@@ -24,7 +24,7 @@ func damage(t *testing.T, path string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b[len(b)/2] ^= 1
+	b[len(b)-20] ^= 1                       // corrupt the v4 footer so both synchronous open and CheckSnapshot refuse it
 	if err := os.Remove(path); err != nil { // a file of its own: another name of the old one keeps its bytes
 		t.Fatal(err)
 	}

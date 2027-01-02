@@ -12,15 +12,18 @@ import (
 	"github.com/zeebo/xxh3"
 )
 
-// craftedSnapshot is a file of the current format holding hdr, with a valid digest.
+// craftedSnapshot is a file of the current format holding hdr, with a valid footer and digest.
 func craftedSnapshot(t *testing.T, hdr snapshotHeader) string {
 	t.Helper()
 	var b bytes.Buffer
 	b.WriteString(snapshotMagic)
 	binary.Write(&b, binary.BigEndian, uint32(snapshotVersion))
+	metaOffset := uint64(b.Len())
 	if err := gob.NewEncoder(&b).Encode(hdr); err != nil {
 		t.Fatal(err)
 	}
+	metaLength := uint64(b.Len()) - metaOffset
+	binary.Write(&b, binary.BigEndian, [2]uint64{metaOffset, metaLength})
 	sum := xxh3.Hash128(b.Bytes()).Bytes()
 	b.Write(sum[:])
 	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
@@ -37,8 +40,8 @@ func TestASnapshotPayloadMayNameOnlyAnEarlierOne(t *testing.T) {
 		"self apex":        craftedSnapshot(t, snapshotHeader{Blocks: []fileBlock{{Apex: 1}}}),
 		"later fallback":   craftedSnapshot(t, snapshotHeader{Blocks: []fileBlock{{Fallback: 2}, {}}}),
 		"before the first": craftedSnapshot(t, snapshotHeader{Blocks: []fileBlock{{Apex: -1}}}),
-		"map past file":    craftedSnapshot(t, snapshotHeader{Maps: [5]int{1 << 40}}),
-		"negative map":     craftedSnapshot(t, snapshotHeader{Maps: [5]int{-1}}),
+		"map past file":    craftedSnapshot(t, snapshotHeader{Maps: [5]fileMap{{Offset: snapshotHead, Length: 1 << 40}}}),
+		"negative map":     craftedSnapshot(t, snapshotHeader{Maps: [5]fileMap{{Offset: snapshotHead, Length: -1}}}),
 	} {
 		if s, err := loadSnapshotFile(path); err == nil || s != nil {
 			t.Errorf("%s: loadSnapshotFile = %v, %v; want a refusal", name, s, err)

@@ -64,11 +64,11 @@ func TestCoreRebuildsGenuineLegacyDNSBLSnapshotsAsV3(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := dnsblVersion(t, newFile); got != 3 {
-				t.Errorf("rebuild left version %d, want 3", got)
+			if got := dnsblVersion(t, newFile); got != 4 {
+				t.Errorf("rebuild left version %d, want 4", got)
 			}
 			if err := decider.CheckSnapshot(path); err != nil {
-				t.Errorf("v3 snapshot did not pass verification: %v", err)
+				t.Errorf("v4 snapshot did not pass verification: %v", err)
 			}
 		})
 	}
