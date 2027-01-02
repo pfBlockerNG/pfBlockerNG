@@ -32,7 +32,7 @@ final class ReportsSmallDefectsTest extends TestCase
 	{
 		$html = pfb_stats_panel('dnsblgptotal', self::GROUPS, ['Malware' => 5, 'Ads' => 0], 'max', [], NULL, ['Ads' => TRUE])['html'];
 
-		$this->assertStringContainsString('value="Ads"', $html);
+		$this->assertStringContainsString('value="^Ads$"', $html);
 		$this->assertStringContainsString('>Ads&emsp;(Disabled)</td>', $html);
 		$this->assertStringContainsString('>Malware</td>', $html);
 		$this->assertStringNotContainsString('&amp;emsp;', $html);

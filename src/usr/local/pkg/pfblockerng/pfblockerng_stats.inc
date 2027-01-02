@@ -288,6 +288,57 @@ function pfb_stats_pie(array $summary, int $topcount, string $stat_type): ?array
 	return ['id' => 'pieChart_' . $stat_type, 'content' => $content];
 }
 
+// The filter of the Reports page that the button of the Stats row $data posts: an expression that finds the events the row counts and no
+// other (#6842), for a source or destination followed by ',' and that of its country or address. NULL when no filter can find them.
+function pfb_stats_filter(string $stat_type, string $data): ?string {
+	// The value as it is, whatever characters it has. A byte that is no printable ASCII is written as \xHH, as the page takes some of them out.
+	$literal = static fn(string $value): string => preg_replace_callback('/[\x00-\x1f\x7f-\xff]/',
+		static fn(array $byte): string => sprintf('\x%02x', ord($byte[0])), preg_replace('~[\\\\^$.|?*+()\[\]{}/]~', '\\\\$0', $value));
+	$exact = static fn(string $value): string => $value === 'Unknown' ? '^Unknown$|^$' : "^{$literal($value)}$";	// the name of an empty value
+
+	switch ($stat_type) {
+		case 'ipdirection':
+			return NULL;
+		case 'ipdate':
+		case 'dnsbldate':
+		case 'dnsbldatehr':
+		case 'dnsbldatehrmin':
+		case 'replydate':
+			return '^' . $literal($data);	// a day, hour or minute: the time goes on after it
+		case 'ipsrcipin':
+		case 'ipsrcipout':
+		case 'ipdstipin':
+		case 'ipdstipout':
+			$parts = explode(',', $data);
+			return $exact($parts[0]) . ',' . $exact($parts[1] ?? '');
+		case 'replysrcipd':
+			$split = (int) strrpos($data, ',');
+			return $exact(substr($data, 0, $split)) . ',' . $exact(substr($data, $split + 1));
+		// The domain of a DNSBL event is compared as 'name [Unicode form] CNAME target [Unicode form]', the forms and the target if there are any.
+		// A filter has no groups, as '(' stands for itself, and the page trims it: hence \x20 for a blank at its end.
+		case 'dnsbldomain':
+			$name = $literal(substr($data, 0, (int) strrpos($data, ',')));
+			return "^{$name}$|^{$name}\\x20";
+		case 'dnsbltld':
+			$name = $literal($data);
+			return "^\\S*\\.{$name}$|^\\S*\\.{$name}\\x20";
+		case 'dnsblevald':	// the name or the target that was found, or one above it
+			$name = $literal(explode(',', $data, 2)[1] ?? '');
+			return "^{$name}$|^{$name} | {$name}$| {$name} |\\.{$name}$|\\.{$name}\\x20";
+		// The type of a DNSBL event is compared as 'type of page | agent | record type'.
+		case 'dnsblwebtype':
+			return "^{$literal($data)}$|^{$literal($data)}\\x20";
+		case 'dnsblagent':
+			return $data === 'Unknown' ? NULL : $exact($data);	// the report shows no agent then
+		case 'replytld':
+			return "\\.{$literal($data)}$";
+		case 'replytld2':
+		case 'replytld3':
+			return "^{$literal($data)}$|\\.{$literal($data)}$";	// these count the name itself too
+	}
+	return $exact($data);
+}
+
 // $distinct: how many distinct values a table cut to fewer rows held (pfb_dns_stats() 'distinct'); NULL when whole.
 // $disabled: the DNSBL groups that are disabled, as keys; the panels of the groups say so beside the name.
 function pfb_stats_panel(string $stat_type, array $stype, array $summary, $pfbmaxtable, array $local_hosts, ?int $distinct = NULL, array $disabled = []): array {
@@ -351,34 +402,16 @@ function pfb_stats_panel(string $stat_type, array $stype, array $summary, $pfbma
 							// final <td> out of escaping; otherwise it defaults to pfb_hsc($data).
 							$data_disp = NULL;
 
-							$filter_value = $data;
-							if ($stat_type == 'dnsbltld' || $stat_type == 'replytld' ||
-							    $stat_type == 'replytld2'|| $stat_type == 'replytld3' ) {
-								$filter_value = "\.{$data}$";
-							}
-							elseif ($stat_type == 'ipsrcport' || $stat_type == 'ipdstport' || $stat_type == 'ipasn' ||
-								$stat_type == 'replyorec' || $stat_type == 'replyrec') {
-								$filter_value = "^{$data}$";
-							}
-							elseif ($stat_type == 'replyttl') {
-								if (strlen($data) > 8) {
-									$filter_value = "^15\d{6,10}";
-								} else {
-									$filter_value = "^{$data}$";
-								}
-							}
-							elseif ($stat_type == 'dnsbldomain') {
+							if ($stat_type == 'dnsbldomain') {
 								$split = strrpos($data, ',');
 								$subdata = [substr($data, 0, $split), substr($data, $split + 1)];
-								$filter_value = $subdata[0];
 							}
 							elseif ($stat_type == 'dnsblevald') {
 								$subdata = explode(',', $data, 2);
-								$filter_value = $subdata[1];
 							}
-							$filter_value = str_replace('*', '\*', $filter_value);	// the filter is an expression, and the feed of an Adblock rule can have an asterisk
 
-							if ($stat_type != 'ipdirection') {
+							$filter_value = pfb_stats_filter($stat_type, (string) $data);
+							if ($filter_value !== NULL) {
 								// issue #1069: filter_value/data are log-derived -- HTML-encode
 								// both attribute values.
 								$btnsubmit = '<button type="submit" class="fa-solid fa-filter button-icon"'

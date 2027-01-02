@@ -37,7 +37,7 @@ final class DnsStatsReviewTest extends TestCase
 			$html = $panel['html'];
 			$this->assertStringContainsString('>' . $domain . '</td>', $html, $stat_type);
 			$this->assertStringContainsString('>TLD</td>', $html, $stat_type);
-			$this->assertStringContainsString('value="' . $domain . '"', $html, $stat_type);
+			$this->assertStringContainsString('value="^a,b\.test$|', $html, $stat_type);
 			$this->assertStringContainsString('?domain=' . rawurlencode($domain) . '"', $html, $stat_type);
 		}
 	}

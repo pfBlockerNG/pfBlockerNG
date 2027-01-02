@@ -143,7 +143,7 @@ foreach (array(0,2,6,7,8,9,10,12,13,15,16,17,18,99) as $field_0) {
 }
 
 $filterfieldsarray[1]	= array();
-foreach (array(2,7,8,13,15,17,19,20,21,22,23,99) as $field_1) {
+foreach (array(2,7,8,13,15,17,19,20,21,22,23,24,99) as $field_1) {
 	$filterfieldsarray[1][$field_1] = '';
 }
 
@@ -611,7 +611,7 @@ if (isset($_POST) && !empty($_POST)) {
 				case 'py':
 					$ftypes = array('dnsblwebtype' => 'dnsbltype', 'dnsbldate' => 'dnsbldate', 'dnsbldatehr' => 'dnsbldate',
 							'dnsbldatehrmin' => 'dnsbldate', 'dnsbldomain' => 'dnsbldomain', 'dnsbltld' => 'dnsbldomain',
-							'dnsblip' => 'dnsblsrcip', 'dnsblagent' => 'dnsbltype', 'dnsblmode' => 'dnsblmode',
+							'dnsblip' => 'dnsblsrcip', 'dnsblagent' => 'dnsblagent', 'dnsblmode' => 'dnsblmode',
 							'dnsblevald' => 'dnsbldomain', 'dnsblfeed' => 'dnsblfeed', 'dnsblgpblock' => 'dnsblgroup',
 							'dnsblgptotal' => 'dnsblgroup', 'dnsbltype' => 'dnsbltype' );
 					break;
@@ -647,6 +647,10 @@ if (isset($_POST) && !empty($_POST)) {
 					}
 					else {
 						$_POST['filterlogentries_' . $final_type] = $_POST['filterlogentries_submit_' . $submit_type];
+					}
+
+					if ($submit_type === 'dnsblagent') {
+						unset($_POST['filterlogentries_dnsbltype']);
 					}
 
 					// Apply POST setting
@@ -692,6 +696,7 @@ if (isset($_POST) && !empty($_POST)) {
 							21 => 'dnsbltransport',
 							22 => 'dnsbllistenerip',
 							23 => 'dnsbllistenerinterface',
+							24 => 'dnsblagent',
 							99 => 'dnsbldate');
 					break;
 				case 're':
@@ -711,7 +716,7 @@ if (isset($_POST) && !empty($_POST)) {
 			}
 
 			foreach ($f_arr as $key => $atype) {
-				$atype = pfb_alerts_filter_value($_POST['filterlogentries_' . "{$atype}"]);
+				$atype = pfb_alerts_filter_value($_POST['filterlogentries_' . "{$atype}"] ?? '');
 				if ($key == 6) {
 					$atype = strtolower("{$atype}");
 				}
@@ -1880,9 +1885,10 @@ function pfb_alerts_domain_error(string $verb, mixed $posted, string $domain, st
 }
 
 // One operand of an action icon's `ACTION|operand|...` id: '%' and '|' percent-encoded, so a '|' in a logged name never
-// splits it (pfb_alerts_id_operands() in the page script decodes each field), then HTML-encoded like any attribute.
+// splits it (pfb_alerts_id_operands() in the page script decodes each field), then HTML-encoded. Not with
+// pfb_hsc(), which takes out the characters that a cell does not show: the operand is the name the action works on (#5871).
 function pfb_alerts_id_token($value): string {
-	return pfb_hsc(strtr((string) $value, array('%' => '%25', '|' => '%7C')));
+	return htmlspecialchars(strtr((string) $value, array('%' => '%25', '|' => '%7C')), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
 
 // Truncate a RAW log/host-derived token to $length CHARACTERS (never bytes), so a
@@ -1950,7 +1956,7 @@ function pfb_alerts_filter_regex(int $key, string $field): string {
 	if ($key == 18) {
 		$field_regex = str_ireplace('AS', '', $field_regex);
 	}
-	return "/{$field_regex}/i";
+	return "/{$field_regex}/" . ($key === 24 ? '' : 'i');	// Stats counts distinct agent spellings.
 }
 
 // The name of a filter field, as the page shows it.
@@ -1981,6 +1987,7 @@ function pfb_alerts_filter_label(int $list, int $key): string {
 		'1.21'	=> pfb_text('reports.filter.dnsbl.transport'),
 		'1.22'	=> pfb_text('reports.filter.dnsbl.receiving_ip'),
 		'1.23'	=> pfb_text('reports.filter.dnsbl.receiving_interface'),
+		'1.24'	=> pfb_text('reports.filter.dnsbl.stats_agent'),
 		'1.99'	=> pfb_text('reports.filter.dnsbl.date'),
 		'2.81'	=> pfb_text('reports.filter.reply.type'),
 		'2.82'	=> pfb_text('reports.filter.reply.original_record'),
@@ -2453,6 +2460,7 @@ function convert_dnsbl_log($mode, $fields) {
 		}
 	}
 
+	$logged[24] = pfb_dnsbl_stats_agent($fields[4]);
 	$logged[19] = $fields[0] . (empty($fields[4]) ? '' : " | {$fields[4]}") . htmlspecialchars_decode($qtype_sfx);
 	if (!empty($fields[4])) {
 		if (mb_strlen($fields[4], 'UTF-8') >= 25) {
@@ -3981,6 +3989,9 @@ if (!$alert_summary && $alert_filters !== 'reply') {
 			->setAttribute('title', pfb_text('reports.filter.by_receiving_ip'));
 		$group->add(new Form_Input('filterlogentries_dnsbllistenerinterface', pfb_text('reports.filter.dnsbl.receiving_interface'), 'text', $filterform[1][23]))
 			->setAttribute('title', pfb_text('reports.filter.by_receiving_interface'));
+		if ($filterform[1][24] !== '') {
+			$group->add(new Form_Input('filterlogentries_dnsblagent', pfb_text('reports.filter.dnsbl.stats_agent'), 'text', $filterform[1][24]));
+		}
 		$section->add($group);
 	}
 }

@@ -77,9 +77,9 @@ final class AlertsFilterFieldsInitTest extends TestCase
 		$filterfieldsarray = pfb_alerts_oracle_filterfieldsarray_init();
 
 		$this->assertSame(
-			[2, 7, 8, 13, 15, 17, 19, 20, 21, 22, 23, 99],
+			[2, 7, 8, 13, 15, 17, 19, 20, 21, 22, 23, 24, 99],
 			array_keys($filterfieldsarray[1]),
-			'$filterfieldsarray[1] must retain DNSBL fields and receiving-endpoint keys without reply-slot keys'
+			'$filterfieldsarray[1] must retain DNSBL fields, receiving-endpoint keys, and the Statistics agent without reply-slot keys'
 		);
 	}
 
