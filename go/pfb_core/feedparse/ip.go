@@ -81,13 +81,23 @@ func parseIPLine(rawLine string, cfg IPConfig) ipParsed {
 	}
 
 	parseError := false
+	autoCIDRColumns := false
 	if v4 && auto {
-		if m := iblockRe.FindStringSubmatch(line); m != nil {
-			line = m[1]
-		}
 		line, _, _ = strings.Cut(line, " ")
 		line, _, _ = strings.Cut(line, "#")
 		line = phpTrim(line)
+		columnEnd := strcspnLen(line, "\t,;|\"'")
+		firstColumn := line[:columnEnd]
+		autoCIDRColumns = strings.Contains(firstColumn, "/") && strings.Contains(line[columnEnd:], "/") &&
+			ipv4Re(firstColumn, 0, func(end int) bool { return end == len(firstColumn) })
+		if autoCIDRColumns {
+			// A network before a slash-bearing column goes to the pattern parser without the later ranges.
+			if strings.Contains(rawLine, "-") {
+				rawLine = withoutIPv4Ranges(rawLine)
+			}
+		} else if m := iblockRe.FindStringSubmatch(res.line); m != nil {
+			line = m[1]
+		}
 	}
 
 	if v4 {
@@ -172,7 +182,7 @@ func parseIPLine(rawLine string, cfg IPConfig) ipParsed {
 		}
 	}
 
-	if v4 && auto {
+	if v4 && auto && !autoCIDRColumns {
 		if strings.IndexByte(line, '-') >= 0 {
 			m := strings.Split(line, "-")
 			if len(m) == 2 && validateIPv4(m[0]) && validateIPv4(m[1]) {
@@ -209,8 +219,8 @@ func parseIPLine(rawLine string, cfg IPConfig) ipParsed {
 		}
 	}
 
-	if v4 && (!auto || parseError) {
-		if strings.IndexByte(rawLine, '-') >= 0 && strings.IndexByte(rawLine, '.') >= 0 {
+	if v4 && (!auto || parseError || autoCIDRColumns) {
+		if !autoCIDRColumns && strings.IndexByte(rawLine, '-') >= 0 && strings.IndexByte(rawLine, '.') >= 0 {
 			if a, b, ok := ipv4RangeMatch(rawLine); ok {
 				for _, cidr := range ipRangeToSubnets(a, b) {
 					addr, okc, msgs := sanitizeIPv4(cidr, cfg.Custom, cfg.FloorV4, cfg.ReservedFilter)
@@ -526,7 +536,8 @@ var (
 	octetV4  = alt(seq(lit('2'), lit('5'), rng('0', '5')), seq(lit('2'), rng('0', '4'), digit4), seq(opt(rng('0', '1')), digit4, opt(digit4)))
 	quadV4   = seq(rep(3, 3, seq(octetV4, lit('.'))), octetV4)
 	rangeRe  = seq(quadV4, lit('-'), quadV4, notAhead(wordDot))
-	ipv4Re   = seq(quadV4, opt(seq(lit('/'), alt(digit4, seq(rng('1', '2'), digit4), seq(lit('3'), rng('0', '2'))), notAhead(wordDotSlash))), notAhead(wordDot))
+	prefixV4 = seq(lit('/'), alt(digit4, seq(rng('1', '2'), digit4), seq(lit('3'), rng('0', '2'))), notAhead(wordDotSlash))
+	ipv4Re   = seq(quadV4, opt(prefixV4), notAhead(wordDot))
 	hexRun   = rep(1, 4, ch(isHexDigit))
 	colonHex = seq(lit(':'), hexRun)
 	hexColon = seq(hexRun, lit(':'))
@@ -574,6 +585,32 @@ func ipv4RangeMatch(s string) (a, b string, ok bool) {
 		return false
 	})
 	return
+}
+
+func withoutIPv4Ranges(s string) string {
+	spaces := func(s string, i int, next func(int) bool) bool {
+		for i < len(s) && s[i] == ' ' {
+			i++
+		}
+		return next(i)
+	}
+	withSpaces := seq(quadV4, spaces, lit('-'), spaces, quadV4, notAhead(wordDot))
+	var out strings.Builder
+	last := 0
+	scanAll(withSpaces, wordDot, s, func(start, end int) bool {
+		if prefixV4(s, end, func(int) bool { return true }) {
+			return true
+		}
+		out.WriteString(s[last:start])
+		out.WriteByte(' ')
+		last = end
+		return true
+	})
+	if last == 0 {
+		return s
+	}
+	out.WriteString(s[last:])
+	return out.String()
 }
 
 func allMatches(m matcher, behind func(byte) bool, s string) (out []string) {
