@@ -67,23 +67,18 @@ function pfbupdate_status($status) {
 	ob_flush();
 }
 
-$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', pfb_text('tab.update'));
-$pglinks = array('', '/pfblockerng/pfblockerng_general.php', '@self');
-$shortcut_section = 'pfblockerng';
-include_once('head.inc');
-
 $pconfig = array();
 if ($_POST) {
 	$pconfig = $_POST;
 }
 
-// Wizard handler: both scopes, forced parse.
-$pfb_wizard = FALSE;
-if (isset($_GET) && isset($_GET['wizard']) && $_GET['wizard'] == 'reload') {
+// Consume the wizard token before head.inc begins sending the page.
+$pfb_wizard_reload = ($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && ($_GET['wizard'] ?? '') === 'reload';
+$pfb_wizard = $pfb_wizard_reload && pfb_wizard_reload_token_take($_GET['token'] ?? NULL);
+if ($pfb_wizard) {
 	$pconfig['run']            = '';
 	$pconfig['pfb_scope']      = 'both';
 	$pconfig['pfb_force_parse'] = 'on';	// reparse cached lists, no re-download
-	$pfb_wizard                = TRUE;
 }
 
 // Validate user-supplied scope and forced parts; default to 'both', no parse and 'none' for unexpected input.
@@ -95,6 +90,11 @@ $pfb_force_parse	= ($pconfig['pfb_force_parse'] ?? '') === 'on';
 $pfb_force_download	= is_string($pconfig['pfb_force_download'] ?? NULL) ? $pconfig['pfb_force_download'] : '';
 $pfb_force_download	= (PfbForceDownload::tryFrom($pfb_force_download) ?? PfbForceDownload::None)->value;
 
+$pgtitle = array(gettext('Firewall'), 'pfBlockerNG', pfb_text('tab.update'));
+$pglinks = array('', '/pfblockerng/pfblockerng_general.php', '@self');
+$shortcut_section = 'pfblockerng';
+include_once('head.inc');
+
 pfb_display_top_tabs('update');
 
 // Update sub-tabs: Run (this page), Hooks (pre/post update scripts), and Edit Hooks
@@ -102,6 +102,9 @@ pfb_display_top_tabs('update');
 // Second display_top_tabs row, matching the Feeds page IPv4/IPv6/DNSBL sub-tab idiom.
 $tab_array_sub = pfb_edit_hooks_tabs('run');
 display_top_tabs($tab_array_sub, TRUE);
+if ($pfb_wizard_reload && !$pfb_wizard) {
+	print_info_box(pfb_text_html('update.wizard.reload_expired'), 'warning');
+}
 pfb_print_pending_changes_box(TRUE);
 
 // ADR-43: the scheduler is a single fixed quarter-hour tick that Core runs while pfBlockerNG is enabled (the feed `interval`

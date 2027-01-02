@@ -377,7 +377,7 @@ function step4_submitphpaction() {
 			return;
 		}
 		// a second click on Finish: the first one has saved everything
-		header("Location: /pfblockerng/pfblockerng_update.php?wizard=reload");
+		header('Location: /pfblockerng/pfblockerng_update.php?wizard=reload&token=' . pfb_wizard_reload_token_issue());
 		exit;
 	}
 
@@ -513,7 +513,7 @@ ZXRnYXRlLmNvbQ0K
 	system_dhcpleases_configure();  // Start or restart dhcpleases
 
 	// Load Update page to download IP/DNSBL Feeds and finish the installation
-	header("Location: /pfblockerng/pfblockerng_update.php?wizard=reload");
+	header('Location: /pfblockerng/pfblockerng_update.php?wizard=reload&token=' . pfb_wizard_reload_token_issue());
 	exit;
 }
 ?>

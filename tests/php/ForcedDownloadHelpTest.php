@@ -48,7 +48,7 @@ final class ForcedDownloadHelpTest extends TestCase
 	{
 		$source = self::page('pfblockerng_update.php');
 		$start = strpos($source, '// Validate user-supplied scope');
-		$end = strpos($source, "pfb_display_top_tabs('update');");
+		$end = strpos($source, '$pgtitle =');
 		$this->assertNotFalse($start);
 		$this->assertNotFalse($end);
 		$scope = pfb_test_page_eval(substr($source, $start, $end - $start), ['pconfig' => $post]);
@@ -91,13 +91,75 @@ final class ForcedDownloadHelpTest extends TestCase
 		$this->assertSame($post === [], $scope['pfb_auto_tail']);
 	}
 
+	public function testOnlyTheWizardGetCanConsumeItsReloadOnce(): void
+	{
+		$page = 'src/usr/local/www/pfblockerng/pfblockerng_update.php';
+		$code = pfb_test_page_region($page, '$pconfig = array();', '$pfb_allowed_scopes =');
+		$saved = [$_GET, $_POST, $_SERVER, $_SESSION ?? []];
+		$token = str_repeat('a', 32);
+		try {
+			$_SESSION = ['pfb_wizard_reload_token' => $token];
+			$_GET = ['wizard' => 'reload'];
+			$_POST = [];
+			$_SERVER['REQUEST_METHOD'] = 'GET';
+			$this->assertFalse(pfb_test_page_eval($code, [])['pfb_wizard'], 'a plain wizard link does not start an Update');
+			$_GET['token'] = $token;
+			$_SERVER['REQUEST_METHOD'] = 'POST';
+			$this->assertFalse(pfb_test_page_eval($code, [])['pfb_wizard'], 'even an empty POST does not consume the token');
+			$_POST = ['log_view' => 'View'];
+			$this->assertFalse(pfb_test_page_eval($code, [])['pfb_wizard'], 'View does not start an Update');
+			$_POST = [];
+			$_SERVER['REQUEST_METHOD'] = 'GET';
+			$first = pfb_test_page_eval($code, []);
+			$this->assertTrue($first['pfb_wizard']);
+			$this->assertSame(['run' => '', 'pfb_scope' => 'both', 'pfb_force_parse' => 'on'], $first['pconfig']);
+			$this->assertFalse(pfb_test_page_eval($code, [])['pfb_wizard'], 'the wizard link starts only one Update');
+		} finally {
+			[$_GET, $_POST, $_SERVER, $_SESSION] = $saved;
+		}
+	}
+
+	/** A second click on Finish follows the same Update link as a normal Finish, and that link's token starts one Update. */
+	public function testASecondClickOnFinishLeadsToALinkItsTokenTakeAcceptsOnce(): void
+	{
+		$page = 'src/usr/local/www/wizards/pfblockerng_wizard.inc';
+		$branch = pfb_test_page_region($page, '// a second click on Finish', 'exit;');
+		$code = str_replace('header(', '$redirect = (', $branch, $redirects);
+		$this->assertSame(1, $redirects, 'the second click redirects once');
+		$saved = $_SESSION ?? [];
+		try {
+			$_SESSION = [];
+			$redirect = pfb_test_page_eval($code, [])['redirect'];
+			$this->assertSame(1, preg_match('#^Location: /pfblockerng/pfblockerng_update.php\?wizard=reload&token=([0-9a-f]{32})$#', $redirect, $found), $redirect);
+			$this->assertTrue(pfb_wizard_reload_token_take($found[1]));
+			$this->assertFalse(pfb_wizard_reload_token_take($found[1]), 'the link starts only one Update');
+		} finally {
+			$_SESSION = $saved;
+		}
+	}
+
+	/** Two issues before a take are the same token. A take spends it, and the next issue is a new one. */
+	public function testTwoIssuesWithoutATakeGiveTheSameToken(): void
+	{
+		$saved = $_SESSION ?? [];
+		try {
+			$_SESSION = [];
+			$first = pfb_wizard_reload_token_issue();
+			$this->assertSame($first, pfb_wizard_reload_token_issue(), 'two issues without a take');
+			$this->assertTrue(pfb_wizard_reload_token_take($first));
+			$this->assertNotSame($first, pfb_wizard_reload_token_issue(), 'after a take, a new token');
+		} finally {
+			$_SESSION = $saved;
+		}
+	}
+
 	/** @return array<string, array{array<string, string>, array<string, string>, list<mixed>}> */
 	public static function runs(): array
 	{
 		return [
 			'both controls'     => [[], ['run' => '', 'pfb_scope' => 'ip', 'pfb_force_parse' => 'on', 'pfb_force_download' => 'feeds'], ['ip', TRUE, 'feeds']],
 			'neither'           => [[], ['run' => '', 'pfb_scope' => 'dnsbl', 'pfb_force_download' => 'none'], ['dnsbl', FALSE, 'none']],
-			'the Wizard reload' => [['wizard' => 'reload'], [], ['both', TRUE, 'none']],
+			'the Wizard reload' => [['wizard' => 'reload', 'token' => str_repeat('a', 32)], [], ['both', TRUE, 'none']],
 		];
 	}
 
@@ -106,7 +168,7 @@ final class ForcedDownloadHelpTest extends TestCase
 	public function testRunNowAndTheWizardAskCoreForTheForcedParts(array $get, array $post, array $want): void
 	{
 		$page = 'src/usr/local/www/pfblockerng/pfblockerng_update.php';
-		$code = pfb_test_page_region($page, '// Wizard handler', "pfb_display_top_tabs('update');")
+		$code = pfb_test_page_region($page, '$pfb_wizard_reload =', '$pgtitle =')
 			. str_replace(['pfbupdate_status(', "'pfb_core_call'"], ['print(', '$core'],
 				pfb_test_page_region($page, '// Run Now handler', 'if ($pfb_wizard) {')) . '}';
 		$asked = NULL;
@@ -114,14 +176,16 @@ final class ForcedDownloadHelpTest extends TestCase
 			$asked = [$params['scope'], $params['forceParse'], $params['forceDownload']];
 			return ['status' => 200, 'body' => [], 'error' => NULL];
 		};
-		$saved = $_GET;
+		$saved = [$_GET, $_SERVER, $_SESSION ?? []];
 		$_GET = $get;
+		$_SERVER['REQUEST_METHOD'] = $post ? 'POST' : 'GET';
+		$_SESSION = ['pfb_wizard_reload_token' => str_repeat('a', 32)];
 		ob_start();
 		try {
 			pfb_test_page_eval($code, ['pconfig' => $post, 'pfb' => ['enable' => PfbToggle::On], 'core' => $core]);
 		} finally {
 			ob_end_clean();
-			$_GET = $saved;
+			[$_GET, $_SERVER, $_SESSION] = $saved;
 		}
 		$this->assertSame($want, $asked);
 	}

@@ -1423,6 +1423,14 @@ if (!function_exists('alias_get_type')) {
 	}
 }
 
+if (!function_exists('phpsession_begin')) {
+	function phpsession_begin(): void {}
+}
+
+if (!function_exists('phpsession_end')) {
+	function phpsession_end(bool $write = FALSE): void {}
+}
+
 if (!function_exists('print_info_box')) {
 	// pfSense guiconfig.inc: print an alert box. Off-appliance, record [message, class] in
 	// $GLOBALS['pfb_test_info_boxes'] (when a test seeds it) so a page region's boxes can be asserted.

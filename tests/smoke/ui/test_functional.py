@@ -35,6 +35,7 @@ import shlex
 import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -2156,6 +2157,7 @@ def test_a_refused_wizard_finish_keeps_the_data_and_renders_the_finalize_step(
 WIZARD_DB_BACKUP = "/root/pfb_wizard_finish_db.tar"
 
 
+@pytest.mark.timeout(780)
 def test_a_wizard_finish_with_no_concurrent_save_writes_the_reset_and_sweeps_the_files(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
@@ -2184,7 +2186,7 @@ def test_a_wizard_finish_with_no_concurrent_save_writes_the_reset_and_sweeps_the
         assert not looks_like_login_page(resp.text), "Finish POST returned the login form (session lost)"
 
         location = resp.headers.get("Location", "")
-        assert resp.status_code in (302, 303) and "pfblockerng_update.php?wizard=reload" in location, (
+        assert resp.status_code in (302, 303) and "pfblockerng_update.php?wizard=reload&token=" in location, (
             f"Finish did not hand over to the update page: status {resp.status_code}, Location {location!r}, "
             f"refusals on the page: {[r for r in REFUSALS if r in resp.text]}"
         )
@@ -2204,13 +2206,39 @@ def test_a_wizard_finish_with_no_concurrent_save_writes_the_reset_and_sweeps_the
         masterfile = vm.ssh("/bin/cat", PFB_MASTERFILE)
         assert token not in masterfile.stdout, f"Finish left the masterfile's content behind: {masterfile.stdout!r}"
 
-        # issue #3576: a second click on Finish has no answers any more, so it only goes on to the update page
+        # issue #3576: a second click on Finish has no answers any more, so it follows the first Finish's Update link
         helpers.config_set(vm, sentinel_cfg, token)
         again = webui.post(
             WIZARD_FINISH_PATH, {}, submit=("finish", "Finish"), timeout=SAVE_TIMEOUT, allow_redirects=False
         )
-        assert "pfblockerng_update.php?wizard=reload" in again.headers.get("Location", ""), again.status_code
+        second = again.headers.get("Location", "")
+
+        def path_and_query(url: str) -> str:
+            parts = urlsplit(url)
+            return parts.path + (f"?{parts.query}" if parts.query else "")
+
+        assert path_and_query(second) == path_and_query(location), (
+            f"a second Finish did not follow the first Update link: status {again.status_code}, "
+            f"Location {second!r}, first {location!r}"
+        )
         assert helpers.config_get_state(vm, sentinel_cfg) == (True, token), "a second Finish reset the settings again"
+
+        previous_update = helpers.settled_core_update(vm)
+        errors = PhpErrorLogGuard(vm)
+        errors.snapshot()
+        try:
+            started = webui.get(location, timeout=SAVE_TIMEOUT)
+            assert started.status_code == 200 and not looks_like_login_page(started.text)
+            assert "The wizard has saved your settings, and an update is running." in started.text
+            helpers.await_core_update_end(vm, before=previous_update, watchdog=300.0)
+
+            replayed = webui.get(location, timeout=SAVE_TIMEOUT)
+            assert replayed.status_code == 200
+            assert "Use Run Now to load the lists." in replayed.text
+            assert "The wizard has saved your settings, and an update is running." not in replayed.text
+            errors.assert_no_growth()
+        finally:
+            helpers.settled_core_update(vm)
     finally:
         try:
             helpers.restore_pfb_config_baseline(vm, snapshot_path=WIZARD_CONFIG_BACKUP)
@@ -2242,7 +2270,7 @@ def test_a_finish_without_a_dns_feed_gives_port_53_back(webui: WebUI, smoke_vm: 
         resp = webui.post(
             WIZARD_FINISH_PATH, {}, submit=("finish", "Finish"), timeout=SAVE_TIMEOUT, allow_redirects=False
         )
-        assert "pfblockerng_update.php?wizard=reload" in resp.headers.get("Location", ""), resp.text[:400]
+        assert "pfblockerng_update.php?wizard=reload&token=" in resp.headers.get("Location", ""), resp.text[:400]
         assert helpers.config_get_state(vm, helpers.dns_config_path("pfb_dns")) == (True, "")
 
         helpers.wait_until(
