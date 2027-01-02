@@ -101,6 +101,12 @@ type serverPair struct {
 func (rt *route) askFirstTwo(ctx context.Context, wire []byte, servers []*upstream) serverPair {
 	r := servers[0].r
 	ctx0, cancel0 := context.WithCancelCause(r.ctx)
+	kept := false // the first server's attempt goes on after this lookup
+	defer func() {
+		if !kept {
+			cancel0(nil)
+		}
+	}()
 	ctx1, cancel1 := context.WithCancel(ctx)
 	defer cancel1()
 	delay := rt.ema.delay(r.cfg.SecondServerDelay, r.cfg.Timeout)
@@ -153,7 +159,6 @@ wait:
 	cancel1()
 	// If the second server won while the first is still pending, let at most one trailing
 	// attempt per upstream finish to its timeout so a silent server is still marked down.
-	kept := false
 	if group.selected == 1 && !group.replies[0].done && servers[0].trailing.CompareAndSwap(false, true) {
 		r.fallMu.Lock()
 		if !r.closed.Load() {
@@ -178,9 +183,6 @@ wait:
 		} else {
 			servers[0].trailing.Store(false)
 		}
-	}
-	if !kept {
-		cancel0(nil)
 	}
 	for i, result := range group.replies[:group.started] {
 		if r.hop == nil {
