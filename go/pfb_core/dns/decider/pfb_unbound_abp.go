@@ -334,7 +334,7 @@ func parseAbp(line, provenance, feed, group, log string, tally rejectTally) *rul
 	exactAllow := isAllow && strings.HasPrefix(body, "|") && !strings.HasPrefix(body, "||")
 	isExact := exactAllow || shortAnchor && strings.HasPrefix(body, "|")
 	isSubdomains := dnsblSubdomainMaskRE.MatchString(s) || shortAnchor && strings.HasPrefix(body, ".")
-	isBlock := strings.HasPrefix(s, "||") || isSubdomains || shortAnchor
+	isBlock := !isAllow && (strings.HasPrefix(s, "||") || isSubdomains || shortAnchor)
 	if isAllow || isBlock {
 		rest, doublePipe := strings.CutPrefix(body, "||")
 		if !doublePipe {
@@ -361,13 +361,14 @@ func parseAbp(line, provenance, feed, group, log string, tally rejectTally) *rul
 		if strings.Contains(host, "*") {
 			target = RULE_TARGET_MASK
 			dom, bucket = maskVerdict(host, isExact)
-			if dom != "" && shortAnchor && isExact && !ended {
+			if dom != "" && shortAnchor && isExact && (!exactAllow || !ended) {
 				dom = "|=" + strings.TrimPrefix(dom, "|")
 			}
 			if below, ok := newNameMask(dom).allBelow(); ok && provenance == RULE_PROV_FEED {
 				name, refused := normaliseVerdict(below, false) // '*.tld' is refused as 'tld' is
-				if isBlock && !(shortAnchor && isExact) {
-					target, isSubdomains = RULE_TARGET_DOMAIN, true // '||*.domain^' is '.domain^', which has the checks of a feed's wildcard
+				if isBlock {
+					// These subtree masks follow the same feed policies as .domain^.
+					target, isSubdomains, isExact = RULE_TARGET_DOMAIN, true, false
 					dom = name
 				} else if name == "" {
 					dom = ""

@@ -2211,3 +2211,25 @@ func TestDenyAllowSuffixApexPolicy(t *testing.T) {
 		}
 	}
 }
+
+func TestDenyAllowSinglePipeSubtreeFollowsSuffixPolicy(t *testing.T) {
+	result := bld2371Build(t, []string{
+		"|*.co.uk^$denyallow=skip.co.uk",
+		"|*.github.io^$denyallow=skip.github.io",
+	}, bld2371Options{privatePolicy: "apex", icannPolicy: "apex"})
+	if len(result.zoneDB) != 0 || len(result.dataDB) != 0 || result.regexDB.len() != 0 {
+		t.Errorf("Apex policy kept a descendant-only rule: zones=%d exact=%d regex=%d", len(result.zoneDB), len(result.dataDB), result.regexDB.len())
+	}
+	if rejects := bldRejectRow(result, "FEED", "GRP"); rejects["suffix_drop"] != 2 {
+		t.Errorf("suffix refusals = %v, want two dropped rules", rejects)
+	}
+}
+
+func TestDenyAllowSinglePipeSubtreeFollowsTLDExclusions(t *testing.T) {
+	cfg := newBuildConfig()
+	cfg.tldWildcardExclusion = []string{"example.org"}
+	result := bldMustBuild(t, []manifestFeed{bldFeed("feed.raw", "FEED", "GRP")}, cfg, bldReader("|*.example.org^$denyallow=skip.example.org"))
+	if len(result.zoneDB) != 0 || len(result.dataDB) != 0 || result.regexDB.len() != 0 {
+		t.Errorf("TLD exclusion kept a descendant-only rule: zones=%d exact=%d regex=%d", len(result.zoneDB), len(result.dataDB), result.regexDB.len())
+	}
+}
