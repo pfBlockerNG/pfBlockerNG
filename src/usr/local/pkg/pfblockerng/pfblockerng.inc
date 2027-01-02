@@ -3681,13 +3681,16 @@ function pfb_core_prepare_dnsbl_upgrade(): bool {
 		return FALSE;
 	}
 	// Use the settings the installer has just written. The adapter's read also checks for a settings revert and can rerun the install.
-	$settings = pfb_core_settings();
-	$projections = [];
-	foreach (['dns', 'policy/dnsbl', 'policy/clients', 'feeds/dnsbl', 'extras', 'ingest'] as $id) {
-		$projections[$id] = ['values' => (object) $settings[$id]];
+	try {
+		$settings = pfb_core_settings();
+		$projections = [];
+		foreach (['dns', 'policy/dnsbl', 'policy/clients', 'feeds/dnsbl', 'extras', 'ingest'] as $id) {
+			$projections[$id] = ['values' => (object) $settings[$id]];
+		}
+		$document = json_encode(['format' => 1, 'revision' => 1, 'projections' => $projections], JSON_INVALID_UTF8_SUBSTITUTE);
+	} catch (Throwable) {
+		$document = FALSE;
 	}
-	$document = json_encode(['format' => 1, 'revision' => pfb_core_settings_revision($settings), 'projections' => $projections],
-	    JSON_INVALID_UTF8_SUBSTITUTE);
 	// Core checks the version before reading the pipe, so a reinstall of a compatible snapshot needs no settings handoff.
 	$process = proc_open(['/usr/bin/timeout', '-s', 'TERM', '-k', '5', '600',
 	    '/usr/sbin/chroot', '-u', PFB_CORE_USER, '-g', PFB_CORE_USER, '/', $binary, '--prepare-dnsbl-snapshot',
