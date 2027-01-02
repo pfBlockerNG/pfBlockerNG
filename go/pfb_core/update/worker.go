@@ -10,20 +10,49 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"syscall"
 	"time"
 	"unicode/utf8"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
 )
 
 const (
-	workerArg = "--update-worker"
-	holdArg   = "--update-hold"
+	workerArg       = "--update-worker"
+	holdArg         = "--update-hold"
+	workerGCPercent = 25 // keeps worker GC slack bounded instead of doubling the live build heap (issue #6888)
 )
+
+// TuneWorkerMemory bounds GC headroom in the short-lived Update worker subprocess so large DNSBL builds do not
+// overshoot live heap by 2x. Respects operator-supplied GOMEMLIMIT and GOGC environment variables; never called in Core.
+func TuneWorkerMemory() {
+	tuneWorkerMemory(os.Getenv, decider.TotalRAM, debug.SetMemoryLimit, debug.SetGCPercent)
+}
+
+func tuneWorkerMemory(
+	getenv func(string) string,
+	totalRAM func() (uint64, bool),
+	setMemoryLimit func(int64) int64,
+	setGCPercent func(int) int,
+) {
+	if getenv("GOMEMLIMIT") == "" {
+		if total, ok := totalRAM(); ok {
+			if budget := decider.ReloadRAMBudget(total); budget > 0 {
+				setMemoryLimit(int64(min(budget, uint64(math.MaxInt64))))
+			}
+		}
+	}
+	if getenv("GOGC") == "" {
+		setGCPercent(workerGCPercent)
+	}
+}
+
 const workerVersion = 1
 const maxWorkerState = 4 << 20 // request plus bounded result and private disposition
 
@@ -569,6 +598,7 @@ func (a *Admission) Launch(ctx context.Context, c *Command, req Request, log *os
 }
 
 func runWorker(logPath string) int {
+	TuneWorkerMemory()
 	request, lock := os.NewFile(3, "request"), os.NewFile(4, "lock")
 	log, result := os.NewFile(5, logPath), os.NewFile(6, "result")
 	ready, release := os.NewFile(7, "ready"), os.NewFile(8, "release")

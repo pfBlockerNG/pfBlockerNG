@@ -829,14 +829,14 @@ func TestParseEntry(t *testing.T) {
 		{"0.0.0.0 tracker.org", "tracker.org"}, {"127.0.0.1 tracker.org", "tracker.org"}, {"malware.com", "malware.com"},
 		{".wildcardish.org", "wildcardish.org"},
 	} {
-		e := parseEntry(c.line)
-		if e == nil || e.value != c.value || e.kind != DNSBL_KIND_BLOCK {
-			t.Errorf("parseEntry(%q) = %+v, want a block of %q", c.line, e, c.value)
+		e, ok := parseEntry(c.line)
+		if !ok || e.value != c.value || e.kind != DNSBL_KIND_BLOCK {
+			t.Errorf("parseEntry(%q) = (%+v, %v), want a block of %q", c.line, e, ok, c.value)
 		}
 	}
 	for _, line := range []string{"# a comment", "0.0.0.0 198.51.100.23", "203.0.113.45", "   ", "", "."} {
-		if e := parseEntry(line); e != nil {
-			t.Errorf("parseEntry(%q) = %+v, want nil", line, *e)
+		if e, ok := parseEntry(line); ok {
+			t.Errorf("parseEntry(%q) = %+v, want none", line, e)
 		}
 	}
 }
@@ -919,7 +919,7 @@ func TestNormalise(t *testing.T) {
 		}
 	}
 	// the numeric-host skip leaves canonical quads to parseEntry(): normalise accepts one, parseEntry() drops it
-	if parseEntry("198.51.100.23") != nil {
+	if _, ok := parseEntry("198.51.100.23"); ok {
 		t.Error("parseEntry must drop a bare IP")
 	}
 
@@ -1222,7 +1222,7 @@ func TestAbpOracleLines(t *testing.T) {
 				bad(fmt.Sprintf("normaliseVerdict[single=%v]", i == 1), []string{domain, bucket}, []string{derefOr(want[0], "None"), derefOr(want[1], "None")})
 			}
 		}
-		if e := parseEntry(in); (e != nil) != (row.Parse != nil) || e != nil && e.value != *row.Parse {
+		if e, ok := parseEntry(in); ok != (row.Parse != nil) || ok && e.value != *row.Parse {
 			bad("parseEntry", e, row.Parse)
 		}
 		if got, want := dnsblStripHostsPrefix(in), derefOr(row.StripHostsPrefix, in); got != want {
