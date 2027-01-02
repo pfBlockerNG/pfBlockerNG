@@ -119,6 +119,40 @@ final class ForcedDownloadHelpTest extends TestCase
 		}
 	}
 
+	/** A second click on Finish follows the same Update link as a normal Finish, and that link's token starts one Update. */
+	public function testASecondClickOnFinishLeadsToALinkItsTokenTakeAcceptsOnce(): void
+	{
+		$page = 'src/usr/local/www/wizards/pfblockerng_wizard.inc';
+		$branch = pfb_test_page_region($page, '// a second click on Finish', 'exit;');
+		$code = str_replace('header(', '$redirect = (', $branch, $redirects);
+		$this->assertSame(1, $redirects, 'the second click redirects once');
+		$saved = $_SESSION ?? [];
+		try {
+			$_SESSION = [];
+			$redirect = pfb_test_page_eval($code, [])['redirect'];
+			$this->assertSame(1, preg_match('#^Location: /pfblockerng/pfblockerng_update.php\?wizard=reload&token=([0-9a-f]{32})$#', $redirect, $found), $redirect);
+			$this->assertTrue(pfb_wizard_reload_token_take($found[1]));
+			$this->assertFalse(pfb_wizard_reload_token_take($found[1]), 'the link starts only one Update');
+		} finally {
+			$_SESSION = $saved;
+		}
+	}
+
+	/** Two issues before a take are the same token. A take spends it, and the next issue is a new one. */
+	public function testTwoIssuesWithoutATakeGiveTheSameToken(): void
+	{
+		$saved = $_SESSION ?? [];
+		try {
+			$_SESSION = [];
+			$first = pfb_wizard_reload_token_issue();
+			$this->assertSame($first, pfb_wizard_reload_token_issue(), 'two issues without a take');
+			$this->assertTrue(pfb_wizard_reload_token_take($first));
+			$this->assertNotSame($first, pfb_wizard_reload_token_issue(), 'after a take, a new token');
+		} finally {
+			$_SESSION = $saved;
+		}
+	}
+
 	/** @return array<string, array{array<string, string>, array<string, string>, list<mixed>}> */
 	public static function runs(): array
 	{

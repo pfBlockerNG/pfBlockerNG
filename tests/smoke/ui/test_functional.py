@@ -35,6 +35,7 @@ import shlex
 import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -2205,12 +2206,21 @@ def test_a_wizard_finish_with_no_concurrent_save_writes_the_reset_and_sweeps_the
         masterfile = vm.ssh("/bin/cat", PFB_MASTERFILE)
         assert token not in masterfile.stdout, f"Finish left the masterfile's content behind: {masterfile.stdout!r}"
 
-        # issue #3576: a second click on Finish has no answers any more, so it only goes on to the update page
+        # issue #3576: a second click on Finish has no answers any more, so it follows the first Finish's Update link
         helpers.config_set(vm, sentinel_cfg, token)
         again = webui.post(
             WIZARD_FINISH_PATH, {}, submit=("finish", "Finish"), timeout=SAVE_TIMEOUT, allow_redirects=False
         )
-        assert again.headers.get("Location", "").endswith("/pfblockerng/pfblockerng_update.php"), again.status_code
+        second = again.headers.get("Location", "")
+
+        def path_and_query(url: str) -> str:
+            parts = urlsplit(url)
+            return parts.path + (f"?{parts.query}" if parts.query else "")
+
+        assert path_and_query(second) == path_and_query(location), (
+            f"a second Finish did not follow the first Update link: status {again.status_code}, "
+            f"Location {second!r}, first {location!r}"
+        )
         assert helpers.config_get_state(vm, sentinel_cfg) == (True, token), "a second Finish reset the settings again"
 
         previous_update = helpers.settled_core_update(vm)

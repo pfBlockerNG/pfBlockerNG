@@ -377,7 +377,7 @@ function step4_submitphpaction() {
 			return;
 		}
 		// a second click on Finish: the first one has saved everything
-		header("Location: /pfblockerng/pfblockerng_update.php");
+		header('Location: /pfblockerng/pfblockerng_update.php?wizard=reload&token=' . pfb_wizard_reload_token_issue());
 		exit;
 	}
 

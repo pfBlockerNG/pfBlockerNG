@@ -10124,9 +10124,8 @@ function pfb_wizard_get_action(array $get): ?string {
 
 /** Issue #5256: Finish authorizes one Update in the same authenticated session. */
 function pfb_wizard_reload_token_issue(): string {
-	$token = bin2hex(random_bytes(16));
 	phpsession_begin();
-	$_SESSION['pfb_wizard_reload_token'] = $token;
+	$token = $_SESSION['pfb_wizard_reload_token'] ??= bin2hex(random_bytes(16));
 	phpsession_end(TRUE);
 	return $token;
 }
