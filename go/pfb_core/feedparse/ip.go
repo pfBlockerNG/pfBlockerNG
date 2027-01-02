@@ -536,7 +536,8 @@ var (
 	octetV4  = alt(seq(lit('2'), lit('5'), rng('0', '5')), seq(lit('2'), rng('0', '4'), digit4), seq(opt(rng('0', '1')), digit4, opt(digit4)))
 	quadV4   = seq(rep(3, 3, seq(octetV4, lit('.'))), octetV4)
 	rangeRe  = seq(quadV4, lit('-'), quadV4, notAhead(wordDot))
-	ipv4Re   = seq(quadV4, opt(seq(lit('/'), alt(digit4, seq(rng('1', '2'), digit4), seq(lit('3'), rng('0', '2'))), notAhead(wordDotSlash))), notAhead(wordDot))
+	prefixV4 = seq(lit('/'), alt(digit4, seq(rng('1', '2'), digit4), seq(lit('3'), rng('0', '2'))), notAhead(wordDotSlash))
+	ipv4Re   = seq(quadV4, opt(prefixV4), notAhead(wordDot))
 	hexRun   = rep(1, 4, ch(isHexDigit))
 	colonHex = seq(lit(':'), hexRun)
 	hexColon = seq(hexRun, lit(':'))
@@ -593,10 +594,13 @@ func withoutIPv4Ranges(s string) string {
 		}
 		return next(i)
 	}
-	withSpaces := seq(quadV4, spaces, lit('-'), spaces, quadV4, notAhead(wordDotSlash))
+	withSpaces := seq(quadV4, spaces, lit('-'), spaces, quadV4, notAhead(wordDot))
 	var out strings.Builder
 	last := 0
 	scanAll(withSpaces, wordDot, s, func(start, end int) bool {
+		if prefixV4(s, end, func(int) bool { return true }) {
+			return true
+		}
 		out.WriteString(s[last:start])
 		out.WriteByte(' ')
 		last = end
